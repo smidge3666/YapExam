@@ -6,7 +6,7 @@ import { configureSpeech, invoke, pageHelpers, seedVoicePaper, sleep, voiceFixtu
 
 await withTestElectron("yapexam-orb-", (profile, launch) =>
   withSpeechPage(profile, launch, async (page, speech, errors) => {
-    const { evaluate, send, poll, openPaper, watchTracks } = pageHelpers(page);
+    const { evaluate, send, poll, openPaper, watchTracks, dispatchKey, space } = pageHelpers(page);
     const subject = await invoke(evaluate, "subject:create", { name: "Orb", settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] } });
     const first = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "orb-test", unitId: "1(a)" };
     const second = { ...first, unitId: "1(b)" };
@@ -134,6 +134,23 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
     await state("warm");
     await touch("touchEnd");
     assert.equal(await evaluate("document.querySelector('.floating-audio-orb').dataset.held"), "false");
+    await evaluate("document.querySelector('.audio-orb-button').focus()");
+    const beforeKey = speech.frameSizes.length;
+    await dispatchKey("keyDown", "Enter", "Enter", 13, 0, "\r");
+    await dispatchKey("keyUp", "Enter", "Enter", 13);
+    await state("recording");
+    await eventually(() => speech.frameSizes.length > beforeKey, "keyboard PCM");
+    assert.equal(await evaluate("document.activeElement.matches('.audio-orb-button[aria-pressed=true]')"), true);
+    await space("keyDown");
+    await space("keyUp");
+    await state("warm");
+    assert.equal(await evaluate("document.activeElement.matches('.audio-orb-button[aria-pressed=false]')"), true);
+    await space("keyDown");
+    await space("keyUp");
+    await state("recording");
+    await evaluate("window.dispatchEvent(new Event('blur'))");
+    await state("warm");
+    console.log("PASS focused orb toggles dictation with Enter and Space and stops on blur");
     assert.equal(speech.takes, 1);
     assert.equal(await evaluate("window.__fakeAudioTracks.length"), 1);
     assert.deepEqual(errors, []);

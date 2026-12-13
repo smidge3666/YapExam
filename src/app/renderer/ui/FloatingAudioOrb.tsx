@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { SessionVoiceController } from "../voice/session-voice.js";
 import { currentAppLanguage } from "../i18n.js";
 import { orbHaptic } from "./orb-haptics.js";
@@ -118,7 +118,7 @@ export class OrbUndoWindow {
 export function FloatingAudioOrb({ controller, disabled, start, navigate, canReset, reset }: {
   controller: SessionVoiceController;
   disabled: boolean;
-  start(admit: () => boolean): Promise<boolean>;
+  start(admit: () => boolean, mode: "hold" | "toggle"): Promise<boolean>;
   navigate(direction: Direction): string | null;
   canReset(): boolean;
   reset(): Promise<OrbUndo | null>;
@@ -136,7 +136,7 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
   if (!undoWindow.current) undoWindow.current = new OrbUndoWindow(available => { if (live.current) setUndoAvailable(available); });
   const recognizer = useRef<OrbGesture | null>(null);
   if (!recognizer.current) recognizer.current = new OrbGesture({
-    start: current => latest.current.start(current),
+    start: current => latest.current.start(current, "hold"),
     track: (dx, dy) => {
       dock.current?.style.setProperty("--orb-drag", `${dx}px ${dy}px`);
       dock.current?.style.setProperty("--orb-drag-y", `${dy}px`);
@@ -149,6 +149,10 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
     show: (held, armed, label) => { if (live.current) setGesture({ held, armed, label }); },
     offerUndo: undo => { if (live.current) { setUndoFailed(false); undoWindow.current?.offer(undo); } },
   });
+  const finish = useCallback(() => {
+    recognizer.current?.interrupt(true);
+    if (controller.getSnapshot().active?.mode === "toggle") void controller.stopStreaming("commit", "release");
+  }, [controller]);
   useEffect(() => {
     live.current = true;
     let hadActive = !!controller.getSnapshot().active;
@@ -158,7 +162,6 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
       hadActive = active;
     });
     const pause = () => recognizer.current?.interrupt();
-    const finish = () => recognizer.current?.interrupt(true);
     const hide = () => { if (document.hidden) finish(); };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") recognizer.current?.cancel();
@@ -179,10 +182,10 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
       recognizer.current?.cancel();
       undoWindow.current?.clear();
     };
-  }, [controller]);
+  }, [controller, finish]);
   useEffect(() => {
-    if (disabled) recognizer.current?.interrupt(true);
-  }, [disabled]);
+    if (disabled) finish();
+  }, [disabled, finish]);
   const ms = currentAppLanguage() === "ms";
   const recording = !!voice.active && voice.sessionState === "streaming";
   const state = recording ? "recording" : gesture.held || voice.active ? "connecting" :
@@ -191,13 +194,21 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
   return <div ref={dock} className="floating-audio-orb" data-held={gesture.held} data-armed={gesture.armed}>
     <button type="button" className="audio-orb-button" disabled={disabled}
       aria-label={ms ? "Tahan untuk bercakap" : "Hold to talk"} aria-pressed={recording}
-      aria-description={ms ? "Leret ke bawah untuk soalan seterusnya, ke atas untuk soalan sebelumnya, ke kiri untuk set semula draf." :
-        "Swipe down for next question, up for previous, left to reset the draft."}
+      aria-description={ms ? "Aktifkan untuk mula atau hentikan imlak. Leret ke bawah untuk soalan seterusnya, ke atas untuk soalan sebelumnya, ke kiri untuk set semula draf." :
+        "Activate to start or stop dictation. Swipe down for next question, up for previous, left to reset the draft."}
       data-state={state}
+      onClick={event => {
+        // Native keyboard and assistive activation have no pointer click count.
+        if (!event.nativeEvent.isTrusted || event.detail !== 0 || gesture.held || undoBusy.current) return;
+        const button = event.currentTarget;
+        if (controller.isStreaming) finish();
+        else void start(() => live.current && !button.disabled && document.hasFocus(), "toggle");
+      }}
       onContextMenu={event => event.preventDefault()}
       onPointerDown={event => {
         const anchor = dock.current;
         if (event.button !== 0 || !event.isPrimary || disabled || undoBusy.current || !anchor?.parentElement) return;
+        if (controller.getSnapshot().active?.mode === "toggle") return finish();
         try { event.currentTarget.setPointerCapture(event.pointerId); }
         catch { return; }
         if (!recognizer.current?.down(event.pointerId, event.clientX, event.clientY)) {
