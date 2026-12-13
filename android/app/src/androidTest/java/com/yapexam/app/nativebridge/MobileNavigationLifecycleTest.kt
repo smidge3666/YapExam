@@ -4,6 +4,13 @@ import android.content.Intent
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.InputDevice
+import org.json.JSONArray
+import java.io.File
+import java.util.UUID
+import java.util.Locale
+import java.security.MessageDigest
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -61,6 +68,267 @@ class MobileNavigationLifecycleTest {
             stopped = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity) == Stage.STOPPED
         }
         return stopped
+    }
+
+    /** Inject actual Android touchscreen events and inspect the live DOM before
+     * release. The renderer is not driven by synthetic JS touch events. */
+    private fun drag(activity: MainActivity, selector: String, dx: Float, dy: Float = 0f,
+                     cancel: Boolean = false, during: () -> Unit) {
+        val geometry = JSONArray(js(activity, """
+            (() => {
+                const el = document.querySelector('$selector');
+                if (!el) return [];
+                const r = el.getBoundingClientRect(), w = innerWidth, h = innerHeight;
+                const blocked = 'button,input,textarea,select,summary,[role=slider],[contenteditable]';
+                for (const yf of [.16,.28,.4,.55,.7,.85]) {
+                    for (const xf of [.5,.4,.6,.3,.7]) {
+                        const x = r.left + r.width*xf, y = r.top+r.height*yf;
+                        if(x + $dx < 36 || x + $dx > w-36 || y + $dy < 12 || y+$dy > h-12) continue;
+                        const hit=document.elementFromPoint(x,y);
+                        if(hit && el.contains(hit) && !hit.closest(blocked)) return [x,y,devicePixelRatio];
+                    }
+                }
+                return [];
+            })()
+        """))
+        assertEquals("No usable gesture start in $selector", 3, geometry.length())
+        val location = IntArray(2)
+        instrument.runOnMainSync { activity.bridge.webView.getLocationOnScreen(location) }
+        val density = geometry.getDouble(2).toFloat()
+        val x = location[0] + geometry.getDouble(0).toFloat() * density
+        val y = location[1] + geometry.getDouble(1).toFloat() * density
+        val start = SystemClock.uptimeMillis()
+        fun event(action: Int, progress: Float) {
+            val touch = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
+                x + dx * density * progress, y + dy * density * progress, 0)
+            touch.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { assertTrue("Could not inject touch $action", instrument.uiAutomation.injectInputEvent(touch, true)) }
+            finally { touch.recycle() }
+        }
+        event(MotionEvent.ACTION_DOWN, 0f)
+        try {
+            for (i in 1..8) { SystemClock.sleep(32); event(MotionEvent.ACTION_MOVE, i / 8f) }
+            during()
+            SystemClock.sleep(150)
+        } finally { event(if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP, 1f) }
+    }
+
+    private fun pdf(): ByteArray {
+        val objects = listOf(
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 280 400] /Resources << >> >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 280 400] /Resources << >> >>",
+        )
+        val body = StringBuilder("%PDF-1.4\n")
+        val offsets = objects.mapIndexed { index, obj ->
+            val offset = body.length
+            body.append("${index + 1} 0 obj\n$obj\nendobj\n")
+            offset
+        }
+        val xref = body.length
+        body.append("xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n")
+        offsets.forEach { body.append(String.format(Locale.ROOT, "%010d 00000 n \n", it)) }
+        body.append("trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
+        return body.toString().toByteArray(Charsets.US_ASCII)
+    }
+
+    @Test
+    fun paperPanelsFollowTouchWithLoadedPdf() {
+        assumeTrue("Explicit isolated offline fixture only",
+            context.packageName == "com.yapexam.app.oauthfixture" &&
+                InstrumentationRegistry.getArguments().getString("mobileGestureFixture") == "true")
+        assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0))
+        val subjectId = UUID.randomUUID().toString().replace("-", "")
+        val sessionId = UUID.randomUUID().toString().replace("-", "")
+        val root = File(context.filesDir, "yapexam-v3")
+        val marker = File(root, "workspace-version")
+        if (!marker.exists()) {
+            check(root.listFiles().isNullOrEmpty())
+            check(root.isDirectory || root.mkdirs())
+            marker.writeText("3\n")
+        }
+        assertEquals("3\n", marker.readText())
+        val subject = File(root, "subjects/$subjectId")
+        val session = File(subject, "sessions/$sessionId")
+        val paperName = "Gesture fixture ${sessionId.take(8)}"
+        val timestamp = "2026-01-01T00:00:00.000Z"
+        var activity: MainActivity? = null
+        try {
+            check(!subject.exists() && session.mkdirs())
+            File(subject, "subject.json").writeText(JSONObject()
+                .put("version", 1).put("id", subjectId).put("name", paperName)
+                .put("createdAt", timestamp).put("sessionCount", 1)
+                .put("settings", JSONObject().put("schemaId", "spm-science-en")
+                    .put("roleOverrides", JSONObject()).put("customModels", JSONArray())).toString())
+            val bytes = pdf()
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            fun slot(name: String): JSONObject {
+                File(session, name).writeBytes(bytes)
+                return JSONObject().put("fileName", name).put("bytes", bytes.size).put("sha256", digest)
+            }
+            File(session, "session.json").writeText(JSONObject()
+                .put("version", 1).put("id", sessionId).put("subjectId", subjectId)
+                .put("name", paperName).put("createdAt", timestamp)
+                .put("questionPdf", slot("question.pdf")).put("schemePdf", slot("scheme.pdf"))
+                .put("pairing", "unknown").put("pairingNote", JSONObject.NULL)
+                .put("pageRanges", JSONObject().put("question", JSONObject.NULL)
+                    .put("scheme", JSONObject.NULL)).toString())
+            val opened = instrument.startActivitySync(Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            activity = opened
+            fun yes(expression: String) = js(opened, expression) == "true"
+            fun click(selector: String) {
+                assertTrue("Missing $selector", yes("(() => {const b=document.querySelector('$selector'); if(!b || b.disabled) return false;b.click();return true;})()"))
+            }
+            val entry = "[...document.querySelectorAll('.session-entry')].find(e=>e.querySelector('.session-entry-name')?.textContent===${JSONObject.quote(paperName)})"
+            waitFor("Fixture not listed", 40_000) { yes("Boolean($entry)") }
+            if (yes("Boolean(($entry)?.closest('[inert]'))")) click(".sidebar-toggle")
+            waitFor("Fixture inaccessible") { yes("Boolean(($entry) && !($entry).closest('[inert]'))") }
+            js(opened, "($entry).click(); true")
+            val paper = "document.querySelector('.question-paper')"
+            val frame = "document.querySelector('.app-frame')"
+            val question = ".question-pane .pdf-scroll"
+            waitFor("Paper and controls not loaded", 40_000) {
+                yes("$paper?.dataset.activePanel==='controls' && Boolean(document.querySelector('.question-pane canvas'))")
+            }
+            for (dx in listOf(100f, -100f)) {
+                drag(opened, ".controls-pane", dx) {
+                    assertTrue("Analysis/Grading must own its own gestures",
+                        yes("!$paper.dataset.schemeGesture && !$frame.dataset.drawerMotion"))
+                }
+                assertTrue("Controls must remain open", yes("$paper.dataset.activePanel==='controls'"))
+            }
+            click(".paper-controls-toggle")
+            waitFor("Controls did not close") { yes("$paper.dataset.activePanel==='none'") }
+            fun fit(pane: String) {
+                js(opened, "(()=>{const s=document.querySelector('$pane .pdf-toolbar select');s.value=s.options[0].value;s.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
+                waitFor("PDF cannot fit viewport") { yes("(()=>{const e=document.querySelector('$pane .pdf-scroll');return e && e.scrollWidth<=e.clientWidth+1})()") }
+            }
+            fit(".question-pane")
+            drag(opened, question, 40f) {
+                waitFor("Scheme did not track peek") {
+                    yes("$paper.dataset.schemeGesture==='drag' && parseFloat($paper.style.getPropertyValue('--scheme-swipe-x'))<0")
+                }
+            }
+            waitFor("Peek committed unexpectedly") { yes("$paper.dataset.activePanel==='none' && !$paper.dataset.schemeGesture") }
+            drag(opened, question, 145f) {
+                waitFor("Scheme did not track full swipe") { yes("$paper.dataset.schemeGesture==='drag'") }
+            }
+            waitFor("Scheme did not render", 40_000) {
+                yes("$paper.dataset.activePanel==='scheme' && !$paper.dataset.schemeGesture && Boolean(document.querySelector('.scheme-pane canvas'))")
+            }
+            assertTrue("Exactly one sidebar toggle", yes("document.querySelectorAll('.sidebar-toggle').length===1"))
+            click(".paper-scheme-close")
+            waitFor("Scheme did not close") { yes("$paper.dataset.activePanel==='controls'") }
+            click(".paper-controls-toggle")
+            waitFor("Controls did not close") { yes("$paper.dataset.activePanel==='none'") }
+            drag(opened, question, -145f) {
+                waitFor("Session sidebar did not follow finger") { yes("$frame.dataset.drawerMotion==='drag'") }
+            }
+            waitFor("Session sidebar did not open") { yes("!$frame.dataset.drawerMotion && !$frame.classList.contains('rail-collapsed')") }
+            key(KeyEvent.KEYCODE_BACK)
+            waitFor("Back did not close sidebar") { yes("$frame.classList.contains('rail-collapsed')") }
+            click(".pdf-draw-toggle")
+            waitFor("Writing controls did not appear") { yes("Boolean(document.querySelector('.mobile-writing-toolbar'))") }
+            drag(opened, question, 145f) {
+                assertTrue("Writing must block navigation", yes("!$paper.dataset.schemeGesture && !$frame.dataset.drawerMotion"))
+            }
+            assertTrue("Writing must retain paper", yes("$paper.dataset.activePanel!=='scheme' && $frame.classList.contains('rail-collapsed')"))
+        } finally {
+            activity?.let { instrument.runOnMainSync { it.finish() } }
+            subject.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun interactiveDrawerSettingsAndProviderSheets() {
+        assumeTrue("Explicit isolated offline fixture only",
+            context.packageName == "com.yapexam.app.oauthfixture" &&
+                InstrumentationRegistry.getArguments().getString("mobileGestureFixture") == "true")
+        assertEquals("Enable airplane mode", 1,
+            Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0))
+        val activity = instrument.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        fun yes(expression: String) = js(activity, expression) == "true"
+        fun click(selector: String) {
+            assertTrue("Missing $selector", yes("(() => {const b=document.querySelector('$selector'); if(!b || b.disabled) return false;b.click();return true;})()"))
+        }
+        fun selected(tab: String) = yes("document.querySelector('.settings-nav [aria-selected=true]')?.dataset.settingsTab==='$tab'")
+        try {
+            waitFor("Mobile home not loaded or focused", 40_000) {
+                hasFocus(activity) && yes("""
+                    document.hasFocus() && !document.hidden &&
+                    Boolean(document.querySelector('.home-hero')) &&
+                    Boolean(document.querySelector('.app-frame.rail-collapsed')) &&
+                    !document.querySelector('.app-shell[inert]') &&
+                    [...document.querySelectorAll('.app-shell,.home-hero')]
+                        .every(e=>e.getAnimations().every(a=>a.playState!=='running'))
+                """)
+            }
+            val drawer = "document.querySelector('.app-frame')"
+            drag(activity, ".home-hero", 40f) {
+                waitFor("Drawer did not track a partial drag") {
+                    yes("$drawer.dataset.drawerMotion==='drag' && Number($drawer.style.getPropertyValue('--drawer-progress'))>0 && $drawer.classList.contains('rail-collapsed')")
+                }
+            }
+            waitFor("Drawer did not settle closed") { yes("!$drawer.dataset.drawerMotion && $drawer.classList.contains('rail-collapsed')") }
+            drag(activity, ".home-hero", 145f) {
+                waitFor("Drawer did not track full drag") { yes("$drawer.dataset.drawerMotion==='drag'") }
+            }
+            waitFor("Drawer did not open") { yes("!$drawer.dataset.drawerMotion && !$drawer.classList.contains('rail-collapsed')") }
+            click(".sidebar-footer button")
+            waitFor("Settings not open or still transitioning") {
+                selected("appearance") && yes("[...document.querySelectorAll('.settings-window,.settings-backdrop')].every(e=>e.getAnimations().every(a=>a.playState!=='running'))")
+            }
+            val pager = "document.querySelector('.settings-pager')"
+            drag(activity, ".settings-current", -40f) {
+                waitFor("Settings did not track current pane and tab indicator") {
+                    yes("$pager.dataset.paging==='drag' && document.querySelectorAll('.settings-content[role=tabpanel]').length===1 && !document.querySelector('.settings-preview') && Boolean(document.querySelector('.settings-nav [data-swipe-destination]')) && parseFloat($pager.style.getPropertyValue('--settings-offset'))<0")
+                }
+            }
+            waitFor("Partial Settings drag changed tab") { selected("appearance") && yes("!$pager.dataset.paging") }
+            drag(activity, ".settings-current", -145f, cancel = true) {
+                waitFor("Settings drag not active before cancel") { yes("$pager.dataset.paging==='drag'") }
+            }
+            waitFor("Cancelled Settings drag changed tab") { selected("appearance") && yes("!$pager.dataset.paging") }
+            drag(activity, ".settings-current", -145f) {
+                waitFor("Full Settings drag not active") { yes("$pager.dataset.paging==='drag'") }
+            }
+            waitFor("Settings did not navigate to Models") { selected("models") && yes("!$pager.dataset.paging") }
+            drag(activity, ".settings-current", -145f) {
+                waitFor("Second Settings drag not active") { yes("$pager.dataset.paging==='drag'") }
+            }
+            waitFor("Settings did not navigate to Providers") { selected("providers") }
+            click(".provider-add-menu button")
+            click(".provider-add-options button:last-child")
+            waitFor("Custom provider dialog not open") { yes("Boolean(document.querySelector('dialog.provider-modal[open]'))") }
+            val modal = "document.querySelector('dialog.provider-modal')"
+            drag(activity, ".provider-modal .modal-header", 0f, 40f) {
+                waitFor("Provider did not follow finger") { yes("$modal.dataset.sheetMotion==='drag' && parseFloat($modal.style.getPropertyValue('--provider-drag'))>0") }
+            }
+            waitFor("Partial provider drag dismissed") { yes("$modal?.open===true && !$modal.dataset.sheetMotion") }
+            drag(activity, ".provider-modal .modal-header", 0f, 250f) {
+                waitFor("Provider full drag not active") { yes("$modal.dataset.sheetMotion==='drag'") }
+            }
+            waitFor("Provider did not dismiss") { yes("!document.querySelector('dialog.provider-modal')") }
+            // An unsaved new schema must not expose or mount Debug before approval.
+            click(".settings-nav [data-settings-tab=schemas]")
+            waitFor("Schemas not open") { selected("schemas") }
+            click(".schema-workspace .panel-head .icon-button")
+            waitFor("New schema missing") { yes("Boolean(document.querySelector('.schema-id-input'))") }
+            js(activity, "document.activeElement.blur(); true")
+            drag(activity, ".schema-workspace .panel-head", -145f) {
+                assertTrue("Guarded destination must not mount on touchmove",
+                    selected("schemas") && yes("$pager.dataset.paging==='drag' && document.querySelectorAll('.settings-content[role=tabpanel]').length===1 && !document.querySelector('.settings-preview')"))
+            }
+            waitFor("Swipe bypassed schema departure guard") { selected("schemas") && yes("Boolean(document.querySelector('.schema-discard-dialog')) && !$pager.dataset.paging") }
+            click(".schema-discard-dialog [data-mobile-back]")
+            assertTrue("Keep editing lost draft", selected("schemas") && yes("Boolean(document.querySelector('.schema-id-input'))"))
+        } finally {
+            instrument.runOnMainSync { activity.finish() }
+        }
     }
 
     @Test
