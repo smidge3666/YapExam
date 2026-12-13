@@ -117,6 +117,16 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispose();
   });
 
+  it.each([".mobile-pdf-menu", ".model-picker-menu"])("does not claim swipes from %s or its contents", selector => {
+    const f = fixture();
+    const target = new FakeElement([], new FakeElement([selector], f.main));
+    const result = f.swipe(f.touch(10, 100, target), f.touch(120, 100, target));
+    expect(result.move.defaultPrevented).toBe(false);
+    expect(result.end.defaultPrevented).toBe(false);
+    expect(f.setOpen).not.toHaveBeenCalled();
+    f.dispose();
+  });
+
   it("claims incremental horizontal intent before native scrolling, but preserves taps and the open threshold", () => {
     const f = fixture();
     const at = (dx: number) => f.touch(10 + dx);

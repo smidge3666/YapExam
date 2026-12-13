@@ -1,7 +1,7 @@
 import { bindInteractiveSwipe, resistSwipe, shouldCommitSwipe, SWIPE_SETTLE } from "./useInteractiveSwipe.js";
 
 const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .hold-to-talk[aria-pressed="true"], .app-shell[inert], .pdf-viewer[data-writing="true"], .question-paper[data-scheme-gesture]';
-const OTHER_GESTURE = 'input, textarea, select, button, [data-gesture-exclude], .pdf-toolbar, .pdf-writing-toolbar, [role="slider"], [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle, .mobile-panel-handle, .controls-pane';
+const OTHER_GESTURE = '.mobile-pdf-menu, .model-picker-menu, input, textarea, select, button, [data-gesture-exclude], .pdf-toolbar, .pdf-writing-toolbar, [role="slider"], [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle, .mobile-panel-handle, .controls-pane';
 
 function excludedTarget(target: Element): boolean {
   if (!target.closest(".app-shell") || (target.closest(OTHER_GESTURE) && !target.closest(".mobile-drawer-backdrop"))) return true;

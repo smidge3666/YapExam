@@ -1,17 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import type { SessionSummary } from "@shared/types.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
 
 type Props = {
   sessions: readonly SessionSummary[];
   paused?: boolean;
+  addSession?: { ref: Ref<HTMLButtonElement>; onClick: () => void };
   onOpen: (session: SessionSummary) => void;
   onRename: (session: SessionSummary) => void;
   onDelete: (session: SessionSummary) => void;
 };
 
 /** Subject presentation only. Reuses the same lazy cover/ink cache as Home and sidebar. */
-export function SubjectSessionCards({ sessions, paused, onOpen, onRename, onDelete }: Props) {
+export function SubjectSessionCards({ sessions, paused, addSession, onOpen, onRename, onDelete }: Props) {
   const [menuId, setMenuId] = useState<string | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -32,7 +33,7 @@ export function SubjectSessionCards({ sessions, paused, onOpen, onRename, onDele
       document.removeEventListener("keydown", escape);
     };
   }, [menuId]);
-  if (!sessions.length) return <div className="empty-block"><strong>No sessions yet</strong></div>;
+  if (!sessions.length && !addSession) return <div className="empty-block"><strong>No sessions yet</strong></div>;
   return <div className="subject-session-grid">
     {sessions.map(session => <div className="subject-session-card" key={session.id}>
       <button type="button" className="subject-session-open" title={session.name} onClick={() => onOpen(session)}>
@@ -47,5 +48,6 @@ export function SubjectSessionCards({ sessions, paused, onOpen, onRename, onDele
         </div>}
       </div>
     </div>)}
+    {addSession && <button type="button" className="subject-new-session-card home-new-session-box" ref={addSession.ref} aria-label="New session" title="New session" onClick={addSession.onClick}><span aria-hidden="true">＋</span></button>}
   </div>;
 }

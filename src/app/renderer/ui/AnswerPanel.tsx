@@ -19,6 +19,12 @@ import type { OrbUndo } from "./FloatingAudioOrb.js";
 import { canResetOrb, resetOrbDraft } from "./orb-reset.js";
 import "./answer-composer.css";
 
+export function compactAnswerPlaceholder(unit: Pick<GradableUnit, "printedUnitId" | "marks" | "questionMarks">, fallback: string): string {
+  const id = (unit.printedUnitId ?? fallback).replace(/^(\d+)\s*\(([a-z])\)/i, "$1$2").toUpperCase();
+  const maximum = unit.marks ? (unit.marks.status === "resolved" ? unit.marks.maximum : null) : unit.questionMarks;
+  return maximum === null || maximum === undefined ? id : `${id} (${maximum}M)`;
+}
+
 export type PanelHandle = { requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
@@ -837,7 +843,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     </div>}
     <div className="answer-composer">
       <div className="composer-row">
-      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? t.questionPlaceholder(unit.printedUnitId ?? address.unitId) : t.loading} rows={1} readOnly={busy || !draftLoaded}
+      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? (isMobile() ? compactAnswerPlaceholder(unit, address.unitId) : t.questionPlaceholder(unit.printedUnitId ?? address.unitId)) : t.loading} rows={1} readOnly={busy || !draftLoaded}
         onChange={event => {
           const text = event.target.value;
           if (!draftLoaded || lock.current || pendingNavRef.current || capture.phase !== "idle") return;

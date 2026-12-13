@@ -1,3 +1,4 @@
+import { SettingsSelect } from "./SettingsSelect.js";
 import { createContext, useContext, useRef, useState } from "react";
 import { currentAppLanguage, VOICE_STRINGS } from "../i18n.js";
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
@@ -113,11 +114,11 @@ export function QuestionPreferenceControls() {
     {(["previous", "next"] as const).filter(direction => !mobile || direction === "next").map(direction => <div className="field" key={direction}>
       {direction === "previous" || mobile ? <SettingsHelpLabel htmlFor={`${direction}-question-shortcut`} label={direction === "previous" ? (ms ? "Soalan sebelumnya" : "Previous question") : (ms ? "Soalan seterusnya" : "Next question")} help={ms ? "Pintasan soalan hanya aktif di luar medan teks. Draf disimpan secara automatik." : "Question shortcuts work outside text fields. Drafts are saved automatically."} />
         : <label htmlFor="next-question-shortcut">{ms ? "Soalan seterusnya" : "Next question"}</label>}
-      <select id={`${direction}-question-shortcut`} value={questionShortcuts[direction]} onChange={event => bindQuestion(direction, event.target.value)}>
+      <SettingsSelect label={direction === "previous" ? (ms ? "Soalan sebelumnya" : "Previous question") : (ms ? "Soalan seterusnya" : "Next question")} id={`${direction}-question-shortcut`} value={questionShortcuts[direction]} onValueChange={nextValue => bindQuestion(direction, nextValue)}>
         {QUESTION_KEYS.map(key => <option key={key} value={key} disabled={!questionBindingAvailable(direction, key, shortcut, drawingShortcuts, questionShortcuts)}>
           {questionKeyLabel(key)}{key === DEFAULT_QUESTION_SHORTCUTS[direction] ? (ms ? " (lalai)" : " (default)") : ""}
         </option>)}
-      </select>
+      </SettingsSelect>
     </div>)}
   </div>;
 }
@@ -125,15 +126,15 @@ export function QuestionPreferenceControls() {
 export function DrawingPreferenceControls() {
   const { shortcut, drawingShortcuts, questionShortcuts, bindDrawing, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
   const ms = currentAppLanguage() === "ms";
-  return <div className="answer-preferences drawing-preferences" role="group" aria-label={ms ? "Pintasan tulisan tangan" : "Drawing shortcuts"}>
-    {(["pen", "eraser"] as const).map(tool => <div className="field" key={tool}>
+  return <div className="answer-preferences drawing-preferences" role="group" aria-label={isMobile() ? (ms ? "Tetapan tulisan tangan" : "Drawing preferences") : (ms ? "Pintasan tulisan tangan" : "Drawing shortcuts")}>
+    {!isMobile() && (["pen", "eraser"] as const).map(tool => <div className="field" key={tool}>
       {tool === "pen" ? <SettingsHelpLabel htmlFor="pen-shortcut-setting" label={ms ? "Pintasan pen" : "Pen shortcut"} help={ms ? "Ctrl+Z: Buat asal. Pintasan huruf dan nombor hanya aktif dalam Mod Tulis di luar medan teks." : "Ctrl+Z: Undo. Letter and number shortcuts only work in Write Mode outside text fields."} />
         : <label htmlFor="eraser-shortcut-setting">{ms ? "Pintasan pemadam" : "Eraser shortcut"}</label>}
-      <select id={`${tool}-shortcut-setting`} value={drawingShortcuts[tool]} onChange={event => bindDrawing(tool, event.target.value)}>
+      <SettingsSelect label={tool === "pen" ? (ms ? "Pintasan pen" : "Pen shortcut") : (ms ? "Pintasan pemadam" : "Eraser shortcut")} id={`${tool}-shortcut-setting`} value={drawingShortcuts[tool]} onValueChange={nextValue => bindDrawing(tool, nextValue)}>
         {DRAWING_KEYS.map(key => <option key={key} value={key} disabled={!drawingBindingAvailable(tool, key, shortcut, drawingShortcuts, questionShortcuts)}>
           {key.toUpperCase()}{key === DEFAULT_DRAWING_SHORTCUTS[tool] ? (ms ? " (lalai)" : " (default)") : ""}
         </option>)}
-      </select>
+      </SettingsSelect>
     </div>)}
     <div className="field drawing-pressure-setting">
       <span className="settings-help-label"><label><input type="checkbox" checked={penPreferences.pressure} onChange={event => updatePen({ pressure: event.target.checked })} /> {ms ? "Kepekaan tekanan pen" : "Pen pressure sensitivity"}</label>

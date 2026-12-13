@@ -57,8 +57,10 @@ export function dismissMobileDialog(doc: Document): boolean {
   const top = (selector: string) => Array.from(doc.querySelectorAll<HTMLElement>(selector)).filter(visible).at(-1);
   const dialog = top("dialog[open]") ?? top(".modal-backdrop:not(.settings-backdrop)") ??
     top(".answer-discard, .scheme-repair, .practice-context");
+  const picker = top(".model-picker-trigger[aria-expanded='true']");
+  if (picker && (!dialog || dialog.contains(picker))) { picker.click(); return true; }
   if (!dialog) {
-    const sessionMenu = top(".subject-session-menu-toggle[aria-expanded='true']");
+    const sessionMenu = top(".mobile-pdf-menu-toggle[aria-expanded='true']") ?? top(".subject-session-menu-toggle[aria-expanded='true']");
     if (sessionMenu) { sessionMenu.click(); return true; }
     return dismissSettingsHelp(doc);
   }

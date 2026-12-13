@@ -1,3 +1,4 @@
+import { SettingsSelect } from "./SettingsSelect.js";
 import { useEffect, useState, type CSSProperties } from "react";
 import type { SessionSummary } from "@shared/types.js";
 import { buildSessionCalendar, DEFAULT_HEATMAP, heatLevel, localDay, updateHeatmap, useHeatmap, type HeatmapRange } from "./session-heatmap.js";
@@ -44,12 +45,12 @@ export function SessionHeatmapSettings() {
   return <div className="heatmap-settings">
     <h3>Session heatmap</h3>
     <label className="field"><span><input type="checkbox" checked={preferences.enabled} onChange={event => updateHeatmap({ ...preferences, enabled: event.target.checked })} /> Show session heatmap on Home</span></label>
-    <label className="field">Calendar range<select value={preferences.days} onChange={event => updateHeatmap({ ...preferences, days: Number(event.target.value) as HeatmapRange })}>
+    <div className="field"><label htmlFor="heatmap-range-setting">Calendar range</label><SettingsSelect id="heatmap-range-setting" label="Calendar range" value={preferences.days} onValueChange={nextValue => updateHeatmap({ ...preferences, days: Number(nextValue) as HeatmapRange })}>
       <option value={30}>Last 30 days</option><option value={60}>Last 60 days</option><option value={90}>Last 90 days</option>
-    </select></label>
-    <label className="field">First day of week<select value={preferences.mondayFirst ? "monday" : "sunday"} onChange={event => updateHeatmap({ ...preferences, mondayFirst: event.target.value === "monday" })}>
+    </SettingsSelect></div>
+    <div className="field"><label htmlFor="heatmap-first-day-setting">First day of week</label><SettingsSelect id="heatmap-first-day-setting" label="First day of week" value={preferences.mondayFirst ? "monday" : "sunday"} onValueChange={nextValue => updateHeatmap({ ...preferences, mondayFirst: nextValue === "monday" })}>
       <option value="monday">Monday</option><option value="sunday">Sunday</option>
-    </select></label>
+    </SettingsSelect></div>
     <label className="field"><span><input type="checkbox" checked={preferences.color === null} onChange={event => updateHeatmap({ ...preferences, color: event.target.checked ? null : "#3fa66b" })} /> Follow theme accent</span></label>
     {preferences.color !== null && <label className="color-control">Heatmap color<input type="color" value={preferences.color} onChange={event => updateHeatmap({ ...preferences, color: event.target.value })} /><code>{preferences.color}</code></label>}
     <button type="button" className="secondary-button" onClick={() => updateHeatmap(DEFAULT_HEATMAP)}>Reset heatmap settings</button>

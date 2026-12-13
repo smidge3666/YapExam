@@ -67,8 +67,8 @@ interface PdfViewerProps {
   readonly label: string;
   readonly session: SessionSummary;
   readonly onError?: (kind: PdfViewerErrorKind, message: string, page?: number) => void;
-  readonly actions?: React.ReactNode;
   readonly mobileStartActions?: React.ReactNode;
+  readonly actions?: React.ReactNode;
   readonly centerActions?: React.ReactNode;
   /** Question-viewer overlay data; omit it entirely for the scheme viewer (contract §12). */
   readonly overlay?: ViewerOverlayInput;
