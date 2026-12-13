@@ -9,9 +9,9 @@
  * "wrong `/Count`" document below: a byte scan reports 99, the parser reports 7.
  */
 
-import { writeFile } from "node:fs/promises";
+import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { countPdfPages, trustedPageCount } from "./pdf-page-count.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 
@@ -23,6 +23,23 @@ describe("countPdfPages", () => {
   it("agrees with the synthetic 40-page scan fixture", async () => {
     // Two independent files, both 40 pages: the count is not an artefact of one shape.
     expect(await countPdfPages("fixtures/40-scan.pdf")).toBe(40);
+  });
+
+  it("reads only sparse ranges for the scan and settles after an I/O failure", async () => {
+    const path = "fixtures/40-scan.pdf";
+    const probe = await open(path, "r");
+    const prototype: FileHandle = Object.getPrototypeOf(probe);
+    await probe.close();
+    const read = vi.spyOn(prototype, "read");
+    try {
+      expect(await countPdfPages(path)).toBe(40);
+      const reads = read.mock.calls as unknown as [Uint8Array, number, number, number][];
+      expect(reads.length).toBeGreaterThan(0);
+      expect(reads.reduce((sum, [, , length]) => sum + length, 0)).toBeLessThan(1024 * 1024);
+      read.mockRejectedValueOnce(new Error("range unavailable"));
+      expect(await countPdfPages(path)).toBeNull();
+      expect(await countPdfPages(path)).toBe(40);
+    } finally { read.mockRestore(); }
   });
 
   it("ignores a /Count that disagrees with the real page tree", async () => {

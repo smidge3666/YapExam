@@ -29,14 +29,25 @@ try {
           import { setMobileFsBackend } from ${modulePath("src/platform/mobile/shims/node-fs-promises.ts")};
           globalThis.process = { pid: 1, env: {}, argv: [], versions: {} };
           const fs = new MemoryMobileFsBackend();
+          const readRange = fs.readRange.bind(fs);
+          let fail = false;
+          fs.readFile = () => { throw Error("Unexpected whole-file read"); };
+          fs.readRange = (path, offset, length) => {
+            if (fail || length > 256 * 1024) throw Error("Range unavailable");
+            return readRange(path, offset, length);
+          };
           setMobileFsBackend(fs);
           const path = MOBILE_DATA_ROOT + "/question.pdf";
           const invalid = MOBILE_DATA_ROOT + "/invalid.pdf";
           globalThis.runPdfCount = async () => {
             fs.writeFile(path, new Uint8Array(await (await fetch('/fixture.pdf')).arrayBuffer()), 0o600);
             fs.writeFile(invalid, new TextEncoder().encode('not a PDF'), 0o600);
+            const count = await countPdfPages(path);
+            fail = true;
+            const readFailure = await countPdfPages(path);
+            fail = false;
             return {
-              count: await countPdfPages(path),
+              count, readFailure,
               matches: await trustedPageCount(path, 40),
               mismatch: await trustedPageCount(path, 41),
               invalid: await countPdfPages(invalid),
@@ -92,12 +103,12 @@ try {
     throw new Error(`Mobile PDF entry failed: ${await page.evaluate("location.href + ' ' + document.body?.innerText")}\n${browserErrors.join("\n")}`, { cause: error });
   }
   assert.deepEqual(await page.evaluate("globalThis.runPdfCount()"), {
-    count: 40, matches: { ok: true, pages: 40 },
+    count: 40, readFailure: null, matches: { ok: true, pages: 40 },
     mismatch: { ok: false, reason: "the PDF has 40 pages, not the 41 reported" },
     invalid: null, missing: null, recovery: 40,
   });
   assert.ok(workerRequests.some(path => /pdf\.worker-[^/]+\.mjs$/.test(path)), "local PDF worker was loaded");
-  console.log("Mobile browser PDF count: 6/6 results passed; emitted local PDF worker loaded.");
+  console.log("Mobile browser PDF count: 7/7 results passed; emitted local PDF worker loaded.");
 } finally {
   page?.close();
   if (browser?.pid) {
