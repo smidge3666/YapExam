@@ -490,3 +490,7 @@ cd android
 ```
 
 Gesture unit tests cover release velocity, non-cancelable touchend, direction rejection, multi-touch, pen cancellation, audio holds, nested overflow, external drawer dismissal, reduced motion and asynchronous provider dismissal. Release uses spring-like CSS easing rather than a physical simulation. Oversized PDFs retain horizontal panning priority. Live microphone/authentication, physical hardware and loaded-PDF latency/frame-rate benchmarks remain unverified. No new dependency or live provider request is needed.
+
+### PR #77 provider dismissal and shared PDF controls follow-up
+
+Rebased onto main at `3114235`, preserving both PR #76's compact accessible indicators and PR #75's analysis page map. Idle native provider sheets settle directly offscreen; asynchronous cancellation returns the sheet to rest while waiting and animates out only after approval. Locked non-automatic flows remain open. The marking scheme uses one toolbar X at all widths, including repair mode. The 81 focused tests passed before the final main update; the final integrated full suite passed 1,717 tests (four skipped). Typecheck, desktop/mobile builds, mobile bundle purity, paper-motion and offline OAuth dismissal smoke tests passed on the integrated source. The paper-motion smoke verified the close control at 360 and 1100 CSS px and zero network attempts. Native device instrumentation was not rerun for this follow-up; the mobile chunk-size warning remains.
