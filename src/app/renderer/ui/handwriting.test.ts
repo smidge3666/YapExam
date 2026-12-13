@@ -159,15 +159,17 @@ describe("paper handwriting", () => {
 
   it("validates stored pen preferences and clamps size and pressure", () => {
     expect(resolvePenPreferences(null)).toEqual(DEFAULT_PEN_PREFERENCES);
-    expect(resolvePenPreferences({ size: 90, color: "#AB00CD", pressure: false })).toEqual({ size: 12, color: "#ab00cd", pressure: false, smoothing: 50, fingerDraw: false });
-    expect(resolvePenPreferences({ size: -1, color: "invalid", pressure: "false" })).toEqual({ size: 1, color: "#111111", pressure: true, smoothing: 50, fingerDraw: false });
+    expect(resolvePenPreferences({ size: 90, color: "#AB00CD", pressure: false })).toEqual({ size: 12, color: "#ab00cd", pressure: false, smoothing: 5, fingerDraw: false });
+    expect(resolvePenPreferences({ size: -1, color: "invalid", pressure: "false" })).toEqual({ size: 1, color: "#111111", pressure: true, smoothing: 5, fingerDraw: false });
     expect(resolvePenPreferences({ fingerDraw: true }).fingerDraw).toBe(true);
     expect(resolvePenPreferences({ fingerDraw: "true" }).fingerDraw).toBe(false);
     expect(resolvePenPreferences({ size: NaN }).size).toBe(3);
     expect(resolvePenPreferences({ smoothing: -10 }).smoothing).toBe(0);
     expect(resolvePenPreferences({ smoothing: 250 }).smoothing).toBe(100);
     expect(resolvePenPreferences({ smoothing: 33.6 }).smoothing).toBe(34);
-    expect(resolvePenPreferences({ smoothing: NaN }).smoothing).toBe(50);
+    expect(resolvePenPreferences({ smoothing: NaN }).smoothing).toBe(5);
+    expect(resolvePenPreferences({ smoothing: 50, pressure: false })).toMatchObject({ smoothing: 50, pressure: false });
+    expect(resolvePenPreferences({ smoothing: 0, pressure: true })).toMatchObject({ smoothing: 0, pressure: true });
     expect(pressureWidth(undefined)).toBe(1);
     expect(pressureWidth(.5)).toBe(1);
     expect(pressureWidth(-2)).toBeCloseTo(.3);

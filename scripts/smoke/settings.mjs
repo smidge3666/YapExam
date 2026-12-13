@@ -139,7 +139,7 @@ async function exercise(userData, launch, stop, check) {
     const clickText = (selector, text) => evaluate(`${byText(selector, text)}.click()`);
     const armBinding = () => evaluate(`(() => { const b = ${byText(".answer-preferences button", "Change shortcut")}; b.focus(); b.click(); })()`);
     await openAnswerSettings();
-    check("Appearance shows Space and no marking-scheme checkbox", await evaluate(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: Space') && !document.querySelector('.answer-preferences input[type=checkbox]') && !document.querySelector('[data-testid=animation-speed]')`));
+    check("General shows Space and no marking-scheme checkbox", await evaluate(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: Space') && !document.querySelector('.answer-preferences:not(.drawing-preferences) input[type=checkbox]') && !document.querySelector('[data-testid=debug-marking-scheme], [data-testid=animation-speed]') && document.querySelector('.drawing-pressure-setting input').checked`));
     await armBinding();
     let reserved = true;
     for (const [key, code] of [["Escape", 27], ["Enter", 13], ["Backspace", 8], ["Tab", 9]]) {
@@ -158,18 +158,21 @@ async function exercise(userData, launch, stop, check) {
     await toggleDebug("debug-pdf-metrics");
     await setSpeed("10");
     check("all Debug controls can be set independently", await isDebugState([true, "10", true, true]));
-    await selectSettingsTab("Appearance", ".answer-preferences");
+    await selectSettingsTab("Appearance", "[data-testid=overlay-full-border-picker]");
+    check("Appearance contains no keyboard shortcut or writing behavior controls", await evaluate(`!document.querySelector('.answer-preferences, .drawing-preferences')`));
     await changeAppearance('[data-testid=overlay-full-border-picker]', "#123456");
     await changeAppearance('[data-testid=page-map-color-committed]', "#654321");
-    await clickText(".answer-preferences button", "Reset to default");
     await evaluate(`document.querySelector('[data-testid=overlay-reset-all]').click(); document.querySelector('.page-map-settings .section-head button').click()`);
+    await selectSettingsTab("General", ".answer-preferences");
+    await clickText(".answer-preferences button", "Reset to default");
     await selectSettingsTab("Debug", '[data-testid="debug-marking-scheme"]');
-    check("Appearance resets leave all four Debug controls unchanged", await isDebugState([true, "10", true, true]));
-    await selectSettingsTab("Appearance", ".answer-preferences");
+    check("Appearance and shortcut resets leave all four Debug controls unchanged", await isDebugState([true, "10", true, true]));
+    await selectSettingsTab("Appearance", "[data-testid=overlay-full-border-picker]");
     await changeAppearance('[data-testid=overlay-full-border-picker]', "#123456");
     await changeAppearance('[data-testid=page-map-color-committed]', "#654321");
     const originalMargin = await evaluate(`document.querySelector('.settings-content label.field .margin-row input[type=range]').value`);
     await changeAppearance('.settings-content label.field .margin-row input[type=range]', "75");
+    await selectSettingsTab("General", ".answer-preferences");
     await armBinding();
     await dispatch("keyDown", "F2", "F2", 113);
     await dispatch("keyUp", "F2", "F2", 113);
@@ -279,10 +282,11 @@ async function exercise(userData, launch, stop, check) {
     check("Debug Reset restores only its four values and preserves other stored preferences",
       await isDebugState(defaults) && JSON.stringify(await appearanceSnapshot()) === JSON.stringify(beforeDebugReset) &&
       await evaluate(`['yapexam-debug-mode','yapexam-animation-speed','yapexam-suppress-notifications','yapexam-pdf-metrics'].map(k=>localStorage.getItem(k)).join(',') === 'false,100,false,false'`));
-    await selectSettingsTab("Appearance", ".answer-preferences");
+    await selectSettingsTab("General", ".answer-preferences");
     check("Debug Reset leaves the nondefault Ctrl+Space binding unchanged", await evaluate(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: Ctrl+Space')`));
-    check("Debug Reset preserves nondefault appearance controls", await evaluate(`document.querySelector('[data-testid=overlay-full-border-picker]').value === '#123456' && document.querySelector('[data-testid=page-map-color-committed]').value === '#654321' && document.querySelector('.settings-content label.field .margin-row input[type=range]').value === '75'`));
     await clickText(".answer-preferences button", "Reset to default");
+    await selectSettingsTab("Appearance", "[data-testid=overlay-full-border-picker]");
+    check("Debug Reset preserves nondefault appearance controls", await evaluate(`document.querySelector('[data-testid=overlay-full-border-picker]').value === '#123456' && document.querySelector('[data-testid=page-map-color-committed]').value === '#654321' && document.querySelector('.settings-content label.field .margin-row input[type=range]').value === '75'`));
     await evaluate(`document.querySelector('[data-testid=overlay-reset-all]').click(); document.querySelector('.page-map-settings .section-head button').click()`);
     await changeAppearance('.settings-content label.field .margin-row input[type=range]', originalMargin);
     await closeSettings();

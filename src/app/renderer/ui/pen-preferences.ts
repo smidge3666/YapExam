@@ -5,7 +5,7 @@ export const MIN_PEN_SIZE = 1;
 export const MAX_PEN_SIZE = 12;
 export const MIN_PEN_SMOOTHING = 0;
 export const MAX_PEN_SMOOTHING = 100;
-export const DEFAULT_PEN_PREFERENCES: Readonly<PenPreferences> = { size: 3, color: "#111111", pressure: true, smoothing: 50, fingerDraw: false };
+export const DEFAULT_PEN_PREFERENCES: Readonly<PenPreferences> = { size: 3, color: "#111111", pressure: true, smoothing: 5, fingerDraw: false };
 
 export function resolvePenPreferences(raw: unknown): PenPreferences {
   const v = raw && typeof raw === "object" ? raw as Partial<PenPreferences> : {};

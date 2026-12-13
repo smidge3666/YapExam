@@ -17,7 +17,7 @@ import {
   type AnalysisImageFormat,
   type AnalysisPreferences,
 } from "@shared/analysis-preferences.js";
-import { DrawingPreferenceControls } from "./AnswerPreferences.js";
+import { AnswerPreferenceControls, DrawingPreferenceControls, QuestionPreferenceControls } from "./AnswerPreferences.js";
 import { SettingsHelpLabel } from "./SettingsHelp.js";
 
 export interface AnalysisPreferencesDraft {
@@ -189,6 +189,8 @@ export function GeneralSettings() {
       <button type="button" className="secondary-button" disabled={cacheBusy} onClick={() => void clearCache()}>{cacheBusy ? "Clearing PDF cache…" : "Clear PDF cache"}</button>
       {cacheError && <p role="alert">{cacheError}</p>}
       <AnalysisPreferencesForm saved={saved} draft={draft} busy={busy} error={error} onChange={setDraft} onSave={() => void save()} />
+      <AnswerPreferenceControls />
+      <QuestionPreferenceControls />
       <DrawingPreferenceControls />
     </div>
   </section>;

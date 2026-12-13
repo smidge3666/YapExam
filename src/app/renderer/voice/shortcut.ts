@@ -1,3 +1,4 @@
+import { isMobile } from "../mobile-lifecycle.js";
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
 
 const MODIFIERS = { Control: "ctrlKey", Alt: "altKey", Shift: "shiftKey", Meta: "metaKey" } as const;
@@ -52,6 +53,7 @@ export function shortcutFromKey(event: KeyboardEvent): HoldShortcut | "reserved"
 }
 
 export function matchesHoldShortcut(event: KeyboardEvent, binding: HoldShortcut) {
+  if (isMobile()) return false;
   const target = event.target;
   if (typeof Element !== "undefined" && target instanceof Element && target.closest("[inert], dialog[open], [aria-modal='true']")) return false;
   const actual = shortcutFromKey(event);
