@@ -753,7 +753,6 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .settings-nav.tabs { display: flex; flex-direction: column; gap: 4px; padding: 12px 8px; border: 0; border-right: 1px solid var(--line); margin: 0; overflow-y: auto; }
 .settings-nav.tabs button { text-align: left; border: 0; border-radius: 5px; padding: 10px 12px; color: var(--muted); }
 .settings-nav.tabs button.selected { color: var(--text); background: var(--raised); }
-.settings-pager { display: contents; }
 .settings-content { min-width: 0; min-height: 0; overflow: auto; padding: 16px; }
 .settings-content > .panel { border: 0; background: transparent; }
 .settings-content > .panel > .panel-body { padding: 12px 4px; }

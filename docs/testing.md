@@ -482,25 +482,3 @@ With disposable headless Electron profiles, the settings smoke passed 30/30; que
 PR #73 review follow-up: inactive Android microphone and previous-question bindings no longer reserve keys or shadow active shortcuts on dispatch or reload. Focused shortcut/settings/voice tests passed 44/44; full Vitest passed 1,691 tests with four skipped. Typecheck, desktop and mobile builds, mobile bundle purity and diff checks passed. The headless settings smoke passed 30/30 on the final rerun; two initial runs timed out at the synthetic speech-notification check, and an intervening diagnostic run also passed 30/30. No smoke assertions or production speech behavior were changed to obtain the pass. The existing mobile chunk-size warning remains. Native Android keyboard interaction was not independently exercised.
 
 PR #73 integration with `origin/main` at `3114235`: resolved only the testing documentation conflict, retaining both branches’ verification records. Full Vitest passed (1,695 tests, four skipped), typecheck, desktop/mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), and diff checks passed. The headless settings smoke passed 30/30 on an unchanged rerun after an initial synthetic speech-notification timeout. Existing mobile chunk-size warning remains; no native Android device or live provider testing was performed.
-
-### Android interactive gesture navigation
-
-PR #77 review follow-up on the integrated branch: fixtures, 68 focused tests, full Vitest (1,711 passed, four skipped; 150 files passed, one skipped), TypeScript, desktop and mobile builds, bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, Android JVM tests, debug APK assembly and all three offline native instrumentation cases passed. The existing mobile chunk-size warning remains. The built Electron OAuth dismissal smoke also passed, including an in-flight failed connect and same-task disconnect gesture; desktop CSS was checked to exclude the mobile PDF controls stylesheet.
-
-The isolated offline API 37 phone emulator uses actual Android touch injection and checks live DOM displacement before release with synthetic PDFs. Coverage includes a partial and committed Home drawer, single-pane Settings drag and tab-strip progress, cancellation, consecutive guarded tabs, provider-sheet dismissal, scheme reveal and rendering, right session drawer, native Back/Home and drawing exclusions. Earlier runs showed intermittent startup touch admission; the fixture now waits for focus and settled startup, but this does not prove physical-device gesture reliability.
-
-Reproduce after mobile build and Capacitor sync on an airplane-mode emulator using the isolated fixture application:
-
-```sh
-cd android
-./gradlew -PoauthFixture :app:connectedDebugAndroidTest --offline --max-workers=2 \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.yapexam.app.nativebridge.MobileNavigationLifecycleTest \
-  -Pandroid.testInstrumentationRunnerArguments.mobileGestureFixture=true \
-  -Pandroid.testInstrumentationRunnerArguments.mobileNavigationFixture=true
-```
-
-Gesture unit tests cover release velocity, non-cancelable touchend, direction rejection, multi-touch, pen cancellation, audio holds, nested overflow, external drawer dismissal, reduced motion and asynchronous provider dismissal. Release uses spring-like CSS easing rather than a physical simulation. Oversized PDFs retain horizontal panning priority. Live microphone/authentication, physical hardware and loaded-PDF latency/frame-rate benchmarks remain unverified. No new dependency or live provider request is needed.
-
-### PR #77 provider dismissal and shared PDF controls follow-up
-
-Rebased onto main at `3114235`, preserving both PR #76's compact accessible indicators and PR #75's analysis page map. Idle native provider sheets settle directly offscreen; asynchronous cancellation returns the sheet to rest while waiting and animates out only after approval. Locked non-automatic flows remain open. The marking scheme uses one toolbar X at all widths, including repair mode. The 81 focused tests passed before the final main update; the final integrated full suite passed 1,717 tests (four skipped). Typecheck, desktop/mobile builds, mobile bundle purity, paper-motion and offline OAuth dismissal smoke tests passed on the integrated source. The paper-motion smoke verified the close control at 360 and 1100 CSS px and zero network attempts. Native device instrumentation was not rerun for this follow-up; the mobile chunk-size warning remains.

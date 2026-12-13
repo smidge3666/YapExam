@@ -12,7 +12,7 @@ import { HandwritingController } from "./handwriting.js";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn() }));
 vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: false, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
-vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; actions?: ReactNode; centerActions?: ReactNode; mobileStartActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.mobileStartActions}{props.actions}{props.centerActions}{props.endActions}</>; } }));
+vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; actions?: ReactNode; centerActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.actions}{props.centerActions}{props.endActions}</>; } }));
 
 const session: SessionSummary = { id: "b".repeat(32), subjectId: "a".repeat(32), name: "Paper", createdAt: "", questionPdf: { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) }, schemePdf: null, pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null } };
 const region: ReviewRegion = { fragmentId: "raw", slot: "question", pageKey: "q:01", box: [0, 0, 1, 1], reason: "unknown_capacity", candidateUnitIds: [] };
@@ -75,11 +75,8 @@ describe("question paper review activation", () => {
 });
 
 describe("paper controls overlay resize", () => {
-  it.each(["desktop", "narrow", "wide"])("keeps scheme in the shared overlay with compact close controls (%s)", layout => {
-    if (layout !== "desktop") {
-      vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
-      vi.stubGlobal("window", { matchMedia: () => ({ matches: layout === "narrow" }) });
-    }
+  it.each([false, true])("keeps scheme in the shared overlay with compact close controls (mobile=%s)", mobile => {
+    if (mobile) vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
     try {
       const withScheme = { ...session, schemePdf: { ...session.questionPdf!, fileName: "scheme.pdf" } };
       const onPanelChange = vi.fn();
@@ -89,10 +86,16 @@ describe("paper controls overlay resize", () => {
       expect(html).not.toContain("scheme-panel-navigation");
       expect(html.match(/aria-label="Close marking scheme"/g)).toHaveLength(1);
       const action = mocked.viewer.mock.lastCall?.[0].endActions;
-      expect(html).toContain('aria-label="Close marking scheme" title="Close marking scheme">×</button>');
-      action.props.onClick();
-      expect(onPanelChange).toHaveBeenCalledExactlyOnceWith("controls");
-      expect(html.slice(html.indexOf('id="paper-scheme"'))).not.toContain("mobile-panel-close");
+      if (mobile) {
+        expect(action).toBeUndefined();
+        expect(html).not.toContain("paper-scheme-close");
+        expect(html).toContain('class="mobile-panel-close secondary-button" aria-label="Close marking scheme">×</button>');
+      } else {
+        expect(html).toContain('aria-label="Close marking scheme" title="Close marking scheme">×</button>');
+        action.props.onClick();
+        expect(onPanelChange).toHaveBeenCalledExactlyOnceWith("controls");
+        expect(html).not.toContain("mobile-panel-close");
+      }
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -134,22 +137,6 @@ describe("paper controls overlay resize", () => {
 });
 
 describe("mobile paper sheets", () => {
-  it("passes the existing sidebar toggle to the mobile PDF toolbar and retains it when the slot is empty", () => {
-    const props = { subjectId: session.subjectId, session, activePanel: null, onPanelChange: vi.fn(), controls: null, onError: vi.fn(), mobileSidebarToggle: <button aria-controls="app-sidebar">Sidebar fixture</button> };
-    expect(renderToStaticMarkup(<QuestionPaper {...props} />)).not.toContain("Sidebar fixture");
-    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
-    vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
-    try {
-      const loaded = renderToStaticMarkup(<QuestionPaper {...props} />);
-      expect(loaded.match(/Sidebar fixture/g)).toHaveLength(1);
-      const empty = renderToStaticMarkup(<QuestionPaper {...props} session={{ ...session, questionPdf: null }} />);
-      expect(empty).toContain('class="pdf-mobile-sidebar"><button aria-controls="app-sidebar">Sidebar fixture');
-      const withScheme = { ...session, schemePdf: { fileName: "scheme.pdf", bytes: 1000, sha256: "c".repeat(64) } };
-      const scheme = renderToStaticMarkup(<QuestionPaper {...props} session={withScheme} activePanel="scheme" />);
-      expect(scheme.match(/Sidebar fixture/g)).toHaveLength(1);
-      expect(scheme.indexOf("Sidebar fixture")).toBeGreaterThan(scheme.indexOf('id="paper-scheme"'));
-    } finally { vi.unstubAllGlobals(); }
-  });
   it("places the mobile pencil at the right end of the composer and keeps the orb in the question pane only", () => {
     const props = { subjectId: session.subjectId, session, activePanel: null, onPanelChange: vi.fn(), controls: null, onError: vi.fn(),
       handwriting: new HandwritingController(), composer: <div>Answer composer</div>, audioOrb: () => <div className="floating-audio-orb">Orb fixture</div> };
@@ -157,7 +144,6 @@ describe("mobile paper sheets", () => {
     expect(desktop.indexOf("pdf-draw-toggle")).toBeLessThan(desktop.indexOf("pdf-composer-island"));
     expect(desktop).not.toContain("Orb fixture");
     vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
-    vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     try {
       const mobile = renderToStaticMarkup(<QuestionPaper {...props} />);
       expect(mobile.indexOf("pdf-draw-toggle")).toBeGreaterThan(mobile.indexOf("pdf-composer-island"));
@@ -174,30 +160,17 @@ describe("mobile paper sheets", () => {
     expect(panelSnapAtHeight(552, 600)).toBe("full");
     expect(panelSnapAtHeight(1000, 1200)).toBe("full");
   });
-  it.each([true, false])("eagerly mounts the closed scheme wrapper only on narrow mobile (%s)", narrow => {
-    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
-    vi.stubGlobal("window", { matchMedia: () => ({ matches: narrow }) });
-    try {
-      const props = { subjectId: session.subjectId, session: { ...session, schemePdf: { fileName: "scheme.pdf", bytes: 1000, sha256: "c".repeat(64) } }, onPanelChange: vi.fn(), controls: null, onError: vi.fn() };
-      const closed = renderToStaticMarkup(<QuestionPaper {...props} activePanel={null} />);
-      expect(closed.includes('id="paper-scheme"')).toBe(narrow);
-      const open = renderToStaticMarkup(<QuestionPaper {...props} activePanel="scheme" />);
-      expect(open).toContain('id="paper-scheme"');
-      expect(open.slice(open.indexOf('id="paper-scheme"'))).not.toContain("mobile-panel-handle");
-    } finally { vi.unstubAllGlobals(); }
-  });
-  it("adds the mobile handle without duplicating the header control", () => {
+  it("adds the mobile handle and bottom control to the existing overlay only on mobile", () => {
     const props = { subjectId: session.subjectId, session, activePanel: "controls" as const, onPanelChange: vi.fn(), controls: <div>Analysis</div>, onError: vi.fn() };
     const desktop = renderToStaticMarkup(<QuestionPaper {...props} />);
     expect(desktop).not.toContain("mobile-panel-handle");
     expect(desktop).not.toContain("mobile-paper-controls-toggle");
     vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
-    vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     try {
       const mobile = renderToStaticMarkup(<QuestionPaper {...props} />);
       expect(mobile).toContain('data-panel-snap="half"');
       expect(mobile).toContain('class="mobile-panel-handle"');
-      expect(mobile).not.toContain("mobile-paper-controls-toggle");
+      expect(mobile).toContain('class="secondary-button mobile-paper-controls-toggle"');
       expect(mobile.match(/id="paper-controls"/g)).toHaveLength(1);
     } finally { vi.unstubAllGlobals(); }
   });
