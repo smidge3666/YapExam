@@ -96,7 +96,7 @@ describe("mobile marking scheme gesture", () => {
     const f = fixture();
     f.start(); expect(f.move(30).defaultPrevented).toBe(false); f.end(30);
     f.start(); expect(f.move(170, 220).defaultPrevented).toBe(false); f.end(170);
-    for (const selector of [".floating-audio-orb", ".answer-sheet-canvas", ".controls-pane", "[data-gesture-exclude]", "input"]) {
+    for (const selector of [".floating-audio-orb", ".answer-sheet-canvas", ".controls-pane", ".pdf-toolbar", "[data-gesture-exclude]", "input"]) {
       const target = new FakeElement([selector], f.paper);
       f.start(150, target); expect(f.move(280, 100, target).defaultPrevented).toBe(false); f.end(280, target);
     }

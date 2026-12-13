@@ -96,13 +96,24 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
       await touch("touchMove", [{ x: x + dx, y }]);
       await touch("touchEnd", []);
     };
-    const tile = await ev(`(() => {
-      const r = document.querySelector('.home-new-session-tile').getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    })()`);
-    await swipe(tile.x, tile.y, 130);
-    await poll("document.querySelector('.app-frame:not(.rail-collapsed)')", "drawer from Home tile");
-    assert.equal(await ev("!!document.querySelector('.modal-backdrop')"), false);
+    const openDrawerFrom = async (selector, dx = 130) => {
+      await poll(`document.querySelector('.app-frame.rail-collapsed') && document.querySelector('${selector}')`, selector);
+      const { x, y, hit } = await ev(`(() => {
+        const el = document.querySelector('${selector}');
+        const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        return { x, y, hit: el.contains(document.elementFromPoint(x, y)) };
+      })()`);
+      assert.ok(hit, selector + " must receive the touch");
+      await swipe(x, y, dx);
+      await poll("document.querySelector('.app-frame:not(.rail-collapsed):not([data-drawer-motion])')", "drawer from " + selector);
+      assert.equal(await ev("!!document.querySelector('.modal-backdrop')"), false);
+    };
+    await openDrawerFrom(".home-new-session-tile");
+    await click(".sidebar-main-nav button:last-child");
+    await openDrawerFrom(".practice-list .practice-actions button:nth-child(2)");
+    assert.equal(await ev("document.querySelector('.practice-list .practice-actions button').getAttribute('aria-pressed')"), "true");
+    await click(".sidebar-main-nav button:first-child");
+    await poll("document.querySelector('.home-page')", "returned Home");
     await click('button[title="Settings"]');
     await poll("document.querySelector('.settings-current[aria-label=appearance]')", "mobile settings");
     // Check the selection on release, without waiting for a transition between swipes.
@@ -126,7 +137,6 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     assert.equal(await selected(), "schemas");
     await click(".schema-discard-dialog .primary-button");
     await poll("document.querySelector('.settings-current[aria-label=debug]')", "confirmed departure");
-    await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
     console.log("PASS drawer from Home tile, consecutive Settings swipes both ways and schema discard guard");
     await button(".settings-nav", "Appearance");
     await click('[data-testid="theme-preset-select"]');
@@ -187,6 +197,8 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await poll("document.querySelector('.subject-hero h1')?.textContent === 'Biology'", "automatic subject navigation from Home");
     assert.equal(await ev("document.querySelectorAll('main button[aria-label=\"New session\"]').length"), 1);
     assert.equal(await ev("document.querySelectorAll('.subject-new-session-card').length"), 1);
+    await openDrawerFrom(".subject-new-session-card");
+    await click(".mobile-drawer-backdrop");
     const subject = (await ipc("subject:list"))[0];
     console.log("PASS mobile subject creation opens its Sessions screen with one add action");
 
@@ -238,6 +250,12 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await click(".subject-session-open[title=\"Renamed paper\"]");
     await poll("document.querySelector('.question-pane .pdf-page canvas')", "open real question PDF from card");
     await poll("document.querySelector('.pdf-bottom-center .pdf-draw-toggle:not(:disabled)')", "bottom dock Draw mode ready");
+    await poll("[...document.querySelectorAll('.controls-pane')].every(e => !e.getAnimations().length)", "paper panel settled");
+    await openDrawerFrom("#session-tab-grading", -120);
+    assert.equal(await ev("document.querySelector('#session-tab-analysis').getAttribute('aria-selected')"), "true");
+    await click(".mobile-drawer-backdrop");
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    console.log("PASS drawer from Practice filter, subject card and paper Grading tab without activating buttons");
     assert.equal(await ev("document.querySelectorAll('.pdf-toolbar .sidebar-toggle').length"), 1);
     assert.equal(await ev("document.querySelector('.question-pane .pdf-page-indicator').textContent"), "1/1");
     await click(".pdf-bottom-center .pdf-draw-toggle");
