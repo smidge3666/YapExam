@@ -103,9 +103,12 @@ export function classifyValidationFailure(issue: ValidationFailureCode): Classif
  */
 export function classifyStatus(status: number): ClassifiedFailure {
   if (status === 401 || status === 403) return classify("unauthorized", status);
+  if (status === 402) return classify("plan_allowance", status);
+  if (status === 404) return classify("missing_model", status);
+  if (status === 408) return classify("timeout", status);
   if (status === 429) return classify("rate_limited", status);
   if (status >= 500) return classify("server_error", status);
-  if (status >= 400) return classify("server_error", status);
+  if (status >= 400) return classify("plan_unsupported", status);
   return classify("malformed_output", status);
 }
 

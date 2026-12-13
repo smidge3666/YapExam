@@ -158,11 +158,11 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
     if (!baseline) {
       await eventually(() => evaluate(`document.querySelectorAll('.page-map-slot').length === 2 && document.querySelectorAll('.page-map-cell').length === ${questionPages + schemePages}`), "physical page map for both PDFs");
       assert.equal(await evaluate("document.querySelectorAll('.page-map-cell[data-status=pending]').length"), questionPages + schemePages, "unanalysed pages must not be falsely marked scanned");
-      assert.equal(await evaluate("Array.from(document.querySelectorAll('.page-map-cell')).every(c => !c.textContent.trim() && c.title && c.getAttribute('aria-label') && c.clientWidth <= 14) && !document.querySelector('.page-map-legend')"), true, "small, unnumbered tiles with tooltips and no legend");
+      assert.equal(await evaluate("Array.from(document.querySelectorAll('.page-map-cell')).every(c => !c.textContent.trim() && c.title && c.getAttribute('aria-label') && c.clientWidth <= 14) && !!document.querySelector('.page-map-legend')"), true, "small, unnumbered tiles with tooltips and a status legend");
       // The inspector and scheme now share one overlay area. Configure the
       // filter with the inspector active, then reopen the scheme to verify it.
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("!document.querySelector('.scheme-pane') && !document.querySelector('.session-side-panel').inert"), "return to paper controls");
+      await eventually(() => evaluate("!document.querySelector('.scheme-pane') && !document.querySelector('#paper-controls').inert"), "return to paper controls");
       await evaluate("document.querySelector('.pdf-filter-disclosure summary').click()");
       await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
       await eventually(() => evaluate("Array.from(document.querySelectorAll('.question-pane canvas')).length > 0 && Array.from(document.querySelectorAll('.question-pane canvas')).every(c => getComputedStyle(c).filter.includes('invert(1)'))"), "question inversion");
@@ -177,10 +177,10 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       assert.deepEqual(await questionGeometry(), beforeScheme, "close scheme must leave question scroll and geometry unchanged");
       assert.equal(await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').checked"), true, "filter survives overlay switching");
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("document.querySelector('.session-side-panel').inert && getComputedStyle(document.querySelector('.session-side-panel')).visibility === 'hidden'"), "collapse paper controls");
+      await eventually(() => evaluate("document.querySelector('#paper-controls').inert && getComputedStyle(document.querySelector('#paper-controls')).visibility === 'hidden'"), "collapse paper controls");
       assert.deepEqual(await questionGeometry(), beforeScheme, "controls collapse must leave question geometry unchanged");
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("!document.querySelector('.session-side-panel').inert"), "restore paper controls");
+      await eventually(() => evaluate("!document.querySelector('#paper-controls').inert"), "restore paper controls");
       await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
       await evaluate("document.querySelector('.page-map-slot .page-map-cell[data-page=\"2\"]')?.click()");
       await eventually(() => evaluate("document.querySelector('.question-pane .pdf-page-indicator')?.textContent.includes('2')"), "page-map navigation");

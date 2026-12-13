@@ -448,3 +448,9 @@ With the fix, dismissing an unfinished attempt left no provider. Retrying and di
 - All seven scoped Android tests above passed on the offline API 37 emulator in 72.137 seconds. The local Chrome fixture verified callback validation, PKCE, model rendering, protected storage, rejected reconnect and WebView reload. It received exactly two synthetic exchanges across the successful login and rejected reconnect.
 
 This follow-up used disposable profiles and mocked providers only. No live authentication, model requests or paid calls were made.
+
+## Analysis page map and targeted recovery
+
+On `fix/analysis-page-recovery` (base `4f132ba`), fixture generation, the 119 focused tests, full Vitest (1,685 passed, four skipped), typecheck, desktop and mobile builds, mobile bundle purity and diff checks passed. The mobile build retained its chunk-size warning. The new four-worker regression injects a malformed response on one page and verifies exactly five total calls, a maximum of four active requests and unchanged successful pages. Client error classification tests cover permanent HTTP errors and transient timeout/rate-limit/server responses.
+
+Headless Electron background-analysis and retry-first smoke tests passed with disposable profiles and loopback providers. Retry-first now uses the current v4 target-only Vision and v5 structuring fixtures; Stop, manual failed-page recovery, preservation of committed evidence and confirmed fresh analysis were verified. The synthetic PDF viewer smoke passed the page-map, filter, navigation and overlay-collapse assertions after updating its obsolete inert selector, but subsequently timed out waiting for nonzero Debug metrics events from both viewers after enabling metrics. The full viewer smoke is not a pass. No live Terra request or native Android device test was performed.
