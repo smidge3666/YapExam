@@ -93,9 +93,12 @@ describe("mobile lifecycle", () => {
     }
   });
 
-  it("dismisses an open subject session overflow before leaving the subject", () => {
+  it.each([
+    ".subject-session-menu-toggle[aria-expanded='true']",
+    ".mobile-pdf-menu-toggle[aria-expanded='true']",
+    ".mobile-settings-select .model-picker-trigger[aria-expanded='true']",
+  ])("dismisses an open %s before leaving the current view", selector => {
     const p = fakePlatform();
-    const selector = ".subject-session-menu-toggle[aria-expanded='true']";
     const click = vi.fn(() => p.elements.delete(selector));
     p.elements.set(selector, [{ closest: () => null, getClientRects: () => [1], click }]);
     expect(dismissMobileDialog(p.doc as unknown as Document)).toBe(true);

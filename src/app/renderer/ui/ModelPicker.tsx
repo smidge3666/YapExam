@@ -9,8 +9,8 @@ export interface ModelPickerOption {
 }
 
 /** Open on click (not pointer-down); a separate click or keyboard activation commits. */
-export function ModelPicker({ label, value, options, onChange, emptyTriggerLabel, triggerLabel, disabled }: {
-  label: string; value: string; options: readonly ModelPickerOption[]; onChange: (value: string) => void; emptyTriggerLabel?: string; triggerLabel?: string; disabled?: boolean;
+export function ModelPicker({ label, value, options, onChange, emptyTriggerLabel, triggerLabel, disabled, id, testId }: {
+  label: string; value: string; options: readonly ModelPickerOption[]; onChange: (value: string) => void; emptyTriggerLabel?: string; triggerLabel?: string; disabled?: boolean; id?: string; testId?: string;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -41,7 +41,7 @@ export function ModelPicker({ label, value, options, onChange, emptyTriggerLabel
       items[next]?.focus();
     }
   }}>
-    <button type="button" ref={trigger} className="model-picker-trigger" aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={menuId} data-value={value} disabled={disabled} onClick={() => setOpen(previous => !previous)}><span>{triggerLabel ?? (!value && emptyTriggerLabel ? emptyTriggerLabel : selected?.label ?? value)}</span><span aria-hidden="true">⌄</span></button>
+    <button type="button" ref={trigger} id={id} data-testid={testId} className="model-picker-trigger" aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={menuId} data-value={value} disabled={disabled} onClick={() => setOpen(previous => !previous)}><span>{triggerLabel ?? (!value && emptyTriggerLabel ? emptyTriggerLabel : selected?.label ?? value)}</span><span aria-hidden="true">⌄</span></button>
     <div role="listbox" aria-label={label} id={menuId} className="model-picker-menu" hidden={!open}>
       {options.map((option, index) => <div key={option.key}>
         {option.group && option.group !== options[index - 1]?.group && <div className="model-picker-group">{option.group}</div>}

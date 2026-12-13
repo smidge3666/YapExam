@@ -1,4 +1,5 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { SettingsSelect } from "./SettingsSelect.js";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
@@ -939,9 +940,9 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
 
     <div className={`subject-layout${configurationOpen ? " configuration-open" : ""}`}>
     <section className="page-section">
-      <div className="section-head subject-sessions-head"><h2>Sessions</h2><button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}>＋</button></div>
+      <div className="section-head subject-sessions-head"><h2>Sessions</h2>{!isMobile() && <button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}>＋</button>}</div>
       {sessionDeleteError && !deletingSession && <div className="banner error" role="alert">{sessionDeleteError}</div>}
-      <SubjectSessionCards key={subject.id} sessions={subjectSessions} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onDelete={session => void requestSessionDelete(session)} />
+      <SubjectSessionCards key={subject.id} sessions={subjectSessions} addSession={isMobile() ? { ref: sessionAdd, onClick: () => setShowSession(true) } : undefined} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onDelete={session => void requestSessionDelete(session)} />
     </section>
     <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
       <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
@@ -1314,19 +1315,9 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
     });
   };
 
-  return <div className="panel schema-workspace">
-    <div className="panel-head">
-      <h2>{t.files}</h2>
-      {!agents && <button type="button" className="icon-button" disabled={busy} onClick={() => requestLeave(() => { setOpen(null); setDraft(""); setDisk(""); setEditing(false); setCreating({ id: "", text: `---\nlanguage: en\n---\n\n# Examination guide\n` }); setStatus(null); })} title={t.newFile} aria-label={t.newFile}>＋</button>}
-    </div>
-    <div className="panel-body tight">
-      <div className="schema-layout">
-        <nav className="schema-list" aria-label={t.files}>
-          {files.map(item => <button type="button" key={item.id} className={`schema-list-item ${open === item.id ? "selected" : ""}`} data-schema-id={agents ? undefined : item.id} data-agent-id={agents ? item.id : undefined} aria-pressed={open === item.id} disabled={busy} onClick={() => select(item.id)}>
-            <strong>{item.fileName}</strong>
-          </button>)}
-        </nav>
-        {file && (agents || parsed) && <section className="schema-detail" aria-label={file.fileName} aria-busy={busy}>
+  const inlineSchema = isMobile() && !agents;
+  const FileList = inlineSchema ? "div" : "nav";
+  const detail = file && (agents || parsed) && <section className="schema-detail" aria-label={file.fileName} aria-busy={busy}>
           <div className="schema-detail-title"><div><h2>{file.fileName}</h2></div>
             {agents && <span className="settings-help-label"><button type="button" className="link-button schema-source-toggle" disabled={busy || !!discard} onClick={() => { setRawMode(value => !value); setEditing(false); }}>{rawMode ? agentStrings.useSettings : agentStrings.editSource}</button>
               {agents && rawMode && <SettingsHelp label={agentStrings.editSource}>{agentStrings.sourceNote}</SettingsHelp>}</span>}
@@ -1353,7 +1344,21 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
             {!agents && file.source === "user" && dirty && <span className="panel-note">{schemaStrings.deleteDirty}</span>}
             {status && <span className="schema-status" role="status">{status}</span>}
           </div>
-        </section>}
+        </section>;
+
+  return <div className="panel schema-workspace">
+    <div className="panel-head">
+      <h2>{t.files}</h2>
+      {!agents && <button type="button" className="icon-button" disabled={busy} onClick={() => requestLeave(() => { setOpen(null); setDraft(""); setDisk(""); setEditing(false); setCreating({ id: "", text: `---\nlanguage: en\n---\n\n# Examination guide\n` }); setStatus(null); })} title={t.newFile} aria-label={t.newFile}>＋</button>}
+    </div>
+    <div className="panel-body tight">
+      <div className="schema-layout" data-inline-schema={inlineSchema || undefined}>
+        <FileList className="schema-list" role={inlineSchema ? "group" : undefined} aria-label={t.files}>
+          {files.map(item => <Fragment key={item.id}><button type="button" className={`schema-list-item ${open === item.id ? "selected" : ""}`} data-schema-id={agents ? undefined : item.id} data-agent-id={agents ? item.id : undefined} aria-pressed={open === item.id} disabled={busy} onClick={() => select(item.id)}>
+            <strong>{item.fileName}</strong>
+          </button>{inlineSchema && file?.id === item.id && detail}</Fragment>)}
+        </FileList>
+        {!inlineSchema && detail}
         {!file && !creating && !files.length && <p className="panel-note">{t.empty}</p>}
       </div>
       {creating && <div className="schema-file creating">
@@ -1405,14 +1410,14 @@ function SchemaLanguageSetting({ value, onChange }: { value: string; onChange: (
   };
   return <div className="schema-settings"><div className="field">
     <SettingsHelpLabel label={t.answerLanguage} htmlFor="schema-answer-language-setting" help={t.languageNote} />
-    <select id="schema-answer-language-setting" data-testid="schema-answer-language" value={custom === null ? value : ""} onChange={event => {
+    <SettingsSelect label={t.answerLanguage} id="schema-answer-language-setting" data-testid="schema-answer-language" value={custom === null ? value : ""} onValueChange={nextValue => {
       setInvalid(false);
-      if (event.target.value === "") setCustom(value);
-      else { setCustom(null); onChange(event.target.value); }
+      if (nextValue === "") setCustom(value);
+      else { setCustom(null); onChange(nextValue); }
     }}>
       {tags.map(tag => <option key={tag} value={tag}>{languageLabel(tag)} ({tag})</option>)}
       <option value="">{t.customLanguage}</option>
-    </select>
+    </SettingsSelect>
     {custom !== null && <>
       <label className="field">{t.customLanguageTag}
         <input autoFocus value={custom} data-testid="schema-custom-language" spellCheck={false} autoCapitalize="none" aria-invalid={invalid}
@@ -1550,7 +1555,7 @@ function ModelThinkingRow({ model, value, onChange }: { model: DiscoveredModel; 
   ].filter(Boolean).join(" · ");
   return <details className="model-row">
     <summary><strong>{model.id}</strong><small>{meta}</small>
-      <select value={value.mode} onClick={(event) => event.stopPropagation()} onChange={(event) => onChange(event.target.value === "reported" ? { mode: "reported" } : { mode: "custom", levels: {} })}><option value="reported">Use reported</option><option value="custom">Custom</option></select>
+      <SettingsSelect label="Thinking policy" value={value.mode} onClick={(event) => event.stopPropagation()} onValueChange={nextValue => onChange(nextValue === "reported" ? { mode: "reported" } : { mode: "custom", levels: {} })}><option value="reported">Use reported</option><option value="custom">Custom</option></SettingsSelect>
     </summary>
     {custom && <div className="model-levels">{THINKING_LEVELS.map((level) => {
       const entry = value.levels[level] ?? { enabled: false, value: "" };
@@ -1737,7 +1742,7 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
               ...providerOptions.filter(option => roleAllowed(option.providerId, role) && (option.value !== current || isAvailable(option.providerId, option.modelId, role))).map(option => ({ key: `p:${option.value}`, value: option.value, label: optionLabel(option.label, role, option), disabled: !isAvailable(option.providerId, option.modelId, role) })),
               ...customOptions.filter(option => isAvailable(option.providerId, option.modelId, role)).map(option => ({ key: `c:${option.label}`, value: `${option.providerId}:${option.modelId}`, label: optionLabel(option.label, role, option), group: "Subject selections" })),
             ]} />
-            <select value={thinking} disabled={saving || !selected || !isAvailable(selected.providerId, selected.modelId, role)} onChange={(event) => void setRoleThinking(role, event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level}</option>)}</select>
+            <SettingsSelect label={`${role} thinking level`} value={thinking} disabled={saving || !selected || !isAvailable(selected.providerId, selected.modelId, role)} onValueChange={nextValue => void setRoleThinking(role, nextValue as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level}</option>)}</SettingsSelect>
             {providerOptions.length > 0 && !hasRoleOptions && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }}>No available models for this role. {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}</p>}
             {warning && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{warning}</p>}
             {!supportedLevels.includes(thinking) && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
@@ -1758,7 +1763,7 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
             {(subject.settings.customModels ?? []).map((model, index) => <div className="line-row" key={`${model.providerId}:${model.modelId}:${index}`}><div><strong>{modelLabel(model)}</strong><small>{model.thinkingLevel}</small></div><button type="button" className="danger-link" onClick={() => void removeCustom(subject, index)}>Remove</button></div>)}
             {adding === subject.id && <div className="custom-form">
               <div className="field"><span>Model ID</span><ModelPicker label="Model ID" value={customModelValue} onChange={setCustomModelValue} options={[{ key: "empty", value: "", label: "Select model…" }, ...providerOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))]} /></div>
-              <label><span>Thinking level</span><select value={customThinking} onChange={(event) => setCustomThinking(event.target.value as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!allowedThinking(customModelValue.split(":")[0] ?? "", customModelValue.split(":").slice(1).join(":")).includes(level)}>{level}</option>)}</select></label>
+              <label><span>Thinking level</span><SettingsSelect label="Thinking level" value={customThinking} onValueChange={nextValue => setCustomThinking(nextValue as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!allowedThinking(customModelValue.split(":")[0] ?? "", customModelValue.split(":").slice(1).join(":")).includes(level)}>{level}</option>)}</SettingsSelect></label>
               {!customThinkingAllowed && <p role="status" className="panel-note">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
               <div className="inline-row end"><button type="button" className="secondary-button" onClick={() => setAdding(null)}>Cancel</button><button type="button" className="primary-button" disabled={!customModelValue || !customThinkingAllowed} onClick={() => void addCustom(subject)}>Add model</button></div>
             </div>}

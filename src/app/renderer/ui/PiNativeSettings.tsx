@@ -1,3 +1,4 @@
+import { SettingsSelect } from "./SettingsSelect.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PiNativeFactory, PiNativePrompt, PiNativeStatus, ProviderSummary, Role } from "@shared/types.js";
 import { isMobile } from "../mobile-lifecycle.js";
@@ -234,7 +235,7 @@ export function NativePrompt({ prompt, busy, language, onAction }: {
     {prompt.canOpenBrowser && <button type="button" className="secondary-button" disabled={busy} onClick={() => onAction("open", prompt.id)}>{s.openBrowser}</button>}
     {input && <>
       <label className="field">{prompt.kind === "select" ? s.choose : prompt.kind === "text" ? s.enterText : prompt.kind === "secret" ? s.enterSecret : s.enterCode}
-        {prompt.kind === "select" ? <select value={value} disabled={busy} onChange={event => setValue(event.target.value)}><option value="">{s.choose}</option>{prompt.options?.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select>
+        {prompt.kind === "select" ? <SettingsSelect label={s.choose} value={value} disabled={busy} onValueChange={nextValue => setValue(nextValue)}><option value="">{s.choose}</option>{prompt.options?.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</SettingsSelect>
           : <input type={prompt.kind === "text" ? "text" : "password"} autoComplete="off" value={value} disabled={busy} onChange={event => setValue(event.target.value)} />}
       </label>
       <button type="button" className="primary-button" disabled={busy || (!prompt.allowEmpty && !value.trim())} onClick={() => { const response = value; setValue(""); onAction("respond", prompt.id, response); }}>{s.continue}</button>

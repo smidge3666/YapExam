@@ -1,3 +1,4 @@
+import { SettingsSelect } from "./SettingsSelect.js";
 import { useContext, useSyncExternalStore } from "react";
 import { currentAppLanguage, DEBUG_STRINGS } from "../i18n.js";
 import { pdfMetricsPreference, suppressNotificationsPreference } from "../storage.js";
@@ -23,9 +24,9 @@ export function DebugSettings() {
         <span><input type="checkbox" data-testid="debug-marking-scheme" checked={debugMode} onChange={event => showDebug(event.target.checked)} /> {t.marking}</span>
       </label>
       <label className="field">{t.speed}
-        <select data-testid="animation-speed" value={speed} onChange={event => updateAnimationSpeed(resolveAnimationSpeed(event.target.value))}>
+        <SettingsSelect label={t.speed} data-testid="animation-speed" value={speed} onValueChange={value => updateAnimationSpeed(resolveAnimationSpeed(value))}>
           {ANIMATION_SPEED_OPTIONS.map(option => <option key={option} value={option}>{option}%{option === DEFAULT_ANIMATION_SPEED ? t.normal : ""}</option>)}
-        </select>
+        </SettingsSelect>
       </label>
       <label className="field">
         <span><input type="checkbox" data-testid="debug-suppress-notifications" checked={muted} onChange={event => suppressNotificationsPreference.update(event.target.checked)} aria-describedby="debug-suppress-hint" /> {t.suppress}</span>

@@ -448,3 +448,9 @@ With the fix, dismissing an unfinished attempt left no provider. Retrying and di
 - All seven scoped Android tests above passed on the offline API 37 emulator in 72.137 seconds. The local Chrome fixture verified callback validation, PKCE, model rendering, protected storage, rejected reconnect and WebView reload. It received exactly two synthetic exchanges across the successful login and rejected reconnect.
 
 This follow-up used disposable profiles and mocked providers only. No live authentication, model requests or paid calls were made.
+
+### Android settings, subject and PDF control refinements
+
+The offline fresh-worktree checks passed after generating the required PDF fixtures: 1,691 Vitest tests passed, four skipped (147 files passed, one skipped), typecheck, desktop build, mobile build, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references) and diff checks. Desktop and mobile builds were run sequentially after an initial concurrent asset-copy collision; the standalone mobile build passed with the existing chunk-size warning.
+
+The extended `YAPEXAM_TEST_HEADLESS=1 node scripts/subject-session-cards-offline.mjs` smoke verifies custom theme selection, hidden pen shortcut settings, inline schema editor placement, custom thinking and Debug selectors, square plus-only import cards at 320/360/393/430 CSS px, PDF Draw Mode at the top left, absent toolbar arrows, and unchanged desktop card/import/delete behavior. Focused unit regressions cover settings option groups and disabled values, compact composer labels, PDF review controls, and dismissing the mobile overflow via Back. These are synthetic offline host checks; native Android WebView interaction and physical hardware have not been verified. No live providers or real profiles were used.

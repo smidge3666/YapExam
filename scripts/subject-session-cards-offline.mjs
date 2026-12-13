@@ -76,17 +76,38 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     const mobileCss = await readFile("src/app/renderer/ui/mobile.css", "utf8");
     await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
     await ev(`(() => { document.documentElement.dataset.mobile="true"; const style=document.createElement("style"); style.textContent=${JSON.stringify(mobileCss)}; document.head.append(style); })()`);
+    await click('button[title="Settings"]');
+    await poll("document.querySelector('.settings-nav')", "mobile settings");
+    await button(".settings-nav", "Appearance");
+    await click('[data-testid="theme-preset-select"]');
+    await poll("document.querySelector('[data-testid=theme-preset-select]').getAttribute('aria-expanded') === 'true'", "theme picker open");
+    await click('.mobile-settings-select .model-picker-menu button[data-value="Ivory"]');
+    await poll("document.querySelector('[data-testid=theme-preset-select]').dataset.value === 'Ivory'", "theme applied");
+    await button(".settings-nav", "General");
+    await poll("document.querySelector('.settings-content[aria-label=general]')", "general settings");
+    assert.equal(await ev("document.querySelectorAll('.settings-content select, #pen-shortcut-setting, #eraser-shortcut-setting').length"), 0);
+    await button(".settings-nav", "Schemas");
+    await poll("document.querySelectorAll('.schema-list-item').length > 1", "schemas listed");
+    await click(".schema-list-item:first-child");
+    await poll("document.querySelector('.schema-list-item.selected')?.nextElementSibling?.classList.contains('schema-detail')", "editor directly follows selected schema");
+    await button(".settings-nav", "Models");
+    await poll("document.querySelector('.routing-grid .mobile-settings-select .model-picker-trigger')", "custom thinking selector");
+    await button(".settings-nav", "Debug");
+    await poll("document.querySelector('button[data-testid=animation-speed]')", "custom debug selector");
+    await click('button[title="Back from settings"]');
+    await poll("!document.querySelector('.settings-nav')", "settings closed");
+    console.log("PASS mobile theme picker commits, General hides pen shortcuts, Schemas editor follows selection, Models and Debug use custom pickers");
     await click(".home-new-session-tile");
     await fill(".modal input", "Biology");
     await button(".modal", "Create subject");
     await poll("document.querySelector('.subject-hero h1')?.textContent === 'Biology'", "automatic subject navigation from Home");
     assert.equal(await ev("document.querySelectorAll('main button[aria-label=\"New session\"]').length"), 1);
-    assert.equal(await ev("document.querySelector('.empty-block')?.textContent.trim()"), "No sessions yet");
+    assert.equal(await ev("document.querySelectorAll('.subject-new-session-card').length"), 1);
     const subject = (await ipc("subject:list"))[0];
     console.log("PASS mobile subject creation opens its Sessions screen with one add action");
 
     for (const name of [title, "Landscape paper"]) {
-      await click(".subject-sessions-head button");
+      await click(".subject-new-session-card");
       await click(".modal .pdf-slot:first-child");
       await poll("document.querySelector('.modal .pdf-slot:first-child').classList.contains('chosen')", "question picked");
       await click(".modal .pdf-slot:last-child");
@@ -114,11 +135,12 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
         const titles = [...document.querySelectorAll('.subject-session-title')];
         const long = titles.find(e => e.textContent === ${JSON.stringify(title)});
         const r = cards.map(e => e.getBoundingClientRect());
+        const add = document.querySelector(".subject-new-session-card").getBoundingClientRect();
         const preview = cards.map(e => e.querySelector('.subject-session-preview').getBoundingClientRect());
         const images = cards.map(e => e.querySelector('img').getBoundingClientRect());
-        return { sideBySide: Math.abs(r[0].top-r[1].top)<2, fits: r.every(x => x.left>=0 && x.right<=innerWidth), square: preview.every(x => Math.abs(x.width-x.height)<2), unclipped: images.every((x,i) => x.width<=preview[i].width+1 && x.height<=preview[i].height+1), truncated: long.scrollWidth>long.clientWidth && getComputedStyle(long).textOverflow==='ellipsis', hitbox: cards.every(e=>e.querySelector('.subject-session-menu-toggle').getBoundingClientRect().width>=44) };
+        return { addSquare: Math.abs(add.width-add.height)<2 && add.left>=0 && add.right<=innerWidth, sideBySide: Math.abs(r[0].top-r[1].top)<2, fits: r.every(x => x.left>=0 && x.right<=innerWidth), square: preview.every(x => Math.abs(x.width-x.height)<2), unclipped: images.every((x,i) => x.width<=preview[i].width+1 && x.height<=preview[i].height+1), truncated: long.scrollWidth>long.clientWidth && getComputedStyle(long).textOverflow==='ellipsis', hitbox: cards.every(e=>e.querySelector('.subject-session-menu-toggle').getBoundingClientRect().width>=44) };
       })()`);
-      assert.deepEqual(layout, { sideBySide: true, fits: true, square: true, unclipped: true, truncated: true, hitbox: true }, JSON.stringify({ width, layout }));
+      assert.deepEqual(layout, { addSquare: true, sideBySide: true, fits: true, square: true, unclipped: true, truncated: true, hitbox: true }, JSON.stringify({ width, layout }));
     }
     assert.equal((await stat(thumb)).mtimeMs, before.mtimeMs);
     console.log("PASS 320/360/393/430px mobile grid, square cover areas, full portrait/landscape previews, ellipsis, 44px actions, no cache rewrite");
@@ -131,6 +153,12 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await poll("document.querySelector('.subject-session-open[title=\"Renamed paper\"]')", "renamed card");
     await click(".subject-session-open[title=\"Renamed paper\"]");
     await poll("document.querySelector('.question-pane .pdf-page canvas')", "open real question PDF from card");
+    await poll("document.querySelector('.pdf-toolbar-start .pdf-draw-toggle:not(:disabled)')", "top-left Draw mode ready");
+    await click(".pdf-toolbar-start .pdf-draw-toggle");
+    await poll("document.querySelector('.pdf-toolbar-start .pdf-draw-toggle')?.getAttribute('aria-pressed') === 'true'", "drawing enabled");
+    assert.equal(await ev("document.querySelectorAll('.pdf-question-navigation button').length"), 0);
+    await click(".pdf-toolbar-start .pdf-draw-toggle");
+    console.log("PASS mobile PDF top-left Draw Mode toggles and navigation arrows are absent");
     await button(".page-bar-actions", "Close");
     await poll("document.querySelector('.subject-session-open[title=\"Renamed paper\"]')", "return to cards");
     console.log("PASS card rename persists and card opens the PDF");
@@ -188,7 +216,7 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await button(".modal", "Create subject");
     await poll("document.querySelector('.subject-hero h1')?.textContent === 'Chemistry'", "automatic subject navigation from Subjects");
     assert.equal(await ev("document.querySelectorAll('.subject-session-card').length"), 0);
-    assert.equal(await ev("document.querySelector('.empty-block')?.textContent.trim()"), "No sessions yet");
+    assert.equal(await ev("document.querySelectorAll('.subject-new-session-card').length"), 1);
     await click(".sidebar-toggle");
     await ev("[...document.querySelectorAll('.folder-name')].find(e => e.textContent === 'Biology').click()");
     await poll("document.querySelector('.subject-hero h1')?.textContent === 'Biology' && document.querySelector('.subject-session-open[title=\"Renamed paper\"]')", "existing sessions after subject switch");
