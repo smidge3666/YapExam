@@ -1,6 +1,7 @@
+import { encodeBase64 } from "@shared/base64.js";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import type { PracticeAsset, PracticeCard, PracticeDetail, PracticeSnapshot } from "@shared/practice.js";
-import { practiceVisualEvidenceReady } from "@shared/practice.js";
+import { isFullPageEvidence, practiceVisualEvidenceReady } from "@shared/practice.js";
 import type { PracticeRegion } from "@shared/practice.js";
 import type { AnswerAddress } from "@shared/voice.js";
 import { questionPdfUrl } from "@shared/pdf-viewer.js";
@@ -38,15 +39,15 @@ export function practiceSubjects(cards: readonly PracticeCard[], subjects: reado
   return [...groups.values()];
 }
 
-// Full-page attachments are grading evidence, not card illustrations.
-function isFullPageEvidence(asset: PracticeAsset): boolean {
-  return !!asset.evidenceKind && asset.figureId === `source-page-${asset.pageKey}`;
-}
-
+// Immutable assets survive draft edits. Avoid rebuilding data URLs on every keystroke.
+const assetUrls = new WeakMap<PracticeAsset, string>();
 function assetSrc(asset: PracticeAsset): string {
-  let raw = "";
-  for (let i = 0; i < asset.bytes.length; i += 8192) raw += String.fromCharCode(...asset.bytes.subarray(i, i + 8192));
-  return `data:${asset.mimeType};base64,${btoa(raw)}`;
+  let url = assetUrls.get(asset);
+  if (!url) {
+    url = `data:${asset.mimeType};base64,${encodeBase64(asset.bytes)}`;
+    assetUrls.set(asset, url);
+  }
+  return url;
 }
 
 export function PracticePrompt({ card, images }: { card: Pick<PracticeSnapshot, "unit" | "stimuli">; images: readonly PracticeAsset[] }) {
@@ -90,7 +91,7 @@ export function PracticeUpdatePreview({ preview, card, candidates, onConfirm, on
     let alive = true;
     setOld(null); setError(null);
     if (!chosen) return;
-    void window.harness["practice:detail"]({ id: chosen.id }).then(result => {
+    void window.harness["practice:detail"]({ id: chosen.id, displayOnly: true }).then(result => {
       if (!alive) return;
       if (result.ok && result.value?.revision === chosen.revision) setOld(result.value);
       else setError(result.ok ? t.missing : result.error.message);
@@ -204,7 +205,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
     let alive = true;
     setDetail(null); setSource(null); setDraft(""); setRevealed(false); setRemove(false);
     if (!selected) return;
-    void window.harness["practice:detail"]({ id: selected }).then(result => {
+    void window.harness["practice:detail"]({ id: selected, displayOnly: true }).then(result => {
       if (!alive) return;
       if (result.ok && result.value) { setDetail(result.value); setDraft(result.value.draft); }
       else setError(result.ok ? t.missing : result.error.message);

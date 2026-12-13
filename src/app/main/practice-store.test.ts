@@ -71,6 +71,80 @@ describe("PracticeStore", () => {
     s.digest = practiceContentDigest(s);
     return s;
   }
+  function fullPages(locator: string) {
+    const s = structuredSnapshot();
+    s.source.locator = locator;
+    s.assets = s.assets.map(a => ({ ...a, figureId: `source-page-${a.pageKey}`, box: [0,0,1,1] }));
+    s.digest = practiceContentDigest(s);
+    return s;
+  }
+
+  it("shares exact pages across cards, retaining them through updates and until the last deletion", async () => {
+    const a = (await store.save(fullPages("first"), request)).card;
+    const b = (await store.save(fullPages("second"), { ...request, distinct: true })).card;
+    const db = new DatabaseSync(practiceDatabaseFile(paths));
+    try {
+      expect(db.prepare("SELECT count(*) n FROM page_images").get()?.n).toBe(1);
+      expect(db.prepare("SELECT count(*) n FROM page_refs").get()?.n).toBe(4);
+      expect((await store.detail(a.id, "display"))?.images).toEqual([]);
+      const updated = structuredSnapshot();
+      updated.source.locator = "first";
+      updated.digest = practiceContentDigest(updated);
+      await store.save(updated, { ...request, expected: { id:a.id, revision:a.revision } });
+      expect((await store.detail(a.id, "display"))?.images).toHaveLength(2);
+      expect((await store.detail(b.id))?.images.map(asset => Buffer.from(asset.bytes))).toEqual([png,png]);
+      await store.remove(b.id,b.revision);
+      expect(db.prepare("SELECT count(*) n FROM page_images").get()?.n).toBe(0);
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally { db.close(); }
+  });
+
+  it("upgrades v4 inline pages without rewriting them and still displays illustrations", async () => {
+    const s = fullPages("old");
+    s.assets.unshift(snapshot().assets[0]!);
+    s.digest = practiceContentDigest(s);
+    const card = (await store.save(s, request)).card;
+    await store.close();
+    const db = new DatabaseSync(practiceDatabaseFile(paths));
+    try {
+      db.exec(`INSERT INTO assets SELECT r.cardId,r.assetId,p.bytes FROM page_refs r JOIN page_images p USING(checksum);
+        DROP TABLE page_refs; DROP TABLE page_images; PRAGMA user_version=4;`);
+    } finally { db.close(); }
+    store = await PracticeStore.open(paths);
+    expect((await store.detail(card.id, "display"))?.images.map(a => a.id)).toEqual(["asset-1"]);
+    expect((await store.detail(card.id))?.images).toHaveLength(3);
+    expect((await store.detail(card.id))?.digest).toBe(s.digest);
+  });
+
+  it("rolls back failed page linking and rejects damaged or missing evidence before grading", async () => {
+    const a = (await store.save(fullPages("first"), request)).card;
+    const db = new DatabaseSync(practiceDatabaseFile(paths));
+    try {
+      db.exec("CREATE TRIGGER fail_link BEFORE INSERT ON page_refs BEGIN SELECT RAISE(ABORT, 'link failure'); END");
+      await expect(store.save(fullPages("second"), { ...request, distinct: true })).rejects.toThrow();
+      expect(await store.list()).toHaveLength(1);
+      expect((await store.detail(a.id))?.images).toHaveLength(2);
+      db.exec("UPDATE page_images SET bytes=zeroblob(length(bytes))");
+      await expect(store.detail(a.id)).rejects.toThrow(/missing or damaged/);
+      db.exec("DROP TRIGGER fail_link");
+      const b = (await store.save(fullPages("second"), { ...request, distinct: true })).card;
+      expect((await store.detail(b.id))?.images).toHaveLength(2);
+      expect((await store.detail(a.id))?.images).toHaveLength(2);
+      db.exec("DELETE FROM page_refs");
+      await expect(store.detail(a.id, "display")).rejects.toThrow(/missing or damaged/);
+    } finally { db.close(); }
+  });
+
+  it("removes shared pages on confirmed subject deletion", async () => {
+    await store.save(fullPages("first"), request);
+    await store.beginSubjectDeletion(subjectId, "delete", 1);
+    rmSync(subjectDir(paths,subjectId), {recursive:true});
+    await store.finishSubjectDeletion(subjectId);
+    const db = new DatabaseSync(practiceDatabaseFile(paths));
+    try { expect(db.prepare("SELECT count(*) n FROM page_images").get()?.n).toBe(0); }
+    finally { db.close(); }
+  });
+
   it("keeps verified v4 cards independently gradeable and archived cards readable with exact v4 digest",async ()=>{
     const s = structuredSnapshot();
     const card = (await store.save(s,request)).card;

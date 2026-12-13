@@ -16,6 +16,10 @@ export type PracticeSnapshot = {
   capture: 'automatic' | 'reviewed'; gradingBlock: string | null;
   originalGrade: { score: number; max: number } | null; digest: string;
 };
+/** Grading-only pages never appear in a card's prompt or revealed rubric. */
+export function isFullPageEvidence(asset: Pick<PracticeAsset, "evidenceKind" | "figureId" | "pageKey">): boolean {
+  return !!asset.evidenceKind && asset.figureId === `source-page-${asset.pageKey}`;
+}
 export function practiceVisualEvidenceReady(card: {
   unit: GradableUnit; schemaVisionGrading?: boolean;
   snapshotVersion?: 4;
