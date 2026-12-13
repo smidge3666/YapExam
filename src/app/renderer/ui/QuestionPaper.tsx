@@ -20,7 +20,6 @@ import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
 import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
 import { MobileWritingControls } from "./MobileWritingControls.js";
-import "./mobile-pdf-controls.css";
 import { boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
 import { adjacentQuestion, consumeQuestionShortcut, questionKeyLabel, questionRevealTopOffset, questionTargets, type QuestionTarget } from "./question-navigation.js";
 import { structuredGradingNeedsReview } from "./mark-display.js";
@@ -81,6 +80,15 @@ export function bindPanelResize(host: Pick<HTMLElement, "getBoundingClientRect">
 export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, controls, suspendedSlot, onError, headerEnd, mobileSidebarToggle, composer, overlay, handwriting, coverInk, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false, practiceSelection, audioOrb }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; mobileSidebarToggle?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; coverInk?: CoverInkController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps; audioOrb?: (navigate: (direction: "previous" | "next") => string | null) => React.ReactNode }) {
   const animationSpeed = useAnimationSpeed();
   const mobile = typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
+  const [narrowMobile, setNarrowMobile] = useState(() => mobile && isMobileDrawer());
+  useLayoutEffect(() => {
+    if (!mobile) return;
+    const narrow = window.matchMedia("(max-width: 959px)");
+    const update = () => setNarrowMobile(narrow.matches);
+    update();
+    narrow.addEventListener("change", update);
+    return () => narrow.removeEventListener("change", update);
+  }, [mobile]);
   const [panelSnap, setPanelSnap] = useState<PanelSnap>("half");
   const [sheetPeek, setSheetPeek] = useState(false);
   useLayoutEffect(() => {
@@ -310,7 +318,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   });
   useLayoutEffect(() => {
     const host = hostRef.current;
-    if (!mobile || !host || !hasScheme) return;
+    if (!narrowMobile || !host || !hasScheme) return;
     return bindMobileSchemeSwipe(host, {
       available: () => isMobileDrawer() && isMobileAppActive() && schemeSwipe.current.available,
       open: () => schemeSwipe.current.open,
@@ -318,7 +326,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
       commit: open => schemeSwipe.current.onPanelChange(open ? "scheme" : returnPanel.current),
       settleMs: () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : animationDuration(280, schemeSwipe.current.animationSpeed),
     });
-  }, [mobile, hasScheme]);
+  }, [narrowMobile, hasScheme]);
   useLayoutEffect(() => {
     if (activePanel === "sheet" && !sheetOpen) onPanelChange(null);
   }, [activePanel, sheetOpen, onPanelChange]);
@@ -415,9 +423,8 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
       {mobile && <button type="button" className="secondary-button mobile-sheet-peek" aria-pressed={sheetPeek} onClick={() => setSheetPeek(value => !value)}>{sheetPeek ? (ms ? "Kembali ke helaian jawapan" : "Return to answer sheet") : (ms ? "Lihat soalan" : "Peek question")}</button>}
       <AnswerSheet key={writingUnit} unitId={writingUnit} label={selected?.printedUnitId ?? writingUnit} handwriting={handwriting} language={ms ? "ms" : "en"} onClose={() => onPanelChange(null)} />
     </div>}
-    {hasScheme && (mobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className="pdf-pane scheme-pane paper-overlay" data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
+    {hasScheme && (narrowMobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className="pdf-pane scheme-pane paper-overlay" data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />
-      {mobile && <MobilePanelHandle open={schemeOpen} snap={panelSnap} onSnap={setPanelSnap} onClose={() => onPanelChange(null)} ms={ms} />}
       <div className="scheme-panel-navigation">
         {mobile && schemeOpen && repairUnit && repairTarget && onRepairChanged && mobileSidebarToggle && <div className="pdf-mobile-sidebar">{mobileSidebarToggle}</div>}
         <button type="button" className="secondary-button paper-scheme-close" onClick={() => onPanelChange("controls")} aria-label={S.closeScheme} title={S.closeScheme}>×</button>

@@ -100,8 +100,8 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked, d
   const [error, setError] = useState("");
   const alive = useRef(false);
   const generation = useRef(0);
-  const busyRef = useRef(false);
-  const completion = useRef<Promise<void> | null>(null);
+  const busyRef = useRef<Action | null>(null);
+  const completion = useRef<Promise<boolean> | null>(null);
   const last = useRef<PiNativeStatus | null>(null);
   const changed = useRef(onChanged);
   changed.current = onChanged;
@@ -171,8 +171,8 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked, d
   useLayoutEffect(() => {
     dismissConnection.current = async () => {
       if (busyRef.current) {
-        if (busy === "save-key" || busy === "disconnect") return false;
-        await completion.current;
+        if (busyRef.current === "save-key" || busyRef.current === "disconnect") return false;
+        if (!await completion.current) return false;
       }
       if (!alive.current || busyRef.current) return false;
       // Re-read local status before closing even if the last poll failed.
@@ -192,9 +192,10 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked, d
   });
   async function run(action: Action, interactionId?: string, value?: string): Promise<boolean> {
     if (busyRef.current) return false;
-    busyRef.current = true; const ticket = ++generation.current;
-    let complete!: () => void;
-    completion.current = new Promise<void>(resolve => { complete = resolve; });
+    busyRef.current = action; const ticket = ++generation.current;
+    let complete!: (success: boolean) => void;
+    let success = false;
+    completion.current = new Promise<boolean>(resolve => { complete = resolve; });
     if (action === "connect") connecting.current = true;
     setBusy(action); setError("");
     try {
@@ -213,9 +214,10 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked, d
       const stateChanged = local.ok ? present(local.value) : false;
       if (!local.ok) statusFailure();
       if (stateChanged || (result?.ok && (action === "save-key" || action === "disconnect"))) await changed.current();
-      return !!result?.ok && local.ok && local.value.state !== "connecting";
+      success = !!result?.ok && local.ok;
+      return success && local.ok && local.value.state !== "connecting";
     } catch { if (alive.current && ticket === generation.current) statusFailure(); return false; }
-    finally { if (alive.current && ticket === generation.current) { busyRef.current = false; setBusy(null); } complete(); }
+    finally { if (alive.current && ticket === generation.current) { busyRef.current = null; setBusy(null); } complete(success); }
   }
 
   return <NativeConnectionControls factory={factory} status={status} busy={busy} error={error} providers={providers} language={language} onAction={(action, id, value) => void run(action, id, value)} />;

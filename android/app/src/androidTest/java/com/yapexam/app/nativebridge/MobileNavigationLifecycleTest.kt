@@ -194,6 +194,13 @@ class MobileNavigationLifecycleTest {
             waitFor("Paper and controls not loaded", 40_000) {
                 yes("$paper?.dataset.activePanel==='controls' && Boolean(document.querySelector('.question-pane canvas'))")
             }
+            for (dx in listOf(100f, -100f)) {
+                drag(opened, ".controls-pane", dx) {
+                    assertTrue("Analysis/Grading must own its own gestures",
+                        yes("!$paper.dataset.schemeGesture && !$frame.dataset.drawerMotion"))
+                }
+                assertTrue("Controls must remain open", yes("$paper.dataset.activePanel==='controls'"))
+            }
             click(".paper-controls-toggle")
             waitFor("Controls did not close") { yes("$paper.dataset.activePanel==='none'") }
             fun fit(pane: String) {
@@ -278,8 +285,8 @@ class MobileNavigationLifecycleTest {
             }
             val pager = "document.querySelector('.settings-pager')"
             drag(activity, ".settings-current", -40f) {
-                waitFor("Settings did not reveal adjacent page") {
-                    yes("$pager.dataset.paging==='drag' && Boolean(document.querySelector('.settings-preview')) && parseFloat($pager.style.getPropertyValue('--settings-offset'))<0")
+                waitFor("Settings did not track current pane and tab indicator") {
+                    yes("$pager.dataset.paging==='drag' && document.querySelectorAll('.settings-content[role=tabpanel]').length===1 && !document.querySelector('.settings-preview') && Boolean(document.querySelector('.settings-nav [data-swipe-destination]')) && parseFloat($pager.style.getPropertyValue('--settings-offset'))<0")
                 }
             }
             waitFor("Partial Settings drag changed tab") { selected("appearance") && yes("!$pager.dataset.paging") }
@@ -307,6 +314,19 @@ class MobileNavigationLifecycleTest {
                 waitFor("Provider full drag not active") { yes("$modal.dataset.sheetMotion==='drag'") }
             }
             waitFor("Provider did not dismiss") { yes("!document.querySelector('dialog.provider-modal')") }
+            // An unsaved new schema must not expose or mount Debug before approval.
+            click(".settings-nav [data-settings-tab=schemas]")
+            waitFor("Schemas not open") { selected("schemas") }
+            click(".schema-workspace .panel-head .icon-button")
+            waitFor("New schema missing") { yes("Boolean(document.querySelector('.schema-id-input'))") }
+            js(activity, "document.activeElement.blur(); true")
+            drag(activity, ".schema-workspace .panel-head", -145f) {
+                assertTrue("Guarded destination must not mount on touchmove",
+                    selected("schemas") && yes("$pager.dataset.paging==='drag' && document.querySelectorAll('.settings-content[role=tabpanel]').length===1 && !document.querySelector('.settings-preview')"))
+            }
+            waitFor("Swipe bypassed schema departure guard") { selected("schemas") && yes("Boolean(document.querySelector('.schema-discard-dialog')) && !$pager.dataset.paging") }
+            click(".schema-discard-dialog [data-mobile-back]")
+            assertTrue("Keep editing lost draft", selected("schemas") && yes("Boolean(document.querySelector('.schema-id-input'))"))
         } finally {
             instrument.runOnMainSync { activity.finish() }
         }

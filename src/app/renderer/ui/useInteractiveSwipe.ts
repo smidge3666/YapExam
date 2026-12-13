@@ -92,10 +92,10 @@ export function bindInteractiveSwipe(root: HTMLElement | Window, options: Intera
     if (suppressClick && !event.touches.length) suppressUntil = event.timeStamp + 500;
     if (!current?.claimed) return;
     const touch = Array.from(event.changedTouches).find(item => item.identifier === current.id);
-    if (!touch || event.touches.length || !available() || event.defaultPrevented || !event.cancelable) {
+    if (!touch || event.touches.length || !available() || event.defaultPrevented) {
       options.end({ offset: current.offset, velocity: 0, cancelled: true }); return;
     }
-    event.preventDefault();
+    if (event.cancelable) event.preventDefault();
     record(current, primary(touch) - current.primary, event.timeStamp);
     const first = current.samples[0]!;
     const elapsed = event.timeStamp - first.time;

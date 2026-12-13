@@ -1110,8 +1110,6 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
   const navRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const pagerRef = useRef<HTMLDivElement>(null);
-  const previewDeparture = useRef<SchemaDeparture>({ current: null });
-  const [preview, setPreview] = useState<{ tab: SettingsTab; direction: 1 | -1 } | null>(null);
   const latestSettings = useRef({ tab, setTab, closing });
   useLayoutEffect(() => { latestSettings.current = { tab, setTab, closing }; });
   const [horizontalTabs, setHorizontalTabs] = useState(isMobileDrawer);
@@ -1134,7 +1132,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
   }, [horizontalTabs, tab]);
   useLayoutEffect(() => {
     const pager = pagerRef.current;
-    if (!horizontalTabs || !pager) return;
+    if (!horizontalTabs || !pager || closing) return;
     let originTab: SettingsTab | undefined;
     let next: SettingsTab | undefined, direction: 1 | -1 = 1, width = 1;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1146,12 +1144,14 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
       pager.style.removeProperty("--settings-offset");
       navRef.current?.style.removeProperty("--settings-progress");
       navRef.current?.querySelector("[data-swipe-destination]")?.removeAttribute("data-swipe-destination");
-      setPreview(null);
+      if (navRef.current) revealSettingsTab(navRef.current, true);
     };
     const render = (offset: number) => {
-      const advance = resistSwipe(Math.max(0, offset * direction), width);
-      pager.style.setProperty("--settings-offset", `${advance * direction}px`);
-      const progress = Math.min(1, advance / width);
+      const advance = Math.max(0, offset * direction);
+      const limit = Math.min(64, width * .18);
+      const displacement = resistSwipe(advance, limit);
+      pager.style.setProperty("--settings-offset", `${displacement * direction}px`);
+      const progress = Math.min(1, advance / (width * .28));
       const nav = navRef.current;
       if (nav) {
         nav.style.setProperty("--settings-progress", String(progress));
@@ -1177,7 +1177,6 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
           destinationScroll = button ? Math.max(0, Math.min(nav.scrollWidth - nav.clientWidth, button.offsetLeft + button.offsetWidth / 2 - nav.offsetLeft - nav.clientWidth / 2)) : initialScroll;
           button?.setAttribute("data-swipe-destination", "");
         }
-        flushSync(() => setPreview({ tab: next!, direction }));
         pager.setAttribute("data-paging", "drag");
         render(0);
         return true;
@@ -1185,20 +1184,21 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
       move: render,
       end: result => {
         const commit = !!next && !result.cancelled && result.offset * direction > 0 && shouldCommitSwipe(result.offset * direction, result.velocity * direction, width * .28);
-        settling = true;
-        pager.setAttribute("data-paging", "settle");
-        render(commit ? width * direction : 0);
-        timer = setTimeout(() => {
+        if (commit && next && latestSettings.current.tab === originTab && !latestSettings.current.closing) {
           const destination = next;
           clear();
-          if (commit && destination && latestSettings.current.tab === originTab && !latestSettings.current.closing) latestSettings.current.setTab(destination);
-          else if (navRef.current) revealSettingsTab(navRef.current, true);
-        }, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 280);
+          latestSettings.current.setTab(destination);
+          return;
+        }
+        settling = true;
+        pager.setAttribute("data-paging", "settle");
+        render(0);
+        timer = setTimeout(clear, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 280);
       },
     });
     return () => { dispose(); clear(); };
-  }, [horizontalTabs]);
-  const renderPage = (tab: SettingsTab, departure: SchemaDeparture) => <>
+  }, [horizontalTabs, tab, closing]);
+  const renderPage = () => <>
     {tab === "general" && <GeneralSettings />}
     {tab === "debug" && <DebugSettings />}
     {tab === "appearance" && <section className="panel">
@@ -1228,7 +1228,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
 
     {tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}
     {tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} onConfigureProviders={() => setTab("providers")} />}
-    {(tab === "schemas" || tab === "agents") && <SchemaFiles key={tab} departure={departure} agents={tab === "agents"} />}
+    {(tab === "schemas" || tab === "agents") && <SchemaFiles key={tab} departure={schemaDeparture} agents={tab === "agents"} />}
   </>;
   return <div className="modal-backdrop settings-backdrop" data-closing={closing} onMouseDown={event => { if (!closing && event.target === event.currentTarget) onClose(); }}>
     <section className="settings-window settings-page" inert={closing} role="dialog" aria-modal="true" aria-labelledby="settings-title" onKeyDown={event => {
@@ -1245,11 +1245,8 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
 
     <div ref={pagerRef} className="settings-pager">
     <div ref={contentRef} className="settings-content settings-current" role="tabpanel" aria-label={tab === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title.toLowerCase() : tab}>
-      {renderPage(tab, schemaDeparture)}
+      {renderPage()}
     </div>
-    {horizontalTabs && preview && <div className="settings-content settings-preview" inert aria-hidden="true" style={{ left: preview.direction < 0 ? "100%" : "-100%" }}>
-      {renderPage(preview.tab, previewDeparture.current)}
-    </div>}
     </div></div></section>
   </div>;
 }
@@ -1260,6 +1257,14 @@ function MobileViewerMargin({ value, onCommit }: { value: number; onCommit: (val
   const [draft, setDraft] = useState(value);
   const latest = useRef(value);
   const held = useRef(false);
+  const persisted = useRef(value);
+  persisted.current = value;
+  useLayoutEffect(() => () => {
+    if (held.current) {
+      held.current = false;
+      document.documentElement.style.setProperty("--viewer-margin", `${persisted.current}px`);
+    }
+  }, []);
   useEffect(() => { if (!held.current) { latest.current = value; setDraft(value); } }, [value]);
   const commit = () => {
     if (!held.current) return;
@@ -2375,7 +2380,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const [paperPanel, setPaperPanel] = useState<"controls" | "scheme" | "sheet" | null>("controls");
   const wasAnalyzing = useRef(visionActive);
   useLayoutEffect(() => {
-    if (isMobile() && wasAnalyzing.current && !visionActive && (status === "complete" || status === "complete_with_failures")) setPaperPanel("controls");
+    if (isMobile() && wasAnalyzing.current && !visionActive && (status === "complete" || status === "complete_with_failures")) setPaperPanel(panel => panel === null ? "controls" : panel);
     wasAnalyzing.current = visionActive;
   }, [visionActive, status]);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);

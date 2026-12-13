@@ -12,8 +12,8 @@ function fixture(axis: "x" | "y" = "x") {
   const start = vi.fn(() => true), move = vi.fn(), end = vi.fn(), enabled = vi.fn(() => true);
   const dispose = bindInteractiveSwipe(window as unknown as Window, { axis, enabled, allow: () => true, start, move, end });
   const touch = (x: number, y: number, identifier = 1) => ({ clientX: x, clientY: y, identifier, target });
-  const dispatch = (type: string, time: number, touches: ReturnType<typeof touch>[], changedTouches = touches) => {
-    const event = Object.assign(new Event(type, { cancelable: true }), { touches, changedTouches });
+  const dispatch = (type: string, time: number, touches: ReturnType<typeof touch>[], changedTouches = touches, cancelable = true) => {
+    const event = Object.assign(new Event(type, { cancelable }), { touches, changedTouches });
     Object.defineProperty(event, "timeStamp", { value: time });
     window.dispatchEvent(event);
     return event;
@@ -34,6 +34,14 @@ describe("shared interactive mobile swipe", () => {
     expect(f.move.mock.calls).toEqual([[-20], [-100], [-30]]);
     f.dispatch("touchend", 240, [], [f.touch(170, 100)]);
     expect(f.end).toHaveBeenCalledExactlyOnceWith({ offset: -30, velocity: 0, cancelled: false });
+    f.dispose();
+  });
+  it("completes a claimed swipe on non-cancelable touchend", () => {
+    const f = fixture();
+    f.dispatch("touchstart", 0, [f.touch(200, 100)]);
+    expect(f.dispatch("touchmove", 20, [f.touch(100, 100)]).defaultPrevented).toBe(true);
+    expect(f.dispatch("touchend", 200, [], [f.touch(90, 100)], false).defaultPrevented).toBe(false);
+    expect(f.end).toHaveBeenCalledExactlyOnceWith({ offset: -110, velocity: 0, cancelled: false });
     f.dispose();
   });
   it("measures a recent fling instead of the whole drag", () => {

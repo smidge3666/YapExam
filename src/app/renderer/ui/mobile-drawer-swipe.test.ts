@@ -12,19 +12,30 @@ class FakeElement {
   closest(selector: string): FakeElement | null { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null; }
 }
 
-function fixture(collapsed = true, shellLeft = 0, fromRight = false) {
+function fixture(collapsed = true, shellLeft = 0, fromRight = false, visual = false, reduced = false) {
   const events = new EventTarget();
   const shell = new FakeElement([".app-shell"]);
   shell.left = shellLeft;
   const main = new FakeElement([], shell);
   const sidebar = new FakeElement(["#app-sidebar"], shell);
   const backdrop = new FakeElement([".mobile-drawer-backdrop"], shell);
-  const document = { hidden: false, querySelector: vi.fn((_selector: string): object | null => null) };
+  const attrs = new Map<string, string>(), styles = new Map<string, string>();
+  const frame = { setAttribute: (k: string, v: string) => attrs.set(k, v), removeAttribute: (k: string) => attrs.delete(k),
+    style: { setProperty: (k: string, v: string) => styles.set(k, v), removeProperty: (k: string) => styles.delete(k) },
+    querySelector: () => ({ offsetWidth: 300 }) };
+  let changed: (() => void) | undefined;
+  vi.stubGlobal("MutationObserver", class {
+    constructor(callback: () => void) { changed = callback; }
+    observe() {}
+    disconnect() { changed = undefined; }
+  });
+  const document = { hidden: false, querySelector: vi.fn((selector: string): object | null => visual && selector === ".app-frame" ? frame : null) };
   vi.stubGlobal("Element", FakeElement);
   vi.stubGlobal("document", document);
-  vi.stubGlobal("window", Object.assign(events, { getComputedStyle: (element: FakeElement) => ({ overflowX: element.overflowX }) }));
+  vi.stubGlobal("window", Object.assign(events, { matchMedia: () => ({ matches: reduced }), getComputedStyle: (element: FakeElement) => ({ overflowX: element.overflowX }) }));
   const getCollapsed = vi.fn((): boolean | null => collapsed);
-  const setOpen = vi.fn((open: boolean) => { collapsed = !open; });
+  const setOpen = vi.fn((open: boolean) => { collapsed = !open; changed?.(); });
+  const externalState = (value: boolean) => { collapsed = value; changed?.(); };
   const dispose = bindMobileDrawerSwipe(getCollapsed, setOpen, () => fromRight);
   const touch = (clientX: number, clientY = 100, target = main, identifier = 1) => ({ clientX, clientY, target, identifier });
   let time = 0;
@@ -45,10 +56,10 @@ function fixture(collapsed = true, shellLeft = 0, fromRight = false) {
     events.dispatchEvent(event);
     return event;
   };
-  return { events, document, main, sidebar, backdrop, touch, dispatch, swipe, click, getCollapsed, setOpen, dispose };
+  return { events, document, main, sidebar, backdrop, touch, dispatch, swipe, click, getCollapsed, setOpen, dispose, attrs, styles, externalState };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("mobile sidebar drawer swipe", () => {
   it("opens from the middle and closes from the drawer or backdrop", () => {
@@ -67,6 +78,28 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispose();
   });
 
+  it("clears a stale settle immediately when external Back closes the drawer", () => {
+    vi.useFakeTimers();
+    const f = fixture(true, 0, false, true);
+    f.swipe(f.touch(100), f.touch(240));
+    expect(f.attrs.get("data-drawer-motion")).toBe("settle");
+    expect(f.styles.get("--drawer-progress")).toBe("1");
+    f.externalState(true);
+    expect(f.attrs.has("data-drawer-motion")).toBe(false);
+    expect(f.styles.has("--drawer-progress")).toBe(false);
+    vi.runAllTimers();
+    expect(f.setOpen).toHaveBeenCalledExactlyOnceWith(true);
+    f.dispose();
+  });
+  it("clears the reduced-motion settle at zero delay", () => {
+    vi.useFakeTimers();
+    const f = fixture(true, 0, false, true, true);
+    f.swipe(f.touch(100), f.touch(240));
+    vi.advanceTimersByTime(0);
+    expect(f.attrs.has("data-drawer-motion")).toBe(false);
+    expect(f.styles.has("--drawer-progress")).toBe(false);
+    f.dispose();
+  });
   it("leaves taps, vertical scroll, diagonal movement and wrong-direction swipes alone", () => {
     const f = fixture();
     for (const [a, b] of [
@@ -154,7 +187,7 @@ describe("mobile sidebar drawer swipe", () => {
 
   it("does not claim ink, orb, editable or sheet-handle targets", () => {
     const f = fixture();
-    const targets = ["input", ".floating-audio-orb", '.pdf-viewer[data-writing="true"]', ".answer-sheet-canvas", ".mobile-panel-handle", ".scheme-selecting"]
+    const targets = ["input", ".floating-audio-orb", '.pdf-viewer[data-writing="true"]', ".answer-sheet-canvas", ".mobile-panel-handle", ".controls-pane", ".scheme-selecting"]
       .map(selector => new FakeElement([selector], f.main));
     for (const target of targets) {
       const result = f.swipe(f.touch(10, 100, target), f.touch(100, 100, target));

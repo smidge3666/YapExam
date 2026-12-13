@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindProviderSheetGesture } from "./useProviderSheetGesture.js";
 
-class Target {
-  constructor(readonly selector = "", readonly parentElement: Target | null = null) {}
+class Target extends EventTarget {
+  constructor(readonly selector = "", readonly parentElement: Target | null = null) { super(); }
   scrollHeight = 100; clientHeight = 100;
   closest(selectors: string): Target | null {
     return selectors.split(",").some(selector => selector.trim() === this.selector) ? this : this.parentElement?.closest(selectors) ?? null;
@@ -56,10 +56,25 @@ describe("mobile provider sheet", () => {
     const f = fixture(vi.fn(() => new Promise<boolean>(r => { resolve = r; })));
     f.drag(150); f.release(150);
     expect(f.prepare).toHaveBeenCalledOnce();
+    expect(f.dialog.attrs.has("data-sheet-motion")).toBe(false);
+    expect(f.dialog.values.has("--provider-drag")).toBe(false);
     expect(f.dismiss).not.toHaveBeenCalled();
     resolve(true);
     await vi.runAllTimersAsync();
     expect(f.dismiss).toHaveBeenCalledOnce();
+    f.dispose();
+  });
+  it("ignores late approval after external close and reopen", async () => {
+    let resolve!: (accepted: boolean) => void;
+    const f = fixture(vi.fn(() => new Promise<boolean>(r => { resolve = r; })));
+    f.drag(150); f.release(150);
+    f.dialog.open = false;
+    f.dialog.dispatchEvent(new Event("close"));
+    f.dialog.open = true;
+    resolve(true);
+    await vi.runAllTimersAsync();
+    expect(f.dismiss).not.toHaveBeenCalled();
+    expect(f.dialog.attrs.has("data-sheet-motion")).toBe(false);
     f.dispose();
   });
   it("restores the modal on cancellation failure", async () => {

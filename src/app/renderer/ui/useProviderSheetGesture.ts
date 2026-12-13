@@ -6,10 +6,12 @@ const CONTROL = 'button, input, textarea, select, summary, [contenteditable], [r
 export function bindProviderSheetGesture(dialog: HTMLDialogElement, enabled: () => boolean, dismiss: () => void, prepare: () => boolean | Promise<boolean> = () => true): () => void {
   let height = 1;
   let settling = false, disposed = false;
+  let pending = false, dragging = false, generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const reset = () => {
     clearTimeout(timer);
     settling = false;
+    dragging = false;
     dialog.removeAttribute("data-sheet-motion");
     dialog.style.removeProperty("--provider-drag");
   };
@@ -28,14 +30,17 @@ export function bindProviderSheetGesture(dialog: HTMLDialogElement, enabled: () 
       return !target.closest(".modal-actions");
     },
     start: direction => {
-      if (settling || direction < 0) return false;
+      if (settling || pending || direction < 0) return false;
+      dragging = true;
       height = Math.max(1, dialog.offsetHeight);
       dialog.setAttribute("data-sheet-motion", "drag");
       setOffset(0);
       return true;
     },
-    move: offset => setOffset(resistSwipe(Math.max(0, offset), height)),
+    move: offset => { if (dragging) setOffset(resistSwipe(Math.max(0, offset), height)); },
     end: result => {
+      if (disposed || !dialog.open || !dragging) { reset(); return; }
+      dragging = false;
       settling = true;
       dialog.setAttribute("data-sheet-motion", "settle");
       const commit = !result.cancelled && result.offset > 0 && shouldCommitSwipe(result.offset, result.velocity, Math.max(64, height * .24));
@@ -49,12 +54,33 @@ export function bindProviderSheetGesture(dialog: HTMLDialogElement, enabled: () 
         }, duration);
       };
       if (!commit || !enabled()) { finish(false); return; }
-      // Do not slide a live login out of sight until cancellation is confirmed.
-      try { Promise.resolve(prepare()).then(finish, () => finish(false)); }
-      catch { finish(false); }
+      // Restore the sheet immediately while an asynchronous gate runs. Its
+      // controls and any resulting error remain visible and interactive.
+      pending = true;
+      const ticket = ++generation;
+      const prepared = (accepted: boolean) => {
+        if (disposed || ticket !== generation) return;
+        pending = false;
+        if (accepted && dialog.open) dismiss();
+      };
+      try {
+        const approval = prepare();
+        if (typeof approval === "boolean") { pending = false; finish(approval); }
+        else { reset(); void approval.then(prepared, () => prepared(false)); }
+      } catch { pending = false; finish(false); }
     },
   });
-  return () => { disposed = true; dispose(); reset(); };
+  const externalClose = () => { generation++; pending = false; reset(); };
+  dialog.addEventListener("close", externalClose);
+  dialog.addEventListener("cancel", externalClose);
+  return () => {
+    disposed = true;
+    generation++;
+    dispose();
+    reset();
+    dialog.removeEventListener("close", externalClose);
+    dialog.removeEventListener("cancel", externalClose);
+  };
 }
 
 export function useProviderSheetGesture(dialog: RefObject<HTMLDialogElement | null>, enabled: () => boolean, dismiss: () => void, prepare: () => boolean | Promise<boolean> = () => true) {

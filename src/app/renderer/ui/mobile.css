@@ -19,7 +19,6 @@
 :root[data-mobile="true"] .window-control.sidebar-toggle { width: 44px; height: 44px; }
 :root[data-mobile="true"] .mobile-drawer-backdrop,
 :root[data-mobile="true"] .mobile-panel-handle-row,
-:root[data-mobile="true"] .mobile-paper-controls-toggle,
 :root[data-mobile="true"] .mobile-sheet-peek,
 :root[data-mobile="true"] .mobile-practice-back { display: none; }
 :root[data-mobile="true"] .pdf-bottom-bar { bottom: calc(16px + var(--mobile-keyboard-inset)); }
@@ -439,7 +438,6 @@
   :root[data-mobile="true"] .pdf-bottom-center,
   :root[data-mobile="true"] .pdf-bottom-center:has(.pdf-composer-island) { justify-content: flex-end; width: 100%; }
   :root[data-mobile="true"] .pdf-bottom-right { display: none; }
-  :root[data-mobile="true"] .mobile-paper-controls-toggle { display: inline-grid; place-items: center; min-width: 44px; pointer-events: auto; }
   :root[data-mobile="true"] .pdf-composer-island { max-width: none; max-height: calc(100dvh - var(--mobile-keyboard-inset) - 140px); }
   :root[data-mobile="true"] .answer-island-panel .composer-icon { width: 44px; height: 44px; }
   :root[data-mobile="true"] .answer-island-panel .answer-editor textarea { min-height: 44px; font-size: 16px; }
@@ -806,6 +804,7 @@
   :root[data-mobile="true"] .app-frame[data-drawer-motion="settle"] .mobile-drawer-backdrop {
     transition: opacity 300ms var(--drawer-ease);
   }
+  :root[data-mobile="true"] .app-frame[data-drawer-motion="settle"]:not(.rail-collapsed) .mobile-drawer-backdrop { pointer-events: auto; }
   :root[data-mobile="true"] .paper-view .window-chrome .sidebar-toggle svg { transform: scaleX(-1); }
 }
 @media (max-width: 959px) and (prefers-reduced-motion: reduce) {
@@ -838,7 +837,6 @@
   :root[data-mobile="true"] .settings-pager[data-paging="settle"] > .settings-content {
     transition: transform 270ms cubic-bezier(.22,.78,.22,1.04);
   }
-  :root[data-mobile="true"] .settings-preview { pointer-events: none; }
   :root[data-mobile="true"] .settings-nav [data-swipe-destination] {
     background: color-mix(in srgb, var(--accent) calc(var(--settings-progress, 0) * 23%), transparent);
   }
