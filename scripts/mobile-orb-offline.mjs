@@ -16,7 +16,7 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
       "q:01": { pageKind: "question", units },
     } });
     await configureSpeech(evaluate);
-    const css = await readFile("src/app/renderer/ui/mobile.css", "utf8");
+    const css = (await Promise.all(["mobile.css", "mobile-pdf-controls.css", "mobile-session-panels.css"].map(name => readFile("src/app/renderer/ui/" + name, "utf8")))).join("\n");
     await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
     await send("Emulation.setTouchEmulationEnabled", { enabled: true });
     // Install mobile mode before React mounts the drawer gesture listener.
@@ -33,10 +33,10 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
     await poll("document.documentElement?.dataset.mobile === 'true'", "mobile renderer");
     await openPaper("Orb paper");
     await watchTracks();
+    await evaluate("document.querySelector('.paper-panel-close').click()");
     await poll("!!document.querySelector('.pdf-overlay-box')", "question");
     await evaluate("document.querySelector('.pdf-overlay-box').click()");
     await poll("document.querySelector('.answer-editor textarea')?.readOnly === false && document.querySelector('.audio-orb-button')?.disabled === false", "orb ready");
-    await evaluate("document.querySelector('.paper-overlay[data-open=true] .mobile-panel-close')?.click()");
     // Zoom past both viewport edges so native panning would be observable.
     await evaluate(`(() => {
       const zoom = document.querySelector('.question-pane .pdf-toolbar select');

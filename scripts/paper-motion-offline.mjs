@@ -191,16 +191,51 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await evaluate(`(() => { document.documentElement.dataset.mobile = "true"; const style = document.createElement("style"); style.textContent = ${JSON.stringify(mobileCss)}; document.head.append(style); })()`);
     await evaluate(openSessionByName("Motion paper"));
     await waitPanel("controls");
-    await click(scheme);
+    await eventually(() => evaluate("!!document.querySelector('.question-pane canvas')"), "mobile question paint", 30000);
+    const mobileGeometry = await geometry();
+    await click("#session-tab-grading");
+    await click("#session-tab-scheme");
     await waitPanel("scheme");
-    await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "mobile scheme paint", 30000);
-    assert.equal(await evaluate(`(() => { const pane = document.querySelector('.scheme-pane'); const close = pane.querySelector('.pdf-toolbar-end .paper-scheme-close'); return close?.textContent === '×' && close.getBoundingClientRect().width >= 44 && !pane.querySelector('.mobile-panel-handle-row, .scheme-panel-navigation') && pane.querySelectorAll('button[aria-label="Close marking scheme"]').length === 1; })()`), true, "single touch-sized mobile scheme close control");
+    await eventually(() => evaluate("!!document.querySelector('.controls-pane .scheme-pane canvas')"), "mobile scheme paint", 30000);
+    assert.equal(await evaluate(`(() => {
+      const pane = document.querySelector('.controls-pane'), close = pane.querySelector('.paper-panel-close');
+      return close.getBoundingClientRect().width >= 44 && !pane.querySelector('.mobile-panel-handle-row, .paper-scheme-close') &&
+        pane.querySelectorAll('[role=tab]').length === 3 && pane.querySelector('#session-tab-scheme').ariaSelected === 'true';
+    })()`), true, "single shared mobile pane with persistent tabs");
     assert.equal(await evaluate("/^\\d+\\/40$/.test(document.querySelector('.scheme-pane .pdf-page-indicator').textContent) && /^\\d+\\/40$/.test(document.querySelector('.question-pane .pdf-page-indicator').textContent)"), true, "compact mobile page indicators");
-    await click(".scheme-pane .paper-scheme-close");
+    await click("#session-tab-analysis");
     await waitPanel("controls");
     await eventually(() => evaluate("!document.querySelector('.scheme-pane .pdf-viewer')"), "mobile scheme reader release");
-    await click(".controls-pane .mobile-panel-close");
+    await click("#session-panel-analysis .page-map-slot:nth-of-type(2) button[data-page='2']");
+    await waitPanel("scheme");
+    // Several short pages can fit in this viewport. The indicator follows the
+    // upper third of the viewer, while a jump aligns the target page at the top.
+    const pageAtTop = (pane, number) => evaluate(`(() => {
+      const scroll = document.querySelector('.${pane}-pane .pdf-scroll');
+      const target = scroll?.querySelector('.pdf-page[data-page="${number}"]');
+      return !!target && target.offsetTop > 0 && Math.abs(target.offsetTop - scroll.scrollTop) < 2;
+    })()`);
+    await eventually(() => pageAtTop("scheme", 2), "scheme page jump", 30000);
+    await click(".paper-panel-backdrop");
     await waitPanel("none");
+    assert.deepEqual(await geometry(), mobileGeometry, "tab changes and dismissal preserve the question PDF");
+    assert.equal(await evaluate("document.activeElement.matches('.paper-controls-toggle')"), true, "return focus on dismiss");
+    await click(controls);
+    await waitPanel("controls");
+    await click("#session-panel-analysis .page-map-slot:nth-of-type(1) button[data-page='3']");
+    await waitPanel("none");
+    await eventually(() => pageAtTop("question", 3), "question page jump");
+    for (const [width, height] of [[411, 860], [800, 360], [959, 600], [960, 600]]) {
+      await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+      await eventually(() => evaluate(`innerWidth === ${width} && !!document.querySelector('.pdf-toolbar .paper-controls-toggle') === ${width < 960}`), "paper layout at " + width);
+      if (width < 960) {
+        await click(controls);
+        await waitPanel("controls");
+        await eventually(() => evaluate("Math.abs(document.querySelector('#paper-controls').getBoundingClientRect().right - document.querySelector('.question-paper').getBoundingClientRect().right) < 1"), "right-aligned pane");
+        await click(".paper-panel-close");
+        await waitPanel("none");
+      }
+    }
     // The wide Android layout also needs a reachable X, without restoring a
     // second DOM button or the bottom-sheet grab handle.
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: true });
@@ -220,7 +255,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     })()`), "single reachable wide Android scheme close control");
     await click(".scheme-pane .paper-scheme-close");
     await waitPanel("controls");
-    console.log("PASS compact mobile indicators, single scheme close control and shared panel dismissal on narrow and wide Android layouts");
+    console.log("PASS narrow Android shared tabs, scheme jump, focus, dismissal, breakpoint and wide Android scheme controls");
     assert.equal(await readFile(blocked, "utf8"), "", "no external network attempts");
     console.log("PASS 75% defaults, shared overlay dimensions, left/right geometry and scroll stability, rapid toggles, reduced motion, scheme teardown, zero network attempts");
   } finally { page.close(); }

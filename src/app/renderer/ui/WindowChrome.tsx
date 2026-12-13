@@ -8,8 +8,12 @@ import { useCallback, useEffect, useState } from "react";
  */
 export function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   return <button type="button" className="window-control sidebar-toggle" onClick={onToggle} title={collapsed ? "Show sidebar" : "Hide sidebar"} aria-label={collapsed ? "Show sidebar" : "Hide sidebar"} aria-expanded={!collapsed} aria-pressed={collapsed} aria-controls="app-sidebar">
-    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3" fill="none" stroke="currentColor" strokeWidth="1.6" /><rect x="6.2" y="7.8" width="3" height="8.4" rx="1" fill="currentColor" />{collapsed ? <path d="M13.6 9.4 16.4 12l-2.8 2.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /> : <path d="M16.4 9.4 13.6 12l2.8 2.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />}</svg>
+    <SidebarIcon collapsed={collapsed} />
   </button>;
+}
+
+export function SidebarIcon({ collapsed }: { collapsed: boolean }) {
+  return <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3" fill="none" stroke="currentColor" strokeWidth="1.6" /><rect x="6.2" y="7.8" width="3" height="8.4" rx="1" fill="currentColor" />{collapsed ? <path d="M13.6 9.4 16.4 12l-2.8 2.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /> : <path d="M16.4 9.4 13.6 12l2.8 2.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />}</svg>;
 }
 
 export function SidebarBrand({ onHome }: { onHome: () => void }) {

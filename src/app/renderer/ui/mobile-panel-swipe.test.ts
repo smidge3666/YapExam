@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindMobileSchemeSwipe, commitsSchemeSwipe, schemeSwipePosition } from "./mobile-scheme-swipe.js";
+import { bindMobilePanelSwipe, commitsPanelSwipe, panelSwipePosition } from "./mobile-panel-swipe.js";
 
 class FakeElement {
   scrollWidth = 100;
@@ -16,7 +16,7 @@ class FakeElement {
     return selector.split(",").some(value => this.selectors.includes(value.trim())) ? this : this.parentElement?.closest(selector) ?? null;
   }
   contains(target: FakeElement): boolean { return target === this || !!target.parentElement && this.contains(target.parentElement); }
-  querySelector() { return { offsetWidth: 300 }; }
+  querySelector(selector: string) { return selector === "#paper-controls" ? { offsetWidth: 300 } : null; }
   setAttribute(key: string, value: string) { this.attrs.set(key, value); }
   removeAttribute(key: string) { this.attrs.delete(key); }
 }
@@ -32,9 +32,8 @@ function fixture(initialOpen = false) {
   vi.stubGlobal("window", Object.assign(events, { getComputedStyle: (element: FakeElement) => ({ overflowX: element.overflowX }) }));
   let open = initialOpen;
   const commit = vi.fn((value: boolean) => { open = value; });
-  const preview = vi.fn();
   const available = vi.fn(() => true);
-  const dispose = bindMobileSchemeSwipe(host as unknown as HTMLElement, { available, open: () => open, preview, commit, settleMs: () => 280 });
+  const dispose = bindMobilePanelSwipe(host as unknown as HTMLElement, { available, open: () => open, commit, settleMs: () => 280 });
   const touch = (x: number, y = 100, target = paper, identifier = 1) => ({ clientX: x, clientY: y, target, identifier });
   const dispatch = (type: string, touches: ReturnType<typeof touch>[], changedTouches = touches, timeStamp = 100) => {
     const event = Object.assign(new Event(type, { cancelable: true }), { touches, changedTouches });
@@ -45,92 +44,100 @@ function fixture(initialOpen = false) {
   const start = (x = 150, target = paper) => dispatch("touchstart", [touch(x, 100, target)], undefined, 0);
   const move = (x: number, y = 100, target = paper) => dispatch("touchmove", [touch(x, y, target)], undefined, 200);
   const end = (x: number, target = paper) => dispatch("touchend", [], [touch(x, 100, target)], 400);
-  return { host, paper, querySelector, preview, commit, available, start, move, end, dispatch, touch, dispose };
+  return { host, paper, querySelector, commit, available, start, move, end, dispatch, touch, dispose };
 }
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-describe("mobile marking scheme gesture", () => {
+describe("mobile paper pane gesture", () => {
   it("opens from the middle and tracks actual displacement before committing", () => {
     const f = fixture();
     expect(f.start().defaultPrevented).toBe(false);
-    expect(f.move(180).defaultPrevented).toBe(true);
-    expect(f.host.styles.get("--scheme-swipe-x")).toBe("-270px");
-    expect(f.preview).toHaveBeenCalledExactlyOnceWith(true);
-    f.move(270);
-    expect(f.host.styles.get("--scheme-swipe-x")).toBe("-180px");
+    expect(f.move(120).defaultPrevented).toBe(true);
+    expect(f.host.styles.get("--panel-swipe-x")).toBe("270px");
+    f.move(30);
+    expect(f.host.styles.get("--panel-swipe-x")).toBe("180px");
     expect(f.commit).not.toHaveBeenCalled();
-    f.end(270);
+    f.end(30);
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(true);
-    expect(f.host.styles.get("--scheme-swipe-x")).toBe("0px");
+    expect(f.host.styles.get("--panel-swipe-x")).toBe("0px");
     vi.advanceTimersByTime(280);
-    expect(f.preview).toHaveBeenLastCalledWith(false);
-    expect(f.host.attrs.has("data-scheme-gesture")).toBe(false);
+    expect(f.host.attrs.has("data-panel-gesture")).toBe(false);
     f.dispose();
   });
 
   it("closes on the opposite swipe and restores a short or cancelled gesture", () => {
     const f = fixture(true);
-    f.start(250);
-    f.move(210);
-    expect(f.host.styles.get("--scheme-swipe-x")).toBe("-40px");
-    f.end(210);
+    f.start(50);
+    f.move(90);
+    expect(f.host.styles.get("--panel-swipe-x")).toBe("40px");
+    f.end(90);
     expect(f.commit).not.toHaveBeenCalled();
-    expect(f.host.styles.get("--scheme-swipe-x")).toBe("0px");
+    expect(f.host.styles.get("--panel-swipe-x")).toBe("0px");
     vi.advanceTimersByTime(280);
-    f.start(250);
-    f.move(130);
-    f.dispatch("touchcancel", [], [f.touch(130)]);
+    f.start(50);
+    f.move(170);
+    f.dispatch("touchcancel", [], [f.touch(170)]);
     expect(f.commit).not.toHaveBeenCalled();
-    expect(f.host.styles.get("--scheme-swipe-x")).toBe("0px");
+    expect(f.host.styles.get("--panel-swipe-x")).toBe("0px");
     vi.advanceTimersByTime(280);
-    f.start(250);
-    f.move(130);
-    f.end(130);
+    f.start(50);
+    f.move(170);
+    f.end(170);
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(false);
-    expect(f.host.styles.get("--scheme-swipe-x")).toBe("-300px");
+    expect(f.host.styles.get("--panel-swipe-x")).toBe("300px");
+    f.dispose();
+  });
+
+  it("allows a quick reversal on controls without waiting for the opening transition", () => {
+    const f = fixture();
+    f.start(); f.move(20); f.end(20);
+    const controls = new FakeElement([".controls-pane"], f.paper);
+    f.start(70, controls); f.move(220, 100, controls); f.end(220, controls);
+    expect(f.commit.mock.calls).toEqual([[true], [false]]);
+    vi.advanceTimersByTime(280);
+    expect(f.host.attrs.has("data-panel-gesture")).toBe(false);
     f.dispose();
   });
 
   it("yields to wrong-direction swipes, vertical scroll, microphone, drawing, and horizontal PDF panning", () => {
     const f = fixture();
-    f.start(); expect(f.move(30).defaultPrevented).toBe(false); f.end(30);
-    f.start(); expect(f.move(170, 220).defaultPrevented).toBe(false); f.end(170);
-    for (const selector of [".floating-audio-orb", ".answer-sheet-canvas", ".controls-pane", ".pdf-toolbar", "[data-gesture-exclude]", "input"]) {
+    f.start(); expect(f.move(270).defaultPrevented).toBe(false); f.end(270);
+    f.start(); expect(f.move(120, 220).defaultPrevented).toBe(false); f.end(170);
+    for (const selector of [".floating-audio-orb", ".answer-sheet-canvas", "button", ".pdf-toolbar", "[data-gesture-exclude]", "input"]) {
       const target = new FakeElement([selector], f.paper);
-      f.start(150, target); expect(f.move(280, 100, target).defaultPrevented).toBe(false); f.end(280, target);
+      f.start(150, target); expect(f.move(20, 100, target).defaultPrevented).toBe(false); f.end(20, target);
     }
     f.paper.scrollWidth = 300;
     f.paper.overflowX = "auto";
-    f.start(); expect(f.move(280).defaultPrevented).toBe(false); f.end(280);
+    f.start(); expect(f.move(20).defaultPrevented).toBe(false); f.end(20);
     f.paper.scrollWidth = 100;
     f.querySelector.mockReturnValue({});
-    f.start(); expect(f.move(280).defaultPrevented).toBe(false); f.end(280);
+    f.start(); expect(f.move(20).defaultPrevented).toBe(false); f.end(20);
     expect(f.commit).not.toHaveBeenCalled();
-    expect(f.preview).not.toHaveBeenCalled();
     f.dispose();
   });
 
   it("cancels when a second finger joins or the application becomes unavailable", () => {
     const f = fixture();
     f.start();
-    f.move(260);
-    f.dispatch("touchstart", [f.touch(260), f.touch(80, 100, f.paper, 2)]);
-    expect(f.host.styles.get("--scheme-swipe-x")).toBe("-300px");
+    f.move(40);
+    f.dispatch("touchstart", [f.touch(40), f.touch(80, 100, f.paper, 2)]);
+    expect(f.host.styles.get("--panel-swipe-x")).toBe("300px");
     vi.advanceTimersByTime(280);
-    f.start(); f.move(260);
+    f.start(); f.move(40);
     f.available.mockReturnValue(false);
-    f.end(260);
+    f.end(40);
     expect(f.commit).not.toHaveBeenCalled();
-    expect(f.host.styles.get("--scheme-swipe-x")).toBe("-300px");
+    expect(f.host.styles.get("--panel-swipe-x")).toBe("300px");
     f.dispose();
   });
 
   it("bounds displacement and distinguishes a fling from a slow short drag", () => {
-    expect(schemeSwipePosition(true, 500, 300)).toBe(0);
-    expect(schemeSwipePosition(false, -500, 300)).toBe(-300);
-    expect(commitsSchemeSwipe(true, 25, .7, 300)).toBe(true);
-    expect(commitsSchemeSwipe(true, 25, 0, 300)).toBe(false);
-    expect(commitsSchemeSwipe(true, -120, -1, 300)).toBe(false);
+    expect(panelSwipePosition(true, -500, 300)).toBe(0);
+    expect(panelSwipePosition(false, 500, 300)).toBe(300);
+    expect(commitsPanelSwipe(true, -25, -.7, 300)).toBe(true);
+    expect(commitsPanelSwipe(true, -25, 0, 300)).toBe(false);
+    expect(commitsPanelSwipe(true, 120, 1, 300)).toBe(false);
   });
 });

@@ -193,50 +193,65 @@ class MobileNavigationLifecycleTest {
             waitFor("Paper and controls not loaded", 40_000) {
                 yes("$paper?.dataset.activePanel==='controls' && Boolean(document.querySelector('.question-pane canvas'))")
             }
-            drag(opened, ".controls-pane", 100f) {
-                assertTrue("Analysis/Grading must not open the scheme",
-                    yes("!$paper.dataset.schemeGesture && !$frame.dataset.drawerMotion"))
+            val controls = "document.querySelector('#paper-controls')"
+            waitFor("Controls not anchored to the right") {
+                yes("Math.abs($controls.getBoundingClientRect().right-$paper.getBoundingClientRect().right)<1")
             }
-            drag(opened, ".controls-pane", -145f) {
-                waitFor("Session drawer did not track swipe over controls") { yes("$frame.dataset.drawerMotion==='drag'") }
+            drag(opened, ".controls-pane", 145f) {
+                waitFor("Right swipe should dismiss controls only") {
+                    yes("$paper.dataset.panelGesture==='drag' && !$frame.dataset.drawerMotion")
+                }
             }
-            waitFor("Session drawer did not open over controls") { yes("!$frame.dataset.drawerMotion && !$frame.classList.contains('rail-collapsed')") }
-            key(KeyEvent.KEYCODE_BACK)
-            waitFor("Back should return to controls") { yes("$frame.classList.contains('rail-collapsed') && $paper.dataset.activePanel==='controls'") }
-            click(".paper-controls-toggle")
-            waitFor("Controls did not close") { yes("$paper.dataset.activePanel==='none'") }
+            waitFor("Controls did not close") { yes("$paper.dataset.activePanel==='none' && !$paper.dataset.panelGesture") }
+            assertTrue("Expected compact toolbar with both toggles", yes("""
+                (() => {
+                    const bar = document.querySelector('.question-pane .pdf-toolbar');
+                    const left = bar.querySelector('.sidebar-toggle').getBoundingClientRect();
+                    const right = bar.querySelector('.paper-controls-toggle').getBoundingClientRect();
+                    return bar.offsetHeight<=45 && left.width>=44 && right.width>=44 &&
+                        left.left<innerWidth/4 && right.right>innerWidth*0.75 && bar.scrollWidth<=bar.clientWidth+1;
+                })()
+            """))
             fun fit(pane: String) {
                 js(opened, "(()=>{const s=document.querySelector('$pane .pdf-toolbar select');s.value=s.options[0].value;s.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
                 waitFor("PDF cannot fit viewport") { yes("(()=>{const e=document.querySelector('$pane .pdf-scroll');return e && e.scrollWidth<=e.clientWidth+1})()") }
             }
             fit(".question-pane")
-            drag(opened, question, 40f) {
-                waitFor("Scheme did not track peek") {
-                    yes("$paper.dataset.schemeGesture==='drag' && parseFloat($paper.style.getPropertyValue('--scheme-swipe-x'))<0")
+            drag(opened, question, -40f) {
+                waitFor("Pane did not follow partial swipe") {
+                    yes("$paper.dataset.panelGesture==='drag' && parseFloat($paper.style.getPropertyValue('--panel-swipe-x'))>0")
                 }
             }
-            waitFor("Peek committed unexpectedly") { yes("$paper.dataset.activePanel==='none' && !$paper.dataset.schemeGesture") }
-            drag(opened, question, 145f) {
-                waitFor("Scheme did not track full swipe") { yes("$paper.dataset.schemeGesture==='drag'") }
+            waitFor("Peek committed unexpectedly") { yes("$paper.dataset.activePanel==='none' && !$paper.dataset.panelGesture") }
+            drag(opened, question, -145f) {
+                waitFor("Pane did not track full swipe") { yes("$paper.dataset.panelGesture==='drag'") }
             }
-            waitFor("Scheme did not render", 40_000) {
-                yes("$paper.dataset.activePanel==='scheme' && !$paper.dataset.schemeGesture && Boolean(document.querySelector('.scheme-pane canvas'))")
+            waitFor("Controls did not reopen") { yes("$paper.dataset.activePanel==='controls' && !$paper.dataset.panelGesture") }
+            click("#session-tab-grading")
+            waitFor("Grading did not open") { yes("!document.querySelector('#session-panel-grading').hidden") }
+            click("#session-tab-scheme")
+            waitFor("Scheme did not render in the same pane", 40_000) {
+                yes("$paper.dataset.activePanel==='scheme' && Boolean($controls.querySelector('.scheme-pane canvas'))")
             }
             assertTrue("Exactly one sidebar toggle", yes("document.querySelectorAll('.sidebar-toggle').length===1"))
-            click(".paper-scheme-close")
-            waitFor("Scheme did not close") { yes("$paper.dataset.activePanel==='controls'") }
+            key(KeyEvent.KEYCODE_BACK)
+            waitFor("Back did not dismiss scheme") { yes("$paper.dataset.activePanel==='none'") }
             click(".paper-controls-toggle")
-            waitFor("Controls did not close") { yes("$paper.dataset.activePanel==='none'") }
-            drag(opened, question, -145f) {
+            waitFor("Grading selection was lost") { yes("$controls.dataset.open==='true' && !document.querySelector('#session-panel-grading').hidden") }
+            click(".paper-panel-close")
+            waitFor("Controls did not close") { yes("$paper.dataset.activePanel==='none' && getComputedStyle($controls).visibility==='hidden'") }
+            drag(opened, question, 145f) {
                 waitFor("Session sidebar did not follow finger") { yes("$frame.dataset.drawerMotion==='drag'") }
             }
-            waitFor("Session sidebar did not open") { yes("!$frame.dataset.drawerMotion && !$frame.classList.contains('rail-collapsed')") }
+            waitFor("Session sidebar did not open on the left") {
+                yes("!$frame.dataset.drawerMotion && !$frame.classList.contains('rail-collapsed') && document.querySelector('#app-sidebar').getBoundingClientRect().left<innerWidth/4")
+            }
             key(KeyEvent.KEYCODE_BACK)
             waitFor("Back did not close sidebar") { yes("$frame.classList.contains('rail-collapsed')") }
             click(".pdf-draw-toggle")
             waitFor("Writing controls did not appear") { yes("Boolean(document.querySelector('.mobile-writing-toolbar'))") }
             drag(opened, question, 145f) {
-                assertTrue("Writing must block navigation", yes("!$paper.dataset.schemeGesture && !$frame.dataset.drawerMotion"))
+                assertTrue("Writing must block navigation", yes("!$paper.dataset.panelGesture && !$frame.dataset.drawerMotion"))
             }
             assertTrue("Writing must retain paper", yes("$paper.dataset.activePanel!=='scheme' && $frame.classList.contains('rail-collapsed')"))
         } finally {

@@ -1,7 +1,7 @@
 import { bindInteractiveSwipe, resistSwipe, shouldCommitSwipe, SWIPE_SETTLE } from "./useInteractiveSwipe.js";
 
-const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .hold-to-talk[aria-pressed="true"], .app-shell[inert], .pdf-viewer[data-writing="true"], .question-paper[data-scheme-gesture]';
-const OTHER_GESTURE = '.mobile-pdf-menu, .model-picker-menu, .subject-session-options, .paper-session-options, input, textarea, select, [data-gesture-exclude], .pdf-writing-toolbar, [role="slider"], [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle, .mobile-panel-handle';
+const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .hold-to-talk[aria-pressed="true"], .app-shell[inert], .pdf-viewer[data-writing="true"], .question-paper[data-panel-gesture], .question-paper[data-active-panel="controls"], .question-paper[data-active-panel="scheme"], .mobile-pdf-menu, .model-picker-menu, .paper-session-options';
+const OTHER_GESTURE = '.mobile-pdf-menu, .model-picker-menu, .subject-session-options, .paper-session-options, input, textarea, select, [data-gesture-exclude], .pdf-writing-toolbar, [role="slider"], [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle';
 
 function excludedTarget(target: Element): boolean {
   // A claimed drag suppresses the button click. Keep dedicated gestures and
@@ -17,9 +17,8 @@ function excludedTarget(target: Element): boolean {
 export function bindMobileDrawerSwipe(
   getCollapsed: () => boolean | null,
   setOpen: (open: boolean) => void,
-  fromRight: () => boolean = () => false,
 ): () => void {
-  let opening = false, sign = 1, width = 300, right = false;
+  let opening = false, sign = 1, width = 300;
   let shell: HTMLElement | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let observer: MutationObserver | undefined;
@@ -43,13 +42,11 @@ export function bindMobileDrawerSwipe(
       (getCollapsed() === true || !!target.closest("#app-sidebar, .mobile-drawer-backdrop")),
     start: direction => {
       const collapsed = getCollapsed();
-      if (collapsed === null || (collapsed && document.querySelector('.question-paper[data-active-panel="scheme"]'))) return false;
-      const nextRight = fromRight();
-      const nextSign = (nextRight ? -1 : 1) * (collapsed ? 1 : -1);
+      if (collapsed === null) return false;
+      const nextSign = collapsed ? 1 : -1;
       if (nextSign !== direction) return false;
       clear();
       opening = collapsed;
-      right = nextRight;
       sign = nextSign;
       active = true;
       shell = document.querySelector<HTMLElement>(".app-frame");
@@ -58,7 +55,7 @@ export function bindMobileDrawerSwipe(
       expectedCollapsed = collapsed;
       if (shell) {
         observer = new MutationObserver(() => {
-          if (getCollapsed() !== expectedCollapsed || fromRight() !== right) clear();
+          if (getCollapsed() !== expectedCollapsed) clear();
         });
         observer.observe(shell, { attributes: true, attributeFilter: ["class", "inert"] });
         shell.setAttribute("data-drawer-motion", "drag");
@@ -71,7 +68,7 @@ export function bindMobileDrawerSwipe(
       render(opening ? advance : 1 - advance);
     },
     end: ({ offset, velocity, cancelled }) => {
-      if (!active || getCollapsed() !== opening || fromRight() !== right) { clear(); return; }
+      if (!active || getCollapsed() !== opening) { clear(); return; }
       const commit = !cancelled && offset * sign > 0 && shouldCommitSwipe(offset * sign, velocity * sign, Math.max(56, width * .28));
       const open = commit ? opening : !opening;
       expectedCollapsed = !open;

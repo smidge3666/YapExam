@@ -12,7 +12,7 @@ class FakeElement {
   closest(selector: string): FakeElement | null { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null; }
 }
 
-function fixture(collapsed = true, shellLeft = 0, fromRight = false, visual = false, reduced = false) {
+function fixture(collapsed = true, shellLeft = 0, visual = false, reduced = false) {
   const events = new EventTarget();
   const shell = new FakeElement([".app-shell"]);
   shell.left = shellLeft;
@@ -36,7 +36,7 @@ function fixture(collapsed = true, shellLeft = 0, fromRight = false, visual = fa
   const getCollapsed = vi.fn((): boolean | null => collapsed);
   const setOpen = vi.fn((open: boolean) => { collapsed = !open; changed?.(); });
   const externalState = (value: boolean) => { collapsed = value; changed?.(); };
-  const dispose = bindMobileDrawerSwipe(getCollapsed, setOpen, () => fromRight);
+  const dispose = bindMobileDrawerSwipe(getCollapsed, setOpen);
   const touch = (clientX: number, clientY = 100, target = main, identifier = 1) => ({ clientX, clientY, target, identifier });
   let time = 0;
   const dispatch = (type: string, touches: ReturnType<typeof touch>[], changedTouches = touches, cancelable = true) => {
@@ -97,7 +97,7 @@ describe("mobile sidebar drawer swipe", () => {
 
   it("clears a stale settle immediately when external Back closes the drawer", () => {
     vi.useFakeTimers();
-    const f = fixture(true, 0, false, true);
+    const f = fixture(true, 0, true);
     f.swipe(f.touch(100), f.touch(240));
     expect(f.attrs.get("data-drawer-motion")).toBe("settle");
     expect(f.styles.get("--drawer-progress")).toBe("1");
@@ -110,7 +110,7 @@ describe("mobile sidebar drawer swipe", () => {
   });
   it("clears the reduced-motion settle at zero delay", () => {
     vi.useFakeTimers();
-    const f = fixture(true, 0, false, true, true);
+    const f = fixture(true, 0, true, true);
     f.swipe(f.touch(100), f.touch(240));
     vi.advanceTimersByTime(0);
     expect(f.attrs.has("data-drawer-motion")).toBe(false);
@@ -134,12 +134,11 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispose();
   });
 
-  it.each([".controls-pane", ".pdf-toolbar"])("opens the session drawer from a button in %s", selector => {
-    const f = fixture(true, 0, true);
-    const button = new FakeElement(["button"], new FakeElement([selector], f.main));
-    expect(f.swipe(f.touch(260, 200, button), f.touch(130, 200, button)).move.defaultPrevented).toBe(true);
-    expect(f.setOpen).toHaveBeenCalledExactlyOnceWith(true);
-    expect(f.click().defaultPrevented).toBe(true);
+  it.each(['[data-active-panel="controls"]', '[data-active-panel="scheme"]', '[data-panel-gesture]'])("never opens behind a paper pane %s", selector => {
+    const f = fixture();
+    f.document.querySelector.mockImplementation(query => query.includes(selector) ? {} : null);
+    expect(f.swipe(f.touch(120), f.touch(250)).move.defaultPrevented).toBe(false);
+    expect(f.setOpen).not.toHaveBeenCalled();
     f.dispose();
   });
 
@@ -187,11 +186,11 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispose();
   });
 
-  it("opens from the right in a session and closes with a rightward swipe", () => {
-    const f = fixture(true, 44, true);
-    expect(f.swipe(f.touch(180), f.touch(300)).move.defaultPrevented).toBe(false);
-    expect(f.swipe(f.touch(220), f.touch(100)).move.defaultPrevented).toBe(true);
-    f.swipe(f.touch(150, 100, f.sidebar), f.touch(260, 100, f.sidebar));
+  it("always opens from the left, including a paper with a safe-area inset", () => {
+    const f = fixture(true, 44);
+    expect(f.swipe(f.touch(180), f.touch(60)).move.defaultPrevented).toBe(false);
+    expect(f.swipe(f.touch(100), f.touch(220)).move.defaultPrevented).toBe(true);
+    f.swipe(f.touch(260, 100, f.sidebar), f.touch(150, 100, f.sidebar));
     expect(f.setOpen.mock.calls).toEqual([[true], [false]]);
     f.dispose();
   });
@@ -221,9 +220,9 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispose();
   });
 
-  it("does not claim ink, orb, editable or sheet-handle targets", () => {
+  it("does not claim ink, orb, editable or answer-sheet targets", () => {
     const f = fixture();
-    const targets = ["input", ".floating-audio-orb", '.pdf-viewer[data-writing="true"]', ".answer-sheet-canvas", ".mobile-panel-handle", "[data-gesture-exclude]", ".scheme-selecting"]
+    const targets = ["input", ".floating-audio-orb", '.pdf-viewer[data-writing="true"]', ".answer-sheet-canvas", "[data-gesture-exclude]", ".scheme-selecting"]
       .map(selector => new FakeElement([selector], f.main));
     for (const target of targets) {
       const result = f.swipe(f.touch(10, 100, target), f.touch(100, 100, target));
