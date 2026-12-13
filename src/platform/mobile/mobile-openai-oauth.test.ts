@@ -160,18 +160,22 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
     const paths = mobile.appPaths(MOBILE_DATA_ROOT);
     const service = serviceToDispose = new mobile.PiNativeService(paths, native.credentials);
     async function login() {
-      const interaction = broker.begin("openai", owner);
+      const launches = bridge.openExternalUrl.mock.calls.length;
+      const interaction = broker.begin("openai", owner, url => native.openExternalUrl(url));
       const pending = service.connect("openai", interaction).finally(() => broker.finish("openai", interaction));
       // Avoid an unhandled rejection while the fake browser drives the callback.
       void pending.catch(() => undefined);
       try {
         await Promise.race([
           pending.then(() => { throw new Error("Login completed before callback"); }),
-          vi.waitFor(() => expect(broker.prompt("openai", owner)).toMatchObject({ kind: "manual", canOpenBrowser: true }), { timeout: 5_000 }),
+          vi.waitFor(() => expect(bridge.openExternalUrl).toHaveBeenCalledTimes(launches + 1), { timeout: 5_000 }),
         ]);
         expect(service.status("openai").state).toBe("connecting");
         const prompt = broker.prompt("openai", owner)!;
-        const url = new URL(broker.browserUrl("openai", prompt.id, owner));
+        expect(prompt.kind).toBe("info");
+        expect(() => broker.browserUrl("openai", prompt.id, owner)).toThrow();
+        expect(() => broker.respond("openai", prompt.id, owner, "response")).toThrow();
+        const url = new URL(bridge.openExternalUrl.mock.calls.at(-1)![0].url);
         expect(JSON.stringify(prompt)).not.toContain(url.href);
         // The mobile synchronous filesystem fallback throws ENOSYS. The actual
         // service must preload the identity before Pi asks for it synchronously.
@@ -180,11 +184,10 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
         expect(deviceId).toMatch(/^[0-9a-f-]{36}$/);
         expect(disk.stat(deviceFile).mode).toBe(0o600);
         expect(url.searchParams.get("ext_agent_host_id")).toBe("urn:uuid:" + deviceId);
-        await native.openExternalUrl(url.href);
         expect(bridge.openExternalUrl).toHaveBeenLastCalledWith({ url: url.href });
         const id = bridge.loopbackListen.mock.calls.at(-1)![0].id;
         const send = (requestId: string, state: string) => emit("loopback:request", {
-          id, requestId, method: "GET",
+          id, requestId, method: "GET", answered: requestId === "correct",
           url: "/auth/callback?" + new URLSearchParams({ state, client_id: "fixture-client", code: "fixture-code" }),
         });
         const previousRequests = bridge.httpOpen.mock.calls.length;
@@ -192,7 +195,7 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
         await vi.waitFor(() => expect(bridge.loopbackRespond).toHaveBeenCalledWith(expect.objectContaining({ requestId: "wrong", status: 400 })), { timeout: 5_000 });
         expect(bridge.httpOpen).toHaveBeenCalledTimes(previousRequests);
         send("correct", url.searchParams.get("state")!);
-        await vi.waitFor(() => expect(bridge.loopbackRespond).toHaveBeenCalledWith(expect.objectContaining({ requestId: "correct", status: 200 })), { timeout: 5_000 });
+        expect(bridge.loopbackRespond).not.toHaveBeenCalledWith(expect.objectContaining({ requestId: "correct" }));
         await vi.waitFor(() => expect(bridge.httpOpen).toHaveBeenCalledTimes(previousRequests + 1), { timeout: 5_000 });
         const post = bridge.httpOpen.mock.calls.at(-1)![0];
         expect(post).toMatchObject({

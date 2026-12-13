@@ -79,6 +79,7 @@ export function createMobileShellHost(options: {
     openPracticeDb,
     pickPdfFile: (slot, _peer) => native.pickPdfFile(slot),
     beginLogShare: (name, _peer) => native.beginLogShare(name),
+    automaticOpenAiOAuth: true,
     openExternalUrl: url => native.openExternalUrl(url),
     copyText: value => native.copyText(value),
     activeAnalysisPeer: () => peer.isLive() ? peer : null,

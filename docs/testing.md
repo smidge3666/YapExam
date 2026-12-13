@@ -415,3 +415,36 @@ These checks used disposable offline profiles and synthetic data. Android Back w
 Reproduced the navigation smoke failure on reviewed revision `5535bc7`: `YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs --ux-only` exited 1 at the removed subject-page `.page-actions` element (null `textContent`). The replacement assertion verifies exactly one enabled New session action in the Sessions heading, no redundant creation/import controls, and initially hidden/inert subject configuration. It also opens the existing paper-pair import dialog, checks both PDF selection actions and the disabled initial Create session action, then cancels back to the same subject. The smoke now uses the existing loopback-only main entry. Audited tracked scripts for the retired subject-page selectors and related session/navigation controls; remaining sidebar row selectors and open-paper overflow selectors are valid, and no other changes were needed.
 
 On the freshly rebuilt branch, all required checks passed: `npm run fixtures`, `npm test -- --maxWorkers=2` (1,677 passed, four skipped; 146 files passed, one skipped), typecheck, desktop/mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), and `git diff --check`. The mobile build retains its existing chunk-size warning. With `YAPEXAM_TEST_HEADLESS=1` and disposable profiles, `node scripts/smoke.mjs --ux-only` passed 14/14 checks (including the added import-workflow check), `node scripts/subject-session-cards-offline.mjs`, `node scripts/background-analysis-offline.mjs`, and `node scripts/ui-bugs-offline.mjs` all exited 0; the additional `node scripts/smoke.mjs core` passed 10/10 checks. No application code changed. The prior native Android acceptance limitations remain; no native device run or live provider request was made. Existing verification evidence is retained.
+
+## Android OpenAI browser sign-in
+
+On a fresh API 37 emulator, the owner signed in interactively on OpenAI's page in Chrome. The standard debug APK (SHA-256 `bb18fd4be3071e7f34f46992bb805366b1d7d3c4df71689441e86f2333ac44a0`) automatically launched the browser, accepted the loopback callback, resumed and received HTTP 200 for the token exchange. The owner confirmed Connected and the model list. No manual callback was used. A separate offline run observed the short service in foreground while Chrome covered the app. Android can [suspend cached apps](https://source.android.com/docs/core/perf/cached-apps-freezer), including the listener thread. The original failed session had no process-state trace to establish its exact cause.
+
+After restart, temporary verification builds used the saved connection and production native dispatch. Each check had a fixed route and prompt, exclusive local reservation, deadline, no redirects or retries and no exam data. The initial local check incorrectly required an output limit field that Pi omits for ChatGPT and stopped before network dispatch. Two live model requests followed.
+
+- `gpt-5.4-mini` with “Reply with READY.” returned HTTP 400 (unsupported). No replay. The status alone does not identify the rejected parameter.
+- A verification-only OpenAI model-list GET returned HTTP 200. A separate check selected `gpt-6-luna` from the intersection with the app catalog. “Reply with YES.” returned HTTP 200 and exactly `YES`. The test APK SHA-256 was `d4fc677a45ff93024efe5c6a1542ed740ade10a5dc7628710dce0bea8887bf53`.
+
+The one-off checks are excluded from the application. Production catalog behavior and QA guards are unchanged. This verifies a single interactive sign-in and focused inference on an emulator. Physical hardware, other plans, refresh after expiry and full exam workflows were outside this check.
+
+Offline regression checks passed on the final source. Vitest reported 1,672 passed and four skipped with two workers. Type checking, desktop and mobile builds, bundle purity, Capacitor sync, nine JVM tests, debug APK assembly and diff checks passed. The mobile build retained its chunk-size warning. The first integration run was interrupted by a concurrent fixture installation. The isolated API 37 rerun passed all seven scoped Android tests in 93.695 seconds, including Settings dismissal, simulated browser cancellation, stale state, duplicate codes, retry, Chrome return, model-list rendering, rejected reconnect and encrypted credential recovery after WebView reload.
+
+To repeat the offline device checks, generate fixtures and the mobile build, sync Capacitor, and use a fresh isolated API 37 emulator with Chrome initialized, airplane mode enabled and Wi-Fi and mobile data disabled. From `android/` run the following command and tap Continue fixture once on each of the two local Chrome pages. Do not manually switch back.
+
+```sh
+./gradlew --offline --max-workers=1 -PoauthFixture :app:testDebugUnitTest :app:assembleDebug :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.yapexam.app.nativebridge.OAuthLoopbackBridgeTest,com.yapexam.app.nativebridge.OAuthNativeTransportTest,com.yapexam.app.nativebridge.OAuthProtectedCommitTest,com.yapexam.app.nativebridge.OAuthDeviceIntegrationTest \
+  -Pandroid.testInstrumentationRunnerArguments.integratedOAuth=true
+```
+
+### PR #72 dismissal race follow-up
+
+After merging `origin/main` at `52048dc`, the built Settings regression failed on `01f5047`. The synthetic backend was connected, but the parent showed no provider after dismissal. Run `YAPEXAM_TEST_HEADLESS=1 node scripts/mobile-oauth-dismiss-offline.mjs` after `npm run build` to repeat the check with a disposable profile. The test holds the next 750 ms poll and commits immediately after a connecting snapshot, so the result is independent of machine speed.
+
+With the fix, dismissing an unfinished attempt left no provider. Retrying and dismissing after completion showed one provider and one model without restarting. Reopening displayed the model, including after a cancelled reconnect with a stale parent snapshot. A separate mobile bootstrap test held a reconnect during cancellation and verified that the router returned the original catalog when cancellation settled.
+
+- `npm test -- --maxWorkers=2` passed 1,684 tests with four skipped. All 94 focused tests passed, including mobile OAuth, Pi, router and QA guard checks.
+- Type checking, desktop and mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync and isolated debug APK assembly passed. The mobile build retained the chunk-size warning. Gradle reported the JVM test task up to date.
+- All seven scoped Android tests above passed on the offline API 37 emulator in 72.137 seconds. The local Chrome fixture verified callback validation, PKCE, model rendering, protected storage, rejected reconnect and WebView reload. It received exactly two synthetic exchanges across the successful login and rejected reconnect.
+
+This follow-up used disposable profiles and mocked providers only. No live authentication, model requests or paid calls were made.

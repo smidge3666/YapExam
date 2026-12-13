@@ -95,12 +95,29 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
   changed.current = onChanged;
   const s = PI_NATIVE_STRINGS[language];
   const request = { upstreamId: factory.id };
+  const automatic = isMobile() && factory.id === "openai";
+  const connecting = useRef(false);
+  useLayoutEffect(() => () => {
+    if (automatic && connecting.current) {
+      // The credential may already be committed while the last poll still
+      // says connecting. Reconcile the parent even after this dialog is gone.
+      const refresh = changed.current;
+      void window.harness["provider:native-cancel"]({ upstreamId: factory.id })
+        .then(refresh, refresh).catch(() => {});
+    }
+  }, [automatic, factory.id]);
 
   function present(next: PiNativeStatus): boolean {
     const prev = last.current;
+    connecting.current = next.state === "connecting";
     last.current = next;
     setStatus(next);
-    return !!prev && (prev.state !== next.state || prev.providerId !== next.providerId || prev.authType !== next.authType) && next.state !== "connecting";
+    if (!prev) {
+      // A reopen can beat the previous dialog's refresh.
+      return automatic && next.state === "connected" && !providers.some(row =>
+        row.kind === "pi-native" && row.id === next.providerId && row.connectionState === "connected");
+    }
+    return (prev.state !== next.state || prev.providerId !== next.providerId || prev.authType !== next.authType) && next.state !== "connecting";
   }
 
   function statusFailure() {
@@ -135,13 +152,14 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
   }, [factory.id, s.error]);
 
   useLayoutEffect(() => {
-    onLocked(busy !== null || status?.state === "connecting");
+    onLocked(automatic ? busy !== null && busy !== "connect" : busy !== null || status?.state === "connecting");
     return () => onLocked(false);
-  }, [busy, status?.state, onLocked]);
+  }, [automatic, busy, status?.state, onLocked]);
 
   async function run(action: Action, interactionId?: string, value?: string) {
     if (busyRef.current) return;
     busyRef.current = true; const ticket = ++generation.current;
+    if (action === "connect") connecting.current = true;
     setBusy(action); setError("");
     try {
       const api = window.harness;

@@ -39,7 +39,7 @@ class MainActivity : BridgeActivity() {
                 // The builder replaces listeners registered during plugin load;
                 // observe main-frame document replacement on the installed client.
                 (activeBridge.getPlugin("YapExamNative")?.instance as? YapExamNativePlugin)
-                    ?.resetLogShareDocument()
+                    ?.resetDocument()
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =

@@ -22,6 +22,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.util.concurrent.Executors
@@ -65,6 +66,7 @@ class OAuthDeviceIntegrationTest {
         assertTrue("Enable airplane mode before running the fixture", Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1)
         val retainScreenshots = InstrumentationRegistry.getArguments().getString("retainScreenshots") == "true"
         val auth = AtomicReference<Uri>()
+        val suppressBrowser = AtomicBoolean(true)
         val reject = AtomicBoolean(false)
         val challengeVerified = AtomicBoolean(false)
         val landing = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
@@ -132,7 +134,7 @@ class OAuthDeviceIntegrationTest {
                 val oauth = OAuthLoopbackBridge(activity, emit, launchBrowser = { owner, url ->
                     check(url.scheme == "https" && url.host == "auth.openai.com" && url.path == "/api/accounts/authorize")
                     auth.set(url)
-                    CustomTabsIntent.Builder().build().launchUrl(owner, Uri.parse("http://127.0.0.1:${landing.localPort}/landing"))
+                    if (!suppressBrowser.get()) CustomTabsIntent.Builder().build().launchUrl(owner, Uri.parse("http://127.0.0.1:${landing.localPort}/landing"))
                 }, foregroundApp = { /* Simulate BAL denial. Browser return must work. */ })
                 oauth.setResumed(true)
                 oauthField.set(plugin, oauth)
@@ -140,23 +142,22 @@ class OAuthDeviceIntegrationTest {
             assertTrue("Actual mobile harness failed to boot", eventually(35_000) { js(activity, "Boolean(window.harness)") == "true" })
             val file = FsBridge(context).resolve("${FsBridge.DATA_ROOT}/pi-native-auth/openai.json")
             assertTrue("Fixture must have a fresh isolated profile", !file.exists())
+            fun click(selector: String) {
+                assertTrue("Control unavailable: $selector", eventually(15_000) {
+                    js(activity, """(() => {
+                        const el = document.querySelector('$selector');
+                        if (!el || el.disabled) return false;
+                        el.click(); return true;
+                    })()""") == "true"
+                })
+            }
+            fun selectProvider() {
+                click(".provider-add-menu > button")
+                click(".provider-add-options button")
+                click(".native-factory-row[data-provider-id=openai]")
+            }
             fun begin() {
-                js(activity, """(() => { window.fixtureStage = 'starting'; (async () => {
-                    const req = {upstreamId:'openai'};
-                    const h = window.harness;
-                    if (!(await h['provider:native-connect'](req)).ok) { window.fixtureStage='connect-error'; return; }
-                    for (let i=0;i<100;i++) {
-                        const r=await h['provider:native-status'](req);
-                        if (r.ok && r.value.prompt?.canOpenBrowser) {
-                            window.fixtureStage='browser';
-                            const o=await h['provider:native-open']({...req,interactionId:r.value.prompt.id});
-                            if (!o.ok) window.fixtureStage='open-error';
-                            return;
-                        }
-                        await new Promise(r=>setTimeout(r,100));
-                    }
-                    window.fixtureStage='prompt-timeout';
-                })().catch(()=>{window.fixtureStage='unexpected-error'}); return true; })()""")
+                click(".native-provider .inline-row .primary-button")
                 assertTrue("Native OAuth browser never opened", eventually(20_000) { auth.get() != null })
             }
             fun state(): String {
@@ -165,12 +166,59 @@ class OAuthDeviceIntegrationTest {
                 eventually(3000) { value = js(activity, "window.fixtureStatus"); value != "\"pending\"" }
                 return value
             }
+            click(".sidebar-toggle")
+            click(".sidebar-footer button")
+            click(".settings-nav button:nth-child(4)")
+            selectProvider()
+            begin()
+            SystemClock.sleep(1200)
+            assertTrue("Unexpected manual action", js(activity, """
+                !document.querySelector('.native-provider input, .native-provider .panel-section button') &&
+                    Boolean(document.querySelector('.native-provider .status-dot.busy'))
+            """) == "true")
+            click(".pi-native-modal .close-button")
+            assertTrue("Dismiss did not cancel", eventually(10_000) { state() == "\"disconnected\"" })
+            assertTrue("Dismiss sent a request", tls.requests.get() == 0 && !file.exists())
+            auth.set(null)
+            selectProvider()
+            begin()
+            // Return from Chrome without a callback. The modal stays open for retry.
+            instrument.runOnMainSync {
+                val plugin = activity.bridge.getPlugin("YapExamNative").instance as YapExamNativePlugin
+                val field = YapExamNativePlugin::class.java.getDeclaredField("oauth").apply { isAccessible = true }
+                val bridge = field.get(plugin) as OAuthLoopbackBridge
+                bridge.setResumed(false)
+                bridge.setResumed(true)
+            }
+            assertTrue("Browser dismissal did not cancel", eventually(10_000) { state() == "\"disconnected\"" })
+            auth.set(null)
+            begin()
+            fun badCallback(query: String) {
+                Socket("127.0.0.1", 1455).use { socket ->
+                    socket.soTimeout = 5000
+                    socket.getOutputStream().write(("GET /auth/callback?$query HTTP/1.1\r\n" +
+                        "Host: 127.0.0.1:1455\r\nConnection: close\r\n\r\n").toByteArray())
+                    val response = socket.getInputStream().bufferedReader().readText()
+                    check(response.startsWith("HTTP/1.1 400 ") && !response.contains(query))
+                }
+            }
+            badCallback("state=stale&error=access_denied")
+            assertTrue("Stale callback consumed sign-in", state() == "\"connecting\"")
+            val expected = requireNotNull(auth.get().getQueryParameter("state"))
+            badCallback("state=$expected&code=first&code=second&client_id=fixture-client")
+            assertTrue("Ambiguous callback did not settle", eventually(10_000) { state() == "\"disconnected\"" })
+            assertTrue("Failed callback sent a token request", tls.requests.get() == 0 && !file.exists())
+            auth.set(null)
+            suppressBrowser.set(false)
             begin()
             Log.i("YapExamOAuthFixture", "integrated browser opened; complete fixture")
             assertTrue("Synthetic token exchange did not arrive", eventually(90_000) { (tls.requests.get() == 1 && challengeVerified.get()) || tls.failure.isNotEmpty() })
             assertTrue("Local token form or PKCE validation failed", challengeVerified.get() && tls.failure.isEmpty())
             assertTrue("App did not automatically regain focus", eventually(15_000) { hasFocus(activity) })
             assertTrue("Actual direct OpenAI login did not commit", eventually(20_000) { state() == "\"connected\"" && file.isFile })
+            assertTrue("Provider models not available", eventually(10_000) {
+                js(activity, "Boolean(document.querySelector('.native-provider .provider-model-list .line-row'))") == "true"
+            })
             val saved = file.readBytes()
             val encoded = JSONObject(saved.toString(Charsets.UTF_8)).getJSONObject("credential").getString("encrypted")
             assertTrue("Credential file is not private", Os.stat(file.absolutePath).st_mode and 511 == 384)
@@ -193,6 +241,7 @@ class OAuthDeviceIntegrationTest {
             assertTrue("Unexpected replay", tls.requests.get() == 2)
             Log.i("YapExamOAuthFixture", "integrated rejected exchange preserved credential")
             if (retainScreenshots) SystemClock.sleep(3000)
+            js(activity, "window.fixtureStage='reloading'")
             instrument.runOnMainSync { activity.bridge.webView.reload() }
             assertTrue("Reopened WebView did not boot", eventually(35_000) { js(activity, "Boolean(window.harness && !window.fixtureStage)") == "true" })
             assertTrue("Reopened provider is not connected", eventually(20_000) { state() == "\"connected\"" })

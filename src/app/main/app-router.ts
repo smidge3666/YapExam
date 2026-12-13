@@ -390,22 +390,30 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     const prompt = nativeInteractions.prompt(row.id, owner);
     return { providerId: connection?.id ?? null, state: nativeInteractions.active(row.id, owner) ? "connecting" : connection?.connectionState ?? "disconnected", authType: connection?.authType ?? null, prompt };
   });
+  // Android OpenAI dismissal must wait for a cancelled reconnect to release
+  // the attempt before the parent reads the previous credential's catalog.
+  let automaticLogin: Promise<unknown> | undefined;
   handle("provider:native-connect", async (request, peer) => {
     const row = await nativeFactory(request?.upstreamId);
     if (!row.oauthAvailable) throw appError(E.INVALID, "This native sign-in mode is unavailable.");
     const owner = nativeOwner(peer);
-    const interaction = nativeInteractions.begin(row.id, owner);
+    const automatic = host.automaticOpenAiOAuth && row.id === "openai";
+    const interaction = nativeInteractions.begin(row.id, owner, automatic ? url => host.openExternalUrl(url) : undefined);
     const cancel = () => { nativeInteractions.finish(row.id, interaction); };
     const detach = peer!.onReset(cancel);
-    void native.connect(row.id, interaction).catch((error: unknown) => {
-      if (!interaction.signal?.aborted) {
+    const login = native.connect(row.id, interaction).catch((error: unknown) => {
+      if (automatic && interaction.signal?.reason === "timeout") {
+        notify("Native provider", "OpenAI sign-in timed out. Please try again.");
+      } else if (!interaction.signal?.aborted) {
         log.warn("provider.native", "Native connection failed", { upstreamId: row.id });
         notify("Native provider", error instanceof PiNativeFault ? error.message : "Connection could not be completed. Check Providers and try again.");
       }
     }).finally(() => {
       detach();
       nativeInteractions.finish(row.id, interaction);
+      if (automaticLogin === login) automaticLogin = undefined;
     });
+    if (automatic) automaticLogin = login;
   });
   handle("provider:native-save-key", async (request, peer) => {
     const row = await nativeFactory(request?.upstreamId);
@@ -417,6 +425,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   handle("provider:native-cancel", async (request, peer) => {
     const row = await nativeFactory(request?.upstreamId);
     nativeInteractions.cancel(row.id, nativeOwner(peer)); native.cancel(row.id);
+    if (row.id === "openai" && automaticLogin) await automaticLogin;
   });
   handle("provider:native-disconnect", async (request, peer) => {
     const row = await nativeFactory(request?.upstreamId);

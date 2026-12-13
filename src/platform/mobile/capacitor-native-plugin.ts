@@ -169,6 +169,11 @@ async function listenLoopback(
   try {
     await listeners.add(bridge.addListener("loopback:request", event => {
       if (event.id !== id || closed) return;
+      if (event.answered) {
+        // Android already released Chrome. Pi still validates and exchanges the code.
+        void handler({ method: event.method, url: event.url }).catch(() => {});
+        return;
+      }
       const requestGeneration = generation;
       try {
         void handler({ method: event.method, url: event.url }).then(

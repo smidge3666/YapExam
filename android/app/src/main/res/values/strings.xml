@@ -4,4 +4,6 @@
     <string name="title_activity_main">YapExam</string>
     <string name="package_name">com.yapexam.app</string>
     <string name="custom_url_scheme">com.yapexam.app</string>
+    <string name="oauth_channel">Browser sign-in</string>
+    <string name="oauth_waiting">Waiting for OpenAI sign-in</string>
 </resources>

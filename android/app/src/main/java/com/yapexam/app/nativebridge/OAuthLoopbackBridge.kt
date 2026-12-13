@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
+import android.os.ResultReceiver
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -62,8 +64,14 @@ class OAuthLoopbackBridge(
         var matchingCallback = false
     }
     private data class BrowserCallback(val listenerId: String, val path: String, val state: String)
+    private class Automatic(val expected: BrowserCallback, val call: PluginCall) {
+        var claimed = false
+        var launched = false
+        val timer = Handler(Looper.getMainLooper())
+    }
     private class Listener(val id: String, val server: ServerSocket) {
         var closed = false
+        var automatic: Automatic? = null
         val clients = mutableSetOf<Socket>()
         val pending = mutableMapOf<String, Pending>()
     }
@@ -138,6 +146,11 @@ class OAuthLoopbackBridge(
                 remaining -= line.length + 2
                 require(remaining >= 0)
                 if (line.isEmpty()) break
+            }
+            val automatic = synchronized(lock) { listener.automatic }
+            if (automatic != null) {
+                handleAutomatic(listener, automatic, client, parts[0], target)
+                return
             }
             val requestId = UUID.randomUUID().toString()
             val pending = Pending(client, parts[0], JSObject()
@@ -216,6 +229,18 @@ class OAuthLoopbackBridge(
                 listener.pending.values.filter(::markDispatched).map { listener to it }
             } else emptyList()
         }
+        if (value) synchronized(lock) {
+            for (listener in listeners.values) {
+                val attempt = listener.automatic ?: continue
+                if (attempt.launched && !attempt.claimed) {
+                    // Chrome can resume us just before the socket worker claims
+                    // the callback. Give that race a bounded grace period.
+                    attempt.timer.postDelayed({
+                        if (synchronized(lock) { resumed }) failAutomatic(listener, attempt, "E_CANCELLED")
+                    }, graceMillis)
+                }
+            }
+        }
         if (value) Log.d(TAG, "Loopback resume dispatch: ${ready.size}")
         ready.forEach { (listener, pending) -> dispatch(listener, pending) }
     }
@@ -230,6 +255,95 @@ class OAuthLoopbackBridge(
         return url.encodedPath == expected.path && url.queryParameterValues("state") == listOf(expected.state) &&
             ((codes.size == 1 && !codes.single().isNullOrEmpty() && errors.isEmpty()) ||
                 (errors.size == 1 && !errors.single().isNullOrEmpty() && codes.isEmpty()))
+    }
+
+    private fun serviceIntent() = Intent(context, OAuthCallbackService::class.java)
+
+    // Called on the main thread. Arm the listener and confirm foreground
+    // promotion before launching Chrome, while we still have a visible Activity.
+    private fun startAutomatic(authorization: HttpUrl, parsed: Uri, call: PluginCall) {
+        val (listener, attempt) = synchronized(lock) {
+            val expected = requireNotNull(browserCallbackFor(authorization))
+            val listener = requireNotNull(listeners[expected.listenerId])
+            check(!destroyed && resumed && listener.automatic == null)
+            val attempt = Automatic(expected, call)
+            listener.automatic = attempt
+            listener to attempt
+        }
+        attempt.timer.postDelayed({ failAutomatic(listener, attempt, "E_TIMEOUT") }, 150_000)
+        val receiver = object : ResultReceiver(attempt.timer) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                try {
+                    synchronized(lock) {
+                        if (destroyed || listener.closed || attempt.claimed) return
+                        check(resultCode == 1 && resumed)
+                        attempt.launched = true
+                    }
+                    launchBrowser(context, parsed)
+                } catch (_: Exception) {
+                    failAutomatic(listener, attempt, "E_BROWSER")
+                }
+            }
+        }
+        try {
+            checkNotNull(context.startForegroundService(serviceIntent().putExtra("ready", receiver)))
+        } catch (_: Exception) {
+            failAutomatic(listener, attempt, "E_BROWSER")
+        }
+    }
+
+    private fun failAutomatic(listener: Listener, attempt: Automatic, code: String) {
+        synchronized(lock) {
+            if (listener.closed || attempt.claimed) return
+            attempt.claimed = true
+        }
+        close(listener)
+        attempt.call.reject("Browser authorization ended", code)
+    }
+
+    private fun handleAutomatic(listener: Listener, attempt: Automatic, client: Socket, method: String, target: String) {
+        val expected = attempt.expected
+        val url = runCatching { ("http://127.0.0.1" + target).toHttpUrl() }.getOrNull()
+        val matches = method == "GET" && target.substringBefore('?') == expected.path && '#' !in target &&
+            url?.encodedPath == expected.path && url.queryParameterValues("state") == listOf(expected.state)
+        val claimed = synchronized(lock) {
+            if (matches && !destroyed && !listener.closed && attempt.launched && !attempt.claimed) {
+                attempt.claimed = true
+                true
+            } else false
+        }
+        // Never pass stale, ambiguous, or unsolicited requests to Pi. A bad
+        // result bearing the correct state is terminal, including a denial.
+        val valid = claimed && url != null && url.queryParameterValues("error").isEmpty() &&
+            !url.queryParameterValues("code").singleOrNull().isNullOrBlank() &&
+            !url.queryParameterValues("client_id").singleOrNull().isNullOrBlank()
+        val message = if (valid) "Finishing sign-in in YapExam." else "Sign-in was not completed."
+        val body = ("<!doctype html><meta name=viewport content='width=device-width'><main>" +
+            message + (if (claimed) returnLink else "") + "</main>").toByteArray()
+        val status = if (valid) "200 OK" else "400 Bad Request"
+        // Chrome must never wait for JavaScript in a hidden WebView. Even a
+        // disconnected browser does not invalidate an already received code.
+        runCatching {
+            client.getOutputStream().apply {
+                write(("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
+                    "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n" +
+                    "Connection: close\r\nContent-Length: ${body.size}\r\n\r\n").toByteArray())
+                write(body)
+                flush()
+            }
+        }
+        if (!claimed) return
+        attempt.timer.removeCallbacksAndMessages(null)
+        returnToApp(listener)
+        if (valid) {
+            try {
+                emit("loopback:request", JSObject().put("id", listener.id).put("requestId", UUID.randomUUID().toString())
+                    .put("method", method).put("url", target).put("answered", true))
+                attempt.call.resolve()
+                return
+            } catch (_: Exception) { /* Report only a fixed failure below. */ }
+        }
+        attempt.call.reject("Browser authorization failed", "E_CALLBACK")
     }
 
     private fun returnToApp(listener: Listener) {
@@ -372,7 +486,13 @@ class OAuthLoopbackBridge(
 
     private fun close(listener: Listener) {
         synchronized(lock) {
+            if (listener.closed) return
             listener.closed = true
+            listener.automatic?.let { attempt ->
+                attempt.timer.removeCallbacksAndMessages(null)
+                runCatching { context.stopService(serviceIntent()) }
+                if (!attempt.claimed) attempt.call.reject("Browser authorization ended", "E_CANCELLED")
+            }
             if (listeners[listener.id] === listener) {
                 if (browserCallback?.listenerId == listener.id) browserCallback = null
                 listeners.remove(listener.id)
@@ -421,6 +541,10 @@ class OAuthLoopbackBridge(
         Handler(Looper.getMainLooper()).post {
             var expected: BrowserCallback? = null
             try {
+                if (authorization.host == "auth.openai.com" && authorization.encodedPath == "/api/accounts/authorize") {
+                    startAutomatic(authorization, parsed, call)
+                    return@post
+                }
                 synchronized(lock) {
                     check(!destroyed)
                     expected = browserCallbackFor(authorization)
@@ -436,6 +560,10 @@ class OAuthLoopbackBridge(
                 call.reject("External browser could not be opened", "E_BROWSER")
             }
         }
+    }
+
+    fun resetDocument() {
+        synchronized(lock) { listeners.values.toList() }.forEach { close(it) }
     }
 
     fun destroy() {

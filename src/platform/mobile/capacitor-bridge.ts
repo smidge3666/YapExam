@@ -14,7 +14,7 @@ export type BridgeEvents = {
   "http:chunk": Id & { data: string };
   "http:end": Id;
   "http:error": Id;
-  "loopback:request": Id & { requestId: string; method: string; url: string };
+  "loopback:request": Id & { requestId: string; method: string; url: string; answered?: boolean };
   "speech:open": Id & { status: number };
   "speech:message": Id & { text?: string; data?: string };
   "speech:error": Id & { status?: number };

@@ -26,17 +26,38 @@ function safeText(value: string): string {
 export class PiNativeInteractionBroker {
   #pending = new Map<string, Pending>();
 
-  begin(upstreamId: string, owner: Owner): AuthInteraction {
+  begin(upstreamId: string, owner: Owner, autoOpen?: (url: string) => Promise<void>): AuthInteraction {
     if (!owner.live() || this.#pending.has(upstreamId)) throw cancelled();
     const p: Pending = { owner, controller: new AbortController(), view: null };
     this.#pending.set(upstreamId, p);
     const active = () => this.#pending.get(upstreamId) === p && owner.live() && !p.controller.signal.aborted;
+    // Native expiry owns socket cleanup. Bound the whole interaction too,
+    // including lost bridge events and a stalled token exchange.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (active()) p.controller.abort("timeout");
+      }, ms);
+    };
+    if (autoOpen) {
+      deadline(165_000);
+      p.controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+    }
     const show = (view: Omit<PiNativePrompt, "id">) => { p.view = { id: randomUUID(), ...view }; };
     return {
       signal: p.controller.signal,
       notify: event => {
+        // Pi binds before notifying and enters its server cleanup block only
+        // after calling prompt. Let an already cancelled mobile flow get there.
+        if (autoOpen && !active()) return;
         if (!active()) throw cancelled();
         if (event.type === "auth_url") {
+          if (autoOpen) {
+            p.url = event.url;
+            show({ kind: "info", message: "Waiting for browser authorization…" });
+            return;
+          }
           p.url = validatedNativeBrowserUrl(event.url);
           if (p.resolve && p.view?.kind === "manual") p.view = { ...p.view, canOpenBrowser: true };
           else if (!p.resolve) show({ kind: "browser", message: "Open your browser to authorize this connection.", canOpenBrowser: true });
@@ -47,6 +68,7 @@ export class PiNativeInteractionBroker {
           p.canCopyCode = event.copyCodeOnConfirm !== false;
           show({ kind: "device", message: "Enter this user code in your browser to authorize the connection.", userCode: event.userCode, canOpenBrowser: !!p.url, canCopyCode: p.canCopyCode });
         } else if (!p.resolve) {
+          if (autoOpen && event.type === "progress") deadline(60_000);
           // Progress after authorization must retire the previous browser/device action.
           p.url = undefined;
           p.canCopyCode = false;
@@ -55,6 +77,28 @@ export class PiNativeInteractionBroker {
       },
       prompt: prompt => new Promise<string>((resolve, reject) => {
         if (!active() || p.resolve || prompt.signal?.aborted) { reject(cancelled()); return; }
+        if (autoOpen) {
+          // Keep Pi's cancellation race, but never register a manual responder
+          // or give the renderer a browser action. Only the listener can win.
+          if (prompt.type !== "manual_code" || !p.url) { reject(cancelled()); return; }
+          const url = validatedNativeBrowserUrl(p.url);
+          p.url = undefined;
+          const abort = () => {
+            prompt.signal?.removeEventListener("abort", abort);
+            p.controller.signal.removeEventListener("abort", abort);
+            reject(cancelled());
+          };
+          prompt.signal?.addEventListener("abort", abort, { once: true });
+          p.controller.signal.addEventListener("abort", abort, { once: true });
+          void autoOpen(url).catch((error: unknown) => {
+            const code = (error as { code?: unknown } | null)?.code;
+            if (active() && (code === "E_TIMEOUT" || code === "E_CANCELLED")) {
+              p.controller.abort(code === "E_TIMEOUT" ? "timeout" : "cancelled");
+            }
+            abort();
+          });
+          return;
+        }
         const kind = prompt.type === "manual_code" ? "manual" : prompt.type;
         const options = prompt.type === "select" ? prompt.options.map(({ id, label }) => ({ id, label: safeText(label) })) : undefined;
         if (options && (!options.length || options.some(option => !option.id || option.id.length > 4096 || /[\r\n\0]|:\/\//.test(option.id)) || new Set(options.map(option => option.id)).size !== options.length)) { reject(cancelled()); return; }
