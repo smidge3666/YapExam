@@ -10,7 +10,7 @@ const rows = [row("Older paper", "2026-12-09T12:00:00Z"), row("Latest paper with
 function render(mobile: boolean, sessions = rows, subjects = [subject], query = "") {
   vi.stubGlobal("document", { documentElement: { dataset: { mobile: String(mobile) } } });
   return renderToStaticMarkup(<RecentSessions rows={sessions} subjects={subjects} selectedSubject={null} query={query}
-    onOpenSession={vi.fn()} onBrowse={vi.fn()} onSubjects={vi.fn(async () => {})} />);
+    onOpenSession={vi.fn()} onBrowse={vi.fn()} onOpenSubject={vi.fn()} onSubjects={vi.fn(async () => {})} />);
 }
 
 afterEach(() => vi.unstubAllGlobals());

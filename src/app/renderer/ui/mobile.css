@@ -248,7 +248,10 @@
     overflow-wrap: anywhere;
     text-align: center;
   }
-  :root[data-mobile="true"] .session-card-row { align-items: stretch; }
+  :root[data-mobile="true"] .subject-session-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%, 124px),1fr)); gap:10px; }
+  :root[data-mobile="true"] .subject-session-card { border-radius:var(--mobile-card-radius); }
+  :root[data-mobile="true"] .subject-session-title { height:44px; line-height:44px; padding-right:44px; }
+  :root[data-mobile="true"] .subject-session-options button { min-height:44px; border-radius:var(--mobile-pill-radius); }
   :root[data-mobile="true"] .nav-item,
   :root[data-mobile="true"] .session-entry,
   :root[data-mobile="true"] .folder-name,
@@ -290,7 +293,6 @@
   :root[data-mobile="true"] .subject-settings-toggle,
   :root[data-mobile="true"] button.row { min-width: 44px; min-height: 44px; }
   :root[data-mobile="true"] .folder-toggle { flex-basis: 44px; }
-  :root[data-mobile="true"] .session-card-row > .card { overflow-wrap: anywhere; }
   :root[data-mobile="true"] .question-paper-page .page-bar {
     gap: 8px;
     padding: 0 8px 4px;

@@ -156,7 +156,7 @@ async function runUx(userData, launch, stop, check) {
   let page;
   try {
     const port = await freePort();
-    page = await connectTestPage(port,launch(port));
+    page = await connectTestPage(port,launch(port, "ignore", await loopbackMainEntry(userData)));
     const evaluate = expr => page.evaluate(expr);
     const poll = (expr,label) => eventually(() => evaluate(expr),label);
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
@@ -165,7 +165,34 @@ async function runUx(userData, launch, stop, check) {
     check("Distinct Home, Subjects, Practice and Sessions labels",await evaluate("(() => { const nav=[...document.querySelectorAll('.sidebar-main-nav button')].map(b=>b.textContent.trim()); return nav[0]?.includes('HOME') && nav[1]?.includes('SUBJECTS') && nav[2]?.includes('PRACTICE') && document.querySelector('.sidebar-section-head .section-label').textContent==='SESSIONS' && !document.querySelector('.sidebar-subjects-button'); })()"));
     await click(".folder-name");
     await poll("Boolean(document.querySelector('.subject-settings-toggle'))","subject page");
-    check("Subject header only contains the new-session action",await evaluate("document.querySelector('.page-actions').textContent.includes('New session') && !document.querySelector('.page-actions').textContent.includes('New subject') && document.querySelector('#subject-configuration').hidden"));
+    check("Subject has one Sessions add action, no redundant creation/import controls and hidden configuration",await evaluate(`(() => {
+      const subject = document.querySelector('main .page');
+      const heading = subject?.querySelector('.subject-sessions-head');
+      const configuration = subject?.querySelector('#subject-configuration');
+      if (!subject || !heading || !configuration) return false;
+      const add = heading.querySelector('button[aria-label="New session"]');
+      const actions = [...subject.querySelectorAll('button')].filter(b =>
+        [b.textContent.trim(), b.getAttribute('aria-label'), b.title].some(label =>
+          /^(?:new|create) (?:session|subject)$|^import(?: pdfs| paper pair)?$/i.test(label ?? '')));
+      return heading.querySelector('h2')?.textContent === 'Sessions'
+        && heading.querySelectorAll('button').length === 1 && !!add && !add.disabled
+        && actions.length === 1 && actions[0] === add
+        && !subject.querySelector('.page-actions')
+        && configuration.hidden && configuration.inert;
+    })()`));
+    await click('.subject-sessions-head button[aria-label="New session"]');
+    await poll("document.querySelector('.modal-header h2')?.textContent==='Import paper pair'","existing import workflow");
+    check("Sessions add opens the existing question and scheme import workflow",await evaluate(`(() => {
+      const modal = document.querySelector('.modal-backdrop .modal');
+      const slots = [...(modal?.querySelectorAll('.pdf-slot') ?? [])];
+      const create = [...(modal?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Create session');
+      return Boolean(modal?.querySelector('input[placeholder="Question paper filename"]'))
+        && slots.length === 2 && slots[0].textContent.includes('Question paper')
+        && slots[1].textContent.includes('Answer scheme') && slots.every(b => !b.disabled)
+        && create?.disabled && !modal.querySelector('select');
+    })()`));
+    await evaluate(`${button("Cancel","document.querySelector('.modal')")}.click()`);
+    await poll("!document.querySelector('.modal-backdrop') && document.querySelector('.subject-hero h1')?.textContent==='UX Physics' && document.querySelector('#subject-configuration')?.hidden","import cancelled on same subject");
     await click(".subject-settings-toggle");
     check("Delete subject is within expanded settings",await poll("!document.querySelector('#subject-configuration').hidden && document.querySelector('.subject-danger-zone button').textContent==='Delete subject'","subject settings"));
     await click(".sidebar-subjects-tab");

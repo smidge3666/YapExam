@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { withTestElectron, freePort, connectTestPage, eventually } from "./test-electron.mjs";
 import { loopbackMainEntry, pageHelpers } from "./smoke/harness.mjs";
@@ -10,7 +10,8 @@ import { loopbackMainEntry, pageHelpers } from "./smoke/harness.mjs";
 const subjectId = "a".repeat(32);
 const a = { subjectId, sessionId: "b".repeat(32) };
 const b = { subjectId, sessionId: "c".repeat(32) };
-const names = ["Background A", "Background B"];
+const card = { subjectId, sessionId: "d".repeat(32) };
+const names = ["Background A", "Background B", "Background card"];
 function fixturePdf() {
   const content = "0 0 0 rg 80 650 100 8 re f";
   const objects = ["<< /Type /Catalog /Pages 2 0 R >>",
@@ -70,16 +71,42 @@ await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 try {
   await withTestElectron("yapexam-background-analysis-", async (profile, launch) => {
     const pdf = fixturePdf(), fingerprint = { bytes: pdf.length, sha256: createHash("sha256").update(pdf).digest("hex") };
-    for (const [i, address] of [a,b].entries()) {
+    for (const [i, address] of [a,b,card].entries()) {
       const dir = join(profile, "subjects", subjectId, "sessions", address.sessionId);
       await mkdir(dir, {recursive:true});
       await Promise.all(["question", "scheme"].map(slot => writeFile(join(dir, slot + ".pdf"), pdf)));
       await writeFile(join(dir, "session.json"), JSON.stringify({version:1, id:address.sessionId, subjectId, name:names[i], createdAt:new Date().toISOString(),
         questionPdf:{fileName:"question.pdf",...fingerprint}, schemePdf:{fileName:"scheme.pdf",...fingerprint}, pairing:"unknown",pairingNote:null,pageRanges:{question:"1",scheme:"1"}}));
     }
-    await writeFile(join(profile,"subjects",subjectId,"subject.json"), JSON.stringify({version:1,id:subjectId,name:"Background subject",createdAt:new Date().toISOString(),sessionCount:2,
+    await writeFile(join(profile,"subjects",subjectId,"subject.json"), JSON.stringify({version:1,id:subjectId,name:"Background subject",createdAt:new Date().toISOString(),sessionCount:3,
       settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]}}));
     const port = await freePort(), entry = await loopbackMainEntry(profile);
+    // Gate one synthetic failure at the actual IPC boundary, before the Harness
+    // close. The subsequent retry uses the unmodified router and real loopback run.
+    const trace = join(profile, "card-delete-trace"), failGate = join(profile, "release-card-close");
+    await writeFile(trace, "");
+    const wrapper = await readFile(entry, "utf8");
+    await writeFile(entry, `
+      import { ipcMain } from "electron";
+      import { appendFileSync, existsSync } from "node:fs";
+      const trace = message => appendFileSync(${JSON.stringify(trace)}, message + String.fromCharCode(10));
+      const handle = ipcMain.handle.bind(ipcMain);
+      let failOnce = true;
+      ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
+        if (request?.sessionId === ${JSON.stringify(card.sessionId)}) {
+          if (channel === "session:delete") trace("delete");
+          if (channel === "analysis:closeHarness" && !request.checkOnly && !request.keepActiveAnalysis && failOnce) {
+            failOnce = false;
+            trace("close held");
+            const deadline = Date.now() + 15000;
+            while (!existsSync(${JSON.stringify(failGate)}) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+            return {ok:false,error:{code:"E_INTERNAL",message:"Synthetic Harness teardown failure",detail:null,retryable:true}};
+          }
+        }
+        return fn(event, request);
+      });
+      ${wrapper}
+    `);
     const page = await connectTestPage(port, launch(port,"ignore",entry,["--password-store=basic"]));
     try {
       const {evaluate, openPaper} = pageHelpers(page);
@@ -122,6 +149,63 @@ try {
       await poll(`${row(names[0])}?.classList.contains('grey')`,"A completion refreshes unselected row");
       assert.equal((await state(a)).structure.state,"ready");
       console.log("PASS re-entry restores Stop and counters; detached completion updates only the settled row");
+      await openPaper(names[2]); holdVision = true; await start();
+      await eventually(()=>held.length===2,"card's two page calls held",30000);
+      await click("Background subject");
+      await poll("document.querySelector('.subject-hero h1')?.textContent==='Background subject' && document.querySelectorAll('.subject-session-card').length===3", "subject card screen");
+      const openCardDelete = async () => {
+        await click("Session actions for Background card",".subject-session-grid");
+        await click("Delete Background card",".subject-session-grid");
+        await poll("document.querySelector('dialog.card-delete-dialog[open]')?.textContent.includes('Analysis is still running') && document.activeElement?.textContent.trim()==='Cancel'", "active card warning and Cancel focus");
+      };
+      const cardFocusRestored = () => poll("!document.querySelector('dialog.card-delete-dialog[open]') && document.activeElement?.getAttribute('aria-label')==='Session actions for Background card'", "card overflow focus restored");
+      const key = async (key, modifiers = 0) => {
+        const code = key === "Tab" ? 9 : 27;
+        await page.send("Input.dispatchKeyEvent",{type:"keyDown",key,code:key,windowsVirtualKeyCode:code,modifiers});
+        await page.send("Input.dispatchKeyEvent",{type:"keyUp",key,code:key,windowsVirtualKeyCode:code,modifiers});
+      };
+      await openCardDelete();
+      await click("Cancel","dialog.card-delete-dialog");
+      await cardFocusRestored();
+      assert.equal((await state(card)).status,"running");
+      assert.equal(held.length,2);
+      assert.equal(await readFile(trace,"utf8"),"");
+      await openCardDelete();
+      await click("Stop and delete","dialog.card-delete-dialog");
+      await eventually(async()=> (await readFile(trace,"utf8")).includes("close held"),"held close request");
+      await poll("document.querySelector('dialog.card-delete-dialog[open]')?.dataset.mobileBackBlocked==='true' && [...document.querySelectorAll('dialog.card-delete-dialog button')].every(b=>b.disabled) && document.activeElement?.id==='card-delete-title'", "busy confirmation locks both actions and focuses heading");
+      await key("Tab"); await key("Tab",8); await key("Escape");
+      await poll("document.querySelector('dialog.card-delete-dialog[open]') && document.activeElement?.id==='card-delete-title'", "busy Tab and Escape cannot leave dialog");
+      await page.send("Input.dispatchMouseEvent",{type:"mousePressed",x:5,y:5,button:"left",buttons:1,clickCount:1});
+      await page.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:5,y:5,button:"left",buttons:0,clickCount:1});
+      assert.equal(await evaluate("!!document.querySelector('dialog.card-delete-dialog[open]')"),true);
+      await writeFile(failGate,"release");
+      await poll("document.querySelector('dialog.card-delete-dialog [role=alert]')?.textContent==='Synthetic Harness teardown failure' && document.activeElement?.textContent.trim()==='Cancel' && [...document.querySelectorAll('dialog.card-delete-dialog button')].every(b=>!b.disabled)", "teardown failure visible and dialog usable again");
+      assert.equal(await readFile(trace,"utf8"),"close held\n");
+      const cardDir = join(profile,"subjects",subjectId,"sessions",card.sessionId);
+      assert.deepEqual(await readFile(join(cardDir,"question.pdf")),pdf);
+      assert.deepEqual(await readFile(join(cardDir,"scheme.pdf")),pdf);
+      assert.equal((await state(card)).status,"running");
+      await key("Escape");
+      await cardFocusRestored();
+      await openPaper(names[2]);
+      await poll("[...document.querySelectorAll('.analysis-actions button')].some(b=>b.textContent.trim()==='Stop'&&!b.disabled)", "failed deletion leaves paper reopenable");
+      await click("Background subject");
+      await poll("document.querySelectorAll('.subject-session-card').length===3","return to cards");
+      await openCardDelete();
+      const cardCancelledBefore = cancelledVision;
+      await click("Stop and delete","dialog.card-delete-dialog");
+      await eventually(()=>cancelledVision===cardCancelledBefore+2,"card run cancelled without provider replies",15000);
+      await poll("document.querySelectorAll('.subject-session-card').length===2 && !document.querySelector('dialog.card-delete-dialog[open]') && document.activeElement===document.querySelector('.subject-sessions-head button')","deleted card and Add focus");
+      assert.equal(await stat(cardDir).then(()=>true,error=>{if(error.code==="ENOENT")return false;throw error;}),false);
+      assert.equal(await readFile(trace,"utf8"),"close held\ndelete\n");
+      assert.deepEqual((await value("session:list",{subjectId})).map(s=>s.id).sort(),[a.sessionId,b.sessionId].sort());
+      assert.equal((await state(a)).structure.state,"ready");
+      await openPaper(names[1]);
+      await eventually(async()=>{const result=await evaluate(`window.harness["grading:state"](${JSON.stringify(run)})`);return result.ok&&result.value.rows.some(r=>r.unitId===unit.unitId&&r.grade?.finalMarks===1);},"B retained grade after reopening",15000);
+      release();
+      console.log("PASS active card Cancel preserves run; busy focus/escape/backdrop locked; failed teardown preserves PDFs and retry/reopen; confirmed retry cancels only target and restores Add focus");
+
       await openPaper(names[0]); holdVision = true; await start("Analyze all again");
       await eventually(()=>held.length===2,"fresh A held",30000);
       await openPaper(names[1]); await start("Analyze all again");
