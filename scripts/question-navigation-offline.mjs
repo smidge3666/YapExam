@@ -46,7 +46,7 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     import { ipcMain } from "electron";
     import { readFile, writeFile } from "node:fs/promises";
     const handle = ipcMain.handle.bind(ipcMain);
-    let failed = false;
+    let failed = false, failedRead = false;
     let opens = 0, closes = 0;
     ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
       if (channel === "voice:sessionOpen") {
@@ -60,6 +60,10 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
       if (channel === "voice:sessionClose") {
         await writeFile(${JSON.stringify(closeCount)}, String(++closes));
         return {ok:true,value:undefined};
+      }
+      if (channel === "answer:get" && request.unitId === "1(a)" && !failedRead) {
+        failedRead = true;
+        return {ok:false,error:{code:"E_ANSWER_BUSY",message:"Synthetic read failure",detail:null,retryable:true}};
       }
       if (channel === "answer:draftSave") {
         if (request.text === "coalesced navigation draft") await new Promise(resolve => setTimeout(resolve, 1500));
@@ -136,6 +140,9 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await poll("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]')?.disabled === false", "navigation available");
     await evaluate("document.activeElement.blur()");
     await press("s");
+    await poll("!!document.querySelector('.answer-read-error button')", "failed answer read offers Retry");
+    assert.equal(await evaluate("document.querySelector('.hold-to-talk').disabled && document.querySelector('.answer-send').disabled"), true);
+    await evaluate("document.querySelector('.answer-read-error button').click()");
     await waitUnit(address.unitId);
     const menu = ".paper-session-menu-toggle";
     const paperControls = ".paper-controls-toggle";
