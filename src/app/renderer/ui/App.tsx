@@ -2239,7 +2239,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     }).catch(() => {});
     return () => { current = false; };
   }, [settingsOpen]);
-  const startOrb = async (admit: () => boolean): Promise<boolean> => {
+  const startOrb = async (admit: () => boolean, mode: "hold" | "toggle"): Promise<boolean> => {
     const current = () => {
       const context = voiceContext.current;
       const composer = document.querySelector(".pdf-composer-island");
@@ -2251,7 +2251,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     const address = current();
     if (!sessionVoice || !address || !await drafts.load(address) || !await drafts.flush(address) ||
         current() !== address || !admit()) return false;
-    void sessionVoice.startStreaming(address, "hold", freshUnits.current.has(address.unitId));
+    void sessionVoice.startStreaming(address, mode, freshUnits.current.has(address.unitId));
     return sessionVoice.isStreaming;
   };
   useEffect(() => {

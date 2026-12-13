@@ -483,6 +483,14 @@ PR #73 review follow-up: inactive Android microphone and previous-question bindi
 
 PR #73 integration with `origin/main` at `3114235`: resolved only the testing documentation conflict, retaining both branches’ verification records. Full Vitest passed (1,695 tests, four skipped), typecheck, desktop/mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), and diff checks passed. The headless settings smoke passed 30/30 on an unchanged rerun after an initial synthetic speech-notification timeout. Existing mobile chunk-size warning remains; no native Android device or live provider testing was performed.
 
+## Mobile paper microphone orb
+
+After the desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/mobile-orb-offline.mjs`. This uses the mobile layout in a disposable 360 × 800 Electron renderer with emulated touch input, a fake Chromium microphone and loopback speech. It leaves Formatter unconfigured so finalized transcripts remain available for draft checks. Run `YAPEXAM_TEST_HEADLESS=1 node scripts/speech-navigation-offline.mjs` for desktop speech and automatic formatting.
+
+Both checks passed. The mobile run measured the orb within one CSS pixel of the contact through transcript growth and question switches, verified distinct drafts on one microphone track and connection, and checked release, cancellation, reset, Undo, blur and reduced motion. The zoomed paper retained its scroll offsets during a drag below the navigation threshold and the drawer stayed closed. Android WebView gestures, native microphone permission, haptics and device pause during recording still need device verification.
+
+After rebasing PR #78 onto `200250f`, the mobile check also verified that Enter starts audio on the focused orb, Space stops and restarts it, and window blur ends recording. Focus and the pressed state were checked through the first toggle. Both speech checks passed, along with full Vitest (1,695 passed, four skipped), typecheck, desktop and mobile builds, bundle purity, Capacitor sync and offline Android debug and instrumentation APK assembly. All 311 web assets matched the debug APK. The mobile build retained its chunk-size warning. No native Android input or live provider testing was performed.
+
 ### Android interactive gesture navigation
 
 PR #77 review follow-up on the integrated branch: fixtures, 68 focused tests, full Vitest (1,711 passed, four skipped; 150 files passed, one skipped), TypeScript, desktop and mobile builds, bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync, Android JVM tests, debug APK assembly and all three offline native instrumentation cases passed. The existing mobile chunk-size warning remains. The built Electron OAuth dismissal smoke also passed, including an in-flight failed connect and same-task disconnect gesture; desktop CSS was checked to exclude the mobile PDF controls stylesheet.
