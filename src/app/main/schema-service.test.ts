@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,6 +8,20 @@ import { appPaths } from "./paths.js";
 import { SubjectStore } from "./subject-store.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 
+// Simulate case-insensitive lookup of the user override while retaining
+// the actual directory entry's spelling. Other filesystem operations are real.
+const aliases = vi.hoisted(() => new Map<string, string>());
+vi.mock("node:fs/promises", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const resolve = (path: string) => aliases.get(path) ?? path;
+  return {
+    ...actual,
+    readFile: (path: string, options?: Parameters<typeof actual.readFile>[1]) => actual.readFile(resolve(path), options),
+    lstat: (path: string) => actual.lstat(resolve(path)),
+    rm: (path: string, options?: Parameters<typeof actual.rm>[1]) => actual.rm(resolve(path), options),
+  };
+});
+
 const schema = (language: string, body = "# Title\n") => "---\nlanguage: " + language + "\n---\n" + body;
 const bundled = schema("en","\n# Unrelated heading\n");
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -15,6 +29,7 @@ let paths = appPaths("/tmp/unused");
 let resources = "";
 
 beforeEach(async () => {
+  aliases.clear();
   const root = await trackTempDir("spm-schema-");
   paths = appPaths(join(root,"profile"));
   resources = join(root,"resources");
@@ -72,6 +87,75 @@ describe("read / write / delete", () => {
     await deleteSchema(paths,resources,"bundled-one");
     expect(await readSchema(paths,resources,"bundled-one")).toBe(bundled);
     expect((await listSchemas(paths,resources))[0]).toMatchObject({source:"bundled",language:"en"});
+  });
+  it("blocks deletion of assigned standalone schemas and overrides without changing subject settings", async () => {
+    const store = new SubjectStore(paths);
+    const settings = { schemaId: "custom", customModels: [], roleOverrides: {} };
+    await writeSchema(paths, resources, "custom", schema("ms"));
+    await writeSchema(paths, resources, "bundled-one", schema("ms"));
+    const subject = await store.create("Chemistry", settings);
+    await expect(deleteSchema(paths, resources, "custom")).rejects.toMatchObject({code: "E_INVALID", message: expect.stringContaining("assigned")});
+    expect(await readSchema(paths, resources, "custom")).toBe(schema("ms"));
+    expect((await new SubjectStore(paths).get(subject.id))?.settings).toEqual(settings);
+    // Concurrent metadata writes must not put the previous schema back.
+    await Promise.all([
+      store.update(subject.id, {settings: {...settings, schemaId: "bundled-one"}}),
+      store.update(subject.id, {name: "Renamed"}),
+      store.update(subject.id, {sessionCount: 1}),
+    ]);
+    expect(await store.get(subject.id)).toMatchObject({name: "Renamed", sessionCount: 1, settings: {schemaId: "bundled-one"}});
+    await expect(deleteSchema(paths, resources, "bundled-one")).rejects.toMatchObject({code: "E_INVALID"});
+    expect(await readSchema(paths, resources, "bundled-one")).toBe(schema("ms"));
+    await deleteSchema(paths, resources, "custom");
+    const reopenedPaths = appPaths(paths.userData);
+    expect(await readSchema(reopenedPaths, resources, "custom").catch(e => e.code)).toBe("E_NOT_FOUND");
+    expect((await listSchemas(reopenedPaths, resources)).map(ref => ref.id)).toEqual(["bundled-one"]);
+    expect((await new SubjectStore(reopenedPaths).get(subject.id))?.settings.schemaId).toBe("bundled-one");
+  });
+  it("blocks case-insensitive aliases of assigned overrides, including bundled fallback", async () => {
+    await writeFile(join(resources, "schemas", "guide.md"), bundled);
+    const userPath = join(paths.userSchemasDir, "Guide.md");
+    const override = schema("ms");
+    await writeFile(userPath, override);
+    aliases.set(join(paths.userSchemasDir, "guide.md"), userPath);
+    aliases.set(join(paths.userSchemasDir, "GUIDE.md"), userPath);
+    const store = new SubjectStore(paths);
+    const subject = await store.create("Chemistry", {schemaId: "guide", customModels: [], roleOverrides: {}});
+    expect(await readSchema(paths, resources, "guide")).toBe(override);
+    for (const id of ["Guide", "GUIDE", "guide"]) {
+      expect(await readSchema(paths, resources, id)).toBe(override);
+      await expect(deleteSchema(paths, resources, id)).rejects.toMatchObject({code: "E_INVALID", message: expect.stringContaining("assigned")});
+    }
+    expect(await readFile(userPath, "utf8")).toBe(override);
+    expect((await store.get(subject.id))?.settings.schemaId).toBe("guide");
+    await store.update(subject.id, {settings: {...subject.settings, schemaId: null}});
+    await deleteSchema(paths, resources, "GUIDE");
+    expect(await readSchema(paths, resources, "guide")).toBe(bundled);
+  });
+  it("allows an unused differently cased file when the assigned schema resolves only to bundled content", async () => {
+    await writeFile(join(resources, "schemas", "guide.md"), bundled);
+    await writeSchema(paths, resources, "Guide", schema("ms"));
+    // On a case-insensitive host the alias really is assigned and cannot be removed.
+    if (await readSchema(paths, resources, "guide") !== bundled) return;
+    const store = new SubjectStore(paths);
+    const subject = await store.create("Chemistry", {schemaId: "guide", customModels: [], roleOverrides: {}});
+    await deleteSchema(paths, resources, "Guide");
+    expect(await readSchema(paths, resources, "guide")).toBe(bundled);
+    expect((await store.get(subject.id))?.settings.schemaId).toBe("guide");
+  });
+  it("allows distinct case-sensitive files even when their contents are identical", async () => {
+    const same = schema("ms");
+    await writeSchema(paths, resources, "Guide", same);
+    await writeSchema(paths, resources, "guide", same);
+    const names = await readdir(paths.userSchemasDir);
+    // The host may not support storing two case-distinct entries.
+    if (!names.includes("Guide.md") || !names.includes("guide.md")) return;
+    const store = new SubjectStore(paths);
+    const subject = await store.create("Chemistry", {schemaId: "guide", customModels: [], roleOverrides: {}});
+    await deleteSchema(paths, resources, "Guide");
+    expect(await readSchema(paths, resources, "guide")).toBe(same);
+    expect((await store.get(subject.id))?.settings.schemaId).toBe("guide");
+    await expect(deleteSchema(paths, resources, "guide")).rejects.toMatchObject({code: "E_INVALID"});
   });
   it.each(["../escape","a/b","","..","nul\0byte"])("rejects unsafe id %j",async id=>{
     await expect(readSchema(paths,resources,id)).rejects.toMatchObject({code:"E_INVALID"});
