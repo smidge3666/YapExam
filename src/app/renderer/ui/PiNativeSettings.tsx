@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PiNativeFactory, PiNativePrompt, PiNativeStatus, ProviderSummary, Role } from "@shared/types.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { E } from "@shared/errors.js";
 import { PROVIDER_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage, type AppLanguage } from "../i18n.js";
-import { isMobile } from "../mobile-lifecycle.js";
 
 /** Static audited inventory; never infer permission from a catalog or a connection alone. */
 export function nativeRoleAllowed(provider: ProviderSummary, factories: readonly PiNativeFactory[], role?: Role): boolean {

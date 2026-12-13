@@ -187,6 +187,69 @@ class MobileNavigationLifecycleTest {
                 assertTrue("$mode: Back arrow not centered", geometry.getDouble("arrowOffset") <= 1)
                 assertEquals("$mode: Settings must remain opaque", 1.0, geometry.getDouble("opacity"), 0.0)
             }
+            fun checkNestedDialog(mode: String, occlusion: Int) {
+                click(".settings-nav [role=tab]:nth-child(6)")
+                waitFor("New schema action missing") {
+                    js(activity, "Boolean(document.querySelector('.schema-workspace .panel-head button'))") == "true"
+                }
+                click(".schema-workspace .panel-head button")
+                waitFor("New schema ID input missing") {
+                    js(activity, "Boolean(document.querySelector('.schema-id-input'))") == "true"
+                }
+                // Focus the real unsaved form without a competing physical IME.
+                assertEquals("true", js(activity, """
+                    (() => {
+                        const id=document.querySelector('.schema-id-input');
+                        id.setAttribute('inputmode','none');
+                        id.focus();
+                        return document.activeElement===id;
+                    })()
+                """))
+                click(".settings-nav [role=tab]:nth-child(2)")
+                waitFor("Unsaved schema departure did not show confirmation") {
+                    js(activity, "Boolean(document.querySelector('.schema-discard-dialog'))") == "true"
+                }
+                val geometry = JSONObject(js(activity, """
+                    (() => {
+                        const dialog=document.querySelector('.schema-discard-dialog');
+                        const backdrop=dialog.closest('.modal-backdrop').getBoundingClientRect();
+                        const buttons=[...dialog.querySelectorAll('.modal-actions button')].map(b=>{
+                            const r=b.getBoundingClientRect();
+                            return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,
+                                hit:b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
+                        });
+                        return {visibleBottom:innerHeight-$occlusion,width:innerWidth,
+                            inset:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('$inset')),
+                            backdropBottom:backdrop.bottom,dialogBottom:dialog.getBoundingClientRect().bottom,buttons};
+                    })()
+                """))
+                println("Nested Settings keyboard $mode: $geometry")
+                val visible = geometry.getDouble("visibleBottom")
+                assertEquals("$mode: residual keyboard inset changed", occlusion.toDouble(), geometry.getDouble("inset"), 0.0)
+                assertEquals("$mode: dialog backdrop must end at the visible boundary", visible, geometry.getDouble("backdropBottom"), 2.0)
+                assertEquals("$mode: dialog must not double-count keyboard occlusion", visible, geometry.getDouble("dialogBottom"), 2.0)
+                val buttons = geometry.getJSONArray("buttons")
+                assertEquals("Keep editing and Discard must both be present", 2, buttons.length())
+                for (i in 0 until buttons.length()) {
+                    val b = buttons.getJSONObject(i)
+                    assertTrue("$mode: confirmation action is clipped or not hit-testable: $b",
+                        b.getDouble("top") >= 0 && b.getDouble("bottom") <= visible + 1 &&
+                            b.getDouble("left") >= 0 && b.getDouble("right") <= originalWidth + 1 &&
+                            b.getBoolean("hit"))
+                }
+                click(".schema-discard-dialog [data-mobile-back]")
+                waitFor("Keep editing must preserve the unsaved schema") {
+                    js(activity, "!document.querySelector('.schema-discard-dialog') && Boolean(document.querySelector('.schema-id-input'))") == "true"
+                }
+                click(".settings-nav [role=tab]:nth-child(2)")
+                waitFor("Discard confirmation did not reopen") {
+                    js(activity, "Boolean(document.querySelector('.schema-discard-dialog'))") == "true"
+                }
+                click(".schema-discard-dialog .primary-button")
+                waitFor("Discard did not return to Appearance without saving") {
+                    js(activity, "!document.querySelector('.schema-discard-dialog') && Boolean(document.querySelector('#next-question-shortcut'))") == "true"
+                }
+            }
             try {
                 click(".settings-nav [role=tab]:nth-child(2)")
                 waitFor("Appearance controls missing") {
@@ -197,6 +260,7 @@ class MobileNavigationLifecycleTest {
                     innerHeight===$originalHeight && innerWidth===$originalWidth
                 """))
                 checkSettingsReachable("overlay", keyboardHeight)
+                checkNestedDialog("overlay", keyboardHeight)
                 js(activity, "document.documentElement.style.setProperty('$inset','0px'); true")
                 instrument.runOnMainSync {
                     webView.layoutParams = webView.layoutParams.apply { height = resizedHeight }
@@ -208,6 +272,7 @@ class MobileNavigationLifecycleTest {
                     js(activity, "parseFloat(getComputedStyle(document.documentElement).getPropertyValue('$inset'))===0") == "true"
                 }
                 checkSettingsReachable("resize", 0)
+                checkNestedDialog("resize", 0)
             } finally {
                 instrument.runOnMainSync {
                     webView.layoutParams = webView.layoutParams.apply { height = originalLayoutHeight }

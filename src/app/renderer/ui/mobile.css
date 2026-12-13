@@ -547,7 +547,6 @@
   :root[data-mobile="true"] .settings-content .model-picker-trigger,
   :root[data-mobile="true"] .settings-content .model-picker-menu button { min-height: 44px; }
   :root[data-mobile="true"] .settings-content .individual-models > summary { min-height: 44px; }
-  :root[data-mobile="true"] .settings-window .modal-backdrop { bottom: 0; }
   :root[data-mobile="true"] .modal-backdrop:not(.settings-backdrop) {
     align-items: end;
     justify-items: stretch;
