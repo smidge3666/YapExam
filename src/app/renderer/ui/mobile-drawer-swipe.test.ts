@@ -78,6 +78,23 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispose();
   });
 
+  it("allows swipes over buttons and drawer rows without activating them or stealing taps", () => {
+    const f = fixture();
+    const tile = new FakeElement([], new FakeElement(["button"], f.main));
+    const start = f.touch(260, 200, tile), end = f.touch(355, 200, tile);
+    expect(f.swipe(start, start).end.defaultPrevented).toBe(false);
+    expect(f.click().defaultPrevented).toBe(false);
+    expect(f.swipe(start, f.touch(265, 320, tile)).move.defaultPrevented).toBe(false);
+    const picker = new FakeElement(["button", ".model-picker-menu"], f.main);
+    expect(f.swipe(f.touch(260, 200, picker), end).move.defaultPrevented).toBe(false);
+    expect(f.swipe(start, end).move.defaultPrevented).toBe(true);
+    expect(f.click().defaultPrevented).toBe(true);
+    const row = new FakeElement(["button"], f.sidebar);
+    expect(f.swipe(f.touch(240, 200, row), f.touch(100, 200, row)).move.defaultPrevented).toBe(true);
+    expect(f.setOpen.mock.calls).toEqual([[true], [false]]);
+    f.dispose();
+  });
+
   it("clears a stale settle immediately when external Back closes the drawer", () => {
     vi.useFakeTimers();
     const f = fixture(true, 0, false, true);
@@ -117,7 +134,16 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispose();
   });
 
-  it.each([".mobile-pdf-menu", ".model-picker-menu"])("does not claim swipes from %s or its contents", selector => {
+  it.each([".controls-pane", ".pdf-toolbar"])("opens the session drawer from a button in %s", selector => {
+    const f = fixture(true, 0, true);
+    const button = new FakeElement(["button"], new FakeElement([selector], f.main));
+    expect(f.swipe(f.touch(260, 200, button), f.touch(130, 200, button)).move.defaultPrevented).toBe(true);
+    expect(f.setOpen).toHaveBeenCalledExactlyOnceWith(true);
+    expect(f.click().defaultPrevented).toBe(true);
+    f.dispose();
+  });
+
+  it.each([".mobile-pdf-menu", ".model-picker-menu", ".subject-session-options", ".paper-session-options"])("does not claim swipes from %s or its contents", selector => {
     const f = fixture();
     const target = new FakeElement([], new FakeElement([selector], f.main));
     const result = f.swipe(f.touch(10, 100, target), f.touch(120, 100, target));
@@ -197,7 +223,7 @@ describe("mobile sidebar drawer swipe", () => {
 
   it("does not claim ink, orb, editable or sheet-handle targets", () => {
     const f = fixture();
-    const targets = ["input", ".floating-audio-orb", '.pdf-viewer[data-writing="true"]', ".answer-sheet-canvas", ".mobile-panel-handle", ".controls-pane", ".scheme-selecting"]
+    const targets = ["input", ".floating-audio-orb", '.pdf-viewer[data-writing="true"]', ".answer-sheet-canvas", ".mobile-panel-handle", "[data-gesture-exclude]", ".scheme-selecting"]
       .map(selector => new FakeElement([selector], f.main));
     for (const target of targets) {
       const result = f.swipe(f.touch(10, 100, target), f.touch(100, 100, target));
