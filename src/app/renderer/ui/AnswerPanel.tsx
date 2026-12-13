@@ -391,6 +391,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   }, [address]);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const [loaded, setLoaded] = useState(false);
+  const [answerReadFailed, setAnswerReadFailed] = useState(false);
+  const readRevision = useRef(0);
   const [draft, setDraftState] = useState<Draft | null>(null);
   const draftRef = useRef<Draft | null>(null);
   const [draftLoaded, setDraftLoaded] = useState(!drafts);
@@ -435,13 +437,22 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const publishActions = useContext(AnswerActionsContext);
 
   const load = useCallback(() => {
+    const revision = ++readRevision.current;
+    setAnswerReadFailed(false);
+    const current = () => live.current && revision === readRevision.current;
+    const failed = () => {
+      if (!current()) return;
+      setLoaded(false);
+      setAnswerReadFailed(true);
+    };
     void api["answer:get"](address).then(result => {
-      if (!live.current || !result.ok) return;
+      if (!current()) return;
+      if (!result.ok) return failed();
       const answer = result.value.answer;
       setSaved(previous => previous && previous.revision > (answer?.revision ?? 0) ? previous :
         answer ? { revision: answer.revision, text: answer.finalText, inputBasis: answer.inputBasis, imageBase64: answer.handwritingImage?.pngBase64 } : null);
       setLoaded(true);
-    });
+    }, failed);
   }, [api, address]);
 
   const review = useCallback(async (d: Draft, force = false): Promise<ReviewedDraft | null> => {
@@ -803,6 +814,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const assessment = draft?.review?.value.assessment;
   const status = assessment?.basis === "spoken_final" ? assessment.status : undefined;
   const tone = warningTone(status);
+  const loadStatus = answerReadFailed ? t.loadFailed : draftReadFailed ? DRAFT_STRINGS[currentAppLanguage()].loadFailed : t.loading;
   const sendDisabled = !loaded || !draftLoaded || busy || pipelineBusy || !hasText || status === "wrong" && !draft?.proceeded;
   const normalizeReason = !policyLanguage || assessment?.language === null ? t.normalizeNeedsSchema : !hasFormatter ? t.normalizeNeedsRole : visionBlocksNormalize ? t.normalizeWaitsForVision : undefined;
   const recording = capture.phase === "connecting" || capture.phase === "recording";
@@ -843,7 +855,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     </div>}
     <div className="answer-composer">
       <div className="composer-row">
-      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? (isMobile() ? compactAnswerPlaceholder(unit, address.unitId) : t.questionPlaceholder(unit.printedUnitId ?? address.unitId)) : t.loading} rows={1} readOnly={busy || !draftLoaded}
+      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? (isMobile() ? compactAnswerPlaceholder(unit, address.unitId) : t.questionPlaceholder(unit.printedUnitId ?? address.unitId)) : loadStatus} rows={1} readOnly={busy || !draftLoaded}
         onChange={event => {
           const text = event.target.value;
           if (!draftLoaded || lock.current || pendingNavRef.current || capture.phase !== "idle") return;
@@ -892,6 +904,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       </button>
       </div>
       <VoicePipelineNotice pipeline={pipeline} hasText={hasText} busy={busy} normalizeReason={normalizeReason} retry={() => void retryPipeline()} />
+      {answerReadFailed && <p className="field-note answer-read-error" role="alert">{t.loadFailed} <button type="button" className="secondary-button" onClick={load}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button></p>}
       {draftReadFailed && <p className="field-note" role="alert">{DRAFT_STRINGS[currentAppLanguage()].loadFailed} <button type="button" className="secondary-button" onClick={hydrateDraft}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button></p>}
       {switchBlocked && <p className="field-note" role="status">{DRAFT_STRINGS[currentAppLanguage()].busySwitch}</p>}
       {handwriting?.hasInk(address.unitId) && !inkPhase && <div className="answer-actions handwriting-actions">
@@ -950,7 +963,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           }}>{t.discardConfirm}</button>
         </div>
       </div>}
-      <span role="status" className={`answer-status${!operation && capture.phase === "idle" ? " composer-sr-only" : ""}`}>{operation ? t[operation === "review" ? "reviewing" : operation === "normalize" ? "normalizing" : operation === "reset" ? "resetting" : "sending"] : !loaded ? t.loading : t[capture.phase]}</span>
+      <span role="status" className={`answer-status${!operation && capture.phase === "idle" ? " composer-sr-only" : ""}`}>{operation ? t[operation === "review" ? "reviewing" : operation === "normalize" ? "normalizing" : operation === "reset" ? "resetting" : "sending"] : !loaded || !draftLoaded ? loadStatus : t[capture.phase]}</span>
     </div>
     {debugMode && <MarkingSchemeDebug unit={unit} />}
   </section>;

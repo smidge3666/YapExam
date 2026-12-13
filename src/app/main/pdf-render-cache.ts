@@ -1,5 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { lstat, mkdir, open, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
@@ -14,7 +13,7 @@ import {
 } from "@shared/pdf-render-cache.js";
 import type { PdfSlot, SessionSummary } from "@shared/types.js";
 import { pdfRenderCacheChild, pdfRenderCacheFile, sessionFile, sessionPdfFile, type AppPaths } from "./paths.js";
-import { readJson } from "./fs.js";
+import { readJson, sha256File } from "./fs.js";
 
 type Scope = { subjectId: string; sessionId?: string; slot?: PdfSlot };
 type DiskEntry = PdfRenderCacheEntry & { path: string; touched: number };
@@ -288,9 +287,7 @@ export class PdfRenderCache {
     };
     const before = await fingerprint();
     if (this.#verified.get(path) === before) return true;
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(path)) hash.update(chunk);
-    if (hash.digest("hex") !== page.sha256 || before !== await fingerprint()) return false;
+    if (await sha256File(path) !== page.sha256 || before !== await fingerprint()) return false;
     // Bound source metadata, too. No PDF parse is required for a hit.
     if (this.#verified.size >= 128) this.#verified.delete(this.#verified.keys().next().value!);
     this.#verified.set(path, before);

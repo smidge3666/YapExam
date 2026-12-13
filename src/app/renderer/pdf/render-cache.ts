@@ -183,6 +183,32 @@ export async function lookupBitmap(page: PdfRenderCachePage, target: PixelDimens
   return { candidate: allowPreview && local ? { key: local.key, bytes: local.bytes, source: "L2", epoch: diskEpoch } : null, epoch: diskEpoch };
 }
 
+/** Cache I/O is serialized with reconciliation and writes. A visible page can
+ * render from its source if metadata is slow. Late lookups remain tracked for
+ * Clear, but never own a canvas or authorize a write for the fallback render. */
+export async function lookupVisibleBitmap(page: PdfRenderCachePage, target: PixelDimensions): Promise<CacheLookup> {
+  const key = { ...page, ...target };
+  const inFlight = pendingBitmap(key);
+  // An encoder can publish to memory before the disk write settles. A late
+  // completion must never launch another disk lookup after the deadline.
+  let timedOut = false;
+  const lookup = inFlight && !cacheHasBitmap(key)
+    ? inFlight.then(() => {
+      if (timedOut) return { candidate: null, epoch: null };
+      return cacheHasBitmap(key) ? lookupBitmap(page, target) : { candidate: null, epoch: null };
+    })
+    : lookupBitmap(page, target);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const fallback = new Promise<CacheLookup>(resolve => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve({ candidate: null, epoch: null });
+    }, 32);
+  });
+  try { return await Promise.race([lookup, fallback]); }
+  finally { clearTimeout(timer); }
+}
+
 export function pendingBitmap(key: PdfRenderCacheKey): Promise<boolean> | undefined {
   return pending.get(bitmapKey(key));
 }

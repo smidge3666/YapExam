@@ -85,6 +85,21 @@ describe("PDF slot removal barrier", () => {
     }
   });
 
+  it("blocks and closes both slots together, joining even a slower sibling after failure", async () => {
+    const slots = new SlotReaders();
+    const pending = barrier(), started = barrier();
+    slots.register(question, async () => { await pending.wait; });
+    slots.register(scheme, () => { started.release(); throw Error("failed"); });
+    const mutate = vi.fn();
+    const result = slots.withSessionClosed("subject", "session", mutate);
+    expect(slots.isBlocked(scheme)).toBe(true);
+    await started.wait;
+    expect(slots.isBlocked(question)).toBe(true);
+    pending.release();
+    await expect(result).rejects.toThrow("did not release");
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
   it("permits a new reader after the authoritative mutation fails", async () => {
     const slots = new SlotReaders();
     slots.register(scheme, vi.fn());

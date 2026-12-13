@@ -1,3 +1,4 @@
+import { createHash } from "./node-crypto.js";
 import { Buffer } from "buffer/";
 import { mobileResources } from "../generated/mobile-resources.js";
 import {
@@ -117,6 +118,16 @@ async function rawRead(path: string): Promise<Buffer> {
   if (!info.isFile()) throw fsError("EISDIR");
   return Buffer.from(resourcePath(path) ? virtualFiles.get(path)! : await driver().readFile(path));
 }
+/** Keep native hashing ordered with rename and removal. Only the digest crosses the bridge. */
+export function sha256File(path: string): Promise<string> {
+  return queue(async () => {
+    const normalized = canonicalMobilePath(path);
+    const fs = driver();
+    if (!resourcePath(normalized) && fs.sha256File) return fs.sha256File(normalized);
+    return createHash("sha256").update(await rawRead(normalized)).digest("hex");
+  });
+}
+
 export function stat(path: string): Promise<MobileStats> { return queue(() => rawStat(canonicalMobilePath(path))); }
 export const lstat = stat;
 export function access(path: string, mode = constants.F_OK): Promise<void> {

@@ -11,7 +11,7 @@ import { PDF_VIEWER_CONFIG as C, isMobilePdfViewer, pdfAssetOptions, pdfViewerLi
 import { effectivePreloadPages, preloadWindow, type PreloadPages } from "./preload-window.js";
 import {
   type PdfRenderCacheIdentity, type PixelDimensions,
-  baselineDimensions, sufficient, renderCachePage, lookupBitmap, pendingBitmap,
+  baselineDimensions, sufficient, renderCachePage, lookupBitmap, lookupVisibleBitmap, pendingBitmap,
   decodeBitmap, encodeBitmap, cacheGeneration, cacheIsClearing,
   registerCacheParticipant, signalCacheParticipant, subscribePdfRenderCache,
   acquireWarm, releaseWarm, cacheEncodingBusy, cacheHasBitmap, warmBlocked,
@@ -812,7 +812,9 @@ export class PdfViewerController {
       const middle = record.wrapper.offsetTop + record.wrapper.offsetHeight / 2;
       this.#queue.push({
         pageNumber: record.pageNumber,
-        priority: Math.abs(middle - center),
+        // On a phone several pages can fit on screen. Paint the reading
+        // edge first instead of filling the middle and leaving page one blank.
+        priority: this.#mobile && this.#visible(record) ? record.pageNumber : Math.abs(middle - center),
         visible: this.#visible(record),
         generation: this.#generation,
       });
@@ -971,10 +973,13 @@ export class PdfViewerController {
     try {
       if (this.#identity && !cacheIsClearing()) {
         const page = renderCachePage(this.#identity, record.pageNumber, record.geometry.rotation);
-        const inFlight = pendingBitmap({...page, ...target});
-        if (inFlight) await inFlight;
-        if (stale()) return;
-        const lookup = await lookupBitmap(page, target, !warm);
+        const visible = !warm && this.#visible(record);
+        if (!visible) {
+          const inFlight = pendingBitmap({...page, ...target});
+          if (inFlight) await inFlight;
+          if (stale()) return;
+        }
+        const lookup = visible ? await lookupVisibleBitmap(page, target) : await lookupBitmap(page, target, !warm);
         if (stale()) return;
         epoch = lookup.epoch;
         startedCacheGeneration = cacheGeneration();

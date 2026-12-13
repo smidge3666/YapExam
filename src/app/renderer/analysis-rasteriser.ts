@@ -147,6 +147,7 @@ export class AnalysisRasteriser {
       const viewport = page.getViewport({ scale });
 
       const canvas = document.createElement("canvas");
+      canvas.setAttribute("data-yapexam-raster", "");
       // For a bound full-page analysis request the long side is exact, even when
       // PDF.js viewport arithmetic yields 1599.9999999999998 (or 1023.999...).
       const boundFullPage = !crop && !!options?.encoding;
@@ -164,16 +165,21 @@ export class AnalysisRasteriser {
         let stalled = false;
         const cancel = () => { stalled = true; task.cancel(); };
         let idle = setTimeout(cancel, RENDERER_ANALYSIS_CONFIG.rasterIdleTimeoutMs);
+        let yieldedAt = performance.now();
+        let continuation: ReturnType<typeof setTimeout> | undefined;
         task.onContinue = (resume: () => void) => {
           clearTimeout(idle);
           idle = setTimeout(cancel, RENDERER_ANALYSIS_CONFIG.rasterIdleTimeoutMs);
-          resume();
+          // Detached rendering does not wait for display frames. Yield long
+          // operator lists back to input, cancellation and worker messages.
+          if (performance.now() - yieldedAt < 8) resume();
+          else continuation = setTimeout(() => { yieldedAt = performance.now(); resume(); }, 0);
         };
         try { await task.promise; }
         catch (error) {
           if (stalled) throw new Error("PDF page render stopped making progress");
           throw error;
-        } finally { clearTimeout(idle); }
+        } finally { clearTimeout(idle); clearTimeout(continuation); }
 
         if (!crop && options?.detectBlank) {
           let white = false;

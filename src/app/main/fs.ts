@@ -1,7 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { access, copyFile, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, basename } from "node:path";
+import { sha256File } from "./file-digest.js";
+
+export { sha256File };
 
 /** Generate the path-safe ID shape required by docs/architecture.md. */
 export function newId(): string {
@@ -42,11 +45,6 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
   } finally {
     await rm(temp, { force: true }).catch(() => undefined);
   }
-}
-
-export async function sha256File(path: string): Promise<string> {
-  const data = await readFile(path);
-  return createHash("sha256").update(data).digest("hex");
 }
 
 export async function pdfInfo(path: string): Promise<{ bytes: number; sha256: string; fileName: string }> {

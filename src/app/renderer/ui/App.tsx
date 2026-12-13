@@ -235,7 +235,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const [leaving, setLeaving] = useState(false);
   const [voiceActions, setVoiceActions] = useState<AnswerActions | null>(null);
   const [readerRevision, setReaderRevision] = useState(0);
-  const [statusRevision, setStatusRevision] = useState(0);
+  const [statusRevisions, setStatusRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
   // Shell stays mounted across paper visits. Retain the last accepted sequence for each row,
   // including settled runs; only a settlement increments that row's read revision.
   const [analysisRows, setAnalysisRows] = useState<ReadonlyMap<string, SidebarAnalysisRow>>(() => new Map());
@@ -262,14 +262,25 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   }), [bridge]);
   const forgetAnalysis = (subjectId: string, sessionId?: string) => {
     const rows = new Map(analysisRowsRef.current);
-    for (const key of rows.keys()) {
-      if (sessionId === undefined ? key.startsWith(`${subjectId}/`) : key === `${subjectId}/${sessionId}`) rows.delete(key);
-    }
+    const matches = (key: string) => sessionId === undefined ? key.startsWith(`${subjectId}/`) : key === `${subjectId}/${sessionId}`;
+    for (const key of rows.keys()) if (matches(key)) rows.delete(key);
+    setStatusRevisions(previous => new Map([...previous].filter(([key]) => !matches(key))));
     analysisRowsRef.current = rows;
     setAnalysisRows(rows);
   };
 
-  const refreshStatus = useCallback(() => setStatusRevision((value) => value + 1), []);
+  // A passive status read may open storage and verify both PDFs. Leaving
+  // one paper must not reopen every other session in the sidebar.
+  const refreshStatus = useCallback((sessions: readonly SessionSummary[]) => {
+    setStatusRevisions(previous => {
+      const next = new Map(previous);
+      for (const session of sessions) {
+        const key = `${session.subjectId}/${session.id}`;
+        next.set(key, (next.get(key) ?? 0) + 1);
+      }
+      return next;
+    });
+  }, []);
   const pdfDocumentKey = selectedSession ? `${selectedSession.subjectId}/${selectedSession.id}` : "unknown";
   const reportPdfError = useCallback((kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => {
     void window.harness["renderer:log"]({ documentKey: pdfDocumentKey, kind, message, ...(page ? { pageNumber: page } : {}) });
@@ -337,12 +348,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         return;
       }
       if (!closed.value.closed) return;
-      bridge.blockSession(previous.subjectId, previous.id);
-      await bridge.drain();
+      await bridge.blockAndDrainSession(ids.subjectId, ids.sessionId);
       await pdfSlotReaders.withSessionClosed(ids.subjectId, ids.sessionId, async () => {
         restoreViewers = true;
         if (deleting && !(await removeClosedSession(ids)).ok) return;
-        flushSync(() => { after(); refreshStatus(); });
+        flushSync(() => { after(); if (!deleting) refreshStatus([previous]); });
         departed = true;
         restoreViewers = false;
       });
@@ -378,7 +388,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       const closed = await window.harness["analysis:closeHarness"](ids);
       if (!closed.ok) throw new Error(closed.error.message);
       if (!closed.value.closed) throw new Error(APP_STRINGS[currentAppLanguage()]["session.close.teardownError"]);
-      await bridge.drain();
+      await bridge.blockAndDrainSession(subjectId, sessionId);
       await pdfSlotReaders.withSessionClosed(ids.subjectId, ids.sessionId, async () => {
         const result = await removeClosedSession(ids);
         if (!result.ok) throw new Error(result.error.message);
@@ -387,8 +397,10 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       await refresh();
       return { deleted: true };
     } finally {
-      if (blocked && !deleted) bridge.allowSession(subjectId, sessionId);
-      refreshStatus();
+      if (blocked && !deleted) {
+        bridge.allowSession(subjectId, sessionId);
+        refreshStatus([session]);
+      }
       navigation.current = false;
       setCheckingClose(false);
       setLeaving(false);
@@ -429,13 +441,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       for (const close of closes) {
         if (close.status === "rejected") throw close.reason;
       }
-      await bridge.drain();
+      await Promise.all(children.map(child => bridge.blockAndDrainSession(subjectId, child.id)));
       const closeReaders = async (index: number): Promise<void> => {
         const child = children[index];
         if (child) {
-          const prefix = `${subjectId}/${child.id}`;
-          await pdfSlotReaders.withClosed(`${prefix}/question`, () =>
-            pdfSlotReaders.withClosed(`${prefix}/scheme`, () => closeReaders(index + 1)));
+          await pdfSlotReaders.withSessionClosed(subjectId, child.id, () => closeReaders(index + 1));
         } else {
           invalidatePdfRenderCache();
           const result = await window.harness["subject:delete"](request);
@@ -452,7 +462,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     } finally {
       if (blocked && !deleted) {
         for (const child of children) bridge.allowSession(subjectId, child.id);
-        refreshStatus();
+        refreshStatus(children);
       }
       navigation.current = false;
       setCheckingClose(false);
@@ -568,7 +578,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
-          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevision={statusRevision} analysisRows={analysisRows} statusReadPaused={leaving} previewPaused={sidebarCollapsed || leaving} onSelectSession={openSession} onOpenSubject={openSubject} />
+          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevisions={statusRevisions} analysisRows={analysisRows} statusReadPaused={leaving || (isMobile() && sidebarCollapsed)} previewPaused={sidebarCollapsed || leaving} onSelectSession={openSession} onOpenSubject={openSubject} />
 
           <div className="sidebar-footer">
             <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
@@ -634,7 +644,7 @@ function useSessions(subjects: readonly Subject[]): readonly SessionRow[] {
   return rows;
 }
 
-function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevision, analysisRows, statusReadPaused, previewPaused, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevision: number; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; statusReadPaused: boolean; previewPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
+function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevisions, analysisRows, statusReadPaused, previewPaused, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevisions: ReadonlyMap<string, number>; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; statusReadPaused: boolean; previewPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const needle = query.trim().toLowerCase();
   return <div className="session-list">
@@ -659,7 +669,7 @@ function SessionList({ rows, subjects, query, selectedSubject, selectedSession, 
               <span className="session-entry-name">{row.session.name}</span>
 
             </button>
-            <ExplorerStatusAction session={row.session} paused={statusReadPaused} revision={statusRevision + (analysisRows.get(`${subject.id}/${row.session.id}`)?.revision ?? 0)} liveProgress={analysisRows.get(`${subject.id}/${row.session.id}`)?.progress} onOpen={() => onSelectSession(row.session)} />
+            <ExplorerStatusAction session={row.session} paused={statusReadPaused} revision={(statusRevisions.get(`${subject.id}/${row.session.id}`) ?? 0) + (analysisRows.get(`${subject.id}/${row.session.id}`)?.revision ?? 0)} liveProgress={analysisRows.get(`${subject.id}/${row.session.id}`)?.progress} onOpen={() => onSelectSession(row.session)} />
           </div>)}
         </div>}
       </div>;
@@ -784,7 +794,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   roleRouting: RoleRoutingTable;
   leaving: boolean;
   readerRevision: number;
-  refreshStatus: () => void;
+  refreshStatus: (sessions: readonly SessionSummary[]) => void;
   onOpenSession: (session: SessionSummary) => void;
   onConfigureModel: () => void;
   onClose: () => void;
@@ -847,7 +857,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
     const updated = list.value.find((value) => value.id === selectedSession.id);
     // A removed session leaves the screen rather than rendering a stale summary.
     setSelectedSession((current) => current?.id === selectedSession.id ? updated ?? null : current);
-    refreshStatus();
+    refreshStatus([selectedSession]);
   };
 
   const requestSessionDelete = async (session: SessionSummary) => {
@@ -2001,7 +2011,11 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const [subject, setSubject] = useState(subjectSnapshot);
   const [roleRouting, setRoleRouting] = useState(roleRoutingSnapshot);
   const [schemaRefs, setSchemaRefs] = useState<readonly SchemaRef[]>([]);
+  const answerSchemaId = analysis.state?.runId ? subject.settings.schemaId : null;
   useEffect(() => {
+    // Only an answer composer needs schema language and digest. Avoid reading
+    // every schema while a fresh paper opens or when none is assigned.
+    if (!answerSchemaId) { setSchemaRefs([]); return; }
     let alive = true;
     const reload = () => { void window.harness["schema:list"](undefined).then(result => {
       if (alive) setSchemaRefs(result.ok ? result.value : []);
@@ -2010,8 +2024,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     window.addEventListener("focus", reload);
     window.addEventListener("yapexam:schema-change", reload);
     return () => { alive = false; window.removeEventListener("focus", reload); window.removeEventListener("yapexam:schema-change", reload); };
-  }, [subject.settings.schemaId]);
-  const activeSchema = schemaRefs.find(schema => schema.id === subject.settings.schemaId);
+  }, [answerSchemaId]);
+  const activeSchema = schemaRefs.find(schema => schema.id === answerSchemaId);
   useEffect(() => {
     let alive = true;
     void window.harness["subject:list"](undefined).then((result) => {
@@ -2237,13 +2251,15 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   }, [answerAddress, selected?.structureReview, leaving, handwriting]);
   const [deepgramConfigured, setDeepgramConfigured] = useState(false);
   useEffect(() => {
-    if (!isMobile() || settingsOpen) return;
+    // The orb cannot mount without a run. A status check includes an
+    // Android Keystore probe on the same native queue as PDF reads.
+    if (!isMobile() || settingsOpen || !sessionVoice) return;
     let current = true;
     void window.harness["deepgram:status"](undefined).then(result => {
       if (current) setDeepgramConfigured(result.ok && result.value.configured);
     }).catch(() => {});
     return () => { current = false; };
-  }, [settingsOpen]);
+  }, [settingsOpen, sessionVoice]);
   const startOrb = async (admit: () => boolean, mode: "hold" | "toggle"): Promise<boolean> => {
     const current = () => {
       const context = voiceContext.current;

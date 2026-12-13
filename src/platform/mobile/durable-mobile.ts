@@ -37,6 +37,7 @@ export function withMobileDurableCleanup(backend: MobileFsBackend, indexedDB?: I
     readdir: path => backend.readdir(path),
     mkdir: (path, mode) => backend.mkdir(path, mode),
     readFile: path => backend.readFile(path),
+    ...(backend.sha256File ? { sha256File: (path: string) => backend.sha256File!(path) } : {}),
     ...(backend.readRange ? { readRange: (path, offset, length) => backend.readRange!(path, offset, length) } : {}),
     writeFile: (path, data, mode) => backend.writeFile(path, data, mode),
     rename: (from, to) => backend.rename(from, to),

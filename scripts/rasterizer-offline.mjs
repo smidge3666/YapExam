@@ -530,9 +530,13 @@ async function runProfile(profile) {
           await open(nextSession);
           await evaluate("window.rasterTest.reset()");
           const nextOffset=calls.length;
+          // Model WebView Home/minimized frame suspension without pausing
+          // timers or the worker. The detached raster must still finish.
+          await evaluate("window.savedFrame = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; void 0");
           const next=await start(nextSession);
           assert.notEqual(next.runId,admitted.runId);
           const done=await eventually(async()=>{const s=await state(nextSession);return s.status==="complete"&&s.structure?.state!=="structuring"&&s.structure?.state!=="extracting"&&s;},"independent next session complete");
+          await evaluate("window.requestAnimationFrame = window.savedFrame; delete window.savedFrame");
           assert.deepEqual([done.pagesDone,done.pagesFailed,done.modelCalls],[2,0,2]);
           const requests=await evaluate("window.rasterTest.requests");
           assert.equal(requests.length,2);

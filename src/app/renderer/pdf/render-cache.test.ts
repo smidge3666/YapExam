@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CompressedPageCache, baselineDimensions, bitmapKey, renderCachePage,
-  selectResolution, sufficient, validPng, lookupBitmap, decodeBitmap,
-  encodeBitmap, clearPdfRenderCache, invalidatePdfRenderCache, pendingBitmap,
+  selectResolution, sufficient, validPng, lookupBitmap, lookupVisibleBitmap, decodeBitmap,
+  encodeBitmap, clearPdfRenderCache, invalidatePdfRenderCache, pendingBitmap, cacheHasBitmap,
 } from "./render-cache.js";
 
 const identity = { subjectId: "subject", sessionId: "session", slot: "question" as const, sha256: "a".repeat(64) };
@@ -107,6 +107,55 @@ describe("compressed display cache", () => {
     expect(makeBitmap).toHaveBeenCalledTimes(2);
     expect(closeA).toHaveBeenCalledTimes(1);
     expect(closeB).toHaveBeenCalledTimes(1);
+  });
+
+  it("never looks up a populated cache after a visible page has bypassed an unfinished encode", async () => {
+    vi.useFakeTimers();
+    const lookup = vi.fn();
+    const write = vi.fn().mockResolvedValue(ok(true));
+    const get = vi.spyOn(CompressedPageCache.prototype, "get");
+    const entries = vi.spyOn(CompressedPageCache.prototype, "entries");
+    const k = key(100, 200);
+    vi.stubGlobal("window", { harness: { "pdfCache:lookup": lookup, "pdfCache:write": write } });
+    let finish!: BlobCallback;
+    const canvas = { toBlob: (callback: BlobCallback) => { finish = callback; } } as HTMLCanvasElement;
+    try {
+      const encoding = encodeBitmap(k, canvas, 1, () => true, vi.fn());
+      const visible = lookupVisibleBitmap(page, k);
+      await vi.advanceTimersByTimeAsync(32);
+      expect(await visible).toEqual({ candidate: null, epoch: null });
+      get.mockClear();
+      entries.mockClear();
+      finish(new Blob([png(k)], { type: "image/png" }));
+      expect(await encoding).toBe(true);
+      expect(write).toHaveBeenCalledOnce();
+      expect(get).not.toHaveBeenCalled();
+      expect(entries).toHaveBeenCalledTimes(1); // insertion only, not lookupBitmap
+      expect(lookup).not.toHaveBeenCalled();
+      expect(cacheHasBitmap(k)).toBe(true);
+    } finally {
+      get.mockRestore();
+      entries.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets visible pages bypass slow disk metadata while clear still drains the lookup", async () => {
+    vi.useFakeTimers();
+    const metadata = deferred<ReturnType<typeof ok<{ epoch: number; entries: never[] }>>>();
+    const clear = vi.fn().mockResolvedValue(ok({ epoch: 3 }));
+    vi.stubGlobal("window", { harness: { "pdfCache:lookup": () => metadata.promise, "pdfCache:clear": clear } });
+    try {
+      const visible = lookupVisibleBitmap(page, key(100, 200));
+      await vi.advanceTimersByTimeAsync(35);
+      expect(await visible).toEqual({ candidate: null, epoch: null });
+      const clearing = clearPdfRenderCache();
+      await Promise.resolve();
+      expect(clear).not.toHaveBeenCalled();
+      metadata.resolve(ok({ epoch: 1, entries: [] }));
+      await clearing;
+      expect(clear).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 
   it("clear waits for pinned encoding, rejects late writes, and empties warm bytes", async () => {

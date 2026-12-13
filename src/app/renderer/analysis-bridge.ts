@@ -70,6 +70,7 @@ export class AnalysisBridge {
    * only request metadata. The permit lasts through submit acknowledgement and any fallback.
    */
   #queue: Promise<void> = Promise.resolve();
+  #active?: { key: string; work: Promise<void> };
   /** Renders attempted and failures reported, for the diagnostics in the report. */
   #stats = { rendered: 0, submitted: 0, failed: 0 };
 
@@ -87,7 +88,12 @@ export class AnalysisBridge {
       const visit = this.#visits.get(sessionKey);
       if (visit?.blocked) return;
       const current = () => generation === this.#generation && this.#visits.get(sessionKey) === visit;
-      this.#queue = this.#queue.then(() => this.#handle(request, current)).catch(() => undefined);
+      this.#queue = this.#queue.then(async () => {
+        if (!current()) return;
+        const work = this.#handle(request, current);
+        this.#active = { key: sessionKey, work };
+        try { await work; } finally { this.#active = undefined; }
+      }).catch(() => undefined);
     });
     return () => this.stop();
   }
@@ -113,6 +119,13 @@ export class AnalysisBridge {
   blockSession(subjectId: string, sessionId: string): void {
     const key = `${subjectId}/${sessionId}`;
     this.#visits.set(key, { generation: (this.#visits.get(key)?.generation ?? 0) + 1, blocked: true });
+  }
+
+  /** Blocking invalidates queued callbacks synchronously. Only the running request
+   * can still own pixels or be awaiting a submit acknowledgement for this visit. */
+  async blockAndDrainSession(subjectId: string, sessionId: string): Promise<void> {
+    this.blockSession(subjectId, sessionId);
+    if (this.#active?.key === `${subjectId}/${sessionId}`) await this.#active.work.catch(() => undefined);
   }
 
   /** An explicit session visit may render again; old queued callbacks stay invalid. */

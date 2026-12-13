@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { rasterScheduling } from "./scripts/pdf-raster-scheduling.js";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
 
@@ -56,6 +57,13 @@ export default defineConfig({
         "@renderer": resolve("src/app/renderer"),
       },
     },
-    plugins: [react()],
+    optimizeDeps: { exclude: ["pdfjs-dist"] },
+    plugins: [react(), {
+      name: "pdf-raster-scheduling",
+      enforce: "pre",
+      transform(code, id) {
+        if (/[/\\]pdfjs-dist[/\\]build[/\\]pdf\.mjs(?:\?|$)/.test(id)) return rasterScheduling(code);
+      },
+    }],
   },
 });
