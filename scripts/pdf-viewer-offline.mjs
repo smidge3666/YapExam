@@ -95,8 +95,28 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       const metrics = viewer?.querySelector('.pdf-debug-metrics');
       return !!viewer && (${enabled} ? !!metrics && /^[1-9][0-9]* canvases$/.test(metrics.textContent) : !metrics);
     })`), phase + " toolbar metrics in both mounted viewers", 30000);
-    await eventually(() => evaluate("window.viewerProbe.nonzero.question > 0 && window.viewerProbe.nonzero.scheme > 0"), phase + " nonzero metrics events from both viewers", 30000);
+    await eventually(() => evaluate("window.viewerProbe.nonzero.question > 0 && window.viewerProbe.nonzero.scheme > 0"), phase + " nonzero metrics events from both viewers", 30000).catch(async error => { console.error("Metrics timeout", phase, await evaluate("JSON.stringify(window.viewerProbe)")); throw error; });
   };
+  // Scrolling can land on an already-live canvas; unchanged counters are
+  // intentionally deduplicated by the controller. Change the real zoom control
+  // after resetting the probe, so each slot must do new render/cache work.
+  async function exerciseMetrics(pane, slot, n, zoom) {
+    await visit(pane, n);
+    const before = await evaluate(`(() => {
+      const select = document.querySelector('${pane} .pdf-toolbar select');
+      const before = window.viewerProbe.nonzero.${slot};
+      if (Number(select.value) === ${zoom}) throw Error("Metrics fixture must change zoom");
+      select.value = String(${zoom});
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+      return before;
+    })()`);
+    await eventually(() => evaluate(`window.viewerProbe.nonzero.${slot} > ${before}`),
+      slot + " nonzero metrics after zoom change", 30000).catch(async error => {
+        console.error("Metrics timeout", slot, await evaluate("JSON.stringify(window.viewerProbe)"));
+        throw error;
+      });
+    assert.ok((await sample(pane, n)).ink > 10, slot + " rendered content after zoom change");
+  }
   async function setMetrics(enabled) {
     if (await evaluate("document.querySelector('.sidebar-clip').inert")) {
       await evaluate("document.querySelector('.sidebar-toggle').click()");
@@ -164,6 +184,24 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
       await eventually(() => evaluate("!document.querySelector('.scheme-pane') && !document.querySelector('#paper-controls').inert"), "return to paper controls");
       await evaluate("document.querySelector('.pdf-filter-disclosure summary').click()");
+      await eventually(() => evaluate("!!document.querySelector('.agent-log-panel')"), "shared log mounted");
+      await evaluate(`(() => {
+        const filter = document.querySelector('.pdf-filter-disclosure'), log = document.querySelector('.agent-log-panel');
+        if (!log.open) log.querySelector('summary').click();
+        window.viewerProbe.disclosures = {filter, log};
+      })()`);
+      for (const tab of ["grading", "analysis"]) {
+        await evaluate(`document.querySelector('#session-tab-${tab}').click()`);
+        await eventually(() => evaluate(`document.querySelector('#session-tab-${tab}').getAttribute('aria-selected') === 'true'`), tab + " selected");
+        assert.equal(await evaluate(`(() => {
+          const filter = document.querySelector('.pdf-filter-disclosure'), log = document.querySelector('.agent-log-panel');
+          return filter === window.viewerProbe.disclosures.filter && log === window.viewerProbe.disclosures.log &&
+            filter.open && log.open && document.querySelectorAll('.pdf-filter-disclosure').length === 1 &&
+            document.querySelectorAll('.agent-log-panel').length === 1 && document.querySelectorAll('.analysis-page-map').length === 1;
+        })()`), true, "shared disclosures stay mounted and expanded across tabs");
+      }
+      await evaluate("document.querySelector('.agent-log-panel summary').click(); delete window.viewerProbe.disclosures");
+      console.log("PASS shared filter and agent log retain disclosure state across Analysis/Grading");
       await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
       await eventually(() => evaluate("Array.from(document.querySelectorAll('.question-pane canvas')).length > 0 && Array.from(document.querySelectorAll('.question-pane canvas')).every(c => getComputedStyle(c).filter.includes('invert(1)'))"), "question inversion");
       await evaluate(`(() => { const range = [...document.querySelectorAll('.pdf-display-filter input[type=range]')].at(-1);
@@ -185,18 +223,17 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       await evaluate("document.querySelector('.page-map-slot .page-map-cell[data-page=\"2\"]')?.click()");
       await eventually(() => evaluate("document.querySelector('.question-pane .pdf-page-indicator')?.textContent.includes('2')"), "page-map navigation");
       console.log("PASS page map, raw-pixel-safe inversion and right rail collapse");
-      // With both viewers mounted, exercise the actual Debug checkbox. Scroll
-      // to different pages in each state so each controller must emit new
-      // nonzero samples, independently of the toolbar's presentation.
+      // With both viewers mounted, exercise the actual Debug checkbox.
+      // Trigger fresh counter changes independently of toolbar presentation.
       await evaluate("document.querySelector('.paper-scheme-toggle').click()");
       await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "scheme reopened for metrics toggle", 30000);
       await setMetrics(true);
-      assert.ok((await visit(".question-pane", questionPages)).ink > 10, "question content with metrics ON");
-      assert.ok((await visit(".scheme-pane", schemePages)).ink > 10, "scheme content with metrics ON");
+      await exerciseMetrics(".question-pane", "question", questionPages, 1.25);
+      await exerciseMetrics(".scheme-pane", "scheme", schemePages, 1.25);
       await waitMetrics(true, "ON");
       await setMetrics(false);
-      assert.ok((await visit(".question-pane", 2)).ink > 10, "question content with metrics OFF again");
-      assert.ok((await visit(".scheme-pane", 2)).ink > 10, "scheme content with metrics OFF again");
+      await exerciseMetrics(".question-pane", "question", 2, 0.75);
+      await exerciseMetrics(".scheme-pane", "scheme", 2, 0.75);
       await waitMetrics(false, "OFF again");
       console.log("PASS both viewer toolbars OFF/ON/OFF with independent nonzero events and rendered content in every state");
     }

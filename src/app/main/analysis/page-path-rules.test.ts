@@ -126,12 +126,22 @@ describe("error taxonomy (contract §16)", () => {
     expect(classifyStatus(401).code).toBe("unauthorized");
     expect(classifyStatus(403).code).toBe("unauthorized");
     expect(classifyStatus(402)).toMatchObject({code: "plan_allowance", retryable: false});
-    expect(classifyStatus(404)).toMatchObject({code: "missing_model", retryable: false});
+    expect(classifyStatus(404)).toMatchObject({code: "plan_unsupported", retryable: false, message: expect.stringContaining("provider endpoint")});
     expect(classifyStatus(400)).toMatchObject({code: "plan_unsupported", retryable: false});
     expect(classifyStatus(422)).toMatchObject({code: "plan_unsupported", retryable: false});
     expect(classifyStatus(408)).toMatchObject({code: "timeout", retryable: true});
     expect(classifyStatus(429).code).toBe("rate_limited");
     expect(classifyStatus(503).code).toBe("server_error");
+  });
+
+  it("distinguishes provider 404s from missing local model assignments", () => {
+    const base = { errorMessage: null, thrown: null, aborted: false, status: null };
+    const expected = { code: "plan_unsupported", retryable: false, message: expect.stringContaining("provider endpoint") };
+    expect(classifyModelFailure({ ...base, status: 404 })).toMatchObject(expected);
+    expect(classifyModelFailure({ ...base, errorMessage: "404: not found" })).toMatchObject(expected);
+    expect(classifyModelFailure({ ...base, thrown: new Error("model not found") })).toMatchObject(expected);
+    expect(classifyModelFailure({ ...base, nativeFailure: "model", status: 404 })).toMatchObject(expected);
+    expect(classifyModelFailure({ ...base, nativeFailure: "model" })).toMatchObject({ code: "missing_model", retryable: false });
   });
 
   it("terminal codes are not retryable", () => {
