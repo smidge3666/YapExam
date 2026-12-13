@@ -1,0 +1,141 @@
+// Emulated touch input against the mobile paper layout using loopback speech and a fake Chromium mic.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { eventually, withTestElectron } from "./test-electron.mjs";
+import { configureSpeech, invoke, pageHelpers, seedVoicePaper, sleep, voiceFixturePdf, withSpeechPage } from "./smoke/harness.mjs";
+
+await withTestElectron("yapexam-orb-", (profile, launch) =>
+  withSpeechPage(profile, launch, async (page, speech, errors) => {
+    const { evaluate, send, poll, openPaper, watchTracks } = pageHelpers(page);
+    const subject = await invoke(evaluate, "subject:create", { name: "Orb", settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] } });
+    const first = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "orb-test", unitId: "1(a)" };
+    const second = { ...first, unitId: "1(b)" };
+    const units = [first, second].map(({ unitId }, i) => ({ unitId, box: [0.1, 0.1 + i * 0.45, 0.6, 0.15],
+      questionText: "Synthetic question", questionMarks: 1, schemeMaxMarks: null, isContinuation: false, figureRefs: [], requiresVisualGrading: false }));
+    await seedVoicePaper(profile, first, voiceFixturePdf(), "Orb paper", false, { fixturePages: {
+      "q:01": { pageKind: "question", units },
+    } });
+    await configureSpeech(evaluate);
+    const css = await readFile("src/app/renderer/ui/mobile.css", "utf8");
+    await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    // Install mobile mode before React mounts the drawer gesture listener.
+    await send("Page.enable");
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+      document.addEventListener("readystatechange", () => {
+        if (document.readyState !== "interactive") return;
+        document.documentElement.dataset.mobile = "true";
+        const style = document.createElement("style");
+        style.textContent = ${JSON.stringify(css)};
+        document.head.append(style);
+      });` });
+    await send("Page.reload");
+    await poll("document.documentElement?.dataset.mobile === 'true'", "mobile renderer");
+    await openPaper("Orb paper");
+    await watchTracks();
+    await poll("!!document.querySelector('.pdf-overlay-box')", "question");
+    await evaluate("document.querySelector('.pdf-overlay-box').click()");
+    await poll("document.querySelector('.answer-editor textarea')?.readOnly === false && document.querySelector('.audio-orb-button')?.disabled === false", "orb ready");
+    await evaluate("document.querySelector('.paper-overlay[data-open=true] .mobile-panel-close')?.click()");
+    // Zoom past both viewport edges so native panning would be observable.
+    await evaluate(`(() => {
+      const zoom = document.querySelector('.question-pane .pdf-toolbar select');
+      zoom.value = '2';
+      zoom.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await sleep(400);
+    assert.equal(await evaluate("document.querySelector('.audio-orb-button').getBoundingClientRect().bottom < document.querySelector('.pdf-composer-island').getBoundingClientRect().top"), true);
+    assert.equal(await evaluate("document.querySelectorAll('.hold-to-talk').length"), 0);
+    const center = () => evaluate(`(() => {
+      const r = document.querySelector('.audio-orb-button').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    const touch = (type, point) => send("Input.dispatchTouchEvent", { type, touchPoints: point ? [point] : [] });
+    const atFinger = async point => {
+      const actual = await center();
+      assert.ok(Math.hypot(actual.x - point.x, actual.y - point.y) < 1, JSON.stringify({ actual, point }));
+    };
+    const state = name => poll(`document.querySelector('.audio-orb-button').dataset.state === '${name}'`, name);
+    const begin = async () => {
+      const point = await center();
+      const before = speech.frameSizes.length;
+      await touch("touchStart", point);
+      await state("recording");
+      await eventually(() => speech.frameSizes.length > before, "new PCM");
+      await atFinger(point);
+      return point;
+    };
+    const selected = id => poll(`document.querySelector('.pdf-overlay-box[aria-pressed=true]')?.dataset.unitId === '${id}'`, id);
+    const draft = address => invoke(evaluate, "answer:draftGet", address);
+    // Leave Formatter unconfigured to keep the finalized transcripts as editable drafts.
+    speech.interimText = "A provisional transcript that changes the height of the composer.";
+    speech.finalText = "First answer";
+    const origin = await begin();
+    await poll("document.querySelector('.answer-preview')?.innerText.includes('provisional')", "interim");
+    await atFinger(origin);
+    const scroll = () => evaluate(`(() => {
+      const pdf = document.querySelector('.question-pane .pdf-scroll');
+      return [pdf.scrollLeft, pdf.scrollTop];
+    })()`);
+    await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTo(50, 40)");
+    const offset = await scroll();
+    assert.deepEqual(offset, [50, 40]);
+    const small = { x: origin.x - 24, y: origin.y - 30 };
+    await touch("touchMove", small);
+    await atFinger(small);
+    assert.deepEqual(await scroll(), offset);
+    const next = { x: origin.x - 5, y: origin.y + 60 };
+    await touch("touchMove", next);
+    await selected(second.unitId);
+    await atFinger(next);
+    await eventually(() => speech.finalizes === 1, "first cut");
+    speech.finalText = "Second answer";
+    const frames = speech.frameSizes.length;
+    await eventually(() => speech.frameSizes.length > frames, "second PCM");
+    await touch("touchMove", origin);
+    await selected(first.unitId);
+    await atFinger(origin);
+    await eventually(() => speech.finalizes === 2, "second cut");
+    speech.emptyFinal = true;
+    await touch("touchEnd");
+    await state("warm");
+    await eventually(async () => (await draft(first)).text === "First answer" && (await draft(second)).text === "Second answer", "isolated transcripts");
+    console.log("PASS held tracking, next and previous, warm release and per-question drafts");
+
+    for (const cancel of [true, false]) {
+      await sleep(400);
+      const point = await begin();
+      const left = { x: point.x - 118, y: point.y };
+      const before = await scroll();
+      await touch("touchMove", left);
+      await poll("document.querySelector('.floating-audio-orb').dataset.armed === 'true'", "reset armed");
+      await atFinger(left);
+      await touch(cancel ? "touchCancel" : "touchEnd");
+      await state("warm");
+      assert.deepEqual(await scroll(), before);
+      assert.equal(await evaluate("document.querySelector('#app-sidebar').inert"), true);
+      if (cancel) {
+        assert.equal((await draft(first)).text, "First answer");
+      } else {
+        await poll("!!document.querySelector('.audio-orb-undo button')", "undo");
+        assert.equal((await draft(first)).text, "");
+        await evaluate("document.querySelector('.audio-orb-undo button').click()");
+        await eventually(async () => (await draft(first)).text === "First answer", "undo draft");
+      }
+    }
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    await sleep(400);
+    const last = await begin();
+    const moved = { x: last.x - 28, y: last.y };
+    await touch("touchMove", moved);
+    await atFinger(moved);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.audio-orb-button'), '::before').animationName"), "none");
+    await evaluate("window.dispatchEvent(new Event('blur'))");
+    await state("warm");
+    await touch("touchEnd");
+    assert.equal(await evaluate("document.querySelector('.floating-audio-orb').dataset.held"), "false");
+    assert.equal(speech.takes, 1);
+    assert.equal(await evaluate("window.__fakeAudioTracks.length"), 1);
+    assert.deepEqual(errors, []);
+    console.log("PASS cancel, reset, Undo, blur, PDF and drawer isolation on a single mic and connection");
+  }));
