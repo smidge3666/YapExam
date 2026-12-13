@@ -448,7 +448,7 @@ async function checkOfflineLifecycle(app) {
     console.log("test start alert: " + await app.evaluate(`document.querySelector('.banner.error')?.textContent ?? ''`));
     throw error;
   }
-  await until(() => click(".analysis-actions button", "Stop"), "Stop control");
+  await until(() => click(".analysis-stop", "Stop"), "Stop control");
   await until(async () => (await readFile(join(userData, "logs", "main.log"), "utf8")).includes('"scope":"analysis.run.stop"'), "Stop reached main");
   withhold = false;
   for (const respond of held.splice(0)) respond();
@@ -786,7 +786,7 @@ async function checkTwoLaneDeparture() {
     const liveDescriptors = await sessionDescriptors(app.child.pid, folder);
     assert.ok(liveDescriptors.some(entry => entry.target.endsWith("analysis-v5.sqlite")), `${name} database descriptor must be live before departure`);
     const offset = (await logText()).length;
-    if (action === "Stop") await until(() => click(".analysis-actions button", "Stop"), `${name} click`);
+    if (action === "Stop") await until(() => click(".analysis-stop", "Stop"), `${name} click`);
     else if (action === "Switch") {
       await showSidebar();
       await until(() => open("Switch target"), `${name} click`);
