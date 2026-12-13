@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CompressedPageCache, baselineDimensions, bitmapKey, renderCachePage,
-  selectResolution, sufficient, validPng, lookupBitmap, decodeBitmap,
+  selectResolution, sufficient, validPng, lookupBitmap, lookupVisibleBitmap, decodeBitmap,
   encodeBitmap, clearPdfRenderCache, invalidatePdfRenderCache, pendingBitmap,
 } from "./render-cache.js";
 
@@ -107,6 +107,41 @@ describe("compressed display cache", () => {
     expect(makeBitmap).toHaveBeenCalledTimes(2);
     expect(closeA).toHaveBeenCalledTimes(1);
     expect(closeB).toHaveBeenCalledTimes(1);
+  });
+
+  it("never queues disk work after a visible page has bypassed an unfinished encode", async () => {
+    vi.useFakeTimers();
+    const lookup = vi.fn();
+    vi.stubGlobal("window", { harness: { "pdfCache:lookup": lookup } });
+    let finish!: BlobCallback;
+    const canvas = { toBlob: (callback: BlobCallback) => { finish = callback; } } as HTMLCanvasElement;
+    try {
+      const encoding = encodeBitmap(key(100, 200), canvas, 1, () => true, vi.fn());
+      const visible = lookupVisibleBitmap(page, key(100, 200));
+      await vi.advanceTimersByTimeAsync(35);
+      expect(await visible).toEqual({ candidate: null, epoch: null });
+      finish(null);
+      await encoding;
+      expect(lookup).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("lets visible pages bypass slow disk metadata while clear still drains the lookup", async () => {
+    vi.useFakeTimers();
+    const metadata = deferred<ReturnType<typeof ok<{ epoch: number; entries: never[] }>>>();
+    const clear = vi.fn().mockResolvedValue(ok({ epoch: 3 }));
+    vi.stubGlobal("window", { harness: { "pdfCache:lookup": () => metadata.promise, "pdfCache:clear": clear } });
+    try {
+      const visible = lookupVisibleBitmap(page, key(100, 200));
+      await vi.advanceTimersByTimeAsync(35);
+      expect(await visible).toEqual({ candidate: null, epoch: null });
+      const clearing = clearPdfRenderCache();
+      await Promise.resolve();
+      expect(clear).not.toHaveBeenCalled();
+      metadata.resolve(ok({ epoch: 1, entries: [] }));
+      await clearing;
+      expect(clear).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 
   it("clear waits for pinned encoding, rejects late writes, and empties warm bytes", async () => {

@@ -33,6 +33,11 @@ export function createCapacitorFsBackend(
     stat: path => call(() => bridge.fsStat({ path: dataPath(path) })),
     readdir: path => call(async () => (await bridge.fsReaddir({ path: dataPath(path) })).entries),
     mkdir: (path, mode) => call(() => bridge.fsMkdir({ path: dataPath(path), mode: permissions(mode) })),
+    sha256File: path => call(async () => {
+      const { sha256 } = await bridge.fsSha256({ path: dataPath(path) });
+      if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256)) throw fsError("EIO");
+      return sha256;
+    }),
     readFile: path => call(async () => decodeBase64((await bridge.fsReadFile({ path: dataPath(path) })).bytes)),
     readRange: (path, offset, length) => call(async () => {
       if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) throw fsError("EINVAL");

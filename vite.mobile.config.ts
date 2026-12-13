@@ -29,6 +29,7 @@ export default defineConfig({
       }
       // Relative imports are resolved here before Vite can load the desktop module.
       if (importer?.includes("/src/app/main/")) {
+        if (source === "./file-digest.js") return shim("node-fs-promises");
         if (/(?:^|\/)(?:safe-storage|sql-database-node)\.(?:js|ts)$/.test(source)) return unavailable;
         if (/(?:^|\/)qa-budget\.(?:js|ts)$/.test(source)) return shim("qa-budget-disabled");
       }

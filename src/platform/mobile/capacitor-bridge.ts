@@ -27,6 +27,7 @@ export interface CapacitorBridge {
   fsStat(options: Path): Promise<MobileFsMetadata>;
   fsReaddir(options: Path): Promise<{ entries: string[] }>;
   fsMkdir(options: Path & { mode: number }): Promise<void>;
+  fsSha256(options: Path): Promise<{ sha256: string }>;
   fsReadFile(options: Path): Promise<{ bytes: string }>;
   fsReadRange(options: Path & { offset: number; length: number }): Promise<{ bytes: string }>;
   fsWriteFile(options: Path & { bytes: string; mode: number }): Promise<void>;

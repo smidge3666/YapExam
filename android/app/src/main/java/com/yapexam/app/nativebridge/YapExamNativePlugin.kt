@@ -55,6 +55,9 @@ class YapExamNativePlugin : Plugin() {
     fun fsMkdir(call: PluginCall) { fs.fsMkdir(call) }
 
     @PluginMethod
+    fun fsSha256(call: PluginCall) { fs.fsSha256(call) }
+
+    @PluginMethod
     fun fsReadFile(call: PluginCall) { fs.fsReadFile(call) }
 
     @PluginMethod

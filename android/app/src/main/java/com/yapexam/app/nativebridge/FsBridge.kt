@@ -12,6 +12,7 @@ import org.json.JSONArray
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.security.MessageDigest
 import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.DirectoryNotEmptyException
@@ -177,6 +178,21 @@ class FsBridge(context: Context) {
         // Android's process umask must not hide requested owner permission bits.
         Os.chmod(file.absolutePath, mode(call))
         null
+    }
+
+    fun fsSha256(call: PluginCall) = rpc(call) {
+        val file = resolve(path(call))
+        regular(file)
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        JSObject().put("sha256", digest.digest().joinToString("") { "%02x".format(it) })
     }
 
     fun fsReadFile(call: PluginCall) = rpc(call) {

@@ -28,6 +28,7 @@ function fixture(overrides: Partial<CapacitorBridge> = {}) {
     fsStat: vi.fn(async () => ({ kind: "file" as const, size: 4, mode: 0o600, mtimeMs: 1, ctimeMs: 2 })),
     fsReaddir: vi.fn(async () => ({ entries: ["file"] })),
     fsMkdir: vi.fn(async () => {}),
+    fsSha256: vi.fn(async () => ({ sha256: "a".repeat(64) })),
     fsReadFile: vi.fn(async () => ({ bytes: base64 })),
     fsReadRange: vi.fn(async () => ({ bytes: base64 })),
     fsWriteFile: vi.fn(async () => {}),
@@ -95,6 +96,13 @@ describe("Capacitor filesystem and driver assembly", () => {
     expect(await fs.readdir(MOBILE_DATA_ROOT)).toEqual(["file"]);
     await fs.mkdir(file, 0o700);
     expect(f.rpc.fsMkdir).toHaveBeenCalledWith({ path: file, mode: 0o700 });
+    expect(await fs.sha256File!(file)).toBe("a".repeat(64));
+    expect(f.rpc.fsSha256).toHaveBeenCalledWith({ path: file });
+    f.rpc.fsSha256.mockResolvedValueOnce({ sha256: "bad" });
+    await expect(fs.sha256File!(file)).rejects.toMatchObject({ code: "EIO" });
+    await expect(fs.sha256File!(file + "/../other")).rejects.toMatchObject({ code: "EACCES" });
+    expect(f.rpc.fsSha256).toHaveBeenCalledTimes(2);
+    expect(f.rpc.fsReadRange).not.toHaveBeenCalled();
     expect(await fs.readRange!(file, 7, 4)).toEqual(bytes);
     expect(f.rpc.fsReadRange).toHaveBeenCalledWith({ path: file, offset: 7, length: 4 });
     expect(f.rpc.fsReadFile).not.toHaveBeenCalled();
