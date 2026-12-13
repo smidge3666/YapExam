@@ -16,15 +16,22 @@ await withTestElectron("yapexam-oauth-dismiss-", async (profile, launch) => {
     const saved = { kind: "pi-native", id: "fixture", upstreamId: "openai", label: "OpenAI",
       authType: "oauth", connectionState: "connected", models: [{ id: "fixture-model" }] };
     let attempt = 0, pending = false, connected = false, staleSnapshot = false;
+    let releaseAction;
     const handle = ipcMain.handle.bind(ipcMain);
     ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
       const ok = value => ({ ok: true, value });
       switch (channel) {
         case "provider:native-connect":
-          if (pending || ++attempt > 3) throw Error("Unexpected login");
+          if (pending || ++attempt > 4) throw Error("Unexpected login");
+          if (attempt === 4) return new Promise(resolve => {
+            releaseAction = () => resolve({ ok: false, error: { code: "E_PROVIDER", message: "Fixture connection failure" } });
+          });
           pending = true;
           return ok();
+        case "provider:native-disconnect":
+          return new Promise(resolve => { releaseAction = () => { connected = false; resolve(ok()); }; });
         case "provider:native-status": {
+          if (releaseAction) { const release = releaseAction; releaseAction = undefined; release(); }
           const state = pending ? "connecting" : connected ? "connected" : "disconnected";
           // On retry the commit wins immediately after the last connecting
           // snapshot. The renderer must reconcile without another poll.
@@ -103,6 +110,33 @@ await withTestElectron("yapexam-oauth-dismiss-", async (profile, launch) => {
     await click(".native-provider-row");
     await wait("document.querySelector('.native-provider .provider-model-list small')?.textContent === 'fixture-model'", "retained catalog after cancelled reconnect");
     console.log("PASS: unfinished dismissal, retry, completion before dismissal, reopen and cancelled reconnect");
+    // Exercise the gesture gate in the same task as starting an action, before
+    // React has committed the new busy state. Status IPC releases the held action.
+    const actionAndSwipe = selector => ev(`(() => {
+      const dialog = document.querySelector(".pi-native-modal");
+      const target = dialog.querySelector(".modal-header");
+      const action = dialog.querySelector(${JSON.stringify(selector)});
+      if (!action || action.disabled) throw Error("Action unavailable");
+      action.click();
+      const touch = y => new Touch({ identifier: 99, target, clientX: 80, clientY: y });
+      const send = (type, y, end = false) => target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, cancelable: true, touches: end ? [] : [touch(y)], changedTouches: [touch(y)]
+      }));
+      send("touchstart", 40);
+      const claimed = !send("touchmove", 40 + dialog.offsetHeight * .6);
+      send("touchend", 40 + dialog.offsetHeight * .6, true);
+      return claimed;
+    })()`);
+    assert.equal(await actionAndSwipe(".native-provider .inline-row .primary-button"), true);
+    assert.equal(await ev("Boolean(document.querySelector('.pi-native-modal[open]:not([data-sheet-motion])'))"), true);
+    await status();
+    await wait("document.querySelector('.pi-native-modal .banner')?.textContent.includes('Fixture connection failure')", "failed held connect remains visible");
+    assert.equal(await ev("Boolean(document.querySelector('.pi-native-modal[open]:not([data-sheet-motion])'))"), true);
+    assert.equal(await actionAndSwipe(".native-provider .inline-row .danger-link"), true);
+    await status();
+    await wait("document.querySelector('.native-provider .status-dot.grey') && !document.querySelector('.native-provider .inline-row .primary-button').disabled && document.querySelector('.pi-native-modal[open]:not([data-sheet-motion])')", "disconnect completed and sheet settled open");
+    assert.equal(await ev("Boolean(document.querySelector('.pi-native-modal[open]:not([data-sheet-motion])'))"), true);
+    console.log("PASS: pending connection error stays visible; active disconnect cannot be dismissed by a same-task gesture");
   } finally {
     page.close();
   }

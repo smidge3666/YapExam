@@ -19,7 +19,6 @@
 :root[data-mobile="true"] .window-control.sidebar-toggle { width: 44px; height: 44px; }
 :root[data-mobile="true"] .mobile-drawer-backdrop,
 :root[data-mobile="true"] .mobile-panel-handle-row,
-:root[data-mobile="true"] .mobile-paper-controls-toggle,
 :root[data-mobile="true"] .mobile-sheet-peek,
 :root[data-mobile="true"] .mobile-practice-back { display: none; }
 :root[data-mobile="true"] .pdf-bottom-bar { bottom: calc(16px + var(--mobile-keyboard-inset)); }
@@ -214,28 +213,6 @@
 :root[data-mobile="true"] .provider-model-list .model-row summary strong,
 :root[data-mobile="true"] .provider-model-list .model-row summary small { min-width: 0; overflow-wrap: anywhere; }
 :root[data-mobile="true"] .provider-model-list .model-row summary select { max-width: 100%; }
-
-/* Wide Android uses the side overlay instead of a draggable bottom sheet.
-   Keep the same mobile close button inside the PDF toolbar's footprint. */
-@media (min-width: 960px) {
-  :root[data-mobile="true"] .scheme-pane > .mobile-panel-handle-row {
-    display: block;
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-end: 8px;
-    z-index: 2;
-  }
-  :root[data-mobile="true"] .scheme-pane > .mobile-panel-handle-row .mobile-panel-handle { display: none; }
-  :root[data-mobile="true"] .scheme-pane > .mobile-panel-handle-row .mobile-panel-close {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    font-size: 18px;
-  }
-  :root[data-mobile="true"] .scheme-pane .pdf-toolbar { min-height: 44px; padding-inline-end: 60px; }
-}
 
 @media (max-width: 959px) {
   :root[data-mobile="true"] .app-frame .app-shell {
@@ -439,7 +416,6 @@
   :root[data-mobile="true"] .pdf-bottom-center,
   :root[data-mobile="true"] .pdf-bottom-center:has(.pdf-composer-island) { justify-content: flex-end; width: 100%; }
   :root[data-mobile="true"] .pdf-bottom-right { display: none; }
-  :root[data-mobile="true"] .mobile-paper-controls-toggle { display: inline-grid; place-items: center; min-width: 44px; pointer-events: auto; }
   :root[data-mobile="true"] .pdf-composer-island { max-width: none; max-height: calc(100dvh - var(--mobile-keyboard-inset) - 140px); }
   :root[data-mobile="true"] .answer-island-panel .composer-icon { width: 44px; height: 44px; }
   :root[data-mobile="true"] .answer-island-panel .answer-editor textarea { min-height: 44px; font-size: 16px; }
@@ -777,3 +753,99 @@
 }
 :root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row) input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 :root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row) input[type="color"]::-webkit-color-swatch { border: 1px solid var(--line); border-radius: 50%; }
+
+/* Drawer follows the touch without changing layout or mounting PDF pages. */
+@media (max-width: 959px) {
+  :root[data-mobile="true"] .paper-view #app-sidebar {
+    inset: 0 0 0 auto;
+    box-shadow: -8px 0 24px #0006;
+  }
+  :root[data-mobile="true"] .paper-view.rail-collapsed #app-sidebar { transform: translateX(100%); }
+  :root[data-mobile="true"] .app-frame[data-drawer-motion] #app-sidebar {
+    visibility: visible;
+    transform: translate3d(calc((var(--drawer-progress, 0) - 1) * 100%), 0, 0);
+    will-change: transform;
+    transition: none;
+  }
+  :root[data-mobile="true"] .app-frame.paper-view[data-drawer-motion] #app-sidebar {
+    transform: translate3d(calc((1 - var(--drawer-progress, 0)) * 100%), 0, 0);
+  }
+  :root[data-mobile="true"] .app-frame[data-drawer-motion] .mobile-drawer-backdrop {
+    display: block;
+    opacity: clamp(0, var(--drawer-progress, 0), 1);
+    pointer-events: none;
+    transition: none;
+  }
+  :root[data-mobile="true"] .app-frame[data-drawer-motion="settle"] #app-sidebar {
+    transition: transform 300ms var(--drawer-ease);
+  }
+  :root[data-mobile="true"] .app-frame[data-drawer-motion="settle"] .mobile-drawer-backdrop {
+    transition: opacity 300ms var(--drawer-ease);
+  }
+  :root[data-mobile="true"] .app-frame[data-drawer-motion="settle"]:not(.rail-collapsed) .mobile-drawer-backdrop { pointer-events: auto; }
+  :root[data-mobile="true"] .paper-view .window-chrome .sidebar-toggle svg { transform: scaleX(-1); }
+}
+@media (max-width: 959px) and (prefers-reduced-motion: reduce) {
+  :root[data-mobile="true"] .app-frame[data-drawer-motion="settle"] #app-sidebar,
+  :root[data-mobile="true"] .app-frame[data-drawer-motion="settle"] .mobile-drawer-backdrop { transition: none; }
+}
+
+@media (max-width: 959px) {
+  :root[data-mobile="true"] .settings-pager {
+    display: block;
+    position: relative;
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    touch-action: pan-y pinch-zoom;
+  }
+  :root[data-mobile="true"] .settings-pager > .settings-content {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    background: var(--app-bg);
+  }
+  :root[data-mobile="true"] .settings-pager[data-paging] > .settings-content {
+    transform: translate3d(var(--settings-offset, 0px), 0, 0);
+    will-change: transform;
+  }
+  :root[data-mobile="true"] .settings-pager[data-paging="settle"] > .settings-content {
+    transition: transform 270ms cubic-bezier(.22,.78,.22,1.04);
+  }
+  :root[data-mobile="true"] .settings-nav [data-swipe-destination] {
+    background: color-mix(in srgb, var(--accent) calc(var(--settings-progress, 0) * 23%), transparent);
+  }
+  :root[data-mobile="true"] .settings-content .margin-row input[type="range"] { touch-action: none; }
+}
+@media (max-width: 959px) and (prefers-reduced-motion: reduce) {
+  :root[data-mobile="true"] .settings-pager[data-paging="settle"] > .settings-content { transition: none; }
+}
+
+:root[data-mobile="true"] .provider-modal > .modal-header { touch-action: none; position: relative; padding-top: 24px; }
+:root[data-mobile="true"] .provider-modal > .modal-header::before {
+  content: "";
+  position: absolute;
+  width: 36px;
+  height: 4px;
+  border-radius: 5px;
+  background: var(--muted);
+  top: 7px;
+  left: calc(50% - 18px);
+  pointer-events: none;
+}
+:root[data-mobile="true"] .provider-modal[data-sheet-motion] {
+  transform: translate3d(0, var(--provider-drag, 0px), 0);
+  will-change: transform;
+  animation: none;
+  transition: none;
+}
+:root[data-mobile="true"] .provider-modal[data-sheet-motion="settle"] {
+  pointer-events: none;
+  transition: transform 230ms cubic-bezier(.22,.78,.22,1.04);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-mobile="true"] .provider-modal[data-sheet-motion="settle"] { transition: none; }
+}
