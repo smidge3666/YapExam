@@ -448,3 +448,9 @@ With the fix, dismissing an unfinished attempt left no provider. Retrying and di
 - All seven scoped Android tests above passed on the offline API 37 emulator in 72.137 seconds. The local Chrome fixture verified callback validation, PKCE, model rendering, protected storage, rejected reconnect and WebView reload. It received exactly two synthetic exchanges across the successful login and rejected reconnect.
 
 This follow-up used disposable profiles and mocked providers only. No live authentication, model requests or paid calls were made.
+
+## Shared PDF controls (PR #76) review follow-up
+
+The synthetic viewer timeout was reproduced with independent event counters: final OFF-again question 0, scheme 14. Question page 2 already had a live canvas (pages 1–4 and 38–40 were retained); its last numeric metrics snapshot remained unchanged. The controller correctly deduplicates unchanged counters via `sameCounters`. The regression now selects an unmounted page in each viewer, centers it, requires nonblank content and a newly advanced render/cache-decode counter, and retains the original per-phase nonzero metrics assertions. No production controller change was needed.
+
+Verification: `npm test -- --maxWorkers=2` (1,686 passed, four skipped), typecheck, desktop and mobile builds, mobile bundle purity (zero forbidden imports), `YAPEXAM_TEST_HEADLESS=1 node scripts/paper-motion-offline.mjs`, and `YAPEXAM_TEST_HEADLESS=1 node scripts/pdf-viewer-offline.mjs --synthetic` passed. The synthetic run emitted independent nonzero event counts (question/scheme) of 19/35, 10/14, and 9/14 for OFF/ON/OFF again, with zero stale paints and zero network attempts. Paper-motion verified one scheme close button in the DOM and its reachability at 360×800 and 1100×800 simulated Android sizes. The existing mobile build chunk-size warning remains; native Android hardware/emulator acceptance was not rerun.

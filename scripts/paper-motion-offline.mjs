@@ -194,14 +194,33 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await click(scheme);
     await waitPanel("scheme");
     await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "mobile scheme paint", 30000);
-    assert.equal(await evaluate(`(() => { const pane = document.querySelector('.scheme-pane'); const close = pane.querySelector('.mobile-panel-close'); const toolbar = pane.querySelector('.paper-scheme-close'); return close?.textContent === '×' && close.getBoundingClientRect().width >= 44 && getComputedStyle(toolbar).display === 'none' && !pane.querySelector('.scheme-panel-navigation'); })()`), true, "single touch-sized mobile scheme close control");
+    assert.equal(await evaluate(`(() => { const pane = document.querySelector('.scheme-pane'); const close = pane.querySelector('.mobile-panel-close'); return close?.textContent === '×' && close.getBoundingClientRect().width >= 44 && !pane.querySelector('.paper-scheme-close, .scheme-panel-navigation') && pane.querySelectorAll('button[aria-label="Close marking scheme"]').length === 1; })()`), true, "single touch-sized mobile scheme close control");
     assert.equal(await evaluate("/^\\d+\\/40$/.test(document.querySelector('.scheme-pane .pdf-page-indicator').textContent) && /^\\d+\\/40$/.test(document.querySelector('.question-pane .pdf-page-indicator').textContent)"), true, "compact mobile page indicators");
     await click(".scheme-pane .mobile-panel-close");
     await waitPanel("controls");
     await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "mobile scheme release");
     await click(".controls-pane .mobile-panel-close");
     await waitPanel("none");
-    console.log("PASS compact mobile indicators, single scheme close control and shared panel dismissal");
+    // The wide Android layout also needs a reachable X, without restoring a
+    // second DOM button or the bottom-sheet grab handle.
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: true });
+    await click(controls);
+    await waitPanel("controls");
+    await click(scheme);
+    await waitPanel("scheme");
+    await eventually(() => evaluate(`(() => {
+      const pane = document.querySelector('.scheme-pane'), close = pane?.querySelector('.mobile-panel-close');
+      const toolbar = pane?.querySelector('.pdf-toolbar'), handle = pane?.querySelector('.mobile-panel-handle');
+      if (!close || !toolbar || !handle) return false;
+      const r = close.getBoundingClientRect(), t = toolbar.getBoundingClientRect();
+      return r.width >= 44 && r.height >= 44 && r.top >= t.top && r.bottom <= t.bottom + 1 &&
+        r.right <= t.right && getComputedStyle(handle).display === 'none' &&
+        close.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)) &&
+        !pane.querySelector('.paper-scheme-close, .scheme-panel-navigation');
+    })()`), "single reachable wide Android scheme close control");
+    await click(".scheme-pane .mobile-panel-close");
+    await waitPanel("controls");
+    console.log("PASS compact mobile indicators, single scheme close control and shared panel dismissal on narrow and wide Android layouts");
     assert.equal(await readFile(blocked, "utf8"), "", "no external network attempts");
     console.log("PASS 75% defaults, shared overlay dimensions, left/right geometry and scroll stability, rapid toggles, reduced motion, scheme teardown, zero network attempts");
   } finally { page.close(); }

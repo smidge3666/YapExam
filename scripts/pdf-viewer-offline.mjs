@@ -88,6 +88,40 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
     console.log(JSON.stringify({pane, n, paintMs: Math.round(performance.now()-start), ...result}));
     return result;
   }
+  // Revisiting a retained canvas need not change any controller counters.
+  // Pick a page without a mounted canvas, preferably far from the live set,
+  // and scroll to it in the same renderer task (before preloading can race us).
+  async function visitFresh(pane, phase) {
+    const start = performance.now();
+    const target = await evaluate(`(() => {
+      const root = document.querySelector('${pane}');
+      const scroll = root.querySelector('.pdf-scroll');
+      const pages = [...scroll.querySelectorAll('.pdf-page')];
+      const live = pages.filter(p => p.querySelector('canvas')).map(p => Number(p.dataset.page));
+      const distance = p => live.length ? Math.min(...live.map(n => Math.abs(n - Number(p.dataset.page)))) : 0;
+      const candidates = pages.filter(p => !p.querySelector('canvas')).sort((a, b) => distance(b) - distance(a));
+      const next = candidates[0];
+      if (!next) return null;
+      const slot = '${pane}' === '.question-pane' ? 'question' : 'scheme';
+      const before = window.viewerProbe.last[slot];
+      const n = Number(next.dataset.page);
+      scroll.scrollTop = next.offsetTop + (next.offsetHeight - scroll.clientHeight) / 2;
+      return { n, live, work: (before?.renderedPages ?? 0) + (before?.cacheDecodes ?? 0) };
+    })()`);
+    assert.ok(target, phase + " " + pane + " has an unmounted page");
+    assert.ok(!target.live.includes(target.n), "fresh target must not be live before scrolling");
+    const result = await sample(pane, target.n);
+    const slot = pane === ".question-pane" ? "question" : "scheme";
+    // Require actual rendering or cache decoding, not just unrelated activity
+    // or an already-live canvas. Keep the per-phase nonzero event gate too.
+    await eventually(() => evaluate(`(() => {
+      const last = window.viewerProbe.last['${slot}'];
+      return !!last && last.liveCanvases > 0 && last.livePixels > 0 &&
+        last.renderedPages + last.cacheDecodes > ${target.work};
+    })()`), phase + " " + slot + " fresh render or cache decode", 30000);
+    console.log(JSON.stringify({ phase, pane, n: target.n, previouslyLive: target.live, paintMs: Math.round(performance.now()-start), ...result }));
+    return result;
+  }
   const metricPanes = [".question-pane", ".scheme-pane"];
   const waitMetrics = async (enabled, phase) => {
     await eventually(() => evaluate(`(${JSON.stringify(metricPanes)}).every(pane => {
@@ -95,7 +129,11 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       const metrics = viewer?.querySelector('.pdf-debug-metrics');
       return !!viewer && (${enabled} ? !!metrics && /^[1-9][0-9]* canvases$/.test(metrics.textContent) : !metrics);
     })`), phase + " toolbar metrics in both mounted viewers", 30000);
-    await eventually(() => evaluate("window.viewerProbe.nonzero.question > 0 && window.viewerProbe.nonzero.scheme > 0"), phase + " nonzero metrics events from both viewers", 30000);
+    try {
+      await eventually(() => evaluate("window.viewerProbe.nonzero.question > 0 && window.viewerProbe.nonzero.scheme > 0"), phase + " nonzero metrics events from both viewers", 30000);
+    } finally {
+      console.log(phase + " metrics events:", JSON.stringify(await evaluate("window.viewerProbe.nonzero")));
+    }
   };
   async function setMetrics(enabled) {
     if (await evaluate("document.querySelector('.sidebar-clip').inert")) {
@@ -118,14 +156,17 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
   try {
     await eventually(() => evaluate("!!document.querySelector('.session-entry-name')"), "session list", 20000);
     await evaluate(`(() => {
-      window.viewerProbe = { maxCanvases: 0, maxPixels: 0, loadingSeen: false, stalePaints: 0, nonzero: {question: 0, scheme: 0} };
+      window.viewerProbe = { maxCanvases: 0, maxPixels: 0, loadingSeen: false, stalePaints: 0, nonzero: {question: 0, scheme: 0}, last: {} };
       window.addEventListener('pdf-viewer-metrics', ({detail}) => {
         const p = window.viewerProbe;
         p.maxCanvases = Math.max(p.maxCanvases, detail.liveCanvases);
         p.maxPixels = Math.max(p.maxPixels, detail.livePixels);
         p.stalePaints = Math.max(p.stalePaints, detail.stalePaints);
         const slot = detail.documentKey.split('/').at(-1);
-        if (Object.hasOwn(p.nonzero, slot) && detail.liveCanvases > 0 && detail.livePixels > 0) p.nonzero[slot]++;
+        if (Object.hasOwn(p.nonzero, slot)) {
+          p.last[slot] = detail;
+          if (detail.liveCanvases > 0 && detail.livePixels > 0) p.nonzero[slot]++;
+        }
       });
       new MutationObserver(() => { if (document.querySelector('.pdf-loading-document[role=status]')) window.viewerProbe.loadingSeen = true; }).observe(document.body, {childList:true, subtree:true});
     })()`);
@@ -203,12 +244,12 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       await evaluate("document.querySelector('.paper-scheme-toggle').click()");
       await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "scheme reopened for metrics toggle", 30000);
       await setMetrics(true);
-      assert.ok((await visit(".question-pane", questionPages)).ink > 10, "question content with metrics ON");
-      assert.ok((await visit(".scheme-pane", schemePages)).ink > 10, "scheme content with metrics ON");
+      assert.ok((await visitFresh(".question-pane", "ON")).ink > 10, "question content with metrics ON");
+      assert.ok((await visitFresh(".scheme-pane", "ON")).ink > 10, "scheme content with metrics ON");
       await waitMetrics(true, "ON");
       await setMetrics(false);
-      assert.ok((await visit(".question-pane", 2)).ink > 10, "question content with metrics OFF again");
-      assert.ok((await visit(".scheme-pane", 2)).ink > 10, "scheme content with metrics OFF again");
+      assert.ok((await visitFresh(".question-pane", "OFF again")).ink > 10, "question content with metrics OFF again");
+      assert.ok((await visitFresh(".scheme-pane", "OFF again")).ink > 10, "scheme content with metrics OFF again");
       await waitMetrics(false, "OFF again");
       console.log("PASS both viewer toolbars OFF/ON/OFF with independent nonzero events and rendered content in every state");
     }

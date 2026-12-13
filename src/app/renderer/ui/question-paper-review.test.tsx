@@ -84,12 +84,18 @@ describe("paper controls overlay resize", () => {
       expect(html).toContain('class="pdf-pane scheme-pane paper-overlay" data-open="true"');
       expect(html).toContain('class="paper-overlay controls-pane" data-open="false"');
       expect(html).not.toContain("scheme-panel-navigation");
-      expect(html).toContain('aria-label="Close marking scheme" title="Close marking scheme">×</button>');
+      expect(html.match(/aria-label="Close marking scheme"/g)).toHaveLength(1);
       const action = mocked.viewer.mock.lastCall?.[0].endActions;
-      action.props.onClick();
-      expect(onPanelChange).toHaveBeenCalledExactlyOnceWith("controls");
-      if (mobile) expect(html).toContain('class="mobile-panel-close secondary-button" aria-label="Close marking scheme">×</button>');
-      else expect(html).not.toContain("mobile-panel-close");
+      if (mobile) {
+        expect(action).toBeUndefined();
+        expect(html).not.toContain("paper-scheme-close");
+        expect(html).toContain('class="mobile-panel-close secondary-button" aria-label="Close marking scheme">×</button>');
+      } else {
+        expect(html).toContain('aria-label="Close marking scheme" title="Close marking scheme">×</button>');
+        action.props.onClick();
+        expect(onPanelChange).toHaveBeenCalledExactlyOnceWith("controls");
+        expect(html).not.toContain("mobile-panel-close");
+      }
     } finally { vi.unstubAllGlobals(); }
   });
 
