@@ -1,9 +1,10 @@
-import { Children, isValidElement, type ReactNode, type SelectHTMLAttributes } from "react";
+import { Children, isValidElement, type ReactNode, type MouseEventHandler, type SelectHTMLAttributes } from "react";
 import { isMobile } from "../mobile-lifecycle.js";
 import { ModelPicker, type ModelPickerOption } from "./ModelPicker.js";
 
-type Props = Omit<SelectHTMLAttributes<HTMLSelectElement>, "onChange" | "value"> & {
+type Props = Omit<SelectHTMLAttributes<HTMLSelectElement>, "onChange" | "value" | "onClick"> & {
   label: string;
+  onClick?: MouseEventHandler<HTMLElement>;
   value: string | number;
   onValueChange: (value: string) => void;
   "data-testid"?: string;
@@ -29,7 +30,7 @@ function pickerOptions(children: ReactNode, group?: string, disabled = false): M
 /** Preserve native desktop controls; mobile uses the existing click-only YapExam picker. */
 export function SettingsSelect({ label, value, onValueChange, children, ...props }: Props) {
   if (!isMobile()) return <select {...props} value={value} onChange={event => onValueChange(event.target.value)}>{children}</select>;
-  return <div className="mobile-settings-select" onClick={props.onClick ? event => event.stopPropagation() : undefined}>
+  return <div className="mobile-settings-select" onClick={props.onClick}>
     <ModelPicker label={label} id={props.id} testId={props["data-testid"]} value={String(value)} disabled={props.disabled}
       options={pickerOptions(children)} onChange={onValueChange} />
   </div>;

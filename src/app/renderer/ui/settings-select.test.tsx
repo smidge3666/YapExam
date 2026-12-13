@@ -3,6 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { SettingsSelect } from "./SettingsSelect.js";
 import { DrawingPreferenceControls } from "./AnswerPreferences.js";
 import { compactAnswerPlaceholder } from "./AnswerPanel.js";
+import { ThemePresets } from "./ThemePresets.js";
+import { SessionHeatmapSettings } from "./SessionHeatmap.js";
+import { NativePrompt } from "./PiNativeSettings.js";
+import { DEFAULT_THEME } from "./palette.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
 
 describe("mobile settings selectors", () => {
@@ -32,6 +36,37 @@ describe("mobile settings selectors", () => {
       expect(preferences).not.toContain("eraser-shortcut-setting");
       expect(preferences).toContain("Pen pressure sensitivity");
       expect(preferences).toContain("Stroke smoothing");
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it.each([true, false])("associates labels without wrapping the picker or its options (mobile=%s)", mobile => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: String(mobile) } } });
+    try {
+      const cases = [
+        [renderToStaticMarkup(<ThemePresets theme={DEFAULT_THEME} setTheme={vi.fn()} />), ["theme-preset-setting"]],
+        [renderToStaticMarkup(<SessionHeatmapSettings />), ["heatmap-range-setting", "heatmap-first-day-setting"]],
+        [renderToStaticMarkup(<NativePrompt prompt={{id:"fixture",kind:"select",message:"Choose",options:[{id:"choice",label:"Choice"}]}} busy={false} language="en" onAction={vi.fn()} />), ["native-prompt-value"]],
+      ] as const;
+      for (const [html, ids] of cases) {
+        for (const id of ids) {
+          expect(html).toMatch(new RegExp('<label for="' + id + '">[^<]+</label>'));
+          expect(html).toMatch(new RegExp('<' + (mobile ? 'button' : 'select') + '[^>]*id="' + id + '"'));
+        }
+        for (const label of html.matchAll(/<label(?:\s[^>]*)?>[\s\S]*?<\/label>/g)) {
+          expect(label[0]).not.toContain('class="model-picker');
+          expect(label[0]).not.toContain("<select");
+        }
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it("forwards the supplied click handler to the mobile picker wrapper", () => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    try {
+      const onClick = vi.fn();
+      const picker = SettingsSelect({label:"Policy",value:"reported",onClick,onValueChange:vi.fn(),children:<option value="reported">Reported</option>});
+      expect(picker.props.onClick).toBe(onClick);
+      const event = {stopPropagation:vi.fn(),preventDefault:vi.fn()};
+      picker.props.onClick(event);
+      expect(onClick).toHaveBeenCalledExactlyOnceWith(event);
     } finally { vi.unstubAllGlobals(); }
   });
   it("uses printed question ID and resolved marks without inventing a missing allocation", () => {

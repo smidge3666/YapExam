@@ -23,8 +23,8 @@ export function ThemePresets({ theme, setTheme }: { theme: Theme; setTheme: (the
     setName("");
   };
   return <div className="presets">
-    <label className="field">Theme preset
-      <SettingsSelect label="Theme preset" data-testid="theme-preset-select" value={selected?.name ?? ""} onValueChange={nextValue => {
+    <div className="field"><label htmlFor="theme-preset-setting">Theme preset</label>
+      <SettingsSelect id="theme-preset-setting" label="Theme preset" data-testid="theme-preset-select" value={selected?.name ?? ""} onValueChange={nextValue => {
         const preset = presets.find(item => item.name === nextValue);
         if (preset) setTheme(preset);
       }}>
@@ -32,7 +32,7 @@ export function ThemePresets({ theme, setTheme }: { theme: Theme; setTheme: (the
         {(["dark", "light"] as const).map(mode => <optgroup key={mode} label={mode === "dark" ? "Dark" : "Light"}>{builtIn.filter(preset => themeMode(preset) === mode).map(preset => <option key={preset.name} value={preset.name}>{preset.name}</option>)}</optgroup>)}
         {custom.length > 0 && <optgroup label="Saved">{custom.map(preset => <option key={preset.name} value={preset.name}>{preset.name}</option>)}</optgroup>}
       </SettingsSelect>
-    </label>
+    </div>
     <div className="preset-save">
       <label className="field">New preset name
         <input type="text" data-testid="theme-preset-name" value={name} maxLength={64} onChange={event => setName(event.target.value)}

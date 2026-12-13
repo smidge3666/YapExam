@@ -1553,7 +1553,7 @@ function ModelThinkingRow({ model, value, onChange }: { model: DiscoveredModel; 
   ].filter(Boolean).join(" · ");
   return <details className="model-row">
     <summary><strong>{model.id}</strong><small>{meta}</small>
-      <SettingsSelect label="Thinking policy" value={value.mode} onClick={(event) => event.stopPropagation()} onValueChange={nextValue => onChange(nextValue === "reported" ? { mode: "reported" } : { mode: "custom", levels: {} })}><option value="reported">Use reported</option><option value="custom">Custom</option></SettingsSelect>
+      <SettingsSelect label="Thinking policy" value={value.mode} onClick={event => { event.stopPropagation(); if (isMobile()) event.preventDefault(); }} onValueChange={nextValue => onChange(nextValue === "reported" ? { mode: "reported" } : { mode: "custom", levels: {} })}><option value="reported">Use reported</option><option value="custom">Custom</option></SettingsSelect>
     </summary>
     {custom && <div className="model-levels">{THINKING_LEVELS.map((level) => {
       const entry = value.levels[level] ?? { enabled: false, value: "" };
@@ -1761,7 +1761,7 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
             {(subject.settings.customModels ?? []).map((model, index) => <div className="line-row" key={`${model.providerId}:${model.modelId}:${index}`}><div><strong>{modelLabel(model)}</strong><small>{model.thinkingLevel}</small></div><button type="button" className="danger-link" onClick={() => void removeCustom(subject, index)}>Remove</button></div>)}
             {adding === subject.id && <div className="custom-form">
               <div className="field"><span>Model ID</span><ModelPicker label="Model ID" value={customModelValue} onChange={setCustomModelValue} options={[{ key: "empty", value: "", label: "Select model…" }, ...providerOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))]} /></div>
-              <label><span>Thinking level</span><SettingsSelect label="Thinking level" value={customThinking} onValueChange={nextValue => setCustomThinking(nextValue as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!allowedThinking(customModelValue.split(":")[0] ?? "", customModelValue.split(":").slice(1).join(":")).includes(level)}>{level}</option>)}</SettingsSelect></label>
+              <div className="field custom-thinking-field"><label htmlFor="custom-thinking-level">Thinking level</label><SettingsSelect id="custom-thinking-level" label="Thinking level" value={customThinking} onValueChange={nextValue => setCustomThinking(nextValue as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!allowedThinking(customModelValue.split(":")[0] ?? "", customModelValue.split(":").slice(1).join(":")).includes(level)}>{level}</option>)}</SettingsSelect></div>
               {!customThinkingAllowed && <p role="status" className="panel-note">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
               <div className="inline-row end"><button type="button" className="secondary-button" onClick={() => setAdding(null)}>Cancel</button><button type="button" className="primary-button" disabled={!customModelValue || !customThinkingAllowed} onClick={() => void addCustom(subject)}>Add model</button></div>
             </div>}
