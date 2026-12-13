@@ -70,7 +70,7 @@ import { isMobile, isMobileAppActive, isMobileDrawer, registerMobileShell, regis
 import { shouldCommitSwipe } from "./useInteractiveSwipe.js";
 import { useProviderSheetGesture } from "./useProviderSheetGesture.js";
 import { bindMobileDrawerSwipe } from "./mobile-drawer-swipe.js";
-import { adjacentSettingsTab, bindMobileSettingsSwipe, finishSettingsSwipe, guardSettingsSwipeDeparture, revealSettingsTab, settingsSwipeDisplacement, SETTINGS_TABS, type SettingsTab } from "./mobile-settings-navigation.js";
+import { adjacentSettingsTab, bindMobileSettingsSwipe, guardSettingsSwipeDeparture, revealSettingsTab, settingsSwipeDisplacement, SETTINGS_TABS, type SettingsTab } from "./mobile-settings-navigation.js";
 
 type View = "welcome" | "explorer" | "practice";
 type PaperFlush = { current: (() => Promise<DraftFlushStatus>) | null };
@@ -1121,7 +1121,7 @@ function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture,
   const navRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const pagerRef = useRef<HTMLDivElement>(null);
-  const [previewTab, setPreviewTab] = useState<SettingsTab | null>(null);
+  const [paging, setPaging] = useState<{ current: SettingsTab; adjacent: SettingsTab; phase: "drag" | "settle" } | null>(null);
   const latestSettings = useRef({ tab, setTab, setTabAfterDeparture, closing });
   useLayoutEffect(() => { latestSettings.current = { tab, setTab, setTabAfterDeparture, closing }; });
   const [horizontalTabs, setHorizontalTabs] = useState(isMobileDrawer);
@@ -1142,23 +1142,25 @@ function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture,
     revealSettingsTab(navRef.current, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [horizontalTabs, tab]);
+  // A release selects the tab immediately. Only the inert neighbour waits for
+  // the transition, so another drag can replace it in either direction.
+  useLayoutEffect(() => {
+    if (!paging) return;
+    if (paging.current !== tab || !horizontalTabs || closing) { setPaging(null); return; }
+    if (paging.phase !== "settle") return;
+    const timer = setTimeout(() => setPaging(null), 280);
+    return () => clearTimeout(timer);
+  }, [paging, tab, horizontalTabs, closing]);
   useLayoutEffect(() => {
     const pager = pagerRef.current;
     if (!horizontalTabs || !pager || closing) return;
     let originTab: SettingsTab | undefined;
     let next: SettingsTab | undefined, direction: 1 | -1 = 1, width = 1;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let settling = false, initialScroll = 0, destinationScroll = 0;
-    const clear = (restoreNavigation = false) => {
-      clearTimeout(timer);
-      settling = false;
-      pager.removeAttribute("data-paging");
+    let initialScroll = 0, destinationScroll = 0;
+    const clearDrag = () => {
       pager.style.removeProperty("--settings-offset");
-      pager.style.removeProperty("--settings-adjacent-start");
-      setPreviewTab(null);
       navRef.current?.style.removeProperty("--settings-progress");
       navRef.current?.querySelector("[data-swipe-destination]")?.removeAttribute("data-swipe-destination");
-      if (restoreNavigation && navRef.current) revealSettingsTab(navRef.current, true);
     };
     const render = (offset: number) => {
       const advance = Math.max(0, offset * direction);
@@ -1176,14 +1178,12 @@ function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture,
       if (next) setTab(next);
     }, {
       start: d => {
-        if (settling) return false;
         direction = d;
         originTab = latestSettings.current.tab;
         next = adjacentSettingsTab(originTab, d < 0 ? 1 : -1);
         if (!next) return false;
-        flushSync(() => setPreviewTab(next!));
+        flushSync(() => setPaging({ current: originTab!, adjacent: next!, phase: "drag" }));
         width = Math.max(1, pager.clientWidth);
-        pager.style.setProperty("--settings-adjacent-start", d < 0 ? "100%" : "-100%");
         const nav = navRef.current;
         if (nav) {
           initialScroll = nav.scrollLeft;
@@ -1191,31 +1191,30 @@ function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture,
           destinationScroll = button ? Math.max(0, Math.min(nav.scrollWidth - nav.clientWidth, button.offsetLeft + button.offsetWidth / 2 - nav.offsetLeft - nav.clientWidth / 2)) : initialScroll;
           button?.setAttribute("data-swipe-destination", "");
         }
-        pager.setAttribute("data-paging", "drag");
         render(0);
         return true;
       },
       move: render,
       end: result => {
-        let commit = !!next && !result.cancelled && result.offset * direction > 0 && shouldCommitSwipe(result.offset * direction, result.velocity * direction, width * .28)
-          && latestSettings.current.tab === originTab && !latestSettings.current.closing;
-        const destination = next;
-        if (commit && originTab && destination) {
-          commit = guardSettingsSwipeDeparture(originTab, schemaDeparture.current, () => latestSettings.current.setTabAfterDeparture(destination));
-        }
-        settling = true;
-        pager.setAttribute("data-paging", "settle");
-        render(commit ? direction * width : 0);
-        const finish = () => {
-          const didCommit = !!commit && !!destination && latestSettings.current.tab === originTab && !latestSettings.current.closing;
-          finishSettingsSwipe(didCommit, () => flushSync(() => latestSettings.current.setTabAfterDeparture(destination!)), clear);
-        };
-        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) finish();
-        else timer = setTimeout(finish, 280);
+        const origin = originTab, destination = next;
+        clearDrag();
+        if (!origin || !destination || latestSettings.current.tab !== origin || latestSettings.current.closing) return;
+        const navigate = () => latestSettings.current.setTabAfterDeparture(destination);
+        const commit = !result.cancelled && result.offset * direction > 0
+          && shouldCommitSwipe(result.offset * direction, result.velocity * direction, width * .28)
+          && guardSettingsSwipeDeparture(origin, schemaDeparture.current, navigate);
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        flushSync(() => {
+          setPaging(reduced ? null : {
+            current: commit ? destination : origin, adjacent: commit ? origin : destination, phase: "settle",
+          });
+          if (commit) navigate();
+        });
+        if (!commit && navRef.current) revealSettingsTab(navRef.current, reduced);
       },
     });
-    return () => { dispose(); clear(); };
-  }, [horizontalTabs, tab, closing]);
+    return () => { originTab = undefined; dispose(); clearDrag(); };
+  }, [horizontalTabs, closing]);
   const renderPage = (pageTab: SettingsTab, preview = false) => <>
     {pageTab === "general" && <GeneralSettings />}
     {pageTab === "debug" && <DebugSettings />}
@@ -1259,8 +1258,8 @@ function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture,
       {SETTINGS_TABS.map((option) => <button type="button" role="tab" data-settings-tab={option} aria-selected={tab === option} key={option} className={tab === option ? "selected" : ""} onClick={() => setTab(option)}>{option === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title : option[0]!.toUpperCase() + option.slice(1)}{option === "providers" ? <span className="tab-count">{providers.length}</span> : null}</button>)}
     </div>
 
-    <div ref={pagerRef} className="settings-pager">
-      {[tab, ...(previewTab && previewTab !== tab ? [previewTab] : [])].map(pageTab => {
+    <div ref={pagerRef} className="settings-pager" data-paging={paging?.phase}>
+      {SETTINGS_TABS.filter(page => page === tab || page === paging?.adjacent).map(pageTab => {
         const preview = pageTab !== tab;
         return <div key={pageTab} ref={preview ? undefined : contentRef}
           className={`settings-content ${preview ? "settings-adjacent" : "settings-current"}`}

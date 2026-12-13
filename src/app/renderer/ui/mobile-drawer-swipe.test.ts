@@ -6,6 +6,8 @@ class FakeElement {
   clientWidth = 100;
   overflowX = "visible";
   left = 0;
+  home = false;
+  querySelector(selector: string) { return this.home && selector === ".home-page" ? {} : null; }
   constructor(readonly selectors: string[], readonly parentElement: FakeElement | null = null) {}
   getBoundingClientRect() { return { left: this.left }; }
   matches(selector: string): boolean { return selector.split(",").some(value => this.selectors.includes(value.trim())); }
@@ -56,7 +58,7 @@ function fixture(collapsed = true, shellLeft = 0, fromRight = false, visual = fa
     events.dispatchEvent(event);
     return event;
   };
-  return { events, document, main, sidebar, backdrop, touch, dispatch, swipe, click, getCollapsed, setOpen, dispose, attrs, styles, externalState };
+  return { events, document, shell, main, sidebar, backdrop, touch, dispatch, swipe, click, getCollapsed, setOpen, dispose, attrs, styles, externalState };
 }
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -75,6 +77,25 @@ describe("mobile sidebar drawer swipe", () => {
     f.swipe(a, f.touch(250));
     f.swipe(f.touch(360, 100, f.backdrop), f.touch(260, 100, f.backdrop));
     expect(f.setOpen.mock.calls).toEqual([[true], [false], [true], [false]]);
+    f.dispose();
+  });
+
+  it("allows Home button swipes across the screen without activating the button or stealing taps", () => {
+    const f = fixture();
+    const tile = new FakeElement([], new FakeElement(["button"], f.main));
+    const start = f.touch(260, 200, tile), end = f.touch(355, 200, tile);
+    expect(f.swipe(start, end).move.defaultPrevented).toBe(false);
+    f.shell.home = true;
+    expect(f.swipe(start, start).end.defaultPrevented).toBe(false);
+    expect(f.click().defaultPrevented).toBe(false);
+    expect(f.swipe(start, f.touch(265, 320, tile)).move.defaultPrevented).toBe(false);
+    const picker = new FakeElement(["button", ".model-picker-menu"], f.main);
+    expect(f.swipe(f.touch(260, 200, picker), end).move.defaultPrevented).toBe(false);
+    expect(f.swipe(start, end).move.defaultPrevented).toBe(true);
+    expect(f.click().defaultPrevented).toBe(true);
+    const row = new FakeElement(["button"], f.sidebar);
+    expect(f.swipe(f.touch(240, 200, row), f.touch(100, 200, row)).move.defaultPrevented).toBe(true);
+    expect(f.setOpen.mock.calls).toEqual([[true], [false]]);
     f.dispose();
   });
 

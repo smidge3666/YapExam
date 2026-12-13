@@ -1,10 +1,13 @@
 import { bindInteractiveSwipe, resistSwipe, shouldCommitSwipe, SWIPE_SETTLE } from "./useInteractiveSwipe.js";
 
 const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .hold-to-talk[aria-pressed="true"], .app-shell[inert], .pdf-viewer[data-writing="true"], .question-paper[data-scheme-gesture]';
-const OTHER_GESTURE = '.mobile-pdf-menu, .model-picker-menu, input, textarea, select, button, [data-gesture-exclude], .pdf-toolbar, .pdf-writing-toolbar, [role="slider"], [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle, .mobile-panel-handle, .controls-pane';
+const OTHER_GESTURE = '.mobile-pdf-menu, .model-picker-menu, input, textarea, select, [data-gesture-exclude], .pdf-toolbar, .pdf-writing-toolbar, [role="slider"], [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle, .mobile-panel-handle, .controls-pane';
 
 function excludedTarget(target: Element): boolean {
-  if (!target.closest(".app-shell") || (target.closest(OTHER_GESTURE) && !target.closest(".mobile-drawer-backdrop"))) return true;
+  const shell = target.closest(".app-shell");
+  if (!shell || target.closest(OTHER_GESTURE)) return true;
+  // Home tiles and drawer rows are tap actions. Only a claimed drag suppresses their click.
+  if (target.closest("button") && !target.closest(".mobile-drawer-backdrop") && !shell.querySelector(".home-page")) return true;
   for (let node: Element | null = target; node; node = node.parentElement) {
     if (node.scrollWidth > node.clientWidth + 1 && /^(auto|scroll|overlay)$/.test(window.getComputedStyle(node).overflowX)) return true;
     if (node.matches(".app-shell")) break;
