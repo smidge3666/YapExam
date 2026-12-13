@@ -24,10 +24,8 @@ function fixture() {
   const active = vi.fn(() => true), navigate = vi.fn();
   const dispose = bindMobileSettingsSwipe(content as unknown as HTMLElement, active, navigate);
   const touch = (x: number, y: number, node = target, identifier = 1) => ({ clientX: x, clientY: y, target: node, identifier });
-  let time = 0;
   const dispatch = (type: string, touches: ReturnType<typeof touch>[], changedTouches = touches, cancelable = true) => {
     const event = Object.assign(new Event(type, { cancelable }), { touches, changedTouches });
-    Object.defineProperty(event, "timeStamp", { value: time += 120 });
     events.dispatchEvent(event);
     return event;
   };
@@ -37,7 +35,6 @@ function fixture() {
   };
   const click = (detail = 1) => {
     const event = Object.assign(new Event("click", { cancelable: true }), { detail });
-    Object.defineProperty(event, "timeStamp", { value: time + 1 });
     events.dispatchEvent(event);
     return event;
   };
