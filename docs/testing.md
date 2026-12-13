@@ -28,6 +28,45 @@ npm run build
 
 Do not run a dependency installation or live provider tests as part of a documentation-only change. Use the existing pinned installation where available. Full application rebuilds are not required for documentation-only edits.
 
+## Offline paper performance
+
+Run [the performance suite](../scripts/performance.test.mjs) separately from other tests. Use Node 26.13.0, Poppler `pdftoppm` and the same locked dependencies for comparisons. Copy the suite into a clean snapshot of the baseline to repeat the original measurement. The optional corpus path must contain the files in [test-manifest.json](../test-manifest.json). Omit it for a synthetic-only run with different numbers.
+
+```bash
+npm run fixtures
+YAPEXAM_SCAN_ONLY=1 node --expose-gc node_modules/vitest/vitest.mjs run scripts/performance.test.mjs
+YAPEXAM_BENCH=1 YAPEXAM_CORPUS="$PWD/paper-pdfs" node --expose-gc node_modules/vitest/vitest.mjs run scripts/performance.test.mjs
+```
+
+Linux offline comparison against `d0a90e3`. The benchmark checks hashes and parser counts for 13 inventory entries, including a duplicate. It imports the Pahang chemistry pair and uses a separate 77,460,110-byte synthetic scan. Practice uses synthetic questions with real PNGs rasterized from pages 2–4 of the pair at 1,800 pixels on the long edge. Four cards share each page pair. This models repeated subparts and excludes extraction and rasterization time.
+
+Each column reports the median of three process runs. Each run discards one warmup and takes five samples per operation, three for the simulated mobile copy and one fresh database for the 12 saves. CPU is process user plus system time. Times are milliseconds.
+
+| Operation | Wall before | Wall after | CPU before | CPU after |
+| --- | ---: | ---: | ---: | ---: |
+| Validate a selected scan | 196.10 | 0.29 | 266.45 | 0.37 |
+| Validate all 13 selections | 165.83 | 2.30 | 206.16 | 2.13 |
+| Count scan pages | 318.70 | 14.88 | 505.93 | 44.40 |
+| Count all 13 papers | 52.03 | 40.07 | 117.50 | 77.54 |
+| Select and import one pair | 80.27 | 94.48 | 115.64 | 101.90 |
+| Encode one PNG for transport | 61.45 | 0.92 | 61.54 | 0.93 |
+| Save 12 Practice cards | 859.42 | 480.85 | — | — |
+| Review 12 cards | 59.43 | 18.13 | 67.09 | 21.26 |
+| Load all 12 cards for grading | 59.54 | 65.24 | 67.75 | 88.96 |
+
+Separate-process timings were noisy. Import ranged from 68–196 ms before and 39–96 ms after. To investigate the two apparent regressions, a follow-up ran both stores in one worker with separate Practice databases, alternating order, two warmups and 21 measured pairs without forced garbage collection. Median import fell from 103.4 to 45.9 ms, and review from 57.5 to 3.3 ms. Full grading reads took 57.9 and 56.5 ms, with CPU time of 70.6 and 70.9 ms. Treat import speed as workload-dependent and grading reads as roughly unchanged.
+
+| Resource | Before | After |
+| --- | ---: | ---: |
+| Peak worker RSS in isolated scan test, including Vitest and PDF.js | 318,738,432 B | 168,857,600 B |
+| Closed Practice SQLite file | 22,601,728 B | 5,746,688 B |
+| Hidden image bytes returned for 12 reviews | 22,463,368 B | 0 B |
+| Base64 PDF payload in simulated Android copy | 17,417,208 B | 0 B |
+
+The Android measurement exercises the real JavaScript shim and codec with Node file operations standing in for Kotlin. It excludes metadata, picker staging, device latency and provider network traffic. New Practice storage savings depend on exact page reuse. Existing cards retain their inline bytes. Full grading still validates every attachment.
+
+Regression tests check bounded scan reads, range failure and recovery, picker hash counts, copy cleanup, exact digests, database upgrades, rollback, last-reference deletion, corruption, and native copy dispatch. The mobile browser count test also rejects unexpected whole-file reads. Keep wall time out of CI assertions.
+
 ## Focused offline acceptance
 
 Use disposable profiles, mocked provider responses and an isolated loopback-only environment when scripts might dispatch. Headless Electron can be enabled with YAPEXAM_TEST_HEADLESS=1 on supported scripts. Headless CDP input is not native keyboard/display acceptance. Do not disable Electron sandboxing or use an active account for test convenience.
