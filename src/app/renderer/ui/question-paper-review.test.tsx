@@ -12,7 +12,7 @@ import { HandwritingController } from "./handwriting.js";
 
 const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn() }));
 vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: false, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
-vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; actions?: ReactNode; centerActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.actions}{props.centerActions}{props.endActions}</>; } }));
+vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; leadingActions?: ReactNode; actions?: ReactNode; centerActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.leadingActions}{props.actions}{props.centerActions}{props.endActions}</>; } }));
 
 const session: SessionSummary = { id: "b".repeat(32), subjectId: "a".repeat(32), name: "Paper", createdAt: "", questionPdf: { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) }, schemePdf: null, pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null } };
 const region: ReviewRegion = { fragmentId: "raw", slot: "question", pageKey: "q:01", box: [0, 0, 1, 1], reason: "unknown_capacity", candidateUnitIds: [] };
@@ -51,6 +51,17 @@ describe("question paper review activation", () => {
     expect(findElement(props.centerActions, el => el.type === "button" && String(el.props.children).includes("Stimulus"))).toBeDefined();
     expect(html).toContain('class="pdf-bottom-bar"');
     expect(html).toContain('class="pdf-bottom-left"><button type="button" class="secondary-button pdf-select-question">Select question</button>');
+  });
+  it("moves mobile context jumps and question reselection off the toolbar", () => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    try {
+      const unit = { ...emptyUnit("1a"), runId: "run", stimulusSources: [{ pageKey: "q:02", partIndex: 0 }] };
+      const { html, props } = render({ units: [unit], runId: "run", status: "complete", selectedUnitId: unit.unitId });
+      expect(html).toContain('class="mobile-pdf-menu-toggle"');
+      expect(html).not.toContain("pdf-select-question");
+      expect(html).not.toContain("Previous question");
+      expect(props.centerActions).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
   });
   it("still activates a genuine review region and passes ordinary selection through unchanged", () => {
     const onSelect = vi.fn();
@@ -137,7 +148,7 @@ describe("paper controls overlay resize", () => {
 });
 
 describe("mobile paper sheets", () => {
-  it("places the mobile pencil at the right end of the composer and keeps the orb in the question pane only", () => {
+  it("places the mobile pencil in the leading toolbar slot and keeps the orb in the question pane only", () => {
     const props = { subjectId: session.subjectId, session, activePanel: null, onPanelChange: vi.fn(), controls: null, onError: vi.fn(),
       handwriting: new HandwritingController(), composer: <div>Answer composer</div>, audioOrb: () => <div className="floating-audio-orb">Orb fixture</div> };
     const desktop = renderToStaticMarkup(<QuestionPaper {...props} />);
@@ -146,7 +157,8 @@ describe("mobile paper sheets", () => {
     vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
     try {
       const mobile = renderToStaticMarkup(<QuestionPaper {...props} />);
-      expect(mobile.indexOf("pdf-draw-toggle")).toBeGreaterThan(mobile.indexOf("pdf-composer-island"));
+      expect(mobile.indexOf("pdf-draw-toggle")).toBeLessThan(mobile.indexOf("pdf-composer-island"));
+      expect(mocked.viewer.mock.lastCall?.[0].leadingActions).toBeTruthy();
       expect(mobile.match(/class="write-mode pdf-draw-toggle"/g)).toHaveLength(1);
       expect(mobile).toMatch(/class="floating-audio-orb">Orb fixture<\/div><\/div><aside id="paper-controls"/);
     } finally { vi.unstubAllGlobals(); }

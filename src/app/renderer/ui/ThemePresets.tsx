@@ -1,3 +1,4 @@
+import { SettingsSelect } from "./SettingsSelect.js";
 import { useState } from "react";
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
 import { resolveCustomPresets, THEME_PRESETS, themeMode, validPresetName, type Theme } from "./palette.js";
@@ -23,14 +24,14 @@ export function ThemePresets({ theme, setTheme }: { theme: Theme; setTheme: (the
   };
   return <div className="presets">
     <label className="field">Theme preset
-      <select data-testid="theme-preset-select" value={selected?.name ?? ""} onChange={event => {
-        const preset = presets.find(item => item.name === event.target.value);
+      <SettingsSelect label="Theme preset" data-testid="theme-preset-select" value={selected?.name ?? ""} onValueChange={nextValue => {
+        const preset = presets.find(item => item.name === nextValue);
         if (preset) setTheme(preset);
       }}>
         {!selected && <option value="" disabled>Unsaved custom theme</option>}
         {(["dark", "light"] as const).map(mode => <optgroup key={mode} label={mode === "dark" ? "Dark" : "Light"}>{builtIn.filter(preset => themeMode(preset) === mode).map(preset => <option key={preset.name} value={preset.name}>{preset.name}</option>)}</optgroup>)}
         {custom.length > 0 && <optgroup label="Saved">{custom.map(preset => <option key={preset.name} value={preset.name}>{preset.name}</option>)}</optgroup>}
-      </select>
+      </SettingsSelect>
     </label>
     <div className="preset-save">
       <label className="field">New preset name

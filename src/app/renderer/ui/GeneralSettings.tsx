@@ -1,3 +1,4 @@
+import { SettingsSelect } from "./SettingsSelect.js";
 import { useEffect, useState } from "react";
 import { PRELOAD_PAGE_OPTIONS, resolvePreloadPages } from "../pdf/preload-window.js";
 import { updatePdfPreload, usePdfPreloadPages } from "./pdf-preload-preference.js";
@@ -97,12 +98,12 @@ export function AnalysisPreferencesForm(props: {
     </div>
     <div className="field">
       <SettingsHelpLabel htmlFor="page-scan-format-setting" label="Page scan image format" help="Format used for initial Stage 1 page scanning. Automatic and manual page retries always use PNG, as do grading, Practice and handwriting. Applies to the next analysis or retry." />
-      <select id="page-scan-format-setting" value={draft.formatDraft} disabled={saved === null || busy} onChange={event => {
-        if (validAnalysisImageFormat(event.target.value)) onChange({ ...draft, formatDraft: event.target.value });
+      <SettingsSelect label="Page scan image format" id="page-scan-format-setting" value={draft.formatDraft} disabled={saved === null || busy} onValueChange={nextValue => {
+        if (validAnalysisImageFormat(nextValue)) onChange({ ...draft, formatDraft: nextValue });
       }}>
         <option value="webp">WebP (default — smaller, faster)</option>
         <option value="png">PNG (lossless — compatibility fallback)</option>
-      </select>
+      </SettingsSelect>
     </div>
     <div className="field">
       <SettingsHelpLabel htmlFor="page-analysis-timeout-setting" label="Page analysis timeout (seconds)" help={`Maximum time for each Vision model attempt. Default: ${PAGE_TIMEOUT_DEFAULT_SECONDS} seconds. Applies to the next analysis or retry.`} />
@@ -180,9 +181,9 @@ export function GeneralSettings() {
       <h2>General</h2>
       <div className="field">
         <SettingsHelpLabel htmlFor="pdf-preloading-setting" label="PDF page preloading" help="Previously rendered pages are cached in every mode. Entire PDF prepares the remaining pages of each opened paper in the background, within cache limits." />
-        <select id="pdf-preloading-setting" value={preloadPages} onChange={event => updatePdfPreload(resolvePreloadPages(event.target.value))}>
+        <SettingsSelect label="PDF page preloading" id="pdf-preloading-setting" value={preloadPages} onValueChange={nextValue => updatePdfPreload(resolvePreloadPages(nextValue))}>
           {PRELOAD_PAGE_OPTIONS.map(pages => <option key={pages} value={pages}>{pages === "all" ? "Entire PDF (background)" : pages === 0 ? "Visible pages only" : `${pages} page${pages === 1 ? "" : "s"} ahead and behind${pages === 2 ? " (default)" : ""}`}</option>)}
-        </select>
+        </SettingsSelect>
       </div>
       <div className="field"><SettingsHelpLabel label="PDF cache" help="Only derived page images are removed. Your PDFs, answers and grades are kept." /></div>
       <p className="field-note" data-testid="pdf-cache-usage">{cacheUsage ? `${(cacheUsage.usedBytes / 1048576).toFixed(1)} / ${Math.round(cacheUsage.limitBytes / 1048576)} MiB on disk · ${(cacheUsage.memoryBytes / 1048576).toFixed(1)} MiB in memory` : "Reading cache usage…"}</p>

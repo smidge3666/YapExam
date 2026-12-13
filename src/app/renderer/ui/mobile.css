@@ -27,10 +27,7 @@
 :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane {
   --mobile-paper-dock-right: calc(16px + min(var(--scheme-width),calc(100% - 120px)));
 }
-/* Keep the pencil at the right-hand end of the dock. Its center aligns with
-   the floating orb's 64px box, including when the composer isn't mounted. */
 :root[data-mobile="true"] .pdf-bottom-center { justify-content: flex-end; }
-:root[data-mobile="true"] .pdf-bottom-center .pdf-draw-toggle { margin-inline-end: 10px; }
 :root[data-mobile="true"] .pdf-bottom-right { display: none; }
 :root[data-mobile="true"] .analysis-slot .analysis-slot-actions { grid-row: 1; }
 :root[data-mobile="true"] .analysis-slot .analysis-slot-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -777,3 +774,43 @@
 }
 :root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row) input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 :root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row) input[type="color"]::-webkit-color-swatch { border: 1px solid var(--line); border-radius: 50%; }
+
+/* Mobile-only compact controls and inline schema editing. */
+:root[data-mobile="true"] .mobile-settings-select { min-width: 0; width: 100%; }
+:root[data-mobile="true"] .mobile-settings-select .model-picker-menu { position: static; margin-top: 4px; }
+:root[data-mobile="true"] .model-row summary { flex-wrap: wrap; }
+:root[data-mobile="true"] .model-row summary .mobile-settings-select { flex-basis: 100%; }
+:root[data-mobile="true"] .mobile-settings-select .model-picker-trigger,
+:root[data-mobile="true"] .mobile-settings-select .model-picker-menu button { min-height: 44px; }
+:root[data-mobile="true"] .settings-content .schema-layout[data-inline-schema="true"] { grid-template-columns: minmax(0, 1fr); }
+:root[data-mobile="true"] .schema-layout[data-inline-schema="true"] .schema-list { flex-direction: column; }
+:root[data-mobile="true"] .schema-list > .schema-detail { padding: 12px 8px 18px; border-bottom: 1px solid var(--line); }
+:root[data-mobile="true"] .schema-list > .schema-list-item { width: 100%; }
+:root[data-mobile="true"] .subject-new-session-card {
+  display: grid; place-items: center; align-self: start; width: 100%; aspect-ratio: 1;
+  border-radius: var(--mobile-card-radius); font-size: 36px; line-height: 1;
+}
+:root[data-mobile="true"] .pdf-toolbar-start .pdf-draw-toggle {
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px; box-shadow: none;
+}
+:root[data-mobile="true"] .pdf-toolbar { min-height: 56px; }
+:root[data-mobile="true"] .pdf-toolbar select { min-height: 32px; width: 66px; padding: 3px 4px; }
+:root[data-mobile="true"] .pdf-writing-toolbar .pdf-pen-size input { width: 48px; height: 24px; }
+:root[data-mobile="true"] .pdf-toolbar .mobile-pdf-menu-toggle {
+  border: 0; background: transparent; color: var(--text); font-size: 24px;
+  min-width: 44px; min-height: 44px; padding: 0; line-height: 1;
+}
+:root[data-mobile="true"] .mobile-pdf-menu {
+  position: absolute; z-index: 14; inset-inline-end: var(--mobile-paper-dock-right, 8px); top: 56px;
+  width: min(260px, calc(100% - 16px)); max-height: min(60vh, calc(100% - 64px));
+  overflow: auto; padding: 4px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--panel); box-shadow: 0 8px 20px #0005;
+}
+:root[data-mobile="true"] .mobile-pdf-menu button {
+  display: block; width: 100%; min-height: 44px; text-align: start;
+  padding: 8px 12px; border: 0; background: transparent; color: var(--text);
+  border-radius: 8px; font-size: 14px; white-space: normal;
+}
+:root[data-mobile="true"] .mobile-pdf-menu button:disabled { opacity: .5; }
+:root[data-mobile="true"] .mobile-pdf-menu button:focus-visible { outline: 2px solid var(--accent); }
+:root[data-mobile="true"] .mobile-pdf-menu .pdf-review-actions { display: block; }
