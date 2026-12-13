@@ -436,3 +436,15 @@ To repeat the offline device checks, generate fixtures and the mobile build, syn
   -Pandroid.testInstrumentationRunnerArguments.class=com.yapexam.app.nativebridge.OAuthLoopbackBridgeTest,com.yapexam.app.nativebridge.OAuthNativeTransportTest,com.yapexam.app.nativebridge.OAuthProtectedCommitTest,com.yapexam.app.nativebridge.OAuthDeviceIntegrationTest \
   -Pandroid.testInstrumentationRunnerArguments.integratedOAuth=true
 ```
+
+### PR #72 dismissal race follow-up
+
+After merging `origin/main` at `52048dc`, the built Settings regression failed on `01f5047`. The synthetic backend was connected, but the parent showed no provider after dismissal. Run `YAPEXAM_TEST_HEADLESS=1 node scripts/mobile-oauth-dismiss-offline.mjs` after `npm run build` to repeat the check with a disposable profile. The test holds the next 750 ms poll and commits immediately after a connecting snapshot, so the result is independent of machine speed.
+
+With the fix, dismissing an unfinished attempt left no provider. Retrying and dismissing after completion showed one provider and one model without restarting. Reopening displayed the model, including after a cancelled reconnect with a stale parent snapshot. A separate mobile bootstrap test held a reconnect during cancellation and verified that the router returned the original catalog when cancellation settled.
+
+- `npm test -- --maxWorkers=2` passed 1,684 tests with four skipped. All 94 focused tests passed, including mobile OAuth, Pi, router and QA guard checks.
+- Type checking, desktop and mobile builds, mobile bundle purity (110 text assets, 543 literal imports, zero forbidden references), Capacitor sync and isolated debug APK assembly passed. The mobile build retained the chunk-size warning. Gradle reported the JVM test task up to date.
+- All seven scoped Android tests above passed on the offline API 37 emulator in 72.137 seconds. The local Chrome fixture verified callback validation, PKCE, model rendering, protected storage, rejected reconnect and WebView reload. It received exactly two synthetic exchanges across the successful login and rejected reconnect.
+
+This follow-up used disposable profiles and mocked providers only. No live authentication, model requests or paid calls were made.

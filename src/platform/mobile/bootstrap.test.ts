@@ -84,6 +84,46 @@ const marker = root + "/workspace-version";
 afterEach(() => { setMobileFsBackend(undefined); vi.unstubAllGlobals(); });
 
 describe("headless mobile boot", () => {
+  it("waits for a cancelled OpenAI reconnect to restore the previous inventory before dismissal refreshes it", async () => {
+    const native = nativeFixture();
+    const boot = await bootstrapMobileApp({
+      native, fs: new MemoryMobileFsBackend(), window: windowFixture(), indexedDB: new IDBFactory(),
+      openPracticeDb: async () => openNodeSqlDatabase(":memory:"), appVersion: "headless-test",
+    });
+    const api = boot.harness;
+    const request = { upstreamId: "openai" };
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    try {
+      expect(await api["provider:native-save-key"]({ ...request, key: "sk-synthetic-previous" })).toMatchObject({ ok: true });
+      const previous = await api["provider:list"](undefined);
+      expect(previous).toMatchObject({ ok: true, value: [{ connectionState: "connected" }] });
+      expect(previous.ok && previous.value[0]?.models.length).toBeGreaterThan(0);
+
+      // Hold the real attempt before Pi can start OAuth. During teardown the
+      // previous row temporarily reports connecting and an empty catalog.
+      const describe = native.credentials.describe;
+      let entered!: () => void;
+      const checking = new Promise<void>(resolve => { entered = resolve; });
+      native.credentials.describe = async () => { entered(); await held; return describe(); };
+      expect(await api["provider:native-connect"](request)).toMatchObject({ ok: true });
+      await checking;
+      expect(await api["provider:list"](undefined)).toMatchObject({ ok: true, value: [{ connectionState: "connecting", models: [] }] });
+      const refreshed = api["provider:native-cancel"](request).then(async result => {
+        expect(result.ok).toBe(true);
+        return api["provider:list"](undefined);
+      });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      release();
+      expect(await refreshed).toEqual(previous);
+      expect(native.openExternalUrl).not.toHaveBeenCalled();
+      expect(native.httpOpen).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await boot.dispose();
+    }
+  });
+
   it("registers the full allowlist, runs real local router operations, and disposes", async () => {
     const native = nativeFixture(), fs = new MemoryMobileFsBackend(), window = windowFixture();
     const indexedDB = new IDBFactory();

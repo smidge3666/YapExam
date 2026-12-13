@@ -99,7 +99,11 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
   const connecting = useRef(false);
   useLayoutEffect(() => () => {
     if (automatic && connecting.current) {
-      void window.harness["provider:native-cancel"]({ upstreamId: factory.id }).catch(() => {});
+      // The credential may already be committed while the last poll still
+      // says connecting. Reconcile the parent even after this dialog is gone.
+      const refresh = changed.current;
+      void window.harness["provider:native-cancel"]({ upstreamId: factory.id })
+        .then(refresh, refresh).catch(() => {});
     }
   }, [automatic, factory.id]);
 
@@ -108,7 +112,12 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked }:
     connecting.current = next.state === "connecting";
     last.current = next;
     setStatus(next);
-    return !!prev && (prev.state !== next.state || prev.providerId !== next.providerId || prev.authType !== next.authType) && next.state !== "connecting";
+    if (!prev) {
+      // A reopen can beat the previous dialog's refresh.
+      return automatic && next.state === "connected" && !providers.some(row =>
+        row.kind === "pi-native" && row.id === next.providerId && row.connectionState === "connected");
+    }
+    return (prev.state !== next.state || prev.providerId !== next.providerId || prev.authType !== next.authType) && next.state !== "connecting";
   }
 
   function statusFailure() {
