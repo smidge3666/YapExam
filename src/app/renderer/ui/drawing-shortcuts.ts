@@ -1,4 +1,5 @@
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { shortcutFromKey, type HoldShortcut } from "../voice/shortcut.js";
 
 export type DrawingShortcuts = { pen: string; eraser: string };
@@ -6,7 +7,8 @@ export const DEFAULT_DRAWING_SHORTCUTS: DrawingShortcuts = { pen: "p", eraser: "
 export const DRAWING_KEYS = [..."abcdefghijklmnopqrstuvwxyz0123456789"];
 
 export function voiceUsesDrawingKey(voice: HoldShortcut, key: string): boolean {
-  return voice.key.toLowerCase() === key && !voice.ctrlKey && !voice.altKey && !voice.shiftKey && !voice.metaKey;
+  // Only active bindings reserve keys; keep the saved Android mic binding untouched.
+  return !isMobile() && voice.key.toLowerCase() === key && !voice.ctrlKey && !voice.altKey && !voice.shiftKey && !voice.metaKey;
 }
 
 export function resolveDrawingShortcuts(raw: unknown, voice: HoldShortcut): DrawingShortcuts {

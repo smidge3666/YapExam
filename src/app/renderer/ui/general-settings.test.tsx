@@ -9,6 +9,9 @@ import {
   evaluateAnalysisPreferencesDraft,
   saveAnalysisPreferences,
 } from "./GeneralSettings.js";
+import { AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
+import { STORAGE_KEYS } from "../storage.js";
+import { DEFAULT_HOLD_SHORTCUT } from "../voice/shortcut.js";
 import type { AnalysisPreferences } from "@shared/analysis-preferences.js";
 
 const DEFAULTS: AnalysisPreferences = {
@@ -18,6 +21,74 @@ const DEFAULTS: AnalysisPreferences = {
 };
 
 describe("GeneralSettings analysis preferences", () => {
+  it.each([false, true])("applies active shortcut collisions and preserves hidden bindings (mobile=%s)", mobile => {
+    const voice = JSON.stringify({ ...DEFAULT_HOLD_SHORTCUT, key: "v" });
+    const values = new Map<string, string>([
+      [STORAGE_KEYS.holdShortcut, voice],
+      [STORAGE_KEYS.questionShortcuts, JSON.stringify({ previous: "w", next: "s" })],
+      [STORAGE_KEYS.drawingShortcuts, JSON.stringify({ pen: "p", eraser: "e" })],
+    ]);
+    const setItem = vi.fn((key: string, value: string) => values.set(key, value));
+    vi.stubGlobal("localStorage", { getItem: (key: string) => values.get(key), setItem });
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: String(mobile) } } });
+    try {
+      // Remount the real hook against storage to check that admitted values survive a reload.
+      let preferences!: ReturnType<typeof useAnswerPreferences>;
+      function Probe() {
+        preferences = useAnswerPreferences();
+        return createElement(AnswerPreferencesContext.Provider, { value: preferences }, createElement(GeneralSettings));
+      }
+      const render = () => renderToStaticMarkup(createElement(Probe));
+      const optionDisabled = (html: string, id: string, key: string) => {
+        const select = html.split(`id="${id}"`)[1]!.split("</select>")[0]!;
+        const option = select.match(new RegExp(`<option[^>]*value="${key}"[^>]*>`));
+        expect(option).not.toBeNull();
+        return option![0].includes("disabled");
+      };
+      const html = render();
+      expect(html).toContain(`aria-label="Help: ${mobile ? "Next" : "Previous"} question"`);
+      expect(html).not.toContain(`aria-label="Help: ${mobile ? "Previous" : "Next"} question"`);
+      for (const key of ["w", "v"]) {
+        expect(optionDisabled(html, "next-question-shortcut", key)).toBe(!mobile);
+        expect(optionDisabled(html, "pen-shortcut-setting", key)).toBe(!mobile);
+      }
+      expect(optionDisabled(html, "next-question-shortcut", "p")).toBe(true);
+      expect(optionDisabled(html, "pen-shortcut-setting", "s")).toBe(true);
+      expect(optionDisabled(html, "pen-shortcut-setting", "e")).toBe(true);
+      preferences.bindQuestion("next", "p");
+      preferences.bindDrawing("pen", "s");
+      preferences.bindDrawing("pen", "e");
+      expect(setItem).not.toHaveBeenCalled();
+
+      preferences.bindQuestion("next", "w");
+      render();
+      expect(preferences.questionShortcuts).toEqual({ previous: "w", next: mobile ? "w" : "s" });
+      preferences.bindQuestion("next", "v");
+      render();
+      expect(preferences.questionShortcuts).toEqual({ previous: "w", next: mobile ? "v" : "s" });
+      preferences.bindDrawing("pen", "w");
+      render();
+      expect(preferences.drawingShortcuts.pen).toBe(mobile ? "w" : "p");
+      preferences.bindDrawing("eraser", "v");
+      render();
+      expect(preferences.drawingShortcuts.eraser).toBe("e"); // Active next binding on mobile; mic on desktop.
+      preferences.bindQuestion("next", "s");
+      render();
+      preferences.bindDrawing("eraser", "v");
+      render();
+      expect(preferences.drawingShortcuts).toEqual({ pen: mobile ? "w" : "p", eraser: mobile ? "v" : "e" });
+      expect(preferences.questionShortcuts).toEqual({ previous: "w", next: "s" });
+      if (mobile) {
+        expect(preferences.bind(DEFAULT_HOLD_SHORTCUT)).toBe(false);
+        preferences.bindQuestion("previous", "a");
+        render();
+        expect(preferences.questionShortcuts.previous).toBe("w");
+      }
+      expect(values.get(STORAGE_KEYS.holdShortcut)).toBe(voice);
+      expect(JSON.parse(values.get(STORAGE_KEYS.questionShortcuts)!)).toEqual({ previous: "w", next: "s" });
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("keeps desktop shortcuts and writing preferences in General, hiding only the two removed Android shortcuts", () => {
     const desktop = renderToStaticMarkup(createElement(GeneralSettings));
     expect(desktop).toContain("Current shortcut: Space");

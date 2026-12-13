@@ -22,6 +22,11 @@ export function resolveQuestionShortcuts(raw: unknown, voice: HoldShortcut, draw
   const pick = (preferred: unknown, fallback: string, excluded?: string) =>
     [preferred, fallback, ...QUESTION_KEYS].find((key): key is string =>
       typeof key === "string" && key !== excluded && questionKeyAvailable(key, voice, drawing))!;
+  // Android preserves the inactive previous binding even when an active key overlaps it.
+  if (isMobile()) {
+    const previous = typeof value.previous === "string" && QUESTION_KEYS.includes(value.previous) ? value.previous : DEFAULT_QUESTION_SHORTCUTS.previous;
+    return { previous, next: pick(value.next, DEFAULT_QUESTION_SHORTCUTS.next) };
+  }
   const previous = pick(value.previous, DEFAULT_QUESTION_SHORTCUTS.previous);
   return { previous, next: pick(value.next, DEFAULT_QUESTION_SHORTCUTS.next, previous) };
 }
@@ -35,16 +40,17 @@ export function writeQuestionShortcuts(value: QuestionShortcuts): void {
   writeStored(STORAGE_KEYS.questionShortcuts, JSON.stringify(value));
 }
 
+/** Match only active shortcuts; an inactive previous binding must not shadow next on Android. */
 export function questionAction(event: KeyboardEvent, bindings: QuestionShortcuts): keyof QuestionShortcuts | null {
   const key = shortcutFromKey(event);
   if (typeof key === "string" || key.ctrlKey || key.altKey || key.shiftKey || key.metaKey) return null;
-  return key.key === bindings.previous ? "previous" : key.key === bindings.next ? "next" : null;
+  return !isMobile() && key.key === bindings.previous ? "previous" : key.key === bindings.next ? "next" : null;
 }
 
 /** Consume a matched shortcut even at a list boundary, except arrows in an open side pane. */
 export function consumeQuestionShortcut(event: KeyboardEvent, bindings: QuestionShortcuts): keyof QuestionShortcuts | null {
   const action = questionAction(event, bindings);
-  if (!action || (isMobile() && action === "previous")) return null;
+  if (!action) return null;
   if (event.key.startsWith("Arrow") && event.target instanceof Element &&
       event.target.closest('.scheme-pane[data-open="true"], .controls-pane[data-open="true"]')) return null;
   event.preventDefault();

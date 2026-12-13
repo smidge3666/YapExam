@@ -9,6 +9,18 @@ import { DEFAULT_PEN_PREFERENCES, readPenPreferences, resolvePenPreferences, wri
 import { isMobile } from "../mobile-lifecycle.js";
 import { SettingsHelp, SettingsHelpLabel } from "./SettingsHelp.js";
 
+// Shared by the controls and mutation handlers so available options match saved bindings.
+function questionBindingAvailable(direction: keyof QuestionShortcuts, key: string, voice: HoldShortcut, drawing: DrawingShortcuts, questions: QuestionShortcuts): boolean {
+  return questionKeyAvailable(key, voice, drawing) &&
+    (isMobile() ? direction === "next" : key !== questions[direction === "previous" ? "next" : "previous"]);
+}
+
+function drawingBindingAvailable(tool: keyof DrawingShortcuts, key: string, voice: HoldShortcut, drawing: DrawingShortcuts, questions: QuestionShortcuts): boolean {
+  return DRAWING_KEYS.includes(key) && !voiceUsesDrawingKey(voice, key) &&
+    key !== drawing[tool === "pen" ? "eraser" : "pen"] &&
+    key !== questions.next && (isMobile() || key !== questions.previous);
+}
+
 export function useAnswerPreferences() {
   const [shortcut, setShortcut] = useState(readHoldShortcut);
   const [drawingShortcuts, setDrawingShortcuts] = useState(() => readDrawingShortcuts(shortcut));
@@ -22,7 +34,7 @@ export function useAnswerPreferences() {
       setPenPreferences(next); writePenPreferences(next);
     },
     bind(value: HoldShortcut) {
-      if (isDrawingUndoShortcut(value) || Object.values(drawingShortcuts).some(key => voiceUsesDrawingKey(value, key)) ||
+      if (isMobile() || isDrawingUndoShortcut(value) || Object.values(drawingShortcuts).some(key => voiceUsesDrawingKey(value, key)) ||
           Object.values(questionShortcuts).some(key => !questionKeyAvailable(key, value, drawingShortcuts))) return false;
       setShortcut(value); writeHoldShortcut(value);
       // Keep a collision-repaired drawing key stable if the old voice key is later freed.
@@ -31,13 +43,13 @@ export function useAnswerPreferences() {
       return true;
     },
     bindDrawing(tool: keyof DrawingShortcuts, key: string) {
-      if (!DRAWING_KEYS.includes(key) || voiceUsesDrawingKey(shortcut, key) || drawingShortcuts[tool === "pen" ? "eraser" : "pen"] === key || Object.values(questionShortcuts).includes(key)) return;
+      if (!drawingBindingAvailable(tool, key, shortcut, drawingShortcuts, questionShortcuts)) return;
       const next = { ...drawingShortcuts, [tool]: key };
       setDrawingShortcuts(next); writeDrawingShortcuts(next);
       writeQuestionShortcuts(questionShortcuts);
     },
     bindQuestion(direction: keyof QuestionShortcuts, key: string) {
-      if (!questionKeyAvailable(key, shortcut, drawingShortcuts) || key === questionShortcuts[direction === "previous" ? "next" : "previous"]) return;
+      if (!questionBindingAvailable(direction, key, shortcut, drawingShortcuts, questionShortcuts)) return;
       const next = { ...questionShortcuts, [direction]: key };
       setQuestionShortcuts(next); writeQuestionShortcuts(next);
     },
@@ -96,12 +108,13 @@ export function AnswerPreferenceControls() {
 export function QuestionPreferenceControls() {
   const { shortcut, drawingShortcuts, questionShortcuts, bindQuestion } = useContext(AnswerPreferencesContext);
   const ms = currentAppLanguage() === "ms";
+  const mobile = isMobile();
   return <div className="answer-preferences" role="group" aria-label={ms ? "Pintasan soalan" : "Question shortcuts"}>
-    {(["previous", "next"] as const).filter(direction => !isMobile() || direction === "next").map(direction => <div className="field" key={direction}>
-      {direction === "previous" ? <SettingsHelpLabel htmlFor="previous-question-shortcut" label={ms ? "Soalan sebelumnya" : "Previous question"} help={ms ? "Pintasan soalan hanya aktif di luar medan teks. Draf disimpan secara automatik." : "Question shortcuts work outside text fields. Drafts are saved automatically."} />
+    {(["previous", "next"] as const).filter(direction => !mobile || direction === "next").map(direction => <div className="field" key={direction}>
+      {direction === "previous" || mobile ? <SettingsHelpLabel htmlFor={`${direction}-question-shortcut`} label={direction === "previous" ? (ms ? "Soalan sebelumnya" : "Previous question") : (ms ? "Soalan seterusnya" : "Next question")} help={ms ? "Pintasan soalan hanya aktif di luar medan teks. Draf disimpan secara automatik." : "Question shortcuts work outside text fields. Drafts are saved automatically."} />
         : <label htmlFor="next-question-shortcut">{ms ? "Soalan seterusnya" : "Next question"}</label>}
       <select id={`${direction}-question-shortcut`} value={questionShortcuts[direction]} onChange={event => bindQuestion(direction, event.target.value)}>
-        {QUESTION_KEYS.map(key => <option key={key} value={key} disabled={!questionKeyAvailable(key, shortcut, drawingShortcuts) || key === questionShortcuts[direction === "previous" ? "next" : "previous"]}>
+        {QUESTION_KEYS.map(key => <option key={key} value={key} disabled={!questionBindingAvailable(direction, key, shortcut, drawingShortcuts, questionShortcuts)}>
           {questionKeyLabel(key)}{key === DEFAULT_QUESTION_SHORTCUTS[direction] ? (ms ? " (lalai)" : " (default)") : ""}
         </option>)}
       </select>
@@ -117,7 +130,7 @@ export function DrawingPreferenceControls() {
       {tool === "pen" ? <SettingsHelpLabel htmlFor="pen-shortcut-setting" label={ms ? "Pintasan pen" : "Pen shortcut"} help={ms ? "Ctrl+Z: Buat asal. Pintasan huruf dan nombor hanya aktif dalam Mod Tulis di luar medan teks." : "Ctrl+Z: Undo. Letter and number shortcuts only work in Write Mode outside text fields."} />
         : <label htmlFor="eraser-shortcut-setting">{ms ? "Pintasan pemadam" : "Eraser shortcut"}</label>}
       <select id={`${tool}-shortcut-setting`} value={drawingShortcuts[tool]} onChange={event => bindDrawing(tool, event.target.value)}>
-        {DRAWING_KEYS.map(key => <option key={key} value={key} disabled={voiceUsesDrawingKey(shortcut, key) || key === drawingShortcuts[tool === "pen" ? "eraser" : "pen"] || Object.values(questionShortcuts).includes(key)}>
+        {DRAWING_KEYS.map(key => <option key={key} value={key} disabled={!drawingBindingAvailable(tool, key, shortcut, drawingShortcuts, questionShortcuts)}>
           {key.toUpperCase()}{key === DEFAULT_DRAWING_SHORTCUTS[tool] ? (ms ? " (lalai)" : " (default)") : ""}
         </option>)}
       </select>
