@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindProviderSheetGesture } from "./useProviderSheetGesture.js";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { PiNativeSettings } from "./PiNativeSettings.js";
+import { bindProviderSheetGesture, useProviderSheetGesture } from "./useProviderSheetGesture.js";
+
+vi.mock("./useProviderSheetGesture.js", async importOriginal => ({
+  ...await importOriginal<typeof import("./useProviderSheetGesture.js")>(),
+  useProviderSheetGesture: vi.fn(),
+}));
 
 class Target extends EventTarget {
   constructor(readonly selector = "", readonly parentElement: Target | null = null) { super(); }
@@ -51,6 +59,24 @@ describe("mobile provider sheet", () => {
     expect(f.dismiss).not.toHaveBeenCalled();
     f.dispose();
   });
+  it("slides out synchronously from the idle Pi native provider inventory", () => {
+    renderToStaticMarkup(createElement(PiNativeSettings, {
+      initialId: null, providers: [], onChanged: async () => {}, onClose: vi.fn(),
+    }));
+    const prepare = vi.mocked(useProviderSheetGesture).mock.lastCall?.[3];
+    expect(prepare).toBeDefined();
+    expect(prepare!()).toBe(true);
+    const f = fixture(vi.fn(prepare!));
+    f.drag(150); f.release(150);
+    expect(f.dialog.attrs.get("data-sheet-motion")).toBe("settle");
+    expect(f.dialog.values.get("--provider-drag")).toBe("448px");
+    expect(f.dismiss).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(239);
+    expect(f.dismiss).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(f.dismiss).toHaveBeenCalledOnce();
+    f.dispose();
+  });
   it("only dismisses after the authentication cancellation gate accepts", async () => {
     let resolve!: (accepted: boolean) => void;
     const f = fixture(vi.fn(() => new Promise<boolean>(r => { resolve = r; })));
@@ -60,6 +86,10 @@ describe("mobile provider sheet", () => {
     expect(f.dialog.values.has("--provider-drag")).toBe(false);
     expect(f.dismiss).not.toHaveBeenCalled();
     resolve(true);
+    await Promise.resolve();
+    expect(f.dialog.attrs.get("data-sheet-motion")).toBe("settle");
+    expect(f.dialog.values.get("--provider-drag")).toBe("448px");
+    expect(f.dismiss).not.toHaveBeenCalled();
     await vi.runAllTimersAsync();
     expect(f.dismiss).toHaveBeenCalledOnce();
     f.dispose();

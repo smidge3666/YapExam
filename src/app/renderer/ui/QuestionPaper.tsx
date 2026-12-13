@@ -425,15 +425,11 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     </div>}
     {hasScheme && (narrowMobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className="pdf-pane scheme-pane paper-overlay" data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />
-      <div className="scheme-panel-navigation">
-        {mobile && schemeOpen && repairUnit && repairTarget && onRepairChanged && mobileSidebarToggle && <div className="pdf-mobile-sidebar">{mobileSidebarToggle}</div>}
-        <button type="button" className="secondary-button paper-scheme-close" onClick={() => onPanelChange("controls")} aria-label={S.closeScheme} title={S.closeScheme}>×</button>
-      </div>
       {(schemeOpen || schemeRetained || schemePreview) && (repairUnit && repairTarget && onRepairChanged
         ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
             subjectId={subjectId} session={session} unit={repairUnit} onError={onError}
-            onChanged={onRepairChanged} onClose={() => onPanelChange(null)} endActions={undefined} blocked={repairBlocked || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} />
-        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} mobileStartActions={mobile && schemeOpen ? mobileSidebarToggle : undefined} backgroundPaused={backgroundPaused || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} />)}
+            onChanged={onRepairChanged} onClose={() => onPanelChange(null)} endActions={schemeClose} mobileStartActions={mobile && schemeOpen ? mobileSidebarToggle : undefined} blocked={repairBlocked || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} />
+        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} mobileStartActions={mobile && schemeOpen ? mobileSidebarToggle : undefined} backgroundPaused={backgroundPaused || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} endActions={schemeClose} />)}
     </div>}
   </div>;
 }
@@ -456,17 +452,17 @@ export function ReviewUnitActions({unit, blocked, language, onFix, onRestore, on
   </span>;
 }
 
-function SchemeRepairViewer({ subjectId, session, unit, onError, onChanged, onClose, blocked, onPageCount, endActions }: {
+function SchemeRepairViewer({ subjectId, session, unit, onError, onChanged, onClose, blocked, onPageCount, endActions, mobileStartActions }: {
   subjectId: string; session: SessionSummary; unit: GradableUnit;
   onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void;
-  onChanged: () => Promise<void>; onClose: () => void; blocked: boolean; onPageCount?: (count: number) => void; endActions: React.ReactNode;
+  onChanged: () => Promise<void>; onClose: () => void; blocked: boolean; onPageCount?: (count: number) => void; endActions: React.ReactNode; mobileStartActions?: React.ReactNode;
 }) {
   const address = { subjectId, sessionId: session.id, runId: unit.runId, unitId: unit.unitId };
   const repair = useSchemeRepair({ address, unit, onChanged, onClose, blocked, onError: message => onError("page_render_failure", message) });
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   return <>
     <PdfViewer documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme}
-      session={session} onError={onError} backgroundPaused onPageCount={onPageCount} schemeSelection={repair.selection} targetPage={repair.targetPage} endActions={endActions} />
+      session={session} onError={onError} backgroundPaused onPageCount={onPageCount} schemeSelection={repair.selection} targetPage={repair.targetPage} endActions={endActions} mobileStartActions={mobileStartActions} />
     {repair.controls}
   </>;
 }

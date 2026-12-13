@@ -75,8 +75,11 @@ describe("question paper review activation", () => {
 });
 
 describe("paper controls overlay resize", () => {
-  it.each([false, true])("keeps scheme in the shared overlay with compact close controls (mobile=%s)", mobile => {
-    if (mobile) vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+  it.each(["desktop", "narrow", "wide"])("keeps scheme in the shared overlay with compact close controls (%s)", layout => {
+    if (layout !== "desktop") {
+      vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+      vi.stubGlobal("window", { matchMedia: () => ({ matches: layout === "narrow" }) });
+    }
     try {
       const withScheme = { ...session, schemePdf: { ...session.questionPdf!, fileName: "scheme.pdf" } };
       const onPanelChange = vi.fn();
@@ -86,16 +89,10 @@ describe("paper controls overlay resize", () => {
       expect(html).not.toContain("scheme-panel-navigation");
       expect(html.match(/aria-label="Close marking scheme"/g)).toHaveLength(1);
       const action = mocked.viewer.mock.lastCall?.[0].endActions;
-      if (mobile) {
-        expect(action).toBeUndefined();
-        expect(html).not.toContain("paper-scheme-close");
-        expect(html).toContain('class="mobile-panel-close secondary-button" aria-label="Close marking scheme">×</button>');
-      } else {
-        expect(html).toContain('aria-label="Close marking scheme" title="Close marking scheme">×</button>');
-        action.props.onClick();
-        expect(onPanelChange).toHaveBeenCalledExactlyOnceWith("controls");
-        expect(html).not.toContain("mobile-panel-close");
-      }
+      expect(html).toContain('aria-label="Close marking scheme" title="Close marking scheme">×</button>');
+      action.props.onClick();
+      expect(onPanelChange).toHaveBeenCalledExactlyOnceWith("controls");
+      expect(html.slice(html.indexOf('id="paper-scheme"'))).not.toContain("mobile-panel-close");
     } finally { vi.unstubAllGlobals(); }
   });
 

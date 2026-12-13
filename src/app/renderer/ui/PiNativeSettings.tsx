@@ -38,14 +38,14 @@ export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
   const [query, setQuery] = useState("");
   const { inventory, failed } = useNativeInventory(true);
   const dialog = useRef<HTMLDialogElement>(null);
-  const dismissConnection = useRef<(() => Promise<boolean>) | null>(null);
+  const dismissConnection = useRef<(() => boolean | Promise<boolean>) | null>(null);
   const dismissing = useRef(false);
-  const prepareDismiss = async (): Promise<boolean> => {
-    if (dismissing.current) return false;
+  const prepareDismiss = (): boolean | Promise<boolean> => {
+    if (locked || dismissing.current) return false;
+    const approval = dismissConnection.current?.() ?? true;
+    if (typeof approval === "boolean") return approval;
     dismissing.current = true;
-    try {
-      return dismissConnection.current ? await dismissConnection.current() : !locked;
-    } finally { dismissing.current = false; }
+    return approval.finally(() => { dismissing.current = false; });
   };
   useProviderSheetGesture(dialog, () => !dismissing.current, onClose, prepareDismiss);
   const language = currentAppLanguage();
@@ -93,7 +93,7 @@ export function NativeInventoryRows({ inventory, providers, language, onSelect, 
 type Action = "connect" | "cancel" | "disconnect" | "open" | "copy" | "respond" | "save-key";
 
 function NativeConnection({ factory, providers, language, onChanged, onLocked, dismissConnection }: {
-  factory: PiNativeFactory; providers: readonly ProviderSummary[]; language: AppLanguage; onChanged: () => Promise<void>; onLocked: (locked: boolean) => void; dismissConnection: { current: (() => Promise<boolean>) | null };
+  factory: PiNativeFactory; providers: readonly ProviderSummary[]; language: AppLanguage; onChanged: () => Promise<void>; onLocked: (locked: boolean) => void; dismissConnection: { current: (() => boolean | Promise<boolean>) | null };
 }) {
   const [status, setStatus] = useState<PiNativeStatus | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
@@ -169,24 +169,28 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked, d
   }, [automatic, busy, status?.state, onLocked]);
 
   useLayoutEffect(() => {
-    dismissConnection.current = async () => {
-      if (busyRef.current) {
-        if (busyRef.current === "save-key" || busyRef.current === "disconnect") return false;
-        if (!await completion.current) return false;
-      }
-      if (!alive.current || busyRef.current) return false;
-      // Re-read local status before closing even if the last poll failed.
-      try {
-        const current = await window.harness["provider:native-status"](request);
+    dismissConnection.current = () => {
+      if (!alive.current) return false;
+      // Match Close's lock, including actions started before React rerenders.
+      if (!automatic) return !busyRef.current && !connecting.current;
+      if (busyRef.current && busyRef.current !== "connect") return false;
+      if (!busyRef.current && !connecting.current) return true;
+      return (async () => {
+        if (busyRef.current && !await completion.current) return false;
         if (!alive.current || busyRef.current) return false;
-        if (!current.ok) { statusFailure(); return false; }
-        const stateChanged = present(current.value);
-        if (current.value.state !== "connecting") {
-          if (stateChanged || (automatic && current.value.state === "connected")) await changed.current();
-          return true;
-        }
-        return await run("cancel");
-      } catch { statusFailure(); return false; }
+        // An automatic sign-in can finish while the last snapshot is connecting.
+        try {
+          const current = await window.harness["provider:native-status"](request);
+          if (!alive.current || busyRef.current) return false;
+          if (!current.ok) { statusFailure(); return false; }
+          const stateChanged = present(current.value);
+          if (current.value.state !== "connecting") {
+            if (stateChanged || current.value.state === "connected") await changed.current();
+            return true;
+          }
+          return await run("cancel");
+        } catch { statusFailure(); return false; }
+      })();
     };
     return () => { dismissConnection.current = null; };
   });

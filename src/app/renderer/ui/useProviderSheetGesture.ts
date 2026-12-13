@@ -61,7 +61,14 @@ export function bindProviderSheetGesture(dialog: HTMLDialogElement, enabled: () 
       const prepared = (accepted: boolean) => {
         if (disposed || ticket !== generation) return;
         pending = false;
-        if (accepted && dialog.open) dismiss();
+        if (!accepted || !dialog.open || !enabled()) return;
+        // Approval can arrive after the sheet returned to rest. Establish the
+        // zero transform before starting a fresh slide-out transition.
+        settling = true;
+        dialog.setAttribute("data-sheet-motion", "settle");
+        setOffset(0);
+        void dialog.offsetHeight;
+        finish(true);
       };
       try {
         const approval = prepare();

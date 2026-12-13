@@ -29,8 +29,6 @@
   :root[data-mobile="true"] .question-paper[data-scheme-gesture="settle"] .scheme-pane.paper-overlay {
     transition: transform var(--panel-motion) var(--scheme-swipe-ease, var(--motion-ease));
   }
-  :root[data-mobile="true"] .question-paper .scheme-pane .mobile-panel-handle-row { display: none; }
-  :root[data-mobile="true"] .question-paper .scheme-panel-navigation { flex: none; }
   :root[data-mobile="true"] .paper-view .pdf-mobile-sidebar .sidebar-toggle svg { transform: scaleX(-1); }
   @starting-style {
     :root[data-mobile="true"] .question-paper .scheme-pane.paper-overlay[data-open="true"] { transform: translateX(-100%); }

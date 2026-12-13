@@ -134,7 +134,7 @@ await withTestElectron("yapexam-oauth-dismiss-", async (profile, launch) => {
     assert.equal(await ev("Boolean(document.querySelector('.pi-native-modal[open]:not([data-sheet-motion])'))"), true);
     assert.equal(await actionAndSwipe(".native-provider .inline-row .danger-link"), true);
     await status();
-    await wait("document.querySelector('.native-provider .status-dot.grey') && !document.querySelector('.native-provider .inline-row .primary-button').disabled", "disconnect completed while sheet stayed open");
+    await wait("document.querySelector('.native-provider .status-dot.grey') && !document.querySelector('.native-provider .inline-row .primary-button').disabled && document.querySelector('.pi-native-modal[open]:not([data-sheet-motion])')", "disconnect completed and sheet settled open");
     assert.equal(await ev("Boolean(document.querySelector('.pi-native-modal[open]:not([data-sheet-motion])'))"), true);
     console.log("PASS: pending connection error stays visible; active disconnect cannot be dismissed by a same-task gesture");
   } finally {
