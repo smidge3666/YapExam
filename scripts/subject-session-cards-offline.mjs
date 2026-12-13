@@ -74,7 +74,7 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
   let fake;
   try {
     await poll("document.querySelector('.home-page')", "Home");
-    const mobileCss = await readFile("src/app/renderer/ui/mobile.css", "utf8");
+    const mobileCss = (await Promise.all(["mobile.css", "mobile-pdf-controls.css", "mobile-session-panels.css"].map(name => readFile("src/app/renderer/ui/" + name, "utf8")))).join("\n");
     await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
     await ev(`(() => { document.documentElement.dataset.mobile="true"; const style=document.createElement("style"); style.textContent=${JSON.stringify(mobileCss)}; document.head.append(style); })()`);
     await click('button[title="Settings"]');
