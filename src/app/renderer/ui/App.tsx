@@ -2539,12 +2539,6 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
               active={sideTab === "analysis"}
               pageCounts={pageCounts}
               onNavigatePage={navigatePage}
-              supplementaryControls={sideTab === "analysis" && <>
-                <hr className="paper-controls-divider" />
-                <PdfDisplayFilter />
-                <hr className="paper-controls-divider" />
-                {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
-              </>}
               modelLabel={modelLabel}
               blockReason={blockReason}
               formatterBlockReason={formatterBlockReason}
@@ -2571,13 +2565,11 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
                 {!modelLabel && <button type="button" className="secondary-button" onClick={onConfigureModel}>{t["analysis.configureModel"]}</button>}
               </div>}
             </div>
-            {sideTab === "grading" && <>
-              <hr className="paper-controls-divider" />
-              <PdfDisplayFilter />
-              <hr className="paper-controls-divider" />
-              <AnalysisPageMap session={session} analysis={analysis} pageCounts={pageCounts} onNavigate={navigatePage} />
-              {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
-            </>}
+            {sideTab === "grading" && <AnalysisPageMap session={session} analysis={analysis} pageCounts={pageCounts} onNavigate={navigatePage} />}
+            <hr className="paper-controls-divider" />
+            <PdfDisplayFilter />
+            <hr className="paper-controls-divider" />
+            {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
             </>}
           composer={answerAddress && selected ? selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel ref={answerPanel} key={JSON.stringify([answerAddress, draftUnitRevision(selected)])}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}

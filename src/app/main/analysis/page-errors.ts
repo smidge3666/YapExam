@@ -37,7 +37,7 @@ const FIXED_MESSAGES: Readonly<Record<AnalysisErrorCode, string>> = {
   unauthorized: "The provider rejected the credential.",
   plan_allowance: "The provider allowance is exhausted. Check your account usage.",
   plan_entitlement: "The model is unavailable for this account or workspace.",
-  plan_unsupported: "The provider or model does not support the requested options or input. Check the assigned model.",
+  plan_unsupported: "The provider or model does not support the requested options or input. Check the assigned model or provider endpoint.",
   plan_interrupted: "The provider connection was interrupted. Check the connection before continuing.",
   rate_limited: "The provider asked us to slow down.",
   server_error: "The provider returned a server error.",
@@ -104,7 +104,6 @@ export function classifyValidationFailure(issue: ValidationFailureCode): Classif
 export function classifyStatus(status: number): ClassifiedFailure {
   if (status === 401 || status === 403) return classify("unauthorized", status);
   if (status === 402) return classify("plan_allowance", status);
-  if (status === 404) return classify("missing_model", status);
   if (status === 408) return classify("timeout", status);
   if (status === 429) return classify("rate_limited", status);
   if (status >= 500) return classify("server_error", status);
@@ -143,7 +142,8 @@ export function classifyModelFailure(input: {
       server: "server_error", rate_limited: "rate_limited", response: "malformed_output",
     };
     const status = input.status ?? (input.thrown instanceof NativeTransportFault ? input.thrown.status ?? null : null);
-    return classify(codes[nativeFailure], status);
+    // A provider HTTP 404 is not a missing local model assignment.
+    return status === 404 ? classifyStatus(status) : classify(codes[nativeFailure], status);
   }
   if (input.aborted) return classify("timeout", input.status);
 
@@ -175,7 +175,7 @@ export function classifyModelFailure(input: {
     return classify("unauthorized", input.status);
   }
   if (/429|rate limit|too many requests/.test(lower)) return classify("rate_limited", input.status);
-  if (/404|not found/.test(lower)) return classify("missing_model", input.status);
+  if (/404|not found/.test(lower)) return classify("plan_unsupported", input.status);
   if (/5\d\d|server error|bad gateway|service unavailable/.test(lower)) {
     return classify("server_error", input.status);
   }

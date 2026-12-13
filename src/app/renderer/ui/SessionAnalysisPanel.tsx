@@ -51,7 +51,6 @@ export interface SessionAnalysisPanelProps {
   readonly active?: boolean;
   readonly pageCounts?: Partial<Record<PdfSlot, number>>;
   readonly onNavigatePage?: (slot: PdfSlot, pageNumber: number) => void;
-  readonly supplementaryControls?: ReactNode;
 }
 
 /** The two range drafts, kept as text because that is what the user types. */
@@ -384,7 +383,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         </button>}
         {(!running || presentedStructure?.state === "structuring") && <div className="analysis-status-head">
           <span className={`status-dot ${presented.tone}`} aria-hidden="true" />
-          <strong>{structurePresentation && !stopping ? structurePresentation.label : status === "complete_with_failures" ? t["analysis.status.needsReview"] : status === "stopped" ? (ms ? "Terhenti" : "Stopped") : presented.label}</strong>
+          <strong>{structurePresentation && !stopping ? structurePresentation.label : status === "complete_with_failures" ? t["analysis.status.needsReview"] : status === "stopped" ? t["analysis.status.stoppedShort"] : presented.label}</strong>
           <span className={`analysis-pairing ${pairingTone(progress?.pairing)}`}>
             {pairingLabel(progress?.pairing, t)}
           </span>
@@ -410,7 +409,6 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
             {props.onConfigureModel && (admissionReason === t["analysis.disabled.noVisionModel"] || admissionReason === t["analysis.disabled.noProvider"] || !!formatterReason) && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
           </div> : null}
         </div>}
-        {props.supplementaryControls}
         {estimateError ? <div className="inline-error">{estimateError}</div> : null}
         <button type="button" className="secondary-button analysis-scope-button" disabled={running || missingPdf || props.removingSlot !== null} onClick={() => { setConfirming(null); setScopeOpen(true); }}>
           {t["session.pages.scope"]}
