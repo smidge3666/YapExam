@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { access, copyFile, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
-import { dirname, basename } from "node:path";
+import { dirname, basename, extname } from "node:path";
 import { sha256File } from "./file-digest.js";
 
 export { sha256File };
@@ -47,28 +47,43 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
   }
 }
 
-export async function pdfInfo(path: string): Promise<{ bytes: number; sha256: string; fileName: string }> {
+export const MAX_PDF_BYTES = 200 * 1024 * 1024;
+
+/** Selection needs only metadata. Repeat on the private copy before publishing it. */
+async function inspectPdf(path: string) {
   const file = await open(path, "r");
   try {
+    const { size, dev, ino } = await file.stat();
+    if (size > MAX_PDF_BYTES)
+      throw Object.assign(new Error("PDF must be smaller than 200 MB"), { code: "E_PDF_TOO_LARGE" });
     const header = Buffer.alloc(5);
-    await file.read(header, 0, 5, 0);
-    if (header.toString("ascii") !== "%PDF-") {
+    const { bytesRead } = await file.read(header, 0, 5, 0);
+    if (bytesRead !== 5 || header.toString("latin1") !== "%PDF-")
       throw Object.assign(new Error("File does not begin with %PDF-"), { code: "E_NOT_A_PDF" });
-    }
+    return { bytes: size, dev, ino };
   } finally {
     await file.close();
   }
-  const metadata = await stat(path);
-  return { bytes: metadata.size, sha256: await sha256File(path), fileName: basename(path) };
 }
 
-export async function copyAtomic(source: string, destination: string): Promise<void> {
-  await ensureDir(dirname(destination));
+export async function pdfInfo(path: string) {
+  if (extname(path).toLowerCase() !== ".pdf")
+    throw Object.assign(new Error("Choose a PDF file"), { code: "E_NOT_A_PDF" });
+  return { ...await inspectPdf(path), fileName: basename(path) };
+}
+
+/** Bind the manifest digest to exactly the bytes being installed, even if
+ * the original was edited between selection and copying. */
+export async function copyPdfAtomic(source: string, destination: string) {
   const temp = `${destination}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     await copyFile(source, temp);
+    const { bytes } = await inspectPdf(temp);
+    const sha256 = await sha256File(temp);
     await rename(temp, destination);
-  } finally {
+    return { bytes, sha256 };
+  } catch (error) {
     await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
   }
 }

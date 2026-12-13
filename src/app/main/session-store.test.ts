@@ -1,6 +1,8 @@
-import { readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, readdir, rm, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as digest from "./file-digest.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 import { COVER_UNIT_ID, type CoverInkSave } from "@shared/cover-preview.js";
 import { E } from "@shared/errors.js";
@@ -131,6 +133,48 @@ describe("session creation", () => {
     await expect(store.rename(subjectId, original.id, " ")).rejects.toThrow("Session name is required");
     expect(await readFile(join(root, "subjects", subjectId, "sessions", original.id, "question.pdf"))).toEqual(PDF);
     expect((await subjects.get(subjectId))?.sessionCount).toBe(1);
+  });
+
+  it("rechecks size and signature, then hashes the installed copy across digest chunks", async () => {
+    const path = await choose("edit.pdf");
+    const q = await store.pickPdf("question", async () => path);
+    const scheme = await chooseFor("scheme", "scheme.pdf");
+    const create = () => store.create({ subjectId, name: "Edited", pdfs: [
+      { slot: "question", selectionId: q!.selectionId }, { slot: "scheme", selectionId: scheme!.selectionId },
+    ] });
+    await truncate(path, 200 * 1024 * 1024 + 1);
+    await expect(create()).rejects.toMatchObject({ code: "E_PDF_TOO_LARGE" });
+    await writeFile(path, "not a pdf");
+    await expect(create()).rejects.toMatchObject({ code: "E_NOT_A_PDF" });
+    const edited = Buffer.concat([PDF, Buffer.alloc(1024 * 1024 + 17, 41)]);
+    await writeFile(path, edited);
+    const session = await create();
+    expect(session.questionPdf).toMatchObject({
+      bytes: edited.length, sha256: createHash("sha256").update(edited).digest("hex"),
+    });
+  });
+
+  it("does no full hash on selection and joins both copies before failed import cleanup", async () => {
+    const original = digest.sha256File;
+    const hash = vi.spyOn(digest, "sha256File");
+    try {
+      const q = await chooseFor("question", "q.pdf");
+      const s = await chooseFor("scheme", "s.pdf");
+      expect(hash).not.toHaveBeenCalled();
+      let schemeDone = false;
+      hash.mockImplementation(async path => {
+        if (path.includes("question.pdf.")) throw new Error("read failed");
+        const value = await original(path);
+        schemeDone = true;
+        return value;
+      });
+      await expect(store.create({ subjectId, name: "Failure", pdfs: [
+        { slot:"question", selectionId:q!.selectionId }, { slot:"scheme", selectionId:s!.selectionId },
+      ] })).rejects.toThrow("read failed");
+      expect(hash).toHaveBeenCalledTimes(2);
+      expect(schemeDone).toBe(true);
+      expect(await readdir(join(root, "subjects", subjectId, "sessions"))).toEqual([]);
+    } finally { hash.mockRestore(); }
   });
 
   it("rejects a duplicate slot", async () => {

@@ -27,6 +27,7 @@ export interface CapacitorBridge {
   fsStat(options: Path): Promise<MobileFsMetadata>;
   fsReaddir(options: Path): Promise<{ entries: string[] }>;
   fsMkdir(options: Path & { mode: number }): Promise<void>;
+  fsCopyFile(options: Rename & { mode: number }): Promise<void>;
   fsSha256(options: Path): Promise<{ sha256: string }>;
   fsReadFile(options: Path): Promise<{ bytes: string }>;
   fsReadRange(options: Path & { offset: number; length: number }): Promise<{ bytes: string }>;
@@ -69,15 +70,7 @@ export interface CapacitorBridge {
 
 export const nativeBridge = registerPlugin<CapacitorBridge>("YapExamNative");
 
-/** The bridge sends JSON, not ArrayBuffers. Keep base64 at this one boundary. */
-export function encodeBase64(bytes: Uint8Array): string {
-  // Avoid spreading large byte arrays onto the stack.
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x4000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x4000));
-  }
-  return btoa(binary);
-}
+export { encodeBase64 } from "@shared/base64.js";
 
 export function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
   const binary = atob(value);

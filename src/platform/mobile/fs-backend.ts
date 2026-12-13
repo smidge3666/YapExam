@@ -21,6 +21,7 @@ export interface MobileFsBackend {
   stat(path: string): Awaitable<MobileFsMetadata>;
   readdir(path: string): Awaitable<string[]>;
   mkdir(path: string, mode: number): Awaitable<void>;
+  copyFile?(from: string, to: string, mode: number): Awaitable<void>;
   sha256File?(path: string): Awaitable<string>;
   readFile(path: string): Awaitable<Uint8Array>;
   /** Optional bounded reads; whole-file fallback is permitted in Phase 2. */

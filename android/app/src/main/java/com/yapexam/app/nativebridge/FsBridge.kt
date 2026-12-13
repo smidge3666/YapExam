@@ -249,18 +249,32 @@ class FsBridge(context: Context) {
     }
 
     fun fsWriteFile(call: PluginCall) = rpc(call) {
-        val target = resolve(path(call))
+        val bytes = Base64.decode(call.getString("bytes") ?: fail("EINVAL"), Base64.NO_WRAP)
+        writeAtomic(resolve(path(call)), mode(call)) { it.write(bytes) }
+        null
+    }
+
+    fun fsCopyFile(call: PluginCall) = rpc(call) {
+        val source = resolve(path(call, "from"))
+        val target = resolve(path(call, "to"))
+        if (source == target) fail("EINVAL")
+        regular(source)
+        writeAtomic(target, mode(call)) { output ->
+            source.inputStream().use { input -> input.copyTo(output, 64 * 1024) }
+        }
+        null
+    }
+
+    private fun writeAtomic(target: File, requestedMode: Int, write: (FileOutputStream) -> Unit) {
         if (target == root) fail("EISDIR")
         val stat = metadata(target)
         if (stat != null && !OsConstants.S_ISREG(stat.st_mode)) fail("EISDIR")
-        val requestedMode = mode(call)
         val permissions = stat?.let { it.st_mode and 511 } ?: requestedMode
-        val bytes = Base64.decode(call.getString("bytes") ?: fail("EINVAL"), Base64.NO_WRAP)
         val temp = File.createTempFile(".yapexam-write-", ".tmp", target.parentFile)
         try {
             Os.chmod(temp.absolutePath, 384) // 0600 while writing
             FileOutputStream(temp).use { output ->
-                output.write(bytes)
+                write(output)
                 output.fd.sync()
             }
             Os.chmod(temp.absolutePath, permissions)
@@ -268,7 +282,6 @@ class FsBridge(context: Context) {
         } finally {
             temp.delete()
         }
-        null
     }
 
     fun fsRename(call: PluginCall) = rpc(call) {

@@ -336,7 +336,10 @@ export function copyFile(source: string, destination: string, mode = 0): Promise
     const info = await rawStat(from);
     const old = await maybeStat(to);
     if (old && mode & constants.COPYFILE_EXCL) throw fsError("EEXIST");
-    await driver().writeFile(to, await rawRead(from), old?.mode ?? info.mode);
+    const fs = driver();
+    const permissions = old?.mode ?? info.mode;
+    if (fs.copyFile && !resourcePath(from)) return fs.copyFile(from, to, permissions);
+    await fs.writeFile(to, await rawRead(from), permissions);
   });
 }
 export function rename(from: string, to: string): Promise<void> {
