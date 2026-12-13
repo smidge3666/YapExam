@@ -25,6 +25,7 @@ import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 import { isMobile } from "../mobile-lifecycle.js";
 import type { SessionAnalysisView } from "./use-session-analysis.js";
 import { presentStatus } from "./session-status.js";
+import { AnalysisPageMap } from "./AnalysisPageMap.js";
 
 export interface SessionAnalysisPanelProps {
   readonly session: SessionSummary;
@@ -47,6 +48,9 @@ export interface SessionAnalysisPanelProps {
   /** Paper-local unsaved ink must be confirmed before invalidating a run. */
   readonly beforeInvalidate?: (after: () => void) => void;
   readonly onSelectReviewUnit?: (unitId: string) => void;
+  readonly active?: boolean;
+  readonly pageCounts?: Partial<Record<PdfSlot, number>>;
+  readonly onNavigatePage?: (slot: PdfSlot, pageNumber: number) => void;
 }
 
 /** The two range drafts, kept as text because that is what the user types. */
@@ -131,17 +135,6 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const structurePresentation = presentedStructure ? structureMessage(presentedStructure, ms) : null;
   const hasRun = !!analysis.state?.runId;
   const progress = analysis.progress;
-  const toSlotLists = (keys: { readonly question: string | null; readonly scheme: string | null } | undefined) => keys ? {
-    question: keys.question ? [keys.question] : [],
-    scheme: keys.scheme ? [keys.scheme] : [],
-  } : undefined;
-  const useProgressActive = !!progress &&
-    (!analysis.state?.runId || (progress.runId === analysis.state.runId && progress.seq > analysis.state.pageProgressSeq));
-  const activePageKeysBySlot = useProgressActive
-    ? (progress.status === "running" || progress.status === "stopping"
-      ? (progress.activePageKeysBySlot ?? toSlotLists(progress.currentPageKeys))
-      : { question: [], scheme: [] })
-    : (analysis.state?.activePageKeysBySlot ?? toSlotLists(analysis.state?.activePageKeys));
   const presented = presentStatus({
     status: retrying ? (stoppingRetry ? "stopping" : "running") : status,
     pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
@@ -356,11 +349,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const structureRetry = !running && !!structure?.canRetry && !analysis.state?.schemaContextChanged && !scopeDirty && !missingPdf;
   const retryButton = (primary: boolean) => <button type="button" className={`${primary ? "primary-button" : "secondary-button"} analysis-retry-failed`} onClick={() => void retryFailed()} disabled={retryReason !== null} title={retryReason ?? undefined}>{t["analysis.retryFailed"](failedCount)}</button>;
   const stopping = status === "stopping" || progress?.status === "stopping" || stoppingRetry;
-  const actions = running ? (
-    <button type="button" className="secondary-button" onClick={() => void stop()} disabled={stopping}>
-      {stopping ? t["analysis.stopping"] : t["analysis.stop"]}
-    </button>
-  ) : canResume ? (
+  const actions = running ? null : canResume ? (
     // Resume continues the SAME run and does not re-confirm: it is the same purchase, continuing.
     <><button type="button" className="primary-button" onClick={() => void start()} disabled={resumeReason !== null} title={resumeReason ?? undefined}>
       {t["analysis.resume"]}
@@ -371,7 +360,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     </button></>
   ) : canRetry ? (
     <>{retryButton(true)}
-    <p className="field-note analysis-retry-note">{t["analysis.retryNote"]}</p>
+    <p className="field-note analysis-retry-note">{structure ? (ms ? "Cubaan semula mengekalkan halaman berjaya. Permintaan baharu menggunakan kuota model anda." : "Retry keeps successful pages. New requests use your model allowance.") : t["analysis.retryNote"]}</p>
     <button type="button" className="secondary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>{t["analysis.rerun"]}</button></>
   ) : structureRetry ? (
     <button type="button" className="secondary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>{t["analysis.rerun"]}</button>
@@ -388,15 +377,19 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   return <>
     <section className="panel analysis-panel" aria-label={t["session.screen.title"]}>
       <div className="panel-body">
-        <div className="analysis-status-head">
+        {props.active !== false && <AnalysisPageMap session={session} analysis={analysis} pageCounts={props.pageCounts} onNavigate={props.onNavigatePage} />}
+        {running && <button type="button" className="secondary-button analysis-stop" onClick={() => void stop()} disabled={stopping}>
+          {stopping ? t["analysis.stopping"] : t["analysis.stop"]}
+        </button>}
+        {(!running || presentedStructure?.state === "structuring") && <div className="analysis-status-head">
           <span className={`status-dot ${presented.tone}`} aria-hidden="true" />
-          <strong>{structurePresentation && !stopping ? structurePresentation.label : presented.label}</strong>
+          <strong>{structurePresentation && !stopping ? structurePresentation.label : status === "complete_with_failures" ? t["analysis.status.needsReview"] : status === "stopped" ? t["analysis.status.stoppedShort"] : presented.label}</strong>
           <span className={`analysis-pairing ${pairingTone(progress?.pairing)}`}>
             {pairingLabel(progress?.pairing, t)}
           </span>
-        </div>
+        </div>}
 
-        {structurePresentation?.detail && <p className="field-note" role="status">{structurePresentation.detail}</p>}
+        {presentedStructure?.state !== "extracting" && structurePresentation?.detail && <p className="field-note" role="status">{structurePresentation.detail}</p>}
         {!running && structure && (structure.code === "route" || structure.code === "unknown_capacity" || structure.code === "oversize") && props.onConfigureModel && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
         {!running && props.onSelectReviewUnit && reviewUnits.length > 0 && <div className="analysis-actions" aria-label={ms ? "Soalan perlu semakan" : "Questions needing review"}>
           <p className="field-note">{ms ? "Pilih soalan untuk semakan atau pembetulan." : "Select a question to review its retained answer or repair its evidence."}</p>
@@ -408,44 +401,18 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           <p className="field-note" role="status">{t["analysis.promptChanged"]}</p>
         )}
 
-        {/* Progress is shown for a live or interrupted run: the counters come from the push while
-            one is in flight and from the durable state afterwards, so they never read zero for work
-            that was done. */}
-        {(running || status === "stopped" || status === "complete_with_failures") && analysis.state ? (
-          <p className="analysis-progress" role="status">
-            {t["analysis.progress"](progress?.pagesDone ?? analysis.state.pagesDone, progress?.pagesTotal ?? analysis.state.pagesTotal)}
-            {(progress?.pagesFailed ?? analysis.state.pagesFailed) > 0
-              ? ` · ${t["analysis.failures"](progress?.pagesFailed ?? analysis.state.pagesFailed, progress?.pagesTotal ?? analysis.state.pagesTotal)}`
-              : ""}
-          </p>
-        ) : null}
-
-        {running && activePageKeysBySlot && (activePageKeysBySlot.question.length > 0 || activePageKeysBySlot.scheme.length > 0) && <p className="field-note">
-          {(["question", "scheme"] as const).flatMap(slot => {
-            const pageKeys = activePageKeysBySlot[slot];
-            if (!pageKeys.length) return [];
-            const slowSource = useProgressActive ? progress : null;
-            const slowEntries = slowSource?.slowPageKeys?.[slot] ?? (slowSource?.slowPages[slot] ? [slowSource.slowPages[slot]] : []);
-            const slowSet = new Set(slowEntries.map(entry => entry.pageKey));
-            if (pageKeys.length === 1) {
-              const pageKey = pageKeys[0]!;
-              return [t["analysis.activePage"](t[`session.slot.${slot}`], Number(pageKey.split(":")[1])) +
-                (slowSet.has(pageKey) ? ` (${t["analysis.slow"]})` : "")];
-            }
-            if (pageKeys.every(key => slowSet.has(key))) {
-              return [`${t["analysis.activePages"](t[`session.slot.${slot}`], pageKeys.map(key => Number(key.split(":")[1])).join(", "))} (${t["analysis.slow"]})`];
-            }
-            const formatted = pageKeys.map(key => {
-              const num = Number(key.split(":")[1]);
-              return slowSet.has(key) ? `${num} (${t["analysis.slow"]})` : String(num);
-            }).join(", ");
-            return [t["analysis.activePages"](t[`session.slot.${slot}`], formatted)];
-          }).join(" · ")}
-        </p>}
-
-        {running && progress?.eta && progress.eta.remainingMs > 0 && <p className="field-note">
-          {t["analysis.remainingTime"](formatDuration(progress.eta.remainingMs), progress.eta.basis === "sample")}
-        </p>}
+        {!running && <div className="analysis-actions">
+          {structureRetry && <button type="button" className={canResume || canRetry ? "secondary-button" : "primary-button"} onClick={() => void retryStructure()} disabled={formatterReason !== null} title={formatterReason ?? undefined}>{ms ? "Cuba susun semula" : "Retry structuring"}</button>}
+          {actions}
+          {formatterReason && displayedReason !== formatterReason && <p className="field-note" role="note">{formatterReason}</p>}
+          {displayedReason ? <div className="analysis-disabled-reason"><p className="field-note" role="note">{displayedReason}</p>
+            {props.onConfigureModel && (admissionReason === t["analysis.disabled.noVisionModel"] || admissionReason === t["analysis.disabled.noProvider"] || !!formatterReason) && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
+          </div> : null}
+        </div>}
+        {estimateError ? <div className="inline-error">{estimateError}</div> : null}
+        <button type="button" className="secondary-button analysis-scope-button" disabled={running || missingPdf || props.removingSlot !== null} onClick={() => { setConfirming(null); setScopeOpen(true); }}>
+          {t["session.pages.scope"]}
+        </button>
 
         {/* Slots: each one is independent. Removing warns that analysis will need re-running, with
             no extra confirmation step (owner §33.4 keeps confirmation for spending, not for scope). */}
@@ -480,19 +447,6 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           />
         </div>
 
-        <button type="button" className="secondary-button analysis-scope-button" disabled={running || missingPdf || props.removingSlot !== null} onClick={() => { setConfirming(null); setScopeOpen(true); }}>
-          {t["session.pages.scope"]}
-        </button>
-        {estimateError ? <div className="inline-error">{estimateError}</div> : null}
-
-        <div className="analysis-actions">
-          {structureRetry && <button type="button" className={canResume || canRetry ? "secondary-button" : "primary-button"} onClick={() => void retryStructure()} disabled={formatterReason !== null} title={formatterReason ?? undefined}>{ms ? "Cuba susun semula" : "Retry structuring"}</button>}
-          {actions}
-          {!running && formatterReason && displayedReason !== formatterReason && <p className="field-note" role="note">{formatterReason}</p>}
-          {displayedReason ? <div className="analysis-disabled-reason"><p className="field-note" role="note">{displayedReason}</p>
-            {!running && props.onConfigureModel && (admissionReason === t["analysis.disabled.noVisionModel"] || admissionReason === t["analysis.disabled.noProvider"] || !!formatterReason) && <button type="button" className="secondary-button" onClick={props.onConfigureModel}>{t["analysis.configureModel"]}</button>}
-          </div> : null}
-        </div>
       </div>
     </section>
 

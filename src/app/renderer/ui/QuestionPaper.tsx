@@ -114,6 +114,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const hasScheme = Boolean(session.schemePdf) && suspendedSlot !== "scheme";
   const hasComposer = !!composer;
   const schemeOpen = activePanel === "scheme" && hasScheme;
+  const schemeClose = <button type="button" className="secondary-button paper-scheme-close" aria-label={S.closeScheme} title={S.closeScheme} onClick={() => onPanelChange("controls")}>×</button>;
   // Keep the outgoing reader for one short compositor transition only. Slot
   // removal bypasses this retention, so reader teardown barriers are unchanged.
   useLayoutEffect(() => {
@@ -385,15 +386,12 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     </div>}
     {hasScheme && (schemeOpen || schemeRetained) && <div id="paper-scheme" className="pdf-pane scheme-pane paper-overlay" data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />
-      {mobile && <MobilePanelHandle open={schemeOpen} snap={panelSnap} onSnap={setPanelSnap} onClose={() => onPanelChange(null)} ms={ms} />}
-      <div className="scheme-panel-navigation">
-        <button type="button" className="secondary-button paper-scheme-close" onClick={() => onPanelChange("controls")}>{APP_STRINGS[currentAppLanguage()]["viewer.closeScheme"]}</button>
-      </div>
+      {mobile && <MobilePanelHandle open={schemeOpen} snap={panelSnap} onSnap={setPanelSnap} onClose={() => onPanelChange(null)} closeButton={{ label: S.closeScheme, onClick: () => onPanelChange("controls") }} ms={ms} />}
       {repairUnit && repairTarget && onRepairChanged
         ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
             subjectId={subjectId} session={session} unit={repairUnit} onError={onError}
-            onChanged={onRepairChanged} onClose={() => onPanelChange(null)} blocked={repairBlocked || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} />
-        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} backgroundPaused={backgroundPaused || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} />}
+            onChanged={onRepairChanged} onClose={() => onPanelChange(null)} endActions={mobile ? undefined : schemeClose} blocked={repairBlocked || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} />
+        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} backgroundPaused={backgroundPaused || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} endActions={mobile ? undefined : schemeClose} />}
     </div>}
   </div>;
 }
@@ -416,17 +414,17 @@ export function ReviewUnitActions({unit, blocked, language, onFix, onRestore, on
   </span>;
 }
 
-function SchemeRepairViewer({ subjectId, session, unit, onError, onChanged, onClose, blocked, onPageCount }: {
+function SchemeRepairViewer({ subjectId, session, unit, onError, onChanged, onClose, blocked, onPageCount, endActions }: {
   subjectId: string; session: SessionSummary; unit: GradableUnit;
   onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void;
-  onChanged: () => Promise<void>; onClose: () => void; blocked: boolean; onPageCount?: (count: number) => void;
+  onChanged: () => Promise<void>; onClose: () => void; blocked: boolean; onPageCount?: (count: number) => void; endActions: React.ReactNode;
 }) {
   const address = { subjectId, sessionId: session.id, runId: unit.runId, unitId: unit.unitId };
   const repair = useSchemeRepair({ address, unit, onChanged, onClose, blocked, onError: message => onError("page_render_failure", message) });
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   return <>
     <PdfViewer documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme}
-      session={session} onError={onError} backgroundPaused onPageCount={onPageCount} schemeSelection={repair.selection} targetPage={repair.targetPage} />
+      session={session} onError={onError} backgroundPaused onPageCount={onPageCount} schemeSelection={repair.selection} targetPage={repair.targetPage} endActions={endActions} />
     {repair.controls}
   </>;
 }

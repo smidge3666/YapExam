@@ -133,6 +133,7 @@ export interface AppStrings {
   readonly "analysis.status.failed": string;
   /** Partially done: committed pages exist and some failed. Its own string, never "failed". */
   readonly "analysis.status.completeWithFailures": (failed: number) => string;
+  readonly "analysis.status.stoppedShort": string;
   readonly "analysis.status.stopped": (done: number) => string;
   readonly "analysis.status.notStarted": string;
   readonly "analysis.openSessionScreen": string;
@@ -294,6 +295,7 @@ const EN: AppStrings = {
   "analysis.status.stale": "Analysis out of date",
   "analysis.status.failed": "Analysis failed",
   "analysis.status.completeWithFailures": (failed) => `Analysis complete with ${failed} failed page${failed === 1 ? "" : "s"}`,
+  "analysis.status.stoppedShort": "Stopped",
   "analysis.status.stopped": (done) => `Stopped at page ${done}`,
   "analysis.status.notStarted": "Not started",
   "analysis.openSessionScreen": "Open session screen",
@@ -454,6 +456,7 @@ const MS: AppStrings = {
   "analysis.status.stale": "Analisis sudah lapuk",
   "analysis.status.failed": "Analisis gagal",
   "analysis.status.completeWithFailures": (failed) => `Analisis selesai dengan ${failed} halaman gagal`,
+  "analysis.status.stoppedShort": "Terhenti",
   "analysis.status.stopped": (done) => `Berhenti pada halaman ${done}`,
   "analysis.status.notStarted": "Belum bermula",
   "analysis.openSessionScreen": "Buka skrin sesi",

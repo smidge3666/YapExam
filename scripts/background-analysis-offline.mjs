@@ -142,13 +142,13 @@ try {
       assert.equal((await state(a)).status,"running"); assert.equal(held.length,2);
       console.log("PASS A continues during B answering and grading; unselected A is busy");
       await openPaper(names[0]);
-      await poll("[...document.querySelectorAll('.analysis-actions button')].some(b=>b.textContent.trim()==='Stop'&&!b.disabled)","Stop restored on re-entry");
-      await poll("document.querySelector('.analysis-progress')?.textContent.includes('0 of 2')","progress restored");
-      await poll("[...document.querySelectorAll('.field-note')].some(n=>n.textContent.includes('Question')&&n.textContent.includes('1'))","active page restored");
+      await poll("!!document.querySelector('.analysis-stop:not(:disabled)')","Stop restored on re-entry");
+      await poll("document.querySelectorAll('.page-map-cell[data-status=active]').length === 2","progress restored");
+      await poll("!!document.querySelector('.page-map-slot[aria-label=\"Question paper\"] .page-map-cell[data-page=\"1\"][data-status=active]')","active page restored");
       await openPaper(names[1]); release();
       await poll(`${row(names[0])}?.classList.contains('grey')`,"A completion refreshes unselected row");
       assert.equal((await state(a)).structure.state,"ready");
-      console.log("PASS re-entry restores Stop and counters; detached completion updates only the settled row");
+      console.log("PASS re-entry restores Stop and active page map; detached completion updates only the settled row");
       await openPaper(names[2]); holdVision = true; await start();
       await eventually(()=>held.length===2,"card's two page calls held",30000);
       await click("Background subject");
@@ -189,7 +189,7 @@ try {
       await key("Escape");
       await cardFocusRestored();
       await openPaper(names[2]);
-      await poll("[...document.querySelectorAll('.analysis-actions button')].some(b=>b.textContent.trim()==='Stop'&&!b.disabled)", "failed deletion leaves paper reopenable");
+      await poll("!!document.querySelector('.analysis-stop:not(:disabled)')", "failed deletion leaves paper reopenable");
       await click("Background subject");
       await poll("document.querySelectorAll('.subject-session-card').length===3","return to cards");
       await openCardDelete();

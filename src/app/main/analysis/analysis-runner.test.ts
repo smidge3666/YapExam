@@ -975,7 +975,7 @@ async function heldV4Endpoint() {
     get peak() { return peak; },
     slotPeak,
     wait: (pageKey: string) => vi.waitFor(() => expect(held.has(pageKey)).toBe(true), { timeout: 3_000, interval: 5 }),
-    release(pageKey: string) {
+    release(pageKey: string, malformed = false) {
       const res = held.get(pageKey)!;
       expect(res).toBeDefined();
       held.delete(pageKey);
@@ -995,7 +995,7 @@ async function heldV4Endpoint() {
       });
       const base = { id: "chatcmpl-v4", object: "chat.completion.chunk", created: 1, model: "m" };
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: obs }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: malformed ? "not JSON" : obs }, finish_reason: null }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
       res.end("data: [DONE]\n\n");
     },
@@ -1058,6 +1058,37 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
         activePageKeysBySlot: { question: [], scheme: [] },
       });
       expect(progress.map(p => p.pagesDone)).toEqual(progress.map(p => p.pagesDone).sort((a, b) => a - b));
+    } finally {
+      runner.stop();
+      await endpoint.close();
+      await pending?.catch(() => undefined);
+      await f.close();
+    }
+  });
+
+  it("automatically recovers one malformed v4 page without repeating committed siblings or exceeding four workers", async () => {
+    const endpoint = await heldV4Endpoint();
+    const f = await openRun({ baseUrl: endpoint.baseUrl });
+    const runner = new AnalysisRunner({ harness: f.harness });
+    let pending: Promise<RunProgress> | undefined;
+    const runId = "v4-auto-recovery";
+    try {
+      pending = runner.start(v4InputFor(f.conversationId, runId, [1, 2, 3], [1], 4), {
+        ...f.deps, requestBitmap: fastBitmap,
+        config: { ...f.deps.config, retryCap: ANALYSIS_CONFIG.retryCap },
+      });
+      await Promise.all(["q:01", "q:02", "q:03", "s:01"].map(key => endpoint.wait(key)));
+      for (const key of ["q:02", "q:03", "s:01"]) endpoint.release(key);
+      endpoint.release("q:01", true);
+      await endpoint.wait("q:01");
+      endpoint.release("q:01");
+      expect(await pending).toMatchObject({ status: "complete", pagesDone: 4, pagesFailed: 0, modelCalls: 5 });
+      expect(endpoint.peak).toBe(4);
+      expect(endpoint.requests.map(r => pageKeyFor(r.slot, r.pageNumber)).sort()).toEqual(["q:01", "q:01", "q:02", "q:03", "s:01"]);
+      for (const key of ["q:01", "q:02", "q:03", "s:01"]) {
+        expect(await f.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, key), ctx))
+          .toMatchObject({ status: "committed", attempts: key === "q:01" ? 2 : 1 });
+      }
     } finally {
       runner.stop();
       await endpoint.close();
