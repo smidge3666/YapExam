@@ -357,6 +357,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const reselect = () => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); };
   const showPaperMenu = mobile && !questionRepair.active && !practiceSelection &&
     (showSelectQuestion || navigationEnabled && targets.length > 0 || stimulusPages.length > 0 || figurePages.length > 0 || detachedPages.length > 0 || !!selected && structuredGradingNeedsReview(selected));
+  useLayoutEffect(() => { setPaperMenuOpen(false); }, [showPaperMenu, session.id]);
   const menuTrigger = showPaperMenu && <button type="button" ref={paperMenuTrigger} className="mobile-pdf-menu-toggle" aria-label={ms ? "Tindakan PDF" : "PDF actions"} aria-expanded={paperMenuOpen} onClick={() => setPaperMenuOpen(open => !open)}>⋮</button>;
   const centerActions = mobile && !practiceSelection ? null : contextActions;
   const toolbarActions = mobile ? null : actions;

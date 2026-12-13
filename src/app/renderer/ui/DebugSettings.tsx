@@ -23,11 +23,11 @@ export function DebugSettings() {
       <label className="field">
         <span><input type="checkbox" data-testid="debug-marking-scheme" checked={debugMode} onChange={event => showDebug(event.target.checked)} /> {t.marking}</span>
       </label>
-      <label className="field">{t.speed}
-        <SettingsSelect label={t.speed} data-testid="animation-speed" value={speed} onValueChange={value => updateAnimationSpeed(resolveAnimationSpeed(value))}>
+      <div className="field"><label htmlFor="animation-speed-setting">{t.speed}</label>
+        <SettingsSelect id="animation-speed-setting" label={t.speed} data-testid="animation-speed" value={speed} onValueChange={value => updateAnimationSpeed(resolveAnimationSpeed(value))}>
           {ANIMATION_SPEED_OPTIONS.map(option => <option key={option} value={option}>{option}%{option === DEFAULT_ANIMATION_SPEED ? t.normal : ""}</option>)}
         </SettingsSelect>
-      </label>
+      </div>
       <label className="field">
         <span><input type="checkbox" data-testid="debug-suppress-notifications" checked={muted} onChange={event => suppressNotificationsPreference.update(event.target.checked)} aria-describedby="debug-suppress-hint" /> {t.suppress}</span>
         <span className="field-note" id="debug-suppress-hint">{t.suppressHint}</span>

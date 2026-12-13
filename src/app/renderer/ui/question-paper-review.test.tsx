@@ -10,8 +10,33 @@ import { panelSnapAtHeight } from "./MobilePanelHandle.js";
 import { STORAGE_KEYS } from "../storage.js";
 import { HandwritingController } from "./handwriting.js";
 
-const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn() }));
-vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: false, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
+type MenuTestState = { open: boolean; captureState: boolean; sessionId: string; deps?: readonly unknown[]; commit?: () => void };
+const mocked = vi.hoisted(() => ({ start: vi.fn(), viewer: vi.fn(), repairActive: false, menu: undefined as MenuTestState | undefined }));
+vi.mock("react", async importOriginal => {
+  const react = await importOriginal<typeof import("react")>();
+  return {
+    ...react,
+    useState: (initial: unknown) => {
+      const result = react.useState(initial);
+      const menu = mocked.menu;
+      if (!menu?.captureState) return result;
+      menu.captureState = false;
+      return [menu.open, (next: boolean | ((previous: boolean) => boolean)) => {
+        menu.open = typeof next === "function" ? next(menu.open) : next;
+      }];
+    },
+    useLayoutEffect: (effect: () => void, deps?: readonly unknown[]) => {
+      react.useLayoutEffect(effect, deps);
+      const menu = mocked.menu;
+      if (menu && deps?.length === 2 && typeof deps[0] === "boolean" && deps[1] === menu.sessionId &&
+          (!menu.deps || deps.some((dep, index) => dep !== menu.deps?.[index]))) {
+        menu.deps = deps;
+        menu.commit = effect;
+      }
+    },
+  };
+});
+vi.mock("./question-repair.js", () => ({ useQuestionRepair: () => ({ active: mocked.repairActive, start: mocked.start, selection: undefined, cancel: vi.fn(), restore: vi.fn() }) }));
 vi.mock("./PdfViewer.js", () => ({ PdfViewer: (props: { overlay?: ViewerOverlayInput; leadingActions?: ReactNode; actions?: ReactNode; centerActions?: ReactNode; endActions?: ReactNode }) => { mocked.viewer(props); return <>{props.leadingActions}{props.actions}{props.centerActions}{props.endActions}</>; } }));
 
 const session: SessionSummary = { id: "b".repeat(32), subjectId: "a".repeat(32), name: "Paper", createdAt: "", questionPdf: { fileName: "paper.pdf", bytes: 1000, sha256: "a".repeat(64) }, schemePdf: null, pairing: "unknown", pairingNote: null, pageRanges: { question: null, scheme: null } };
@@ -120,6 +145,59 @@ describe("paper controls overlay resize", () => {
       expect(change).toHaveBeenCalledTimes(2);
       expect(ended).toHaveBeenCalledTimes(1);
     } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe("mobile PDF overflow lifecycle", () => {
+  it("closes on session change, repair, practice selection, and loss of available actions", () => {
+    vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+    const state: MenuTestState = { open: false, captureState: true, sessionId: session.id };
+    mocked.menu = state;
+    const unit = { ...emptyUnit("1a"), runId: "run", stimulusSources: [{ pageKey: "q:02", partIndex: 0 }] };
+    const overlay: ViewerOverlayInput = { units: [unit], runId: "run", status: "complete", selectedUnitId: unit.unitId };
+    const selection = { enabled: true, regions: [], onSelect: vi.fn(), onCancel: vi.fn() };
+    const renderMenu = (id = session.id, practice = false, available = true) => {
+      state.sessionId = id;
+      state.captureState = true;
+      const html = renderToStaticMarkup(<QuestionPaper subjectId={session.subjectId} session={{...session, id}} activePanel={null} onPanelChange={vi.fn()} controls={null} onError={vi.fn()} overlay={available ? overlay : undefined} onRepairChanged={vi.fn(async () => {})} practiceSelection={practice ? selection : undefined} />);
+      const commit = state.commit;
+      state.commit = undefined;
+      commit?.();
+      return html;
+    };
+    const open = () => {
+      const trigger = findElement(mocked.viewer.mock.lastCall?.[0].endActions, el => el.props.className === "mobile-pdf-menu-toggle");
+      expect(trigger).toBeDefined();
+      (trigger!.props.onClick as () => void)();
+      expect(state.open).toBe(true);
+      expect(renderMenu(state.sessionId)).toContain('class="mobile-pdf-menu"');
+    };
+    try {
+      renderMenu();
+      open();
+      const nextId = "c".repeat(32);
+      renderMenu(nextId);
+      expect(state.open).toBe(false);
+      expect(renderMenu(nextId)).toContain('aria-expanded="false"');
+      open();
+      mocked.repairActive = true;
+      expect(renderMenu(nextId)).not.toContain('class="mobile-pdf-menu"');
+      expect(state.open).toBe(false);
+      mocked.repairActive = false;
+      expect(renderMenu(nextId)).not.toContain('class="mobile-pdf-menu"');
+      open();
+      expect(renderMenu(nextId, true)).not.toContain('class="mobile-pdf-menu"');
+      expect(state.open).toBe(false);
+      expect(renderMenu(nextId)).not.toContain('class="mobile-pdf-menu"');
+      open();
+      expect(renderMenu(nextId, false, false)).not.toContain('class="mobile-pdf-menu"');
+      expect(state.open).toBe(false);
+      expect(renderMenu(nextId)).not.toContain('class="mobile-pdf-menu"');
+    } finally {
+      mocked.menu = undefined;
+      mocked.repairActive = false;
+      vi.unstubAllGlobals();
+    }
   });
 });
 

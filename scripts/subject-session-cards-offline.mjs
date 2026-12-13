@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile, stat } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { withTestElectron, connectTestPage, eventually, freePort } from "./test-electron.mjs";
-import { loopbackMainEntry } from "./smoke/harness.mjs";
+import { loopbackMainEntry, startFakeProvider } from "./smoke/harness.mjs";
 
 // Build a one-page PDF with visible printed text and a line (including a landscape cover).
 function paper(text, width, height) {
@@ -71,6 +71,7 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     return reply.value;
   };
   const title = "Long synthetic examination paper title that must truncate on narrow screens";
+  let fake;
   try {
     await poll("document.querySelector('.home-page')", "Home");
     const mobileCss = await readFile("src/app/renderer/ui/mobile.css", "utf8");
@@ -81,6 +82,18 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await button(".settings-nav", "Appearance");
     await click('[data-testid="theme-preset-select"]');
     await poll("document.querySelector('[data-testid=theme-preset-select]').getAttribute('aria-expanded') === 'true'", "theme picker open");
+    // A click on a heading or the menu padding must not synthesize a trigger click.
+    assert.equal(await ev(`(() => {
+      const trigger = document.querySelector('[data-testid=theme-preset-select]');
+      let forwarded = 0;
+      const count = () => forwarded++;
+      trigger.addEventListener("click", count);
+      const picker = trigger.closest(".model-picker");
+      picker.querySelector(".model-picker-group").click();
+      picker.querySelector(".model-picker-menu").click();
+      trigger.removeEventListener("click", count);
+      return forwarded === 0 && trigger.getAttribute("aria-expanded") === "true" && !picker.closest("label");
+    })()`), true);
     await click('.mobile-settings-select .model-picker-menu button[data-value="Ivory"]');
     await poll("document.querySelector('[data-testid=theme-preset-select]').dataset.value === 'Ivory'", "theme applied");
     await button(".settings-nav", "General");
@@ -94,6 +107,28 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await poll("document.querySelector('.routing-grid .mobile-settings-select .model-picker-trigger')", "custom thinking selector");
     await button(".settings-nav", "Debug");
     await poll("document.querySelector('button[data-testid=animation-speed]')", "custom debug selector");
+    assert.equal(await ev("document.querySelector('label[for=animation-speed-setting]').control === document.querySelector('[data-testid=animation-speed]') && !document.querySelector('[data-testid=animation-speed]').closest('label')"), true);
+    // Discover only local synthetic models and exercise the actual summary's picker.
+    fake = await startFakeProvider();
+    await click(".settings-nav .tab-count");
+    await click(".provider-add-menu > button");
+    await button(".provider-add-options", "Custom Provider");
+    await fill('.provider-form input[placeholder="https://api.example.com/v1"]', `http://127.0.0.1:${fake.port}/v1`);
+    await fill('.provider-form input[type=password]', "sk-test-key-123456");
+    await button(".provider-form", "Test & discover");
+    await poll("document.querySelector('.model-row .model-picker-trigger')", "discovered thinking policy");
+    const row = ".model-row:first-child";
+    for (const [open, value] of [[false, "custom"], [true, "reported"]]) {
+      await ev(`document.querySelector(${JSON.stringify(row)}).open = ${open}`);
+      await click(row + " .model-picker-trigger");
+      await poll(`document.querySelector('${row} .model-picker-trigger').getAttribute('aria-expanded') === 'true'`, "policy picker open");
+      await click(row + ` .model-picker-menu button[data-value="${value}"]`);
+      await poll(`document.querySelector('${row} .model-picker-trigger').dataset.value === '${value}'`, "policy committed");
+      assert.equal(await ev(`document.querySelector('${row}').open`), open, "choosing policy must not toggle model details");
+    }
+    await click(".provider-form .close-button");
+    await poll("!document.querySelector('.provider-form')", "provider dialog closed");
+    console.log("PASS picker padding and headers do not forward clicks; thinking policy commits without toggling closed or open details");
     await click('button[title="Back from settings"]');
     await poll("!document.querySelector('.settings-nav')", "settings closed");
     console.log("PASS mobile theme picker commits, General hides pen shortcuts, Schemas editor follows selection, Models and Debug use custom pickers");
@@ -222,5 +257,5 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await poll("document.querySelector('.subject-hero h1')?.textContent === 'Biology' && document.querySelector('.subject-session-open[title=\"Renamed paper\"]')", "existing sessions after subject switch");
     console.log("PASS Subjects creation automatically opens the new subject, and switching back retains the existing session");
 
-  } finally { page.close(); }
+  } finally { page.close(); if (fake) await fake.close(); }
 });
