@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { adjacentSettingsTab, bindMobileSettingsSwipe, revealSettingsTab, SETTINGS_TABS } from "./mobile-settings-navigation.js";
+import { adjacentSettingsTab, bindMobileSettingsSwipe, finishSettingsSwipe, guardSettingsSwipeDeparture, revealSettingsTab, settingsSwipeDisplacement, SETTINGS_TABS } from "./mobile-settings-navigation.js";
 
 class FakeElement {
   clientWidth = 100;
@@ -60,6 +60,45 @@ describe("mobile Settings navigation", () => {
     revealSettingsTab({ querySelector } as unknown as HTMLElement, reduced);
     expect(querySelector).toHaveBeenCalledWith('[role="tab"][aria-selected="true"]');
     expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ inline: "center", block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  });
+
+  it("tracks the finger one-to-one up to the full Settings page width", () => {
+    expect(settingsSwipeDisplacement(-240, -1, 360)).toBe(-240);
+    expect(settingsSwipeDisplacement(-360, -1, 360)).toBe(-360);
+    expect(settingsSwipeDisplacement(-520, -1, 360)).toBe(-360);
+    expect(settingsSwipeDisplacement(240, 1, 360)).toBe(240);
+    expect(settingsSwipeDisplacement(-80, 1, 360)).toBe(0);
+  });
+
+  it("holds schema and agent swipes at the current page until discard is confirmed", () => {
+    const navigate = vi.fn();
+    const cleanDeparture = vi.fn((after: () => void) => after());
+    expect(guardSettingsSwipeDeparture("schemas", cleanDeparture, navigate)).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+
+    let confirmDiscard: (() => void) | undefined;
+    const dirtyDeparture = vi.fn((after: () => void) => { confirmDiscard = after; });
+    expect(guardSettingsSwipeDeparture("agents", dirtyDeparture, navigate)).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+    confirmDiscard?.();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith();
+
+    const blockedDeparture = vi.fn();
+    expect(guardSettingsSwipeDeparture("schemas", blockedDeparture, navigate)).toBe(false);
+    expect(blockedDeparture).toHaveBeenCalledExactlyOnceWith(expect.any(Function));
+
+    const unrelatedDeparture = vi.fn();
+    expect(guardSettingsSwipeDeparture("providers", unrelatedDeparture, navigate)).toBe(true);
+    expect(unrelatedDeparture).not.toHaveBeenCalled();
+  });
+
+  it("navigates before committed cleanup and restores the tab strip only on cancellation", () => {
+    const order: string[] = [];
+    finishSettingsSwipe(true, () => order.push("navigate"), restore => order.push(`clear:${restore}`));
+    expect(order).toEqual(["navigate", "clear:false"]);
+    order.length = 0;
+    finishSettingsSwipe(false, () => order.push("navigate"), restore => order.push(`clear:${restore}`));
+    expect(order).toEqual(["clear:true"]);
   });
 
   it("accepts horizontal swipes in both directions, never taps or vertical scrolling", () => {
@@ -132,8 +171,16 @@ describe("mobile Settings navigation", () => {
   it("wires Settings navigation through the existing guarded callbacks", () => {
     const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
     expect(app).toContain("if (next) setTab(next)");
+    expect(app).toContain("settingsSwipeDisplacement(offset, direction, width)");
+    expect(app).toContain("guardSettingsSwipeDeparture(originTab, schemaDeparture.current");
+    expect(app).toContain("finishSettingsSwipe(didCommit");
+    expect(app).toContain("flushSync(() => latestSettings.current.setTabAfterDeparture(destination!))");
+    expect(app).toContain("if (window.matchMedia(\"(prefers-reduced-motion: reduce)\").matches) finish();");
     expect(app).toContain("if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab))");
     expect(app).toContain("if (!settingsClosing) guardSchema(() => setSettingsClosing(true))");
     expect(app).toContain("if (!settingsClosing) flushSync(() => guardSchema(() => setSettingsClosing(true)))");
+    const mobileCss = readFileSync(new URL("./mobile.css", import.meta.url), "utf8");
+    expect(mobileCss).toMatch(/\.settings-pager > \.settings-content\[data-settings-page="adjacent"\]\s*\{\s*transform: translate3d\(calc\(var\(--settings-adjacent-start, 100%\) \+ var\(--settings-offset, 0px\)\), 0, 0\);/);
+    expect(mobileCss).toContain("cubic-bezier(.22, 1, .36, 1)");
   });
 });

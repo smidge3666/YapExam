@@ -10,6 +10,32 @@ export function adjacentSettingsTab(tab: SettingsTab, direction: 1 | -1): Settin
   return SETTINGS_TABS[SETTINGS_TABS.indexOf(tab) + direction];
 }
 
+export function settingsSwipeDisplacement(offset: number, direction: SwipeDirection, width: number): number {
+  return Math.min(Math.max(0, offset * direction), Math.max(0, width)) * direction;
+}
+
+export function guardSettingsSwipeDeparture(
+  tab: SettingsTab,
+  departure: ((after: () => void) => void) | null,
+  afterConfirmation: () => void,
+): boolean {
+  if ((tab !== "schemas" && tab !== "agents") || !departure) return true;
+  // SchemaFiles calls immediately when clean and retains the callback for discard confirmation when dirty.
+  let checking = true;
+  let admitted = false;
+  departure(() => {
+    if (checking) admitted = true;
+    else afterConfirmation();
+  });
+  checking = false;
+  return admitted;
+}
+
+export function finishSettingsSwipe(commit: boolean, navigate: () => void, clear: (restoreNavigation: boolean) => void): void {
+  if (commit) navigate();
+  clear(!commit);
+}
+
 export function revealSettingsTab(nav: HTMLElement, reducedMotion: boolean): void {
   nav.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView({
     inline: "center", block: "nearest", behavior: reducedMotion ? "auto" : "smooth",

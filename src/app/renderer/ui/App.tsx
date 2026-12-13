@@ -67,10 +67,10 @@ import type { PracticeCard, PracticeRegion, PracticeSnapshot, PracticeDeleteChoi
 import { Practice, PracticeContextPreview, PracticeUpdatePreview } from "./Practice.js";
 import { PRACTICE_STRINGS } from "../i18n.js";
 import { isMobile, isMobileAppActive, isMobileDrawer, registerMobileShell, registerMobilePaper } from "../mobile-lifecycle.js";
-import { resistSwipe, shouldCommitSwipe } from "./useInteractiveSwipe.js";
+import { shouldCommitSwipe } from "./useInteractiveSwipe.js";
 import { useProviderSheetGesture } from "./useProviderSheetGesture.js";
 import { bindMobileDrawerSwipe } from "./mobile-drawer-swipe.js";
-import { adjacentSettingsTab, bindMobileSettingsSwipe, revealSettingsTab, SETTINGS_TABS, type SettingsTab } from "./mobile-settings-navigation.js";
+import { adjacentSettingsTab, bindMobileSettingsSwipe, finishSettingsSwipe, guardSettingsSwipeDeparture, revealSettingsTab, settingsSwipeDisplacement, SETTINGS_TABS, type SettingsTab } from "./mobile-settings-navigation.js";
 
 type View = "welcome" | "explorer" | "practice";
 type PaperFlush = { current: (() => Promise<DraftFlushStatus>) | null };
@@ -598,7 +598,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         </div>
       </div>
 
-      {settingsOpen && <Settings closing={settingsClosing} tab={settingsTab} schemaDeparture={schemaDeparture} setTab={tab => { if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab)); }} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { if (dismissSettingsHelp(document)) return; if (!settingsClosing) guardSchema(() => setSettingsClosing(true)); }} />}
+      {settingsOpen && <Settings closing={settingsClosing} tab={settingsTab} schemaDeparture={schemaDeparture} setTab={tab => { if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab)); }} setTabAfterDeparture={openSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { if (dismissSettingsHelp(document)) return; if (!settingsClosing) guardSchema(() => setSettingsClosing(true)); }} />}
       <Toasts notifications={notifications} dismiss={dismiss} actions={leaving ? null : voiceActions}
         openSettings={tab => { if (tab === "schemas" && selectedSubject) openSubject(selectedSubject, true); else void leaveSession(() => { setSelectedSession(null); setView("explorer"); showSettings(tab); }); }} />
       {departurePrompt && <div className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget) setDeparturePrompt(null); }}>
@@ -1115,14 +1115,15 @@ function PdfSlotButton({ label, value, onClick }: { label: string; value?: strin
 
 /* ------------------------------------------------------------------- settings */
 
-function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { closing: boolean; tab: SettingsTab; setTab: (tab: SettingsTab) => void; schemaDeparture: SchemaDeparture; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
+function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { closing: boolean; tab: SettingsTab; setTab: (tab: SettingsTab) => void; setTabAfterDeparture: (tab: SettingsTab) => void; schemaDeparture: SchemaDeparture; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, name: "Custom", [key]: value });
   const closeRef = useRef<HTMLButtonElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const pagerRef = useRef<HTMLDivElement>(null);
-  const latestSettings = useRef({ tab, setTab, closing });
-  useLayoutEffect(() => { latestSettings.current = { tab, setTab, closing }; });
+  const [previewTab, setPreviewTab] = useState<SettingsTab | null>(null);
+  const latestSettings = useRef({ tab, setTab, setTabAfterDeparture, closing });
+  useLayoutEffect(() => { latestSettings.current = { tab, setTab, setTabAfterDeparture, closing }; });
   const [horizontalTabs, setHorizontalTabs] = useState(isMobileDrawer);
   useEffect(() => {
     if (!isMobile()) return;
@@ -1148,20 +1149,20 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
     let next: SettingsTab | undefined, direction: 1 | -1 = 1, width = 1;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settling = false, initialScroll = 0, destinationScroll = 0;
-    const clear = () => {
+    const clear = (restoreNavigation = false) => {
       clearTimeout(timer);
       settling = false;
       pager.removeAttribute("data-paging");
       pager.style.removeProperty("--settings-offset");
+      pager.style.removeProperty("--settings-adjacent-start");
+      setPreviewTab(null);
       navRef.current?.style.removeProperty("--settings-progress");
       navRef.current?.querySelector("[data-swipe-destination]")?.removeAttribute("data-swipe-destination");
-      if (navRef.current) revealSettingsTab(navRef.current, true);
+      if (restoreNavigation && navRef.current) revealSettingsTab(navRef.current, true);
     };
     const render = (offset: number) => {
       const advance = Math.max(0, offset * direction);
-      const limit = Math.min(64, width * .18);
-      const displacement = resistSwipe(advance, limit);
-      pager.style.setProperty("--settings-offset", `${displacement * direction}px`);
+      pager.style.setProperty("--settings-offset", `${settingsSwipeDisplacement(offset, direction, width)}px`);
       const progress = Math.min(1, advance / (width * .28));
       const nav = navRef.current;
       if (nav) {
@@ -1180,7 +1181,9 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
         originTab = latestSettings.current.tab;
         next = adjacentSettingsTab(originTab, d < 0 ? 1 : -1);
         if (!next) return false;
+        flushSync(() => setPreviewTab(next!));
         width = Math.max(1, pager.clientWidth);
+        pager.style.setProperty("--settings-adjacent-start", d < 0 ? "100%" : "-100%");
         const nav = navRef.current;
         if (nav) {
           initialScroll = nav.scrollLeft;
@@ -1194,25 +1197,29 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
       },
       move: render,
       end: result => {
-        const commit = !!next && !result.cancelled && result.offset * direction > 0 && shouldCommitSwipe(result.offset * direction, result.velocity * direction, width * .28);
-        if (commit && next && latestSettings.current.tab === originTab && !latestSettings.current.closing) {
-          const destination = next;
-          clear();
-          latestSettings.current.setTab(destination);
-          return;
+        let commit = !!next && !result.cancelled && result.offset * direction > 0 && shouldCommitSwipe(result.offset * direction, result.velocity * direction, width * .28)
+          && latestSettings.current.tab === originTab && !latestSettings.current.closing;
+        const destination = next;
+        if (commit && originTab && destination) {
+          commit = guardSettingsSwipeDeparture(originTab, schemaDeparture.current, () => latestSettings.current.setTabAfterDeparture(destination));
         }
         settling = true;
         pager.setAttribute("data-paging", "settle");
-        render(0);
-        timer = setTimeout(clear, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 280);
+        render(commit ? direction * width : 0);
+        const finish = () => {
+          const didCommit = !!commit && !!destination && latestSettings.current.tab === originTab && !latestSettings.current.closing;
+          finishSettingsSwipe(didCommit, () => flushSync(() => latestSettings.current.setTabAfterDeparture(destination!)), clear);
+        };
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) finish();
+        else timer = setTimeout(finish, 280);
       },
     });
     return () => { dispose(); clear(); };
   }, [horizontalTabs, tab, closing]);
-  const renderPage = () => <>
-    {tab === "general" && <GeneralSettings />}
-    {tab === "debug" && <DebugSettings />}
-    {tab === "appearance" && <section className="panel">
+  const renderPage = (pageTab: SettingsTab, preview = false) => <>
+    {pageTab === "general" && <GeneralSettings />}
+    {pageTab === "debug" && <DebugSettings />}
+    {pageTab === "appearance" && <section className="panel">
       <div className="panel-body">
         <h2>Appearance</h2>
         <ThemePresets theme={theme} setTheme={setTheme} />
@@ -1235,9 +1242,9 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
       </div>
     </section>}
 
-    {tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}
-    {tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} onConfigureProviders={() => setTab("providers")} />}
-    {(tab === "schemas" || tab === "agents") && <SchemaFiles key={tab} departure={schemaDeparture} agents={tab === "agents"} />}
+    {pageTab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}
+    {pageTab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} onConfigureProviders={() => setTab("providers")} />}
+    {(pageTab === "schemas" || pageTab === "agents") && <SchemaFiles key={pageTab} departure={schemaDeparture} agents={pageTab === "agents"} preview={preview} />}
   </>;
   return <div className="modal-backdrop settings-backdrop" data-closing={closing} onMouseDown={event => { if (!closing && event.target === event.currentTarget) onClose(); }}>
     <section className="settings-window settings-page" inert={closing} role="dialog" aria-modal="true" aria-labelledby="settings-title" onKeyDown={event => {
@@ -1253,9 +1260,17 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
     </div>
 
     <div ref={pagerRef} className="settings-pager">
-    <div ref={contentRef} className="settings-content settings-current" role="tabpanel" aria-label={tab === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title.toLowerCase() : tab}>
-      {renderPage()}
-    </div>
+      {[tab, ...(previewTab && previewTab !== tab ? [previewTab] : [])].map(pageTab => {
+        const preview = pageTab !== tab;
+        return <div key={pageTab} ref={preview ? undefined : contentRef}
+          className={`settings-content ${preview ? "settings-adjacent" : "settings-current"}`}
+          data-settings-page={preview ? "adjacent" : "current"}
+          inert={preview || closing} aria-hidden={preview || undefined}
+          role={preview ? undefined : "tabpanel"}
+          aria-label={preview ? undefined : pageTab === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title.toLowerCase() : pageTab}>
+          {renderPage(pageTab, preview)}
+        </div>;
+      })}
     </div></div></section>
   </div>;
 }
@@ -1300,7 +1315,7 @@ function ColorControl({ label, value, onChange }: { label: string; value: string
  * One source draft for the selected schema. All navigation routes use the
  * same non-blocking discard confirmation; failed writes keep the draft.
  */
-function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture; agents?: boolean }) {
+function SchemaFiles({ departure, agents = false, preview = false }: { departure: SchemaDeparture; agents?: boolean; preview?: boolean }) {
   const language = currentAppLanguage();
   const schemaStrings = SCHEMA_EDITOR_STRINGS[language];
   const agentStrings = AGENT_EDITOR_STRINGS[language];
@@ -1339,6 +1354,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
     else after();
   };
   useLayoutEffect(() => {
+    if (preview) return;
     departure.current = requestLeave;
     return () => { departure.current = null; };
   });
