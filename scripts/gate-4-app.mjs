@@ -226,7 +226,7 @@ try {
     viewer: Boolean(document.querySelector(".pdf-viewer")),
     canvases: document.querySelectorAll(".pdf-page canvas").length,
     scopeButton: Boolean(document.querySelector(".analysis-panel .analysis-scope-button")),
-    sidebarInputs: document.querySelectorAll(".analysis-panel input").length,
+    sidebarInputs: document.querySelectorAll(".analysis-panel .analysis-ranges input").length,
     standaloneEstimate: Boolean(document.querySelector(".analysis-panel .analysis-estimate")),
     confirmOpen: Boolean(document.querySelector('[role="dialog"]')),
   }))()`);

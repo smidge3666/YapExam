@@ -20,14 +20,27 @@ const server=createServer(async(req,res)=>{
   try {
     assert.equal(req.socket.remoteAddress,"127.0.0.1");
     if(req.url.endsWith("/models")){
-      res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{id:"fake-vision",context_length:128000,input_modalities:["text","image"]}]}));return;
+      res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{id:"fake-vision",context_length:128000,max_output_tokens:16384,input_modalities:["text","image"]}]}));return;
     }
     const chunks=[];
     for await(const c of req) chunks.push(c);
     const body=JSON.parse(Buffer.concat(chunks).toString());
-    const parts=body.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]);
+    const user=body.messages.find(m=>m.role==="user");
+    const parts=Array.isArray(user.content)?user.content:[{type:"text",text:user.content}];
     const texts=parts.filter(p=>p.type==="text"&&!p.text.trimStart().startsWith("<exam_schema_context>"));
-    const meta=JSON.parse(texts[0].text);
+    const meta=JSON.parse(texts[0].text.split(/\n(?:Clean source evidence in attachment order: |<exam_schema_context>)/)[0]);
+    if (meta.input) {
+      const questions = meta.input.pages.filter(p => p.slot === "question").flatMap(p => p.fragments);
+      const schemes = meta.input.pages.filter(p => p.slot === "scheme").flatMap(p => p.fragments);
+      const result = {version:5,inputDigest:meta.input.inputDigest,units:questions.map(q=>({label:q.printedLabel,question:[q.id],scheme:schemes.filter(s=>s.printedLabel===q.printedLabel).map(s=>s.id),marks:1}))};
+      res.writeHead(200,{"content-type":"text/event-stream"});
+      const base={id:"c",object:"chat.completion.chunk",created:1,model:"fake-vision"};
+      res.write(`data: ${JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:JSON.stringify(result)},finish_reason:null}]})}\n\n`);
+      res.write(`data: ${JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}]})}\n\n`);
+      res.end("data: [DONE]\n\n");
+      return;
+    }
+    assert.equal(meta.version,4);
     const target=key(meta.slot,meta.pageNumber);
     const images=parts.filter(p=>p.type==="image_url").map(p=>{
       const uri=typeof p.image_url==="string"?p.image_url:p.image_url.url;
@@ -40,11 +53,8 @@ const server=createServer(async(req,res)=>{
     if(mode==="initial"&&failed.includes(target)){
       res.writeHead(401,{"content-type":"application/json"}).end(JSON.stringify({error:{message:"synthetic terminal failure"}}));return;
     }
-    const question=meta.slot==="question", unitId=meta.pageNumber+"(a)";
-    const reply=JSON.stringify(question ? {pageKind:meta.slot,confidence:0.95,openUnitAtPageEnd:unitId,figures:[],sectionHeading:"Section A",units:[{
-      unitId,isContinuation:false,questionText:question?"State one.":null,box:question?[0.1,0.1,0.5,0.1]:null,
-      questionMarks:question?1:null,figureRefs:[],requiresVisualGrading:false,
-    }]} : {pageKind: "scheme", confidence: 0.95, sectionHeading: "Section A", openUnitAtPageEnd: unitId, parentTotals: [], units: [{unitId, isContinuation: false, schemeMaxMarks: 1, box: [0.1,0.1,0.5,0.1], requiresVisualGrading: false, schemeText: "**one** [1]"}]});
+    const question=meta.slot==="question", unitId=String(meta.pageNumber);
+    const reply=JSON.stringify({version:4,fragments:[{printedLabel:unitId,markdown:question?"State one.":"One [1]",box:[.1,.1,.5,.1],kind:"text",marks:{text:"[1]",amounts:[1]},requiresVisualGrading:false,figureRefs:[]}],figures:[]});
     const respond=()=>{
       if(res.destroyed)return;
       const base={id:"c",object:"chat.completion.chunk",created:1,model:"fake-vision"};
@@ -74,7 +84,7 @@ try {
       settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]}}));
     const entry=join(dirname(userData),"retry-offline.mjs");
     await writeFile(entry,`const nativeFetch=globalThis.fetch;globalThis.fetch=(input,init)=>{if(new URL(typeof input==="string"||input instanceof URL?input:input.url).hostname!=="127.0.0.1")throw Error("Offline retry test allows loopback only");return nativeFetch(input,init);};await import(${JSON.stringify(pathToFileURL(resolve("out/main/index.mjs")).href)});`);
-    const port=await freePort(), page=await connectTestPage(port,launch(port,"ignore",entry));
+    const port=await freePort(), page=await connectTestPage(port,launch(port,"ignore",entry,["--password-store=basic"]));
     try {
       const evaluate=page.evaluate;
       const value=async(channel,input)=>{
@@ -90,8 +100,11 @@ try {
       const modal=".modal[role=dialog] button";
       const complete=async status=>eventually(async()=>{const s=await state();return s.status===status?s:null;},status,20000);
       const saved=await value("provider:save",{id:null,label:"Retry loopback",baseUrl:"http://127.0.0.1:"+server.address().port+"/v1",apiKey:"synthetic-retry-only",thinkingLevelMap:{},modelConfigs:[],manualModelIds:[]});
-      const subject=(await value("subject:list")).find(s=>s.id===subjectId);
-      await value("subject:updateSettings",{subjectId,settings:{...subject.settings,roleOverrides:{vision:{model:{providerId:saved.id,modelId:"fake-vision"},thinking:{kind:"preset",level:"low"},temperature:null,maxOutputTokens:null}}}});
+      const route={model:{providerId:saved.id,modelId:"fake-vision"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:8192};
+      await value("settings:updateRoleRouting",{routing:{vision:route,formatter:route,grader:route}});
+      // Pin one worker for the explicit Stop-at-first-retry fixture, and use
+      // PNG for both initial/retry scans so target image hashes can be compared.
+      await value("settings:updateAnalysisPreferences",{visionConcurrency:1,analysisImageFormat:"png"});
       await page.send("Page.reload");
       assert.equal((await evaluate(openSessionByName("Retry first fixture"))).clicked,true);
       await click(action,"Start analysis");
@@ -115,8 +128,8 @@ try {
       mode="hold";
       await click(action,"Retry 3 failed pages");
       await eventually(()=>held!==null,"first failed retry at provider",20000);
-      await click(action,"Stop");
-      await poll("document.querySelector('.analysis-actions button')?.disabled && document.querySelector('.analysis-actions button')?.textContent.includes('Stopping')","stop latch");
+      await click(".analysis-stop","Stop");
+      await poll("document.querySelector('.analysis-stop')?.disabled && document.querySelector('.analysis-stop')?.textContent.includes('Stopping')","stop latch");
       const respond=held;held=null;respond();
       const stopped=await complete("stopped");
       assert.equal(stopped.runId,runId);
@@ -135,19 +148,15 @@ try {
       const repaired=calls.filter(c=>c.mode==="hold"||c.mode==="retry");
       assert.deepEqual([...new Set(repaired.map(c=>c.target))].sort(),failed);
       for(const c of repaired){
-        const n=c.meta.pageNumber, neighbors=[n-1,n+1].filter(v=>v>=2&&v<=6);
-        assert.equal(c.meta.mode,"failed_page_repair");
+        assert.equal(c.meta.version,4);
         assert.equal(c.meta.slot,"question");
-        assert.equal(c.meta.targetPageNumber,n);
-        assert.deepEqual(c.meta.contextPageNumbers,neighbors);
-        assert.deepEqual(c.labels,[{role:"extraction_target",slot:"question",pageNumber:n},...neighbors.map(pageNumber=>({role:"context_only",slot:"question",pageNumber}))]);
-        assert.equal(c.images.length,1+neighbors.length);
-        const initialHashes=[n,...neighbors].map(v=>calls.find(old=>old.mode==="initial"&&old.target===key("question",v)).images[0]);
-        assert.deepEqual(c.images,initialHashes,"actual target and adjacent image bytes match original pages in order");
+        assert.equal(c.images.length,1);
+        assert.deepEqual(c.labels,[]);
+        assert.equal(c.images[0],calls.find(old=>old.mode==="initial"&&old.target===c.target).images[0],"retry uses exactly the original target page");
       }
       assert.ok(Object.values(await snapshot(failed)).every(p=>p?.status==="committed"&&p.runId===runId));
       assert.deepEqual(errors,[]);
-      console.log("PASS Retry only failed targets with exactly the selected adjacent context images; same run and unchanged committed page records");
+      console.log("PASS Retry only failed targets with exactly one target image per request; same run and unchanged committed page records");
       mode="fresh";
       await click(action,"Analyze all again");
       await poll("Boolean(document.querySelector('.modal[role=dialog] .confirm-summary'))","full rerun confirmation");
