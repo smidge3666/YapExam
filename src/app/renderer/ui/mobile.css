@@ -215,6 +215,28 @@
 :root[data-mobile="true"] .provider-model-list .model-row summary small { min-width: 0; overflow-wrap: anywhere; }
 :root[data-mobile="true"] .provider-model-list .model-row summary select { max-width: 100%; }
 
+/* Wide Android uses the side overlay instead of a draggable bottom sheet.
+   Keep the same mobile close button inside the PDF toolbar's footprint. */
+@media (min-width: 960px) {
+  :root[data-mobile="true"] .scheme-pane > .mobile-panel-handle-row {
+    display: block;
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 8px;
+    z-index: 2;
+  }
+  :root[data-mobile="true"] .scheme-pane > .mobile-panel-handle-row .mobile-panel-handle { display: none; }
+  :root[data-mobile="true"] .scheme-pane > .mobile-panel-handle-row .mobile-panel-close {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    font-size: 18px;
+  }
+  :root[data-mobile="true"] .scheme-pane .pdf-toolbar { min-height: 44px; padding-inline-end: 60px; }
+}
+
 @media (max-width: 959px) {
   :root[data-mobile="true"] .app-frame .app-shell {
     position: relative;
@@ -385,7 +407,6 @@
   :root[data-mobile="true"] .mobile-panel-handle span { width: 36px; height: 5px; border-radius: 4px; background: var(--muted); }
   :root[data-mobile="true"] .mobile-panel-close { min-width: 44px; margin-inline-end: 4px; }
   :root[data-mobile="true"] .paper-overlay .controls-scroll { overscroll-behavior: contain; }
-  :root[data-mobile="true"] .scheme-panel-navigation { padding: 2px 8px; }
   :root[data-mobile="true"] .pdf-toolbar,
   :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-viewer > .pdf-toolbar,
   :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-toolbar {

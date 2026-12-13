@@ -88,6 +88,40 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
     console.log(JSON.stringify({pane, n, paintMs: Math.round(performance.now()-start), ...result}));
     return result;
   }
+  // Revisiting a retained canvas need not change any controller counters.
+  // Pick a page without a mounted canvas, preferably far from the live set,
+  // and scroll to it in the same renderer task (before preloading can race us).
+  async function visitFresh(pane, phase) {
+    const start = performance.now();
+    const target = await evaluate(`(() => {
+      const root = document.querySelector('${pane}');
+      const scroll = root.querySelector('.pdf-scroll');
+      const pages = [...scroll.querySelectorAll('.pdf-page')];
+      const live = pages.filter(p => p.querySelector('canvas')).map(p => Number(p.dataset.page));
+      const distance = p => live.length ? Math.min(...live.map(n => Math.abs(n - Number(p.dataset.page)))) : 0;
+      const candidates = pages.filter(p => !p.querySelector('canvas')).sort((a, b) => distance(b) - distance(a));
+      const next = candidates[0];
+      if (!next) return null;
+      const slot = '${pane}' === '.question-pane' ? 'question' : 'scheme';
+      const before = window.viewerProbe.last[slot];
+      const n = Number(next.dataset.page);
+      scroll.scrollTop = next.offsetTop + (next.offsetHeight - scroll.clientHeight) / 2;
+      return { n, live, work: (before?.renderedPages ?? 0) + (before?.cacheDecodes ?? 0) };
+    })()`);
+    assert.ok(target, phase + " " + pane + " has an unmounted page");
+    assert.ok(!target.live.includes(target.n), "fresh target must not be live before scrolling");
+    const result = await sample(pane, target.n);
+    const slot = pane === ".question-pane" ? "question" : "scheme";
+    // Require actual rendering or cache decoding, not just unrelated activity
+    // or an already-live canvas. Keep the per-phase nonzero event gate too.
+    await eventually(() => evaluate(`(() => {
+      const last = window.viewerProbe.last['${slot}'];
+      return !!last && last.liveCanvases > 0 && last.livePixels > 0 &&
+        last.renderedPages + last.cacheDecodes > ${target.work};
+    })()`), phase + " " + slot + " fresh render or cache decode", 30000);
+    console.log(JSON.stringify({ phase, pane, n: target.n, previouslyLive: target.live, paintMs: Math.round(performance.now()-start), ...result }));
+    return result;
+  }
   const metricPanes = [".question-pane", ".scheme-pane"];
   const waitMetrics = async (enabled, phase) => {
     await eventually(() => evaluate(`(${JSON.stringify(metricPanes)}).every(pane => {
@@ -95,7 +129,11 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       const metrics = viewer?.querySelector('.pdf-debug-metrics');
       return !!viewer && (${enabled} ? !!metrics && /^[1-9][0-9]* canvases$/.test(metrics.textContent) : !metrics);
     })`), phase + " toolbar metrics in both mounted viewers", 30000);
-    await eventually(() => evaluate("window.viewerProbe.nonzero.question > 0 && window.viewerProbe.nonzero.scheme > 0"), phase + " nonzero metrics events from both viewers", 30000);
+    try {
+      await eventually(() => evaluate("window.viewerProbe.nonzero.question > 0 && window.viewerProbe.nonzero.scheme > 0"), phase + " nonzero metrics events from both viewers", 30000);
+    } finally {
+      console.log(phase + " metrics events:", JSON.stringify(await evaluate("window.viewerProbe.nonzero")));
+    }
   };
   async function setMetrics(enabled) {
     if (await evaluate("document.querySelector('.sidebar-clip').inert")) {
@@ -118,14 +156,17 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
   try {
     await eventually(() => evaluate("!!document.querySelector('.session-entry-name')"), "session list", 20000);
     await evaluate(`(() => {
-      window.viewerProbe = { maxCanvases: 0, maxPixels: 0, loadingSeen: false, stalePaints: 0, nonzero: {question: 0, scheme: 0} };
+      window.viewerProbe = { maxCanvases: 0, maxPixels: 0, loadingSeen: false, stalePaints: 0, nonzero: {question: 0, scheme: 0}, last: {} };
       window.addEventListener('pdf-viewer-metrics', ({detail}) => {
         const p = window.viewerProbe;
         p.maxCanvases = Math.max(p.maxCanvases, detail.liveCanvases);
         p.maxPixels = Math.max(p.maxPixels, detail.livePixels);
         p.stalePaints = Math.max(p.stalePaints, detail.stalePaints);
         const slot = detail.documentKey.split('/').at(-1);
-        if (Object.hasOwn(p.nonzero, slot) && detail.liveCanvases > 0 && detail.livePixels > 0) p.nonzero[slot]++;
+        if (Object.hasOwn(p.nonzero, slot)) {
+          p.last[slot] = detail;
+          if (detail.liveCanvases > 0 && detail.livePixels > 0) p.nonzero[slot]++;
+        }
       });
       new MutationObserver(() => { if (document.querySelector('.pdf-loading-document[role=status]')) window.viewerProbe.loadingSeen = true; }).observe(document.body, {childList:true, subtree:true});
     })()`);
@@ -141,15 +182,27 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
     const s = await open(paperName + " scheme", ".scheme-pane", schemePages, () => evaluate("document.querySelector('.paper-scheme-toggle, .pdf-pane-actions button').click()"));
     if (!baseline) {
       assert.deepEqual(await questionGeometry(), beforeScheme, "overlay must not resize or reposition question paper");
-      assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).position === 'absolute' && !!document.querySelector('.scheme-pane[data-open=true] .paper-scheme-close')"), true);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).position === 'absolute' && !!document.querySelector('.scheme-pane[data-open=true] .pdf-toolbar .paper-scheme-close') && !document.querySelector('.scheme-panel-navigation')"), true);
     }
     const s2 = await visit(".scheme-pane", 2);
+    if (!baseline) {
+      // The synthetic scheme has tiny pages; the existing viewer defines the
+      // current page by the point one third down the scroll viewport.
+      await eventually(() => evaluate(`(() => {
+        const pane = document.querySelector('.scheme-pane'), scroll = pane.querySelector('.pdf-scroll');
+        const center = scroll.scrollTop + scroll.clientHeight / 3;
+        const current = [...scroll.querySelectorAll('.pdf-page')].filter(p => p.offsetTop <= center).at(-1)?.dataset.page ?? "1";
+        return Number(current) > 1 && pane.querySelector('.pdf-page-indicator')?.textContent === current + '/${schemePages}';
+      })()`), "compact scheme page indicator");
+      assert.equal(await evaluate("document.querySelector('.scheme-pane .paper-scheme-close').textContent"), "×");
+    }
     if (all) for (let n = 3; n < schemePages; n++) assert.ok((await visit(".scheme-pane", n)).ink > 10, "scheme page " + n + " rendered no source content");
     const s20 = await visit(".scheme-pane", schemePages);
     if (!baseline) {
       for (const [name, pixels] of Object.entries({q,q2,q28,s,s2,s20})) assert.ok(pixels.ink > 10, name + " rendered no source content");
       await waitMetrics(false, "default OFF");
       await evaluate(`(() => { const select = document.querySelector('.scheme-pane .pdf-toolbar select'); select.value = '2'; select.dispatchEvent(new Event('change', {bubbles:true})); })()`);
+      await visit(".scheme-pane", schemePages);
       await eventually(() => evaluate(`${canvas('.scheme-pane',schemePages)}?.width > ${s20.width} * 1.5`), "scheme 200% replacement bitmap", 30000);
       assert.ok((await sample(".scheme-pane",schemePages)).ink > 10, "zoomed scheme retains content");
       assert.equal(await evaluate("document.querySelectorAll('.pdf-loading-document').length"), 0, "loading status clears after open");
@@ -162,7 +215,7 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       // The inspector and scheme now share one overlay area. Configure the
       // filter with the inspector active, then reopen the scheme to verify it.
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("!document.querySelector('.scheme-pane') && !document.querySelector('.session-side-panel').inert"), "return to paper controls");
+      await eventually(() => evaluate("!document.querySelector('.scheme-pane') && !document.querySelector('.controls-pane').inert"), "return to paper controls");
       await evaluate("document.querySelector('.pdf-filter-disclosure summary').click()");
       await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
       await eventually(() => evaluate("Array.from(document.querySelectorAll('.question-pane canvas')).length > 0 && Array.from(document.querySelectorAll('.question-pane canvas')).every(c => getComputedStyle(c).filter.includes('invert(1)'))"), "question inversion");
@@ -177,13 +230,13 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       assert.deepEqual(await questionGeometry(), beforeScheme, "close scheme must leave question scroll and geometry unchanged");
       assert.equal(await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').checked"), true, "filter survives overlay switching");
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("document.querySelector('.session-side-panel').inert && getComputedStyle(document.querySelector('.session-side-panel')).visibility === 'hidden'"), "collapse paper controls");
+      await eventually(() => evaluate("document.querySelector('.controls-pane').inert && getComputedStyle(document.querySelector('.session-side-panel')).visibility === 'hidden'"), "collapse paper controls");
       assert.deepEqual(await questionGeometry(), beforeScheme, "controls collapse must leave question geometry unchanged");
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("!document.querySelector('.session-side-panel').inert"), "restore paper controls");
+      await eventually(() => evaluate("!document.querySelector('.controls-pane').inert"), "restore paper controls");
       await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
       await evaluate("document.querySelector('.page-map-slot .page-map-cell[data-page=\"2\"]')?.click()");
-      await eventually(() => evaluate("document.querySelector('.question-pane .pdf-page-indicator')?.textContent.includes('2')"), "page-map navigation");
+      await eventually(() => evaluate("document.querySelector('.question-pane .pdf-page-indicator')?.textContent === '2/' + document.querySelectorAll('.question-pane .pdf-page').length"), "page-map navigation");
       console.log("PASS page map, raw-pixel-safe inversion and right rail collapse");
       // With both viewers mounted, exercise the actual Debug checkbox. Scroll
       // to different pages in each state so each controller must emit new
@@ -191,12 +244,12 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       await evaluate("document.querySelector('.paper-scheme-toggle').click()");
       await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "scheme reopened for metrics toggle", 30000);
       await setMetrics(true);
-      assert.ok((await visit(".question-pane", questionPages)).ink > 10, "question content with metrics ON");
-      assert.ok((await visit(".scheme-pane", schemePages)).ink > 10, "scheme content with metrics ON");
+      assert.ok((await visitFresh(".question-pane", "ON")).ink > 10, "question content with metrics ON");
+      assert.ok((await visitFresh(".scheme-pane", "ON")).ink > 10, "scheme content with metrics ON");
       await waitMetrics(true, "ON");
       await setMetrics(false);
-      assert.ok((await visit(".question-pane", 2)).ink > 10, "question content with metrics OFF again");
-      assert.ok((await visit(".scheme-pane", 2)).ink > 10, "scheme content with metrics OFF again");
+      assert.ok((await visitFresh(".question-pane", "OFF again")).ink > 10, "question content with metrics OFF again");
+      assert.ok((await visitFresh(".scheme-pane", "OFF again")).ink > 10, "scheme content with metrics OFF again");
       await waitMetrics(false, "OFF again");
       console.log("PASS both viewer toolbars OFF/ON/OFF with independent nonzero events and rendered content in every state");
     }
