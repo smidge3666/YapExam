@@ -193,13 +193,16 @@ class MobileNavigationLifecycleTest {
             waitFor("Paper and controls not loaded", 40_000) {
                 yes("$paper?.dataset.activePanel==='controls' && Boolean(document.querySelector('.question-pane canvas'))")
             }
-            for (dx in listOf(100f, -100f)) {
-                drag(opened, ".controls-pane", dx) {
-                    assertTrue("Analysis/Grading must own its own gestures",
-                        yes("!$paper.dataset.schemeGesture && !$frame.dataset.drawerMotion"))
-                }
-                assertTrue("Controls must remain open", yes("$paper.dataset.activePanel==='controls'"))
+            drag(opened, ".controls-pane", 100f) {
+                assertTrue("Analysis/Grading must not open the scheme",
+                    yes("!$paper.dataset.schemeGesture && !$frame.dataset.drawerMotion"))
             }
+            drag(opened, ".controls-pane", -145f) {
+                waitFor("Session drawer did not track swipe over controls") { yes("$frame.dataset.drawerMotion==='drag'") }
+            }
+            waitFor("Session drawer did not open over controls") { yes("!$frame.dataset.drawerMotion && !$frame.classList.contains('rail-collapsed')") }
+            key(KeyEvent.KEYCODE_BACK)
+            waitFor("Back should return to controls") { yes("$frame.classList.contains('rail-collapsed') && $paper.dataset.activePanel==='controls'") }
             click(".paper-controls-toggle")
             waitFor("Controls did not close") { yes("$paper.dataset.activePanel==='none'") }
             fun fit(pane: String) {

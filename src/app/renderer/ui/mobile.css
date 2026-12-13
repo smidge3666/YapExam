@@ -792,6 +792,9 @@
   :root[data-mobile="true"] .settings-pager > .settings-content[data-settings-page="adjacent"] {
     transform: translate3d(calc(var(--settings-adjacent-start, 100%) + var(--settings-offset, 0px)), 0, 0);
   }
+  :root[data-mobile="true"] .settings-pager > .settings-adjacent:first-child {
+    --settings-adjacent-start: -100%;
+  }
   :root[data-mobile="true"] .settings-pager[data-paging] > .settings-content {
     will-change: transform;
   }

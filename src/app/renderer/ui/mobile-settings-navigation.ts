@@ -31,11 +31,6 @@ export function guardSettingsSwipeDeparture(
   return admitted;
 }
 
-export function finishSettingsSwipe(commit: boolean, navigate: () => void, clear: (restoreNavigation: boolean) => void): void {
-  if (commit) navigate();
-  clear(!commit);
-}
-
 export function revealSettingsTab(nav: HTMLElement, reducedMotion: boolean): void {
   nav.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView({
     inline: "center", block: "nearest", behavior: reducedMotion ? "auto" : "smooth",

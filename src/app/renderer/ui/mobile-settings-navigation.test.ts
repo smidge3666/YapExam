@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { adjacentSettingsTab, bindMobileSettingsSwipe, finishSettingsSwipe, guardSettingsSwipeDeparture, revealSettingsTab, settingsSwipeDisplacement, SETTINGS_TABS } from "./mobile-settings-navigation.js";
+import { adjacentSettingsTab, bindMobileSettingsSwipe, guardSettingsSwipeDeparture, revealSettingsTab, settingsSwipeDisplacement, SETTINGS_TABS } from "./mobile-settings-navigation.js";
 
 class FakeElement {
   clientWidth = 100;
@@ -92,15 +92,6 @@ describe("mobile Settings navigation", () => {
     expect(unrelatedDeparture).not.toHaveBeenCalled();
   });
 
-  it("navigates before committed cleanup and restores the tab strip only on cancellation", () => {
-    const order: string[] = [];
-    finishSettingsSwipe(true, () => order.push("navigate"), restore => order.push(`clear:${restore}`));
-    expect(order).toEqual(["navigate", "clear:false"]);
-    order.length = 0;
-    finishSettingsSwipe(false, () => order.push("navigate"), restore => order.push(`clear:${restore}`));
-    expect(order).toEqual(["clear:true"]);
-  });
-
   it("accepts horizontal swipes in both directions, never taps or vertical scrolling", () => {
     const f = fixture();
     expect(f.swipe(f.touch(220, 100), f.touch(100, 110)).every(e => e.defaultPrevented)).toBe(true);
@@ -172,10 +163,7 @@ describe("mobile Settings navigation", () => {
     const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
     expect(app).toContain("if (next) setTab(next)");
     expect(app).toContain("settingsSwipeDisplacement(offset, direction, width)");
-    expect(app).toContain("guardSettingsSwipeDeparture(originTab, schemaDeparture.current");
-    expect(app).toContain("finishSettingsSwipe(didCommit");
-    expect(app).toContain("flushSync(() => latestSettings.current.setTabAfterDeparture(destination!))");
-    expect(app).toContain("if (window.matchMedia(\"(prefers-reduced-motion: reduce)\").matches) finish();");
+    expect(app).toContain("guardSettingsSwipeDeparture(origin, schemaDeparture.current");
     expect(app).toContain("if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab))");
     expect(app).toContain("if (!settingsClosing) guardSchema(() => setSettingsClosing(true))");
     expect(app).toContain("if (!settingsClosing) flushSync(() => guardSchema(() => setSettingsClosing(true)))");
