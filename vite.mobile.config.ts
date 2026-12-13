@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import { defineConfig } from "vite";
+import { rasterScheduling } from "./scripts/pdf-raster-scheduling.js";
 import react from "@vitejs/plugin-react";
 import { transformMobileCodexOAuth, transformMobileCodexResponses } from "./scripts/mobile-oauth-transform.js";
 
@@ -14,6 +15,7 @@ function browserPdfSource(code: string): string {
 }
 export default defineConfig({
   root: resolve("src/platform/mobile"),
+  optimizeDeps: { exclude: ["pdfjs-dist"] },
   publicDir: resolve("src/app/renderer/public"),
   plugins: [react(), {
     name: "mobile-bundle-boundary",
@@ -42,7 +44,7 @@ export default defineConfig({
       return `export default import.meta.ROLLUP_FILE_URL_${reference};`;
     },
     transform(code, id) {
-      if (/\/pdfjs-dist\/(?:legacy\/)?build\/pdf\.mjs$/.test(id)) return browserPdfSource(code);
+      if (/\/pdfjs-dist\/(?:legacy\/)?build\/pdf\.mjs$/.test(id)) return rasterScheduling(browserPdfSource(code));
       // The existing core capture routine imports a synchronous desktop image
       // API inside an async function. Adapt only that call in this build.
       if (id.endsWith("/src/app/main/analysis/practice-capture.ts")) {

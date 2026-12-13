@@ -48,7 +48,7 @@ function fixture(opts: { ink?: boolean; readbackFails?: boolean; renderFails?: b
     return { data };
   }) };
   const canvas = {
-    width: 0, height: 0,
+    width: 0, height: 0, setAttribute: vi.fn(),
     getContext: vi.fn(() => context),
     toBlob: vi.fn((callback: (blob: Blob) => void, type: string, _quality?: number) =>
       callback(new Blob([new Uint8Array([1, 2, 3])], { type: opts.actualMime ?? type }))),
@@ -71,6 +71,7 @@ describe("rasteriser white-page bypass", () => {
         kind: "blank", pageKey: "q:01", pixelWidth: 8, pixelHeight: 10, longEdgePx: 10,
       });
       expect(f.canvas.getContext).toHaveBeenCalledWith("2d", { alpha: false });
+      expect(f.canvas.setAttribute).toHaveBeenCalledWith("data-yapexam-raster", "");
       expect(f.context.getImageData).toHaveBeenCalledExactlyOnceWith(0, 0, 8, 10);
       expect(f.canvas.toBlob).not.toHaveBeenCalled();
       expect(f.digest).not.toHaveBeenCalled();
@@ -129,6 +130,7 @@ describe("rasteriser white-page bypass", () => {
       await vi.advanceTimersByTimeAsync(budget - 1);
       const resume = vi.fn();
       task.onContinue(resume);
+      await vi.advanceTimersByTimeAsync(0);
       expect(resume).toHaveBeenCalledOnce();
       await vi.advanceTimersByTimeAsync(budget - 1);
       expect(task.cancel).not.toHaveBeenCalled();
