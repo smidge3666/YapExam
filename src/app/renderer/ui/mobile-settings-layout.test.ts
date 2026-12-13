@@ -60,6 +60,9 @@ describe("mobile settings layout", () => {
     expect(rules(".session-heatmap-grid")).toContain("grid-template-columns: 26px repeat(var(--heatmap-weeks), minmax(0, 18px))");
     expect(rules(".session-heatmap-grid")).toContain("min-width: 0");
     expect(rules(".session-heatmap-grid .heatmap-tile")).toContain("min-width: 0");
+    expect(rules('.session-heatmap-grid[data-annual="true"]')).toContain("grid-template-columns: 30px repeat(var(--heatmap-weeks), minmax(10px, 15px))");
+    expect(rules('.session-heatmap-grid[data-annual="true"]')).toContain("min-width: calc(30px + var(--heatmap-weeks) * 13px)");
+    expect(rules('.session-heatmap-grid[data-annual="true"] .heatmap-tile')).toContain("min-width: 10px");
     for (const selector of [".link-button", ".subject-settings-toggle", "button.row"]) {
       expect(rules(selector)).toMatch(/min-width: 44px;[\s\S]*min-height: 44px;/);
     }

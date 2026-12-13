@@ -136,20 +136,30 @@ async function runRecentVoice(userData, launch, stop, check) {
 
 // Isolated, unanalysed paper; no model request or real provider credentials.
 async function runUx(userData, launch, stop, check) {
-  const subjectId = "a".repeat(32), sessionId = "b".repeat(32);
+  const subjectId = "a".repeat(32), sessionId = "b".repeat(32), olderSessionId = "c".repeat(32);
   const subjectDir = join(userData,"subjects",subjectId);
   const sessionDir = join(subjectDir,"sessions",sessionId);
+  const olderSessionDir = join(subjectDir,"sessions",olderSessionId);
   const pdf = voiceFixturePdf();
   const sha256 = createHash("sha256").update(pdf).digest("hex");
+  const olderCreatedAt = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString();
   await mkdir(sessionDir,{recursive:true});
+  await mkdir(olderSessionDir,{recursive:true});
   await writeFile(join(subjectDir,"subject.json"), JSON.stringify({
-    version:1,id:subjectId,name:"UX Physics",createdAt:new Date().toISOString(),sessionCount:1,
+    version:1,id:subjectId,name:"UX Physics",createdAt:new Date().toISOString(),sessionCount:2,
     settings:{schemaId:null,roleOverrides:{},customModels:[]},
   }));
   await writeFile(join(sessionDir,"question.pdf"),pdf);
   await writeFile(join(sessionDir,"scheme.pdf"),pdf);
   await writeFile(join(sessionDir,"session.json"),JSON.stringify({
     version:1,id:sessionId,subjectId,name:"Unanalysed UX paper",createdAt:new Date().toISOString(),
+    questionPdf:{fileName:"question.pdf",sha256,bytes:pdf.length},schemePdf:{fileName:"scheme.pdf",sha256,bytes:pdf.length},
+    pairing:"unknown",pairingNote:null,pageRanges:{question:null,scheme:null},
+  }));
+  await writeFile(join(olderSessionDir,"question.pdf"),pdf);
+  await writeFile(join(olderSessionDir,"scheme.pdf"),pdf);
+  await writeFile(join(olderSessionDir,"session.json"),JSON.stringify({
+    version:1,id:olderSessionId,subjectId,name:"Older heatmap fixture",createdAt:olderCreatedAt,
     questionPdf:{fileName:"question.pdf",sha256,bytes:pdf.length},schemePdf:{fileName:"scheme.pdf",sha256,bytes:pdf.length},
     pairing:"unknown",pairingNote:null,pageRanges:{question:null,scheme:null},
   }));
@@ -161,6 +171,37 @@ async function runUx(userData, launch, stop, check) {
     const poll = (expr,label) => eventually(() => evaluate(expr),label);
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const button = (label,root="document") => `[...${root}.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)})`;
+    const openHeatmapSettings = async () => {
+      await click(".sidebar-footer button[title='Settings']");
+      await poll("Boolean(document.querySelector('.settings-window'))","Settings open for heatmap");
+      await click(".settings-nav [data-settings-tab='appearance']");
+      await poll("Boolean(document.querySelector('#heatmap-range-setting'))","heatmap settings ready");
+    };
+    const closeHeatmapSettings = async () => {
+      await click(".settings-window button[title='Close settings']");
+      await poll("!document.querySelector('.settings-window')","Settings closed after heatmap change");
+    };
+    const setHeatmapRange = async value => {
+      await openHeatmapSettings();
+      await evaluate(`(() => { const select=document.querySelector('#heatmap-range-setting'); if(!select)return false; select.value=${JSON.stringify(String(value))}; select.dispatchEvent(new Event('change',{bubbles:true})); return true; })()`);
+      await poll(`document.querySelector('#heatmap-range-setting')?.value===${JSON.stringify(String(value))}`,`heatmap range ${value} saved in Settings`);
+      await closeHeatmapSettings();
+    };
+    const setHeatmapWidth = async width => {
+      const applied = await evaluate(`(() => { const scroll=document.querySelector('.session-heatmap-scroll'); if(!scroll)return false; scroll.style.width='${width}px'; scroll.style.maxWidth='none'; scroll.style.boxSizing='content-box'; return true; })()`);
+      if (!applied) throw new Error("Heatmap width probe could not find the mounted scroll container");
+      await evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    };
+    const checkHeatmap = async (days,total,label) => check(label,await poll(`(() => {
+      const section=document.querySelectorAll('.session-heatmap'), grids=document.querySelectorAll('.session-heatmap-grid');
+      const cells=[...document.querySelectorAll('.session-heatmap-grid [data-date]')];
+      const scroll=document.querySelector('.session-heatmap-scroll');
+      const note=document.querySelector('.session-heatmap .section-note')?.textContent.trim();
+      return section.length===1 && grids.length===1 && cells.length===${days}
+        && new Set(cells.map(cell=>cell.dataset.date)).size===${days}
+        && note===${JSON.stringify(`${total} session${total === 1 ? "" : "s"} created · Last ${days} days`)}
+        && scroll.scrollWidth<=scroll.clientWidth+1;
+    })()`,label));
     await poll("Boolean(document.querySelector('.session-entry'))","seeded session");
     check("Distinct Home, Subjects, Practice and Sessions labels",await evaluate("(() => { const nav=[...document.querySelectorAll('.sidebar-main-nav button')].map(b=>b.textContent.trim()); return nav[0]?.includes('HOME') && nav[1]?.includes('SUBJECTS') && nav[2]?.includes('PRACTICE') && document.querySelector('.sidebar-section-head .section-label').textContent==='SESSIONS' && !document.querySelector('.sidebar-subjects-button'); })()"));
     await click(".folder-name");
@@ -201,6 +242,105 @@ async function runUx(userData, launch, stop, check) {
     await click(".sidebar-main-nav button");
     await poll("document.querySelector('.page-hero h1')?.getAttribute('aria-label')==='YapExam'","home navigation");
     check("Home opens dashboard with recent cover, New session, Manage subjects above heatmap",await evaluate("(() => { const recent=document.querySelector('.home-recent-tile .session-cover-preview'), create=document.querySelector('.home-new-session-tile'), manage=document.querySelector('.home-manage-subjects button'), heat=document.querySelector('.session-heatmap'); return Boolean(recent && create && manage && heat) && manage.getBoundingClientRect().bottom <= heat.getBoundingClientRect().top + 2; })()"));
+    const olderDateKey = await evaluate(`(() => { const d=new Date(${JSON.stringify(olderCreatedAt)}); return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'); })()`);
+    await setHeatmapWidth(718);
+    await checkHeatmap(90,1,"Automatic heatmap uses 90 days at 718 CSS px");
+    const automaticPreference = await evaluate("localStorage.getItem('yapexam-session-heatmap')");
+    await setHeatmapWidth(719);
+    await checkHeatmap(365,2,"Automatic heatmap uses 365 days at 719 CSS px");
+    const annualGeometry = await evaluate(`(() => {
+      const scroll=document.querySelector('.session-heatmap-scroll'), grid=document.querySelector('.session-heatmap-grid');
+      const scrollRect=scroll.getBoundingClientRect(), gridRect=grid.getBoundingClientRect(), style=getComputedStyle(scroll);
+      const left=scrollRect.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft);
+      const right=scrollRect.right-parseFloat(style.borderRightWidth)-parseFloat(style.paddingRight);
+      const dates=[...grid.querySelectorAll('[data-date]')], last=dates.at(-1), lastRect=last.getBoundingClientRect();
+      const labels=[...grid.querySelectorAll('.heatmap-month')];
+      const inside=labels.every(label=>{const r=label.getBoundingClientRect();return r.left>=left-1 && r.right<=right+1;});
+      const outline=parseFloat(getComputedStyle(last).outlineWidth)+parseFloat(getComputedStyle(last).outlineOffset);
+      return {contentWidth:right-left,gridWidth:gridRect.width,labelsInside:inside,finalDateInside:lastRect.left>=left-1 && lastRect.right<=right+1,
+        focusRingInside:lastRect.right+outline<=scrollRect.right-parseFloat(style.borderRightWidth)+1,scrolls:scroll.scrollWidth>scroll.clientWidth+1};
+    })()`);
+    check("Annual grid, month labels, final date and focus outline fit at the 719 px threshold",annualGeometry.contentWidth>=719 && annualGeometry.gridWidth<=annualGeometry.contentWidth+1 && annualGeometry.labelsInside && annualGeometry.finalDateInside && annualGeometry.focusRingInside && !annualGeometry.scrolls,JSON.stringify(annualGeometry));
+    await evaluate(`document.querySelector('[data-date="${olderDateKey}"]').click()`);
+    check("Annual view exposes details for a session older than 90 days",await poll("document.querySelector('.heatmap-detail')?.textContent.endsWith(': 1 session')","older session details"));
+    await setHeatmapWidth(720);
+    await checkHeatmap(365,2,"Automatic heatmap remains annual at 720 CSS px");
+    await setHeatmapWidth(718);
+    await checkHeatmap(90,1,"Automatic heatmap returns to 90 days at 718 CSS px");
+    check("Details clear when the inspected date leaves the automatic range",await poll("document.querySelector('.heatmap-detail')?.textContent===''","stale heatmap details cleared"));
+    await setHeatmapWidth(719);
+    await checkHeatmap(365,2,"Automatic heatmap switches annual again after repeated resizing");
+    await setHeatmapWidth(718);
+    await checkHeatmap(90,1,"Automatic heatmap switches back again without oscillation");
+    check("Automatic resizing does not write the saved preference",await evaluate(`localStorage.getItem('yapexam-session-heatmap')===${JSON.stringify(automaticPreference)}`));
+    for (const days of [30,60,90]) {
+      await setHeatmapRange(days);
+      const manualPreference = await evaluate("localStorage.getItem('yapexam-session-heatmap')");
+      await setHeatmapWidth(718);
+      await checkHeatmap(days,1,`Manual ${days}-day range stays fixed at 718 CSS px`);
+      await setHeatmapWidth(720);
+      await checkHeatmap(days,1,`Manual ${days}-day range stays fixed at 720 CSS px`);
+      check(`Manual ${days}-day resizing does not rewrite the saved preference`,await evaluate(`localStorage.getItem('yapexam-session-heatmap')===${JSON.stringify(manualPreference)}`));
+    }
+    await openHeatmapSettings();
+    await click(".heatmap-settings > button.secondary-button");
+    await poll("document.querySelector('#heatmap-range-setting')?.value==='auto'","Reset selects Automatic");
+    await closeHeatmapSettings();
+    await setHeatmapWidth(718);
+    await checkHeatmap(90,1,"Reset restores Automatic and measures the narrow container");
+    await openHeatmapSettings();
+    await evaluate("document.querySelector('.heatmap-settings input[type=checkbox]').click()");
+    await poll("!document.querySelector('.session-heatmap')","heatmap hidden from Home");
+    await closeHeatmapSettings();
+    check("Disabling the heatmap removes its single rendered instance",await evaluate("!document.querySelector('.session-heatmap') && !document.querySelector('.session-heatmap-grid')"));
+    await openHeatmapSettings();
+    await evaluate("document.querySelector('.heatmap-settings input[type=checkbox]').click()");
+    await poll("Boolean(document.querySelector('.session-heatmap-grid'))","heatmap re-enabled on Home");
+    await closeHeatmapSettings();
+    await setHeatmapWidth(718);
+    await checkHeatmap(90,1,"Re-enabled Automatic heatmap measures a narrow container");
+    await setHeatmapWidth(719);
+    await checkHeatmap(365,2,"Re-enabled Automatic heatmap measures a wide container");
+    const todayPoint = await evaluate("(() => { const r=document.querySelector('[data-today=true]').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()");
+    await page.send("Input.dispatchMouseEvent",{type:"mouseMoved",...todayPoint});
+    check("Hovering a heatmap date shows its local-day detail",await poll("document.querySelector('.heatmap-detail')?.textContent.endsWith(': 1 session')","heatmap hover detail"));
+    await evaluate("document.querySelector('[data-today=true]').focus()");
+    check("Keyboard focus on today's tile retains its accessible detail",await poll("document.activeElement?.matches('[data-today=true]') && document.querySelector('.heatmap-detail')?.textContent.endsWith(': 1 session')","heatmap keyboard focus"));
+    await evaluate("document.querySelector('.session-heatmap-scroll').removeAttribute('style')");
+    await page.send("Emulation.setDeviceMetricsOverride",{width:1024,height:768,deviceScaleFactor:1,mobile:false});
+    const contentWidth = "(() => { const el=document.querySelector('.session-heatmap-scroll'),s=getComputedStyle(el),r=el.getBoundingClientRect(); return r.width-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight)-parseFloat(s.borderLeftWidth)-parseFloat(s.borderRightWidth); })()";
+    await poll(`${contentWidth}<719 && document.querySelectorAll('[data-date]').length===90`,"desktop sidebar leaves a narrow heatmap");
+    check("Desktop sidebar-open layout keeps Automatic at 90 days",await evaluate(`${contentWidth}<719 && document.querySelector('.section-note').textContent.includes('Last 90 days')`));
+    await click(".window-chrome .sidebar-toggle");
+    await poll(`${contentWidth}>=719 && document.querySelectorAll('[data-date]').length===365`,"desktop sidebar closes and heatmap expands");
+    check("Desktop sidebar collapse expands Automatic to 365 days",await evaluate(`${contentWidth}>=719 && document.querySelector('.section-note').textContent.includes('Last 365 days')`));
+    await click(".window-chrome .sidebar-toggle");
+    await poll(`${contentWidth}<719 && document.querySelectorAll('[data-date]').length===90`,"desktop sidebar reopens and heatmap narrows");
+    check("Desktop sidebar reopening returns Automatic to 90 days",await evaluate(`${contentWidth}<719 && document.querySelector('.section-note').textContent.includes('Last 90 days')`));
+    await page.send("Emulation.clearDeviceMetricsOverride");
+    const mobileCss = await readFile(resolve("src/app/renderer/ui/mobile.css"),"utf8");
+    await evaluate(`(() => { document.documentElement.dataset.mobile='true'; const style=document.createElement('style'); style.id='heatmap-mobile-visual-probe'; style.textContent=${JSON.stringify(mobileCss)}; document.head.append(style); return true; })()`);
+    await page.send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
+    await evaluate("(() => { const toggle=document.querySelector('.window-chrome .sidebar-toggle'); if(toggle?.getAttribute('aria-expanded')==='true')toggle.click(); })()");
+    await poll("document.querySelector('.window-chrome .sidebar-toggle')?.getAttribute('aria-expanded')==='false'","phone drawer closed for Home layout check");
+    await sleep(320);
+    await evaluate("document.querySelector('.session-heatmap').scrollIntoView({block:'center'})");
+    await poll(`${contentWidth}<719 && document.querySelectorAll('[data-date]').length===90`,"360 px mobile heatmap layout");
+    const phoneGeometry = await evaluate(`(() => { const root=document.documentElement,main=document.querySelector('.main-content'),scroll=document.querySelector('.session-heatmap-scroll'),grid=document.querySelector('.session-heatmap-grid'); const r=scroll.getBoundingClientRect(),s=getComputedStyle(scroll),width=r.width-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight); return {viewport:innerWidth,contentWidth:width,gridWidth:grid.getBoundingClientRect().width,scrolls:scroll.scrollWidth>scroll.clientWidth+1 || main.scrollWidth>main.clientWidth+1 || root.scrollWidth>root.clientWidth+1,cells:grid.querySelectorAll('[data-date]').length,annual:grid.dataset.annual==='true'}; })()`);
+    check("Narrow mobile Home fits its 90-day heatmap without horizontal scrolling",phoneGeometry.cells===90 && !phoneGeometry.annual && !phoneGeometry.scrolls && phoneGeometry.gridWidth<=phoneGeometry.contentWidth+1,JSON.stringify(phoneGeometry));
+    await page.send("Emulation.setDeviceMetricsOverride",{width:800,height:360,deviceScaleFactor:1,mobile:true});
+    await poll(`${contentWidth}>=719 && document.querySelectorAll('[data-date]').length===365`,"mobile landscape rotation expands the heatmap");
+    check("Rotating the mobile viewport to landscape selects the annual range",await evaluate(`${contentWidth}>=719 && document.querySelector('.section-note').textContent.includes('Last 365 days')`));
+    await page.send("Emulation.setDeviceMetricsOverride",{width:1024,height:768,deviceScaleFactor:1,mobile:true});
+    await evaluate("(() => { const toggle=document.querySelector('.window-chrome .sidebar-toggle'); if(toggle?.getAttribute('aria-expanded')==='true')toggle.click(); })()");
+    await poll(`${contentWidth}>=719 && document.querySelectorAll('[data-date]').length===365`,"wide tablet annual heatmap layout");
+    await sleep(320);
+    await evaluate("document.querySelector('.session-heatmap').scrollIntoView({block:'center'})");
+    const tabletGeometry = await evaluate(`(() => { const scroll=document.querySelector('.session-heatmap-scroll'),grid=document.querySelector('.session-heatmap-grid'),r=scroll.getBoundingClientRect(),s=getComputedStyle(scroll); const width=r.width-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight); return {viewport:innerWidth,contentWidth:width,gridWidth:grid.getBoundingClientRect().width,cells:grid.querySelectorAll('[data-date]').length,annual:grid.dataset.annual==='true',scrolls:scroll.scrollWidth>scroll.clientWidth+1}; })()`);
+    check("Wide tablet Home uses the annual grid when at least 719 px is available",tabletGeometry.contentWidth>=719 && tabletGeometry.cells===365 && tabletGeometry.annual && tabletGeometry.gridWidth<=tabletGeometry.contentWidth+1 && !tabletGeometry.scrolls,JSON.stringify(tabletGeometry));
+    await page.send("Emulation.clearDeviceMetricsOverride");
+    await evaluate("(() => { document.getElementById('heatmap-mobile-visual-probe')?.remove(); document.documentElement.removeAttribute('data-mobile'); const toggle=document.querySelector('.window-chrome .sidebar-toggle'); if(toggle?.getAttribute('aria-expanded')==='false')toggle.click(); document.querySelector('.main-content').scrollTop=0; })()");
+    await poll("document.querySelector('.window-chrome .sidebar-toggle')?.getAttribute('aria-expanded')==='true'","desktop sidebar restored after visual probes");
     check("Home wordmark is non-selectable and uses theme text color", await evaluate(`(() => {
       const heading = document.querySelector('.home-hero h1');
       const colorProbe = document.createElement('span');

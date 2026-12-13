@@ -859,6 +859,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .session-heatmap-grid { display: grid; grid-template-columns: 30px repeat(var(--heatmap-weeks), minmax(10px, 15px)); grid-template-rows: 16px repeat(7, auto); gap: 3px; min-width: calc(30px + var(--heatmap-weeks) * 13px); }
 .heatmap-month, .heatmap-weekday { color: var(--muted); font-size: 10px; line-height: 1.2; white-space: nowrap; }
 .heatmap-month { width: 0; overflow: visible; }
+.heatmap-month[data-last-week="true"] { width: max-content; justify-self: end; }
 .heatmap-weekday { align-self: center; }
 .heatmap-tile { display: block; background: var(--raised); aspect-ratio: 1; min-width: 10px; max-width: 18px; border-radius: 2px; }
 .heatmap-tile[data-level="1"] { background: color-mix(in srgb, var(--heatmap-color) 30%, var(--raised)); }

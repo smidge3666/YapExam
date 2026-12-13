@@ -146,9 +146,14 @@
   gap: 2px;
 }
 :root[data-mobile="true"] .session-heatmap-grid .heatmap-tile { min-width: 0; }
+:root[data-mobile="true"] .session-heatmap-grid[data-annual="true"] {
+  grid-template-columns: 30px repeat(var(--heatmap-weeks), minmax(10px, 15px));
+  min-width: calc(30px + var(--heatmap-weeks) * 13px);
+  gap: 3px;
+}
+:root[data-mobile="true"] .session-heatmap-grid[data-annual="true"] .heatmap-tile { min-width: 10px; }
 :root[data-mobile="true"] .heatmap-month,
 :root[data-mobile="true"] .heatmap-weekday { font-size: clamp(8px, 2.7vw, 10px); }
-:root[data-mobile="true"] .heatmap-month[data-last-week="true"] { width: max-content; justify-self: end; }
 :root[data-mobile="true"] .heatmap-legend { gap: 6px; flex-wrap: wrap; }
 
 /* Keep the provider header and actions outside the scrolling body. Long
