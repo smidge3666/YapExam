@@ -443,19 +443,6 @@
   :root[data-mobile="true"] .pdf-composer-island { max-width: none; max-height: calc(100dvh - var(--mobile-keyboard-inset) - 140px); }
   :root[data-mobile="true"] .answer-island-panel .composer-icon { width: 44px; height: 44px; }
   :root[data-mobile="true"] .answer-island-panel .answer-editor textarea { min-height: 44px; font-size: 16px; }
-  :root[data-mobile="true"] .pdf-writing-toolbar {
-    top: 58px;
-    left: 4px;
-    right: 4px;
-    transform: none;
-    max-width: none;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
-    scrollbar-width: thin;
-  }
-  :root[data-mobile="true"] .pdf-writing-toolbar > * { flex: none; }
-  :root[data-mobile="true"] .pdf-writing-toolbar .pdf-pen-color input { width: 44px; height: 44px; }
 
   /* The settings header and tab strip stay visible while the content scrolls. */
   :root[data-mobile="true"] .settings-backdrop {
@@ -645,12 +632,6 @@
 
 @media (max-width: 767px) {
   :root[data-mobile="true"] .question-paper[data-sheet-open="true"] { grid-template-columns: minmax(0, 1fr); }
-  :root[data-mobile="true"] .question-paper[data-sheet-open="true"]:not([data-sheet-peek="true"]) .pdf-writing-toolbar {
-    top: 0;
-    z-index: 18;
-    height: 58px;
-    box-sizing: border-box;
-  }
   :root[data-mobile="true"] .question-paper .answer-sheet-pane {
     position: absolute;
     inset: 58px 0 0;
@@ -777,3 +758,105 @@
 }
 :root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row) input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 :root[data-mobile="true"] .settings-content :is(.color-control, .overlay-colour-picker, .page-map-setting-row) input[type="color"]::-webkit-color-swatch { border: 1px solid var(--line); border-radius: 50%; }
+
+/* Mobile-only compact controls and inline schema editing. */
+:root[data-mobile="true"] .mobile-settings-select { min-width: 0; width: 100%; }
+:root[data-mobile="true"] .mobile-settings-select .model-picker-menu { position: static; margin-top: 4px; }
+:root[data-mobile="true"] .model-row summary { flex-wrap: wrap; }
+:root[data-mobile="true"] .model-row summary .mobile-settings-select { flex-basis: 100%; }
+:root[data-mobile="true"] .mobile-settings-select .model-picker-trigger,
+:root[data-mobile="true"] .mobile-settings-select .model-picker-menu button { min-height: 44px; }
+:root[data-mobile="true"] .settings-content .schema-layout[data-inline-schema="true"] { grid-template-columns: minmax(0, 1fr); }
+:root[data-mobile="true"] .schema-layout[data-inline-schema="true"] .schema-list { flex-direction: column; }
+:root[data-mobile="true"] .schema-list > .schema-detail { padding: 12px 8px 18px; border-bottom: 1px solid var(--line); }
+:root[data-mobile="true"] .schema-list > .schema-list-item { width: 100%; }
+:root[data-mobile="true"] .subject-new-session-card {
+  display: grid; place-items: center; align-self: start; width: 100%; aspect-ratio: 1;
+  border-radius: var(--mobile-card-radius); font-size: 36px; line-height: 1;
+}
+:root[data-mobile="true"] .pdf-toolbar { min-height: 56px; }
+:root[data-mobile="true"] .pdf-toolbar select { min-height: 32px; width: 66px; padding: 3px 4px; }
+:root[data-mobile="true"] .pdf-toolbar .mobile-pdf-menu-toggle {
+  border: 0; background: transparent; color: var(--text); font-size: 24px;
+  min-width: 44px; min-height: 44px; padding: 0; line-height: 1;
+}
+:root[data-mobile="true"] .mobile-pdf-menu {
+  position: absolute; z-index: 14; inset-inline-end: var(--mobile-paper-dock-right, 8px); top: 56px;
+  width: min(260px, calc(100% - 16px)); max-height: min(60vh, calc(100% - 64px));
+  overflow: auto; padding: 4px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--panel); box-shadow: 0 8px 20px #0005;
+}
+:root[data-mobile="true"] .mobile-pdf-menu button {
+  display: block; width: 100%; min-height: 44px; text-align: start;
+  padding: 8px 12px; border: 0; background: transparent; color: var(--text);
+  border-radius: 8px; font-size: 14px; white-space: normal;
+}
+:root[data-mobile="true"] .mobile-pdf-menu button:disabled { opacity: .5; }
+:root[data-mobile="true"] .mobile-pdf-menu button:focus-visible { outline: 2px solid var(--accent); }
+:root[data-mobile="true"] .mobile-pdf-menu .pdf-review-actions { display: block; }
+
+/* A centered, content-sized floating tool palette; the second group wraps on
+ * phones so all actions stay reachable without scrolling the palette sideways. */
+:root[data-mobile="true"] .question-pane .pdf-writing-toolbar.mobile-writing-toolbar {
+  top: 60px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 12px);
+  height: auto;
+  box-sizing: border-box;
+  padding: 3px 5px;
+  gap: 3px;
+  flex-wrap: wrap;
+  justify-content: center;
+  overflow: visible;
+  border-radius: 18px;
+  touch-action: manipulation;
+}
+:root[data-mobile="true"] .mobile-writing-toolbar .mobile-writing-group {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+:root[data-mobile="true"] .mobile-writing-toolbar .mobile-writing-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 12px;
+}
+:root[data-mobile="true"] .mobile-writing-toolbar .mobile-writing-size select {
+  height: 44px;
+  max-width: 76px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+}
+:root[data-mobile="true"] .mobile-writing-toolbar .pdf-pen-color input { width: 44px; height: 44px; }
+:root[data-mobile="true"] .mobile-writing-toolbar .mobile-writing-target {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 767px) {
+  :root[data-mobile="true"] .question-paper[data-sheet-open="true"]:not([data-sheet-peek="true"]) .question-pane .pdf-writing-toolbar.mobile-writing-toolbar {
+    top: 4px;
+    z-index: 18;
+    height: auto;
+  }
+  :root[data-mobile="true"] .question-paper[data-sheet-open="true"] .answer-sheet-pane {
+    inset-block-start: var(--mobile-writing-toolbar-height, 58px);
+  }
+  :root[data-mobile="true"] .question-paper[data-sheet-open="true"][data-sheet-peek="true"] .answer-sheet-pane {
+    inset-block-start: calc(56px + var(--mobile-writing-toolbar-height, 58px));
+  }
+}
+
+:root[data-mobile="true"] .pdf-mobile-sidebar { flex: none; display: flex; align-items: center; }

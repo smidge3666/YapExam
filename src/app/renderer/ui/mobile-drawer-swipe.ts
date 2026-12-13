@@ -7,7 +7,7 @@ const SLOP = 6;
 const DOMINANCE = 1.4;
 
 const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .pdf-viewer[data-writing="true"]';
-const OTHER_GESTURE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle, .mobile-panel-handle';
+const OTHER_GESTURE = '.mobile-pdf-menu, .model-picker-menu, .mobile-writing-toolbar, input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle, .mobile-panel-handle';
 
 function excludedTarget(target: Element): boolean {
   if (!target.closest(".app-shell") || target.closest(OTHER_GESTURE)) return true;

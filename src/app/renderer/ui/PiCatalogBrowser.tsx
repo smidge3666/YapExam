@@ -1,3 +1,4 @@
+import { SettingsSelect } from "./SettingsSelect.js";
 import { useEffect, useMemo, useState } from "react";
 import type { PiCatalogModel } from "@shared/types.js";
 import { currentAppLanguage, PI_CATALOG_STRINGS } from "../i18n.js";
@@ -36,9 +37,9 @@ export function PiCatalogBrowser({ onSelect }: { onSelect: (id: string) => void 
     {open && <div className="panel-section">
       <p className="panel-note">{s.note}</p>
       {error ? <p role="alert">{s.error}</p> : rows === null ? <p role="status">{s.loading}</p> : <>
-        <label className="field">{s.provider}<select value={provider} onChange={event => { setProvider(event.target.value); setCandidate(""); setQuery(""); }}>
+        <div className="field"><label htmlFor="pi-catalog-provider">{s.provider}</label><SettingsSelect id="pi-catalog-provider" label={s.provider} value={provider} onValueChange={nextValue => { setProvider(nextValue); setCandidate(""); setQuery(""); }}>
           <option value="">{s.chooseProvider}</option>{providers.map(name => <option key={name} value={name}>{name}</option>)}
-        </select></label>
+        </SettingsSelect></div>
         {provider && <>
           <label className="field">{s.search}<input value={query} onChange={event => { setQuery(event.target.value); setCandidate(""); }} /></label>
           <div className="field"><span>{s.model}</span><ModelPicker label={s.model} value={candidate} onChange={setCandidate} options={[

@@ -40,8 +40,10 @@ describe("GeneralSettings analysis preferences", () => {
       }
       const render = () => renderToStaticMarkup(createElement(Probe));
       const optionDisabled = (html: string, id: string, key: string) => {
-        const select = html.split(`id="${id}"`)[1]!.split("</select>")[0]!;
-        const option = select.match(new RegExp(`<option[^>]*value="${key}"[^>]*>`));
+        const select = html.split(`id="${id}"`)[1]!;
+        const option = mobile
+          ? select.match(new RegExp(`<button[^>]*role="option"[^>]*data-value="${key}"[^>]*>`))
+          : select.split("</select>")[0]!.match(new RegExp(`<option[^>]*value="${key}"[^>]*>`));
         expect(option).not.toBeNull();
         return option![0].includes("disabled");
       };
@@ -50,11 +52,16 @@ describe("GeneralSettings analysis preferences", () => {
       expect(html).not.toContain(`aria-label="Help: ${mobile ? "Previous" : "Next"} question"`);
       for (const key of ["w", "v"]) {
         expect(optionDisabled(html, "next-question-shortcut", key)).toBe(!mobile);
-        expect(optionDisabled(html, "pen-shortcut-setting", key)).toBe(!mobile);
+        if (!mobile) expect(optionDisabled(html, "pen-shortcut-setting", key)).toBe(true);
       }
       expect(optionDisabled(html, "next-question-shortcut", "p")).toBe(true);
-      expect(optionDisabled(html, "pen-shortcut-setting", "s")).toBe(true);
-      expect(optionDisabled(html, "pen-shortcut-setting", "e")).toBe(true);
+      if (!mobile) {
+        expect(optionDisabled(html, "pen-shortcut-setting", "s")).toBe(true);
+        expect(optionDisabled(html, "pen-shortcut-setting", "e")).toBe(true);
+      } else {
+        expect(html).not.toContain('id="pen-shortcut-setting"');
+        expect(html).not.toContain('id="eraser-shortcut-setting"');
+      }
       preferences.bindQuestion("next", "p");
       preferences.bindDrawing("pen", "s");
       preferences.bindDrawing("pen", "e");
@@ -89,7 +96,7 @@ describe("GeneralSettings analysis preferences", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("keeps desktop shortcuts and writing preferences in General, hiding only the two removed Android shortcuts", () => {
+  it("keeps desktop shortcuts and writing preferences in General, hiding previous, hold-to-talk and pen/eraser settings on Android", () => {
     const desktop = renderToStaticMarkup(createElement(GeneralSettings));
     expect(desktop).toContain("Current shortcut: Space");
     expect(desktop).toContain('id="previous-question-shortcut"');
@@ -102,8 +109,8 @@ describe("GeneralSettings analysis preferences", () => {
       expect(mobile).not.toContain("Current shortcut:");
       expect(mobile).not.toContain('id="previous-question-shortcut"');
       expect(mobile).toContain('id="next-question-shortcut"');
-      expect(mobile).toContain('id="pen-shortcut-setting"');
-      expect(mobile).toContain('id="eraser-shortcut-setting"');
+      expect(mobile).not.toContain('id="pen-shortcut-setting"');
+      expect(mobile).not.toContain('id="eraser-shortcut-setting"');
       expect(mobile).toContain("Pen pressure sensitivity");
       expect(mobile).toContain('value="5"');
     } finally { vi.unstubAllGlobals(); }

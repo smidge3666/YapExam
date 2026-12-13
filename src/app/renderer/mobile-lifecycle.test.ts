@@ -93,14 +93,32 @@ describe("mobile lifecycle", () => {
     }
   });
 
-  it("dismisses an open subject session overflow before leaving the subject", () => {
+  it.each([
+    ".subject-session-menu-toggle[aria-expanded='true']",
+    ".mobile-pdf-menu-toggle[aria-expanded='true']",
+    ".model-picker-trigger[aria-expanded='true']",
+  ])("dismisses an open %s before leaving the current view", selector => {
     const p = fakePlatform();
-    const selector = ".subject-session-menu-toggle[aria-expanded='true']";
     const click = vi.fn(() => p.elements.delete(selector));
     p.elements.set(selector, [{ closest: () => null, getClientRects: () => [1], click }]);
     expect(dismissMobileDialog(p.doc as unknown as Document)).toBe(true);
     expect(click).toHaveBeenCalledTimes(1);
     expect(dismissMobileDialog(p.doc as unknown as Document)).toBe(false);
+  });
+
+  it("dismisses a standalone picker inside the active dialog before the dialog itself", () => {
+    const p = fakePlatform();
+    const selector = ".model-picker-trigger[aria-expanded='true']";
+    const close = vi.fn(() => p.elements.delete(selector));
+    const picker = { closest: () => null, getClientRects: () => [1], click: close };
+    const dialog = fakeDialog();
+    p.elements.set(selector, [picker]);
+    p.elements.set("dialog[open]", [{...dialog.element, contains: (element: unknown) => element === picker}]);
+    expect(dismissMobileDialog(p.doc as unknown as Document)).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
+    expect(dialog.click).not.toHaveBeenCalled();
+    expect(dismissMobileDialog(p.doc as unknown as Document)).toBe(true);
+    expect(dialog.click).toHaveBeenCalledOnce();
   });
 
   it("returns from phone Practice detail through navigation, consuming Back until the draft save completes", () => {

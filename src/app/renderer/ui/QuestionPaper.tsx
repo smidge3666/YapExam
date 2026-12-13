@@ -1,3 +1,4 @@
+import { MobileWritingControls } from "./MobileWritingControls.js";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -74,9 +75,33 @@ export function bindPanelResize(host: Pick<HTMLElement, "getBoundingClientRect">
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, controls, suspendedSlot, onError, headerEnd, composer, overlay, handwriting, coverInk, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false, practiceSelection, audioOrb }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; coverInk?: CoverInkController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps; audioOrb?: (navigate: (direction: "previous" | "next") => string | null) => React.ReactNode }) {
+export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, controls, suspendedSlot, onError, headerEnd, composer, overlay, handwriting, coverInk, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false, practiceSelection, audioOrb, mobileSidebarToggle }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; coverInk?: CoverInkController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps; mobileSidebarToggle?: React.ReactNode; audioOrb?: (navigate: (direction: "previous" | "next") => string | null) => React.ReactNode }) {
   const animationSpeed = useAnimationSpeed();
   const mobile = typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
+  const [paperMenuOpen, setPaperMenuOpen] = useState(false);
+  const paperMenuTrigger = useRef<HTMLButtonElement>(null);
+  const paperMenu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!paperMenuOpen) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!paperMenu.current?.contains(target) && !paperMenuTrigger.current?.contains(target)) setPaperMenuOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setPaperMenuOpen(false);
+        paperMenuTrigger.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [paperMenuOpen]);
   const [panelSnap, setPanelSnap] = useState<PanelSnap>("half");
   const [sheetPeek, setSheetPeek] = useState(false);
   useLayoutEffect(() => {
@@ -250,13 +275,17 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     const toolbar = writingToolbarRef.current;
     const scroll = pane?.querySelector(".pdf-scroll");
     if (!writingEnabled || !pane || !toolbar || !scroll) return;
-    const update = () => pane.style.setProperty("--writing-clearance", `${Math.ceil(writingTopOffset())}px`);
+    const host = hostRef.current;
+    const update = () => {
+      pane.style.setProperty("--writing-clearance", `${Math.ceil(writingTopOffset())}px`);
+      if (mobile) host?.style.setProperty("--mobile-writing-toolbar-height", `${Math.ceil(toolbar.getBoundingClientRect().height + 8)}px`);
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(toolbar);
     observer.observe(scroll);
-    return () => { observer.disconnect(); pane.style.removeProperty("--writing-clearance"); };
-  }, [writingEnabled, overlay?.selectedUnitId]);
+    return () => { observer.disconnect(); pane.style.removeProperty("--writing-clearance"); host?.style.removeProperty("--mobile-writing-toolbar-height"); };
+  }, [writingEnabled, overlay?.selectedUnitId, mobile]);
   // The accepted selection mounts or replaces the composer. Reveal only after its
   // clearance has been applied above and the floating writing toolbar is laid out.
   useLayoutEffect(() => {
@@ -325,12 +354,20 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     <button type="button" className="secondary-button" disabled={!next} aria-keyshortcuts={questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={`${ms ? "Soalan seterusnya" : "Next question"} (${questionKeyLabel(questionShortcuts.next)})`} onClick={() => next && selectTarget(next)}>↓</button>
     <span className="pdf-question-position">{questionPosition || "–"}/{targets.length}</span>
   </div> : null;
-  const centerActions = <>{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions
+  const contextActions = <>{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions
     unit={selected} blocked={!questionRepairAllowed} language={ms ? "ms" : "en"}
     onFix={hasQuestion ? questionOverlay?.onQuestionRepair : undefined} onRestore={questionOverlay?.onQuestionRestore}
     onScheme={questionOverlay?.onSchemeRepair} onRemove={questionOverlay?.onRemoveQuestion} />}{stimulusPages.map(n => <button type="button" key={n} className="secondary-button"
     onClick={() => questionRef.current?.scrollToPage(n)}>{currentAppLanguage() === "ms" ? "Rangsangan" : "Stimulus"} · {n}</button>)}{figurePages.map(n => <button type="button" key={`figure:${n}`} className="secondary-button" onClick={() => questionRef.current?.scrollToPage(n)}>{ms ? "Rajah" : "Figure"} · {n}</button>)}{detachedPages.map(n => <button type="button" key={`answer:${n}`} className="secondary-button" onClick={() => questionRef.current?.scrollToPage(n)}>{ms ? "Ruang jawapan" : "Answer space"} · {n}</button>)}{detachedPages.length > 0 && questionPages.map(n => <button type="button" key={`question:${n}`} className="secondary-button" onClick={() => questionRef.current?.scrollToPage(n)}>{ms ? "Soalan" : "Question"} · {n}</button>)}</>;
   const showSelectQuestion = questionRepairAllowed && !questionRepair.active;
+  const reselect = () => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); };
+  const showPaperMenu = mobile && !questionRepair.active && !practiceSelection &&
+    (showSelectQuestion || navigationEnabled && targets.length > 0 || stimulusPages.length > 0 || figurePages.length > 0 || detachedPages.length > 0 || !!selected && structuredGradingNeedsReview(selected));
+  useLayoutEffect(() => { setPaperMenuOpen(false); }, [showPaperMenu, session.id]);
+  const menuTrigger = showPaperMenu && <button type="button" ref={paperMenuTrigger} className="mobile-pdf-menu-toggle" aria-label={ms ? "Tindakan PDF" : "PDF actions"} aria-expanded={paperMenuOpen} onClick={() => setPaperMenuOpen(open => !open)}>⋮</button>;
+  const centerActions = mobile && !practiceSelection ? null : contextActions;
+  const toolbarActions = mobile ? null : actions;
+  const endActions = mobile ? <>{headerEnd}{menuTrigger}</> : headerEnd;
   const showBottomBar = !questionRepair.active && (showSelectQuestion || drawAllowed || hasComposer || mobile && !practiceSelection);
   const address = { subjectId, sessionId: session.id };
   // The question viewer is mounted whenever the session claims a question PDF — including one that
@@ -340,10 +377,21 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
   return <div className="question-paper" data-active-panel={activePanel ?? "none"} data-sheet-open={sheetOpen || undefined} data-sheet-peek={mobile && sheetPeek || undefined} data-panel-snap={mobile ? panelSnap : undefined} data-resizing={resizingPanel || undefined} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" ref={questionPaneRef}>
-      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} actions={actions} centerActions={centerActions} endActions={headerEnd} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!practiceSelection && !questionRepair.active} onDrawTarget={target => { setDrawTarget(target); if (target === "cover" && sheetOpen) onPanelChange(null); }} onCurrentPage={page => { setCurrentPage(page); if (page !== 1) setDrawTarget("question"); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => { setQuestionPageCount({ hash: session.questionPdf?.sha256, count }); onPageCount?.("question", count); }} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
-        : <div className="pdf-toolbar"><div className="pdf-toolbar-start">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{actions}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{headerEnd}</div></div>}
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} mobileStartActions={mobile && !schemeOpen ? mobileSidebarToggle : undefined} actions={toolbarActions} centerActions={centerActions} endActions={endActions} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!practiceSelection && !questionRepair.active} onDrawTarget={target => { setDrawTarget(target); if (target === "cover" && sheetOpen) onPanelChange(null); }} onCurrentPage={page => { setCurrentPage(page); if (page !== 1) setDrawTarget("question"); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => { setQuestionPageCount({ hash: session.questionPdf?.sha256, count }); onPageCount?.("question", count); }} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
+        : <div className="pdf-toolbar"><div className="pdf-toolbar-start">{mobile && !schemeOpen && mobileSidebarToggle}{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{toolbarActions}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>}
+      {showPaperMenu && paperMenuOpen && <div ref={paperMenu} className="mobile-pdf-menu" role="group" aria-label={ms ? "Tindakan PDF" : "PDF actions"} onClick={event => {
+        if ((event.target as HTMLElement).closest("button:not(:disabled)")) { setPaperMenuOpen(false); paperMenuTrigger.current?.focus(); }
+      }}>
+        {showSelectQuestion && <button type="button" onClick={reselect}>{ms ? "Pilih semula soalan" : "Reselect question"}</button>}
+        {navigationEnabled && targets.length > 0 && <>
+          <button type="button" disabled={!previous} onClick={() => previous && selectTarget(previous)}>{ms ? "Soalan sebelumnya" : "Previous question"}</button>
+          <button type="button" disabled={!next} aria-keyshortcuts={questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} title={`${ms ? "Soalan seterusnya" : "Next question"} (${questionKeyLabel(questionShortcuts.next)})`} onClick={() => next && selectTarget(next)}>{ms ? "Soalan seterusnya" : "Next question"}</button>
+        </>}
+        {contextActions}
+      </div>}
       {questionRepair.controls}
-      {writingEnabled && <div className="pdf-writing-toolbar" ref={writingToolbarRef} role="toolbar" aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
+      {writingEnabled && <div className={mobile ? "pdf-writing-toolbar mobile-writing-toolbar" : "pdf-writing-toolbar"} ref={writingToolbarRef} role="toolbar" data-gesture-exclude={mobile || undefined} aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
+        {mobile ? <MobileWritingControls ms={ms} tool={(coverDrawing ?? handwriting)?.tool} target={targetUnit ?? ""} canUndo={!!targetUnit && !!targetDrawing?.canUndo(targetUnit)} hasInk={!!targetUnit && !!targetDrawing?.hasInk(targetUnit)} sheetAvailable={!!writingUnit} sheetOpen={sheetOpen} preferences={penPreferences} setTool={setTool} undo={() => { if (targetUnit) targetDrawing?.undo(targetUnit); }} clear={() => { if (targetUnit) targetDrawing?.clear(targetUnit); }} updatePen={updatePen} toggleSheet={() => { setDrawTarget("question"); onPanelChange(sheetOpen ? null : "sheet"); }} /> : <>
         <button type="button" className="secondary-button" title={`Pen (${drawingShortcuts.pen.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.pen.toUpperCase()} aria-pressed={(coverDrawing ?? handwriting)?.tool === "pen"} onClick={() => setTool("pen")}>Pen</button>
         <button type="button" className="secondary-button" title={`${ms ? "Pemadam" : "Eraser"} (${drawingShortcuts.eraser.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.eraser.toUpperCase()} aria-pressed={(coverDrawing ?? handwriting)?.tool === "eraser"} disabled={!targetUnit} onClick={() => setTool("eraser")}>{ms ? "Pemadam" : "Eraser"}</button>
         <button type="button" className="secondary-button" title={`${ms ? "Buat asal" : "Undo"} (Ctrl+Z)`} aria-keyshortcuts="Control+Z" disabled={!targetUnit || !targetDrawing?.canUndo(targetUnit)} onClick={() => targetUnit && targetDrawing?.undo(targetUnit)}>{ms ? "Buat asal" : "Undo"}</button>
@@ -356,13 +404,12 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
         <label className="pdf-pen-color" title={ms ? "Warna pen" : "Pen color"}>
           <input type="color" value={penPreferences.color} aria-label={ms ? "Warna pen" : "Pen color"} onChange={event => updatePen({ color: event.target.value })} />
         </label>
-        {document.documentElement?.dataset.mobile === "true" && <button type="button" className="secondary-button" aria-pressed={penPreferences.fingerDraw} onClick={() => updatePen({ fingerDraw: !penPreferences.fingerDraw })}>{ms ? "Lukis dengan jari" : "Finger draw"}</button>}
-        <button type="button" className="secondary-button" disabled={!writingUnit} aria-pressed={sheetOpen} onClick={() => { setDrawTarget("question"); onPanelChange(sheetOpen ? null : "sheet"); }}>{ms ? "Helaian jawapan" : "Answer sheet"}</button>
-        <span>{coverTarget ? COVER_PREVIEW_STRINGS[currentAppLanguage()].coverPage : writingUnit ? `${ms ? "Menulis untuk" : "Writing for"}: ${selected?.printedUnitId ?? writingUnit}` : ms ? "Pilih soalan" : "Select a question"}</span>
+        <button type="button" className="secondary-button" disabled={!writingUnit} aria-pressed={sheetOpen} onClick={() => { setDrawTarget("question"); onPanelChange(sheetOpen ? null : "sheet"); }}>{ms ? "Helaian jawapan" : "Answer sheet"}</button></>}
+        <span className={mobile ? "mobile-writing-target" : undefined}>{coverTarget ? COVER_PREVIEW_STRINGS[currentAppLanguage()].coverPage : writingUnit ? `${ms ? "Menulis untuk" : "Writing for"}: ${selected?.printedUnitId ?? writingUnit}` : ms ? "Pilih soalan" : "Select a question"}</span>
       </div>}
       {showBottomBar && <div className="pdf-bottom-bar" ref={bottomBarRef}>
         <div className="pdf-bottom-left">
-          {showSelectQuestion && <button type="button" className="secondary-button pdf-select-question" onClick={() => { setRepairTarget(null); onPanelChange(null); questionRepair.start(null); }}>{ms ? "Pilih soalan" : "Select question"}</button>}
+          {!mobile && showSelectQuestion && <button type="button" className="secondary-button pdf-select-question" onClick={reselect}>{ms ? "Pilih soalan" : "Select question"}</button>}
           {mobile && !practiceSelection && <button type="button" className="secondary-button mobile-paper-controls-toggle" aria-label={ms ? "Analisis, pemarkahan dan skema" : "Analysis, grading and scheme"} aria-controls="paper-controls" aria-expanded={activePanel === "controls" || activePanel === "scheme"} onClick={() => onPanelChange(activePanel === "controls" || activePanel === "scheme" ? null : "controls")}>◫</button>}
         </div>
         <div className="pdf-bottom-center">
@@ -390,8 +437,8 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
       {repairUnit && repairTarget && onRepairChanged
         ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
             subjectId={subjectId} session={session} unit={repairUnit} onError={onError}
-            onChanged={onRepairChanged} onClose={() => onPanelChange(null)} endActions={mobile ? undefined : schemeClose} blocked={repairBlocked || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} />
-        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} backgroundPaused={backgroundPaused || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} endActions={mobile ? undefined : schemeClose} />}
+            onChanged={onRepairChanged} onClose={() => onPanelChange(null)} endActions={mobile ? undefined : schemeClose} mobileStartActions={mobile && schemeOpen ? mobileSidebarToggle : undefined} blocked={repairBlocked || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} />
+        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} backgroundPaused={backgroundPaused || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} endActions={mobile ? undefined : schemeClose} mobileStartActions={mobile && schemeOpen ? mobileSidebarToggle : undefined} />}
     </div>}
   </div>;
 }
@@ -414,17 +461,17 @@ export function ReviewUnitActions({unit, blocked, language, onFix, onRestore, on
   </span>;
 }
 
-function SchemeRepairViewer({ subjectId, session, unit, onError, onChanged, onClose, blocked, onPageCount, endActions }: {
+function SchemeRepairViewer({ subjectId, session, unit, onError, onChanged, onClose, blocked, onPageCount, endActions, mobileStartActions }: {
   subjectId: string; session: SessionSummary; unit: GradableUnit;
   onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void;
-  onChanged: () => Promise<void>; onClose: () => void; blocked: boolean; onPageCount?: (count: number) => void; endActions: React.ReactNode;
+  onChanged: () => Promise<void>; onClose: () => void; blocked: boolean; onPageCount?: (count: number) => void; endActions: React.ReactNode; mobileStartActions?: React.ReactNode;
 }) {
   const address = { subjectId, sessionId: session.id, runId: unit.runId, unitId: unit.unitId };
   const repair = useSchemeRepair({ address, unit, onChanged, onClose, blocked, onError: message => onError("page_render_failure", message) });
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   return <>
     <PdfViewer documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme}
-      session={session} onError={onError} backgroundPaused onPageCount={onPageCount} schemeSelection={repair.selection} targetPage={repair.targetPage} endActions={endActions} />
+      session={session} onError={onError} backgroundPaused onPageCount={onPageCount} schemeSelection={repair.selection} targetPage={repair.targetPage} endActions={endActions} mobileStartActions={mobileStartActions} />
     {repair.controls}
   </>;
 }
