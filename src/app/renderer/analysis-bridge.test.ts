@@ -120,6 +120,42 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+it("drains only a blocked visit, invalidates its queued work and joins its active raster", async () => {
+  const f = fakeHarness([]);
+  const held = deferred<void>(), entered = deferred<void>();
+  const renderPage = vi.fn(async () => {
+    entered.resolve();
+    await held.promise;
+    return page(1600);
+  });
+  const bridge = new AnalysisBridge({ harness: f.harness, openRasteriser: async () => ({ renderPage, dispose() {} }) });
+  const other = { ...REQUEST, sessionId: "e".repeat(32) };
+  bridge.start();
+  try {
+    f.deliver(REQUEST);
+    await entered.promise;
+    f.deliver(other);
+    await bridge.blockAndDrainSession(other.subjectId, other.sessionId);
+    bridge.allowSession(other.subjectId, other.sessionId);
+    const drained = vi.fn();
+    const close = bridge.blockAndDrainSession(REQUEST.subjectId, REQUEST.sessionId).then(drained);
+    await Promise.resolve();
+    expect(drained).not.toHaveBeenCalled();
+    held.resolve();
+    await close;
+    await bridge.drain();
+    expect(renderPage).toHaveBeenCalledOnce();
+    expect(f.payloads).toEqual([]);
+    f.deliver(other);
+    await bridge.drain();
+    expect(f.payloads).toHaveLength(1);
+  } finally {
+    held.resolve();
+    bridge.stop();
+    await bridge.drain();
+  }
+});
+
 /** Let the bridge's internal promise queue drain. */
 async function settle(): Promise<void> {
   for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));

@@ -17,6 +17,7 @@ try {
     }));
     const entry = await loopbackMainEntry(profile);
     const tracePath = join(profile, "close-trace"), quitPath = join(profile, "request-quit"), crashPath = join(profile, "request-crash");
+    const reviewGate = join(profile, "release-review");
     await writeFile(tracePath, "");
     const wrapper = await readFile(entry, "utf8");
     await writeFile(entry, `
@@ -26,6 +27,13 @@ try {
       const handle = ipcMain.handle.bind(ipcMain);
       ipcMain.handle = (channel, fn) => handle(channel, async (event, request) => {
         if (channel === "window:close") trace("close");
+        if (channel === "answer:review") {
+          trace("review");
+          const deadline = Date.now() + 20000;
+          while (!existsSync(${JSON.stringify(reviewGate)}) && Date.now() < deadline)
+            await new Promise(resolve => setTimeout(resolve, 20));
+          return {ok:false,error:{code:"E_ANSWER_BUSY",message:"Synthetic interrupted review",retryable:true}};
+        }
         if (channel === "answer:draftSave") {
           trace("save:"+request.text);
           if (request.text === "fail flush") return {ok:false,error:{code:"E_ANSWER_WRITE",message:"Synthetic write failure",detail:null,retryable:true}};
@@ -88,15 +96,17 @@ try {
       await current.evaluate(edit("only question autosaved"));
       await eventually(async () => (await current.value("answer:draftGet", address)).text === "only question autosaved", "last question autosave");
       assert.equal((await current.value("answer:get", address)).answer, null);
-      const mic = await current.evaluate("(() => { const r = document.querySelector('.hold-to-talk').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
-      await pageHelpers(current.page).clickPoint(mic);
-      await eventually(() => current.evaluate("!!document.querySelector('.discard-confirm')"), "voice replacement confirmation");
+      // Dictation appends without a discard prompt. Hold review before
+      // submission to exercise the real native busy-close handshake.
+      await current.evaluate("document.querySelector('.answer-send').click()");
+      await eventually(async () => (await readTrace()).includes("review"), "pending answer review");
       await current.evaluate("void window.harness['window:close'](); true");
       await eventually(async () => (await readTrace()).includes("message:An answer submission, voice capture, or confirmation is still in progress."), "busy close prompted");
       assert.match(await readTrace(), /ack:busy\ndialog:0:Keep open\|Close without saving/);
-      await eventually(() => current.evaluate("!document.querySelector('.app-frame').inert && !!document.querySelector('.discard-cancel')"), "busy close preserves confirmation");
-      await current.evaluate("document.querySelector('.discard-cancel').click()");
-      console.log("PASS busy native close reports pending confirmation and defaults to Keep open");
+      await eventually(() => current.evaluate("!document.querySelector('.app-frame').inert && document.querySelector('.answer-editor textarea').readOnly"), "busy close preserves review");
+      await writeFile(reviewGate, "");
+      await eventually(() => current.evaluate("!document.querySelector('.answer-editor textarea').readOnly"), "review released");
+      console.log("PASS busy native close reports pending review and defaults to Keep open");
       await current.evaluate(edit("fail flush") + "; void window.harness['window:close'](); true");
       await eventually(async () => (await readTrace()).includes("message:Some answer drafts could not be saved."), "save failure prompted");
       assert.match(await readTrace(), /ack:failed\ndialog:0:Keep open\|Close without saving\nmessage:Some answer drafts could not be saved\./);

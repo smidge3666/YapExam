@@ -28,18 +28,23 @@ export class SlotReaders {
   /** Both slots must acknowledge release before a whole-session mutation. */
   withSessionClosed<T>(subjectId: string, sessionId: string, mutate: () => Promise<T>): Promise<T> {
     const prefix = `${subjectId}/${sessionId}`;
-    return this.withClosed(`${prefix}/question`, () => this.withClosed(`${prefix}/scheme`, mutate));
+    return this.#closeSlots([`${prefix}/question`, `${prefix}/scheme`], mutate);
   }
 
-  async withClosed<T>(key: string, mutate: () => Promise<T>): Promise<T> {
-    if (this.#blocked.has(key)) throw new Error("slot close already in progress");
-    this.#blocked.add(key);
+  withClosed<T>(key: string, mutate: () => Promise<T>): Promise<T> {
+    return this.#closeSlots([key], mutate);
+  }
+
+  async #closeSlots<T>(keys: string[], mutate: () => Promise<T>): Promise<T> {
+    if (keys.some(key => this.#blocked.has(key))) throw new Error("slot close already in progress");
+    for (const key of keys) this.#blocked.add(key);
     try {
-      const results = await Promise.allSettled([...(this.#readers.get(key) ?? [])].map((close) => close()));
+      const readers = keys.flatMap(key => [...(this.#readers.get(key) ?? [])]);
+      const results = await Promise.allSettled(readers.map(close => close()));
       if (results.some((result) => result.status === "rejected")) throw new Error("PDF reader did not release the slot");
       return await mutate();
     } finally {
-      this.#blocked.delete(key);
+      for (const key of keys) this.#blocked.delete(key);
     }
   }
 }
