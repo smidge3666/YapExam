@@ -132,8 +132,15 @@ describe("mobile Settings navigation", () => {
   it("wires Settings navigation through the existing guarded callbacks", () => {
     const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
     expect(app).toContain("if (next) setTab(next)");
+    expect(app).toContain("flushSync(() => setPreviewTab(next!))");
+    expect(app).toContain('data-settings-page={preview ? "adjacent" : "current"}');
+    expect(app).toContain("renderPage(pageTab, preview)");
+    expect(app).toContain("preview={preview}");
     expect(app).toContain("if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab))");
     expect(app).toContain("if (!settingsClosing) guardSchema(() => setSettingsClosing(true))");
     expect(app).toContain("if (!settingsClosing) flushSync(() => guardSchema(() => setSettingsClosing(true)))");
+    const mobileCss = readFileSync(new URL("./mobile.css", import.meta.url), "utf8");
+    expect(mobileCss).toContain('[data-settings-page="adjacent"]');
+    expect(mobileCss).toContain("--settings-adjacent-start");
   });
 });

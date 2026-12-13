@@ -1121,6 +1121,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
   const navRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const pagerRef = useRef<HTMLDivElement>(null);
+  const [previewTab, setPreviewTab] = useState<SettingsTab | null>(null);
   const latestSettings = useRef({ tab, setTab, closing });
   useLayoutEffect(() => { latestSettings.current = { tab, setTab, closing }; });
   const [horizontalTabs, setHorizontalTabs] = useState(isMobileDrawer);
@@ -1153,6 +1154,8 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
       settling = false;
       pager.removeAttribute("data-paging");
       pager.style.removeProperty("--settings-offset");
+      pager.style.removeProperty("--settings-adjacent-start");
+      setPreviewTab(null);
       navRef.current?.style.removeProperty("--settings-progress");
       navRef.current?.querySelector("[data-swipe-destination]")?.removeAttribute("data-swipe-destination");
       if (navRef.current) revealSettingsTab(navRef.current, true);
@@ -1160,7 +1163,7 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
     const render = (offset: number) => {
       const advance = Math.max(0, offset * direction);
       const limit = Math.min(64, width * .18);
-      const displacement = resistSwipe(advance, limit);
+      const displacement = settling ? Math.min(advance, width) : resistSwipe(advance, limit);
       pager.style.setProperty("--settings-offset", `${displacement * direction}px`);
       const progress = Math.min(1, advance / (width * .28));
       const nav = navRef.current;
@@ -1180,7 +1183,9 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
         originTab = latestSettings.current.tab;
         next = adjacentSettingsTab(originTab, d < 0 ? 1 : -1);
         if (!next) return false;
+        flushSync(() => setPreviewTab(next!));
         width = Math.max(1, pager.clientWidth);
+        pager.style.setProperty("--settings-adjacent-start", d < 0 ? "100%" : "-100%");
         const nav = navRef.current;
         if (nav) {
           initialScroll = nav.scrollLeft;
@@ -1194,25 +1199,23 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
       },
       move: render,
       end: result => {
-        const commit = !!next && !result.cancelled && result.offset * direction > 0 && shouldCommitSwipe(result.offset * direction, result.velocity * direction, width * .28);
-        if (commit && next && latestSettings.current.tab === originTab && !latestSettings.current.closing) {
-          const destination = next;
-          clear();
-          latestSettings.current.setTab(destination);
-          return;
-        }
+        const commit = !!next && !result.cancelled && result.offset * direction > 0 && shouldCommitSwipe(result.offset * direction, result.velocity * direction, width * .28)
+          && latestSettings.current.tab === originTab && !latestSettings.current.closing;
         settling = true;
         pager.setAttribute("data-paging", "settle");
-        render(0);
-        timer = setTimeout(clear, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 280);
+        render(commit ? direction * width : 0);
+        timer = setTimeout(() => {
+          if (commit && next && latestSettings.current.tab === originTab && !latestSettings.current.closing) latestSettings.current.setTab(next);
+          clear();
+        }, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 280);
       },
     });
     return () => { dispose(); clear(); };
   }, [horizontalTabs, tab, closing]);
-  const renderPage = () => <>
-    {tab === "general" && <GeneralSettings />}
-    {tab === "debug" && <DebugSettings />}
-    {tab === "appearance" && <section className="panel">
+  const renderPage = (pageTab: SettingsTab, preview = false) => <>
+    {pageTab === "general" && <GeneralSettings />}
+    {pageTab === "debug" && <DebugSettings />}
+    {pageTab === "appearance" && <section className="panel">
       <div className="panel-body">
         <h2>Appearance</h2>
         <ThemePresets theme={theme} setTheme={setTheme} />
@@ -1235,9 +1238,9 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
       </div>
     </section>}
 
-    {tab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}
-    {tab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} onConfigureProviders={() => setTab("providers")} />}
-    {(tab === "schemas" || tab === "agents") && <SchemaFiles key={tab} departure={schemaDeparture} agents={tab === "agents"} />}
+    {pageTab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}
+    {pageTab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} onConfigureProviders={() => setTab("providers")} />}
+    {(pageTab === "schemas" || pageTab === "agents") && <SchemaFiles key={pageTab} departure={schemaDeparture} agents={pageTab === "agents"} preview={preview} />}
   </>;
   return <div className="modal-backdrop settings-backdrop" data-closing={closing} onMouseDown={event => { if (!closing && event.target === event.currentTarget) onClose(); }}>
     <section className="settings-window settings-page" inert={closing} role="dialog" aria-modal="true" aria-labelledby="settings-title" onKeyDown={event => {
@@ -1253,9 +1256,17 @@ function Settings({ closing, tab, setTab, schemaDeparture, theme, setTheme, view
     </div>
 
     <div ref={pagerRef} className="settings-pager">
-    <div ref={contentRef} className="settings-content settings-current" role="tabpanel" aria-label={tab === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title.toLowerCase() : tab}>
-      {renderPage()}
-    </div>
+      {[tab, ...(previewTab && previewTab !== tab ? [previewTab] : [])].map(pageTab => {
+        const preview = pageTab !== tab;
+        return <div key={pageTab} ref={preview ? undefined : contentRef}
+          className={`settings-content ${preview ? "settings-adjacent" : "settings-current"}`}
+          data-settings-page={preview ? "adjacent" : "current"}
+          inert={preview || closing} aria-hidden={preview || undefined}
+          role={preview ? undefined : "tabpanel"}
+          aria-label={preview ? undefined : pageTab === "debug" ? DEBUG_STRINGS[currentAppLanguage()].title.toLowerCase() : pageTab}>
+          {renderPage(pageTab, preview)}
+        </div>;
+      })}
     </div></div></section>
   </div>;
 }
@@ -1300,7 +1311,7 @@ function ColorControl({ label, value, onChange }: { label: string; value: string
  * One source draft for the selected schema. All navigation routes use the
  * same non-blocking discard confirmation; failed writes keep the draft.
  */
-function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture; agents?: boolean }) {
+function SchemaFiles({ departure, agents = false, preview = false }: { departure: SchemaDeparture; agents?: boolean; preview?: boolean }) {
   const language = currentAppLanguage();
   const schemaStrings = SCHEMA_EDITOR_STRINGS[language];
   const agentStrings = AGENT_EDITOR_STRINGS[language];
@@ -1339,6 +1350,7 @@ function SchemaFiles({ departure, agents = false }: { departure: SchemaDeparture
     else after();
   };
   useLayoutEffect(() => {
+    if (preview) return;
     departure.current = requestLeave;
     return () => { departure.current = null; };
   });
