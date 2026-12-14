@@ -1,6 +1,6 @@
 import { bindInteractiveSwipe, resistSwipe, shouldCommitSwipe, SWIPE_SETTLE } from "./useInteractiveSwipe.js";
 
-const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .hold-to-talk[aria-pressed="true"], .app-shell[inert], .pdf-viewer[data-writing="true"], .question-paper[data-panel-gesture], .question-paper[data-active-panel="controls"], .question-paper[data-active-panel="scheme"], .mobile-pdf-menu, .model-picker-menu, .paper-session-options';
+const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .hold-to-talk[aria-pressed="true"], .app-shell[inert], .pdf-viewer[data-writing="true"], .question-paper[data-panel-gesture="drag"], .question-paper[data-active-panel="controls"], .question-paper[data-active-panel="scheme"], .mobile-pdf-menu, .model-picker-menu, .paper-session-options';
 const OTHER_GESTURE = '.mobile-pdf-menu, .model-picker-menu, .subject-session-options, .paper-session-options, input, textarea, select, [data-gesture-exclude], .pdf-writing-toolbar, [role="slider"], [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle';
 
 function excludedTarget(target: Element): boolean {

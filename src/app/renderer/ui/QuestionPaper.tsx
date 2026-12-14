@@ -1,11 +1,11 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { useQuestionRepair } from "./question-repair.js";
 import { useSchemeRepair } from "./scheme-selection.js";
 import type { PdfSlot, PdfViewerErrorKind, SessionSummary } from "@shared/types.js";
 import { questionPdfUrl, schemePdfUrl } from "@shared/pdf-viewer.js";
-import type { PdfViewerHandle, ViewerOverlayInput } from "./PdfViewer.js";
+import type { PdfReadingPosition, PdfViewerHandle, ViewerOverlayInput } from "./PdfViewer.js";
 import type { SchemeSelectionProps } from "./scheme-selection.js";
 import { PdfViewer } from "./PdfViewer.js";
 import { currentPdfViewerLanguage, PDF_VIEWER_STRINGS } from "./pdf-viewer-strings.js";
@@ -121,7 +121,6 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   }, [handwriting, coverDrawing]);
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   const questionRef = useRef<PdfViewerHandle>(null);
-  const schemeRef = useRef<PdfViewerHandle>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const questionPaneRef = useRef<HTMLDivElement>(null);
   const bottomBarRef = useRef<HTMLDivElement>(null);
@@ -137,6 +136,8 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const [resizingPanel, setResizingPanel] = useState(false);
   const hasQuestion = Boolean(session.questionPdf) && suspendedSlot !== "question";
   const hasScheme = Boolean(session.schemePdf) && suspendedSlot !== "scheme";
+  const schemePosition = useMemo(() => createRef<PdfReadingPosition>(),
+    [subjectId, session.id, session.schemePdf?.sha256, hasScheme]);
   const hasComposer = !!composer;
   const schemeOpen = activePanel === "scheme" && hasScheme;
   const schemeClose = !narrowMobile && <button type="button" className="secondary-button paper-scheme-close" aria-label={S.closeScheme} title={S.closeScheme} onClick={() => onPanelChange("controls")}>×</button>;
@@ -407,11 +408,11 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const scheme = hasScheme && (narrowMobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className={narrowMobile ? "pdf-pane scheme-pane" : "pdf-pane scheme-pane paper-overlay"} role={narrowMobile ? "tabpanel" : undefined}
       aria-labelledby={narrowMobile ? "session-tab-scheme" : undefined} hidden={narrowMobile && !showScheme} data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
       {!narrowMobile && <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />}
-      {(schemeOpen || schemeRetained) && (repairUnit && repairTarget && onRepairChanged
+      {(schemeOpen || (schemeRetained && (!narrowMobile || showScheme))) && (repairUnit && repairTarget && onRepairChanged
         ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
             subjectId={subjectId} session={session} unit={repairUnit} onError={onError}
             onChanged={onRepairChanged} onClose={() => onPanelChange(null)} endActions={schemeClose} mobileStartActions={mobile && !narrowMobile && schemeOpen ? mobileSidebarToggle : undefined} blocked={repairBlocked || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} />
-        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} ref={schemeRef} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} mobileStartActions={mobile && !narrowMobile && schemeOpen ? mobileSidebarToggle : undefined} backgroundPaused={backgroundPaused || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} endActions={schemeClose} />)}
+        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} readingPosition={narrowMobile ? schemePosition : undefined} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} mobileStartActions={mobile && !narrowMobile && schemeOpen ? mobileSidebarToggle : undefined} backgroundPaused={backgroundPaused || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} endActions={schemeClose} />)}
     </div>;
   // The question viewer is mounted whenever the session claims a question PDF — including one that
   // is missing or corrupt on disk. That is deliberate: the viewer is what detects and reports the

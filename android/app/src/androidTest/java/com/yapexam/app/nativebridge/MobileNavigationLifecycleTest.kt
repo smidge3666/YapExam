@@ -238,6 +238,12 @@ class MobileNavigationLifecycleTest {
             waitFor("Back did not dismiss scheme") { yes("$paper.dataset.activePanel==='none'") }
             click(".paper-controls-toggle")
             waitFor("Grading selection was lost") { yes("$controls.dataset.open==='true' && !document.querySelector('#session-panel-grading').hidden") }
+            key(KeyEvent.KEYCODE_BACK)
+            waitFor("Back did not dismiss controls without opening navigation") {
+                yes("$paper.dataset.activePanel==='none' && $frame.classList.contains('rail-collapsed') && getComputedStyle($controls).visibility==='hidden'")
+            }
+            click(".paper-controls-toggle")
+            waitFor("Grading selection was lost after Back") { yes("$controls.dataset.open==='true' && !document.querySelector('#session-panel-grading').hidden") }
             click(".paper-panel-close")
             waitFor("Controls did not close") { yes("$paper.dataset.activePanel==='none' && getComputedStyle($controls).visibility==='hidden'") }
             drag(opened, question, 145f) {
@@ -248,6 +254,12 @@ class MobileNavigationLifecycleTest {
             }
             key(KeyEvent.KEYCODE_BACK)
             waitFor("Back did not close sidebar") { yes("$frame.classList.contains('rail-collapsed')") }
+            click(".paper-controls-toggle")
+            waitFor("Paper pane did not reopen after drawer Back") {
+                yes("$paper.dataset.activePanel==='controls' && $frame.classList.contains('rail-collapsed')")
+            }
+            key(KeyEvent.KEYCODE_BACK)
+            waitFor("Back did not close reopened paper pane") { yes("$paper.dataset.activePanel==='none' && $frame.classList.contains('rail-collapsed')") }
             click(".pdf-draw-toggle")
             waitFor("Writing controls did not appear") { yes("Boolean(document.querySelector('.mobile-writing-toolbar'))") }
             drag(opened, question, 145f) {

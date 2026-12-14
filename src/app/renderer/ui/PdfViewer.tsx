@@ -1,4 +1,4 @@
-import { forwardRef, useContext, useLayoutEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
+import { type RefObject, forwardRef, useContext, useLayoutEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { GradeReview, type SavedAnswerView } from "./AnswerPanel.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
@@ -29,6 +29,14 @@ import type { CoverInkController } from "./cover-ink.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
+
+/** A small in-memory bookmark, independent of the lifetime of the PDF reader. */
+export interface PdfReadingPosition {
+  zoom: number;
+  anchor: { page: number; fraction: number } | null;
+  left: number;
+  navigationRevision?: number;
+}
 
 export interface PdfViewerHandle { scrollToPage(page: number, top?: number, topOffset?: number, smoothDurationMs?: number): boolean; }
 
@@ -84,6 +92,7 @@ interface PdfViewerProps {
    */
   readonly endActions?: React.ReactNode;
   readonly schemeSelection?: SchemeSelectionProps;
+  readonly readingPosition?: RefObject<PdfReadingPosition | null>;
   readonly targetPage?: number;
   readonly navigationRevision?: number;
   /** Physical page count from the loaded document, independent of selected analysis range. */
@@ -92,7 +101,7 @@ interface PdfViewerProps {
 }
 
 /** One generic, instance-scoped PDF viewer. Question and scheme never share controller state. */
-export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, mobileStartActions, centerActions, overlay, handwriting, coverInk, drawingAllowed = true, onDrawTarget, onCurrentPage, endActions, schemeSelection, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, mobileStartActions, centerActions, overlay, handwriting, coverInk, drawingAllowed = true, onDrawTarget, onCurrentPage, endActions, schemeSelection, readingPosition, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
@@ -112,8 +121,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const [feedback, setFeedback] = useState<FeedbackTarget | null>(null);
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
   const [scale, setScale] = useState(1);
-  const [zoom, setZoom] = useState<number>(C.defaultZoom);
-  const zoomRef = useRef<number>(C.defaultZoom);
+  const [bookmark] = useState(() => readingPosition?.current);
+  const [zoom, setZoom] = useState<number>(bookmark?.zoom ?? C.defaultZoom);
+  const zoomRef = useRef<number>(zoom);
   const [current, setCurrent] = useState(1);
   const [metrics, setMetrics] = useState<ViewerMetrics | null>(null);
   const showMetrics = useSyncExternalStore(pdfMetricsPreference.subscribe, pdfMetricsPreference.getSnapshot);
@@ -132,8 +142,24 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useLayoutEffect(() => { onDrawTargetRef.current = onDrawTarget; onCurrentPageRef.current = onCurrentPage; }, [onDrawTarget, onCurrentPage]);
   useSchemeSelection(hostRef, schemeSelection, pages);
   useLayoutEffect(() => {
-    if (targetPage && pages.length) controllerRef.current?.scrollToPage(targetPage);
-  }, [targetPage, navigationRevision, pages]);
+    const controller = controllerRef.current;
+    if (!controller || !pages.length) return;
+    if (targetPage && (!bookmark || navigationRevision !== bookmark.navigationRevision)) {
+      controller.scrollToPage(targetPage);
+    } else if (bookmark) {
+      if (bookmark.anchor) controller.scrollToPage(bookmark.anchor.page, bookmark.anchor.fraction, 0);
+      controller.scrollElement.scrollLeft = bookmark.left;
+    }
+    if (!readingPosition) return;
+    return () => {
+      const scroll = controller.scrollElement;
+      if (!scroll.clientWidth) return;
+      readingPosition.current = {
+        zoom: zoomRef.current, left: scroll.scrollLeft, navigationRevision,
+        anchor: scroll.scrollTop > 0 ? controller.captureAnchor() : null,
+      };
+    };
+  }, [targetPage, navigationRevision, pages, bookmark, readingPosition]);
 
   useLayoutEffect(() => {
     const host = hostRef.current;

@@ -134,7 +134,7 @@ describe("mobile sidebar drawer swipe", () => {
     f.dispose();
   });
 
-  it.each(['[data-active-panel="controls"]', '[data-active-panel="scheme"]', '[data-panel-gesture]'])("never opens behind a paper pane %s", selector => {
+  it.each(['[data-active-panel="controls"]', '[data-active-panel="scheme"]', '[data-panel-gesture="drag"]'])("never opens behind a paper pane %s", selector => {
     const f = fixture();
     f.document.querySelector.mockImplementation(query => query.includes(selector) ? {} : null);
     expect(f.swipe(f.touch(120), f.touch(250)).move.defaultPrevented).toBe(false);

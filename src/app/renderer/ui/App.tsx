@@ -555,7 +555,21 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   });
   useLayoutEffect(() => {
     if (!isMobile()) return;
-    return bindMobileDrawerSwipe(() => drawerSwipe.current?.getCollapsed() ?? null, open => drawerSwipe.current?.setOpen(open));
+    const narrow = window.matchMedia("(max-width: 959px)");
+    let unbind: (() => void) | undefined;
+    const update = () => {
+      unbind?.();
+      if (!narrow.matches) return;
+      // Wide layouts can show both sides. Keep the selected paper tab when
+      // they become mutually exclusive, leaving a lone navigation drawer open.
+      if (document.querySelector('.question-paper:is([data-active-panel="controls"], [data-active-panel="scheme"])')) {
+        setShowPaperSidebar(false);
+      }
+      unbind = bindMobileDrawerSwipe(() => drawerSwipe.current?.getCollapsed() ?? null, open => drawerSwipe.current?.setOpen(open));
+    };
+    update();
+    narrow.addEventListener("change", update);
+    return () => { narrow.removeEventListener("change", update); unbind?.(); };
   }, []);
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>

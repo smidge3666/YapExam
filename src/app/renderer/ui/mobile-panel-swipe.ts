@@ -1,7 +1,7 @@
 import { bindInteractiveSwipe, resistSwipe, shouldCommitSwipe, SWIPE_SETTLE } from "./useInteractiveSwipe.js";
 
 const EXCLUDED = 'input, textarea, select, button, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], [data-gesture-exclude], .floating-audio-orb, .pdf-toolbar, .pdf-writing-toolbar, .answer-sheet-canvas, .scheme-selecting, .scheme-repair, .scheme-resize-handle';
-const BLOCKING = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .hold-to-talk[aria-pressed="true"], .pdf-viewer[data-writing="true"], .mobile-pdf-menu, .model-picker-menu, .paper-session-options, .app-frame:not(.rail-collapsed), .app-frame[data-drawer-motion], .app-shell[inert]';
+const BLOCKING = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .hold-to-talk[aria-pressed="true"], .pdf-viewer[data-writing="true"], .mobile-pdf-menu, .model-picker-menu, .paper-session-options, .app-frame:not(.rail-collapsed), .app-frame[data-drawer-motion="drag"], .app-shell[inert]';
 
 /** Let an oversized paper pan horizontally and leave controls and ink alone. */
 function acceptsTarget(host: HTMLElement, target: Element): boolean {
