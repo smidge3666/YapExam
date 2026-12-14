@@ -1,11 +1,16 @@
 import { createHash } from "node:crypto";
-import { readFile, readdir, rm, truncate, writeFile } from "node:fs/promises";
+import { copyFile, link, readFile, readdir, rm, truncate, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as digest from "./file-digest.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 import { COVER_UNIT_ID, type CoverInkSave } from "@shared/cover-preview.js";
 import { E } from "@shared/errors.js";
+
+vi.mock("node:fs/promises", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, copyFile: vi.fn(fs.copyFile) };
+});
 
 // Inject the selected path; validation, copy, pairing and manifest are exercised for real.
 const { appPaths } = await import("./paths.js");
@@ -28,6 +33,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.mocked(copyFile).mockReset();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -175,6 +181,60 @@ describe("session creation", () => {
       expect(schemeDone).toBe(true);
       expect(await readdir(join(root, "subjects", subjectId, "sessions"))).toEqual([]);
     } finally { hash.mockRestore(); }
+  });
+
+  // Change a real source between the import-time inspection and the path-based copy.
+  // The short-copy case leaves the source intact and a valid header in the private file.
+  function disruptCopy(path: string, other: string, fault: "swap" | "truncate" | "short copy") {
+    const copy = vi.mocked(copyFile);
+    const original = copy.getMockImplementation()!;
+    const finished: string[] = [];
+    copy.mockImplementation(async (source, target, mode) => {
+      if (source === path) {
+        if (fault === "swap") {
+          await unlink(path);
+          await link(other, path);
+        } else if (fault === "truncate") await truncate(path, 10);
+      }
+      await original(source, target, mode);
+      if (source === path && fault === "short copy") await truncate(target, 10);
+      finished.push(String(source));
+    });
+    return finished;
+  }
+
+  it.each(["swap", "truncate", "short copy"] as const)("drains both copies and removes a failed session on %s", async fault => {
+    const question = await choose("q.pdf");
+    const scheme = await choose("s.pdf");
+    const q = await store.registerSelectionForTest("question", question);
+    const s = await store.registerSelectionForTest("scheme", scheme);
+    const finished = disruptCopy(question, scheme, fault);
+    await expect(store.create({ subjectId, name: "Changed", pdfs: [
+      { slot: "question", selectionId: q }, { slot: "scheme", selectionId: s },
+    ] })).rejects.toThrow(/changed during import/);
+    expect(finished.sort()).toEqual([question, scheme]);
+    expect(await readdir(join(root, "subjects", subjectId, "sessions"))).toEqual([]);
+    expect((await subjects.get(subjectId))?.sessionCount).toBe(0);
+  });
+
+  it.each(["swap", "truncate", "short copy"] as const)("keeps the slot and manifest intact on replacement %s", async fault => {
+    const q = await chooseFor("question", "q.pdf");
+    const s = await chooseFor("scheme", "s.pdf");
+    const session = await store.create({ subjectId, name: "Original", pdfs: [
+      { slot: "question", selectionId: q!.selectionId }, { slot: "scheme", selectionId: s!.selectionId },
+    ] });
+    const dir = join(root, "subjects", subjectId, "sessions", session.id);
+    const manifest = await readFile(join(dir, "session.json"));
+    const replacement = await choose("replacement.pdf");
+    const other = await choose("other.pdf");
+    await writeFile(other, PDF.toString().replace("1.4", "1.7"));
+    const selectionId = await store.registerSelectionForTest("question", replacement);
+    disruptCopy(replacement, other, fault);
+    await expect(store.setPdf({ subjectId, sessionId: session.id, slot: "question", selectionId }))
+      .rejects.toThrow(/changed during import/);
+    expect(await readFile(join(dir, "question.pdf"))).toEqual(PDF);
+    expect(await readFile(join(dir, "session.json"))).toEqual(manifest);
+    expect((await readdir(dir)).sort()).toEqual(["question.pdf", "scheme.pdf", "session.json"]);
   });
 
   it("rejects a duplicate slot", async () => {

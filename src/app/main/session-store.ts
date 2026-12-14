@@ -96,8 +96,8 @@ export class SessionStore {
       // The copies are independent, but both must settle before failure
       // cleanup can safely remove the new session directory.
       const [q, s] = await Promise.allSettled([
-        copyPdfAtomic(question.path, `${destination}/question.pdf`),
-        copyPdfAtomic(scheme.path, `${destination}/scheme.pdf`),
+        copyPdfAtomic(qStat, `${destination}/question.pdf`),
+        copyPdfAtomic(sStat, `${destination}/scheme.pdf`),
       ]);
       if (q.status === "rejected") throw q.reason;
       if (s.status === "rejected") throw s.reason;
@@ -221,13 +221,13 @@ export class SessionStore {
     }
     // Re-validated at the moment of use, not just when the dialog closed: a file can be replaced
     // between the pick and the copy, and an over-size or non-PDF file must be refused either way.
-    await pdfInfo(selection.path);
+    const source = await pdfInfo(selection.path);
 
     const destination = sessionDir(this.paths, input.subjectId, input.sessionId);
     await ensureDir(destination);
     const target = `${destination}/${input.slot}.pdf`;
     // Atomic replace: the reader either sees the previous complete file or the new complete one.
-    const info = await copyPdfAtomic(selection.path, target);
+    const info = await copyPdfAtomic(source, target);
 
     const ref: PdfRef = { fileName: `${input.slot}.pdf`, bytes: info.bytes, sha256: info.sha256 };
     if (input.slot === "question")
