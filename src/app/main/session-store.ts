@@ -1,5 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
-import { extname } from "node:path";
+import { randomBytes } from "node:crypto";
 import type {
   CreateSessionInput,
   PdfPairingStatus,
@@ -9,7 +8,7 @@ import type {
 } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
 import { assertId, sessionDir, sessionFile, sessionsDir } from "./paths.js";
-import { copyAtomic, ensureDir, newId, pdfInfo, readJson, writeJsonAtomic } from "./fs.js";
+import { copyPdfAtomic, ensureDir, newId, pdfInfo, readJson, writeJsonAtomic } from "./fs.js";
 import { SubjectStore } from "./subject-store.js";
 import { parsePageRange } from "./analysis/page-range.js";
 import { countPdfPages } from "./analysis/pdf-page-count.js";
@@ -25,7 +24,6 @@ interface PendingSelection {
   readonly createdAt: number;
 }
 
-const MAX_PDF_BYTES = 200 * 1024 * 1024;
 const SELECTION_TTL_MS = 10 * 60 * 1000;
 
 export class SessionStore {
@@ -39,7 +37,7 @@ export class SessionStore {
     const picked = await pickFile();
     if (picked === null) return null;
     const path = typeof picked === "string" ? picked : picked.path;
-    const info = await pdfInfoChecked(path);
+    const info = await pdfInfo(path);
     const fileName = typeof picked === "string" ? info.fileName : picked.fileName.trim() || info.fileName;
     const selectionId = randomBytes(18).toString("hex");
     this.#pending.set(selectionId, { slot, path, fileName, createdAt: Date.now() });
@@ -86,10 +84,7 @@ export class SessionStore {
 
     const question = bySlot.get("question")!;
     const scheme = bySlot.get("scheme")!;
-    const questionInfo = await pdfInfoChecked(question.path);
-    const schemeInfo = await pdfInfoChecked(scheme.path);
-    const qStat = await import("node:fs/promises").then(({ stat }) => stat(question.path));
-    const sStat = await import("node:fs/promises").then(({ stat }) => stat(scheme.path));
+    const [qStat, sStat] = await Promise.all([pdfInfo(question.path), pdfInfo(scheme.path)]);
     if (qStat.dev === sStat.dev && qStat.ino === sStat.ino) {
       throw Object.assign(new Error("Question and scheme must be different files"), { code: "E_SAME_FILE" });
     }
@@ -98,8 +93,14 @@ export class SessionStore {
     const destination = sessionDir(this.paths, input.subjectId, id);
     await ensureDir(destination);
     try {
-      await copyAtomic(question.path, `${destination}/question.pdf`);
-      await copyAtomic(scheme.path, `${destination}/scheme.pdf`);
+      // The copies are independent, but both must settle before failure
+      // cleanup can safely remove the new session directory.
+      const [q, s] = await Promise.allSettled([
+        copyPdfAtomic(qStat, `${destination}/question.pdf`),
+        copyPdfAtomic(sStat, `${destination}/scheme.pdf`),
+      ]);
+      if (q.status === "rejected") throw q.reason;
+      if (s.status === "rejected") throw s.reason;
       // Slot assignment is explicit; filenames are never guessed or used to warn.
       const pairing = { status: "unknown" as const, note: null };
       const session: StoredSession = {
@@ -108,8 +109,8 @@ export class SessionStore {
         subjectId: input.subjectId,
         name: input.name.trim(),
         createdAt: new Date().toISOString(),
-        questionPdf: { fileName: "question.pdf", bytes: questionInfo.bytes, sha256: questionInfo.sha256 },
-        schemePdf: { fileName: "scheme.pdf", bytes: schemeInfo.bytes, sha256: schemeInfo.sha256 },
+        questionPdf: { fileName: "question.pdf", ...q.value },
+        schemePdf: { fileName: "scheme.pdf", ...s.value },
         pairing: pairing.status,
         pairingNote: pairing.note,
         // Default selection is All pages, which is a real selection and the value the analysis
@@ -184,7 +185,7 @@ export class SessionStore {
    * Named `ForTest` and deliberately not used by any product path.
    */
   async registerSelectionForTest(slot: PdfSlot, path: string): Promise<string> {
-    const info = await pdfInfoChecked(path);
+    const info = await pdfInfo(path);
     const selectionId = randomBytes(18).toString("hex");
     this.#pending.set(selectionId, { slot, path, fileName: info.fileName, createdAt: Date.now() });
     this.prune();
@@ -220,13 +221,13 @@ export class SessionStore {
     }
     // Re-validated at the moment of use, not just when the dialog closed: a file can be replaced
     // between the pick and the copy, and an over-size or non-PDF file must be refused either way.
-    const info = await pdfInfoChecked(selection.path);
+    const source = await pdfInfo(selection.path);
 
     const destination = sessionDir(this.paths, input.subjectId, input.sessionId);
     await ensureDir(destination);
     const target = `${destination}/${input.slot}.pdf`;
     // Atomic replace: the reader either sees the previous complete file or the new complete one.
-    await copyAtomic(selection.path, target);
+    const info = await copyPdfAtomic(source, target);
 
     const ref: PdfRef = { fileName: `${input.slot}.pdf`, bytes: info.bytes, sha256: info.sha256 };
     if (input.slot === "question")
@@ -331,11 +332,3 @@ export class SessionStore {
     for (const [id, value] of this.#pending) if (now - value.createdAt > SELECTION_TTL_MS) this.#pending.delete(id);
   }
 }
-
-async function pdfInfoChecked(path: string) {
-  if (extname(path).toLowerCase() !== ".pdf") throw Object.assign(new Error("Choose a PDF file"), { code: "E_NOT_A_PDF" });
-  const info = await pdfInfo(path);
-  if (info.bytes <= 0 || info.bytes > MAX_PDF_BYTES) throw Object.assign(new Error("PDF must be smaller than 200 MB"), { code: "E_PDF_TOO_LARGE" });
-  return info;
-}
-

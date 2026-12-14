@@ -559,7 +559,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   });
 
   handle("practice:list", async () => getPractice().list());
-  handle("practice:detail", async ({ id }) => getPractice().detail(id));
+  handle("practice:detail", async ({ id, displayOnly }) => getPractice().detail(id, displayOnly === true ? "display" : "full"));
   handle("practice:lookup", async (request, peer) => {
     if (!peer) throw appError(E.INVALID, "Request denied.");
     // Bookmark state is a quiet, local check; unsettled source evidence isn't an error toast.

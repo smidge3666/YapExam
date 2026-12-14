@@ -1,3 +1,4 @@
+import { encodeBase64 } from "@shared/base64.js";
 import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { E } from "@shared/errors.js";
@@ -331,15 +332,8 @@ export function ReadOnlyAnswerPanel({ address, unit, close, onSavedChange }: { a
   </section>;
 }
 
-// Electron's existing CSP admits data images, not blob images. Keep the preview
-// in renderer memory only, and encode in chunks to avoid argument-count limits.
 export function inkPreviewUrl(bytes: ArrayBuffer): string {
-  const data = new Uint8Array(bytes);
-  let encoded = "data:image/png;base64,";
-  for (let offset = 0; offset < data.length; offset += 0x6000) {
-    encoded += btoa(String.fromCharCode(...data.subarray(offset, offset + 0x6000)));
-  }
-  return encoded;
+  return "data:image/png;base64," + encodeBase64(new Uint8Array(bytes));
 }
 
 export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, onNavigateSaveFailed, initialAnswerRevision, sessionVoice, voiceFresh = false, onVoiceFreshChange }: {

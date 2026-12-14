@@ -16,6 +16,10 @@ export type PracticeSnapshot = {
   capture: 'automatic' | 'reviewed'; gradingBlock: string | null;
   originalGrade: { score: number; max: number } | null; digest: string;
 };
+/** Grading-only pages never appear in a card's prompt or revealed rubric. */
+export function isFullPageEvidence(asset: Pick<PracticeAsset, "evidenceKind" | "figureId" | "pageKey">): boolean {
+  return !!asset.evidenceKind && asset.figureId === `source-page-${asset.pageKey}`;
+}
 export function practiceVisualEvidenceReady(card: {
   unit: GradableUnit; schemaVisionGrading?: boolean;
   snapshotVersion?: 4;
@@ -71,8 +75,10 @@ export type PracticeCard = Omit<PracticeSnapshot, 'assets'> & {
   assets: Omit<PracticeAsset, 'bytes'>[];
 };
 export type PracticeDetail = PracticeCard & { images: PracticeAsset[] };
+/** Comparison data only. Full-page grading bytes stay in the capture and store. */
+export type PracticePreview = Pick<PracticeDetail, 'unit' | 'stimuli' | 'schemaDigest' | 'schemaLanguage' | 'gradingBlock' | 'images'>;
 export type PracticeSaveRequest = AnswerAddress & { expected?: { id: string; revision: number }; regions?: PracticeRegion[]; distinct?: boolean };
-export type PracticeSaveResult = { kind: 'saved' | 'unchanged'; card: PracticeCard } | { kind: 'update'; card: PracticeCard; preview: PracticeSnapshot } | { kind: 'conflict'; card: PracticeCard; candidates: PracticeCard[]; preview: PracticeSnapshot };
+export type PracticeSaveResult = { kind: 'saved' | 'unchanged'; card: PracticeCard } | { kind: 'update'; card: PracticeCard; preview: PracticePreview } | { kind: 'conflict'; card: PracticeCard; candidates: PracticeCard[]; preview: PracticePreview };
 export type PracticeDeleteChoice = 'keep' | 'delete';
 export type PracticeReviewRequest = { id: string; revision: number; attemptId: string; answer: string; kind: 'known' | 'again' };
 

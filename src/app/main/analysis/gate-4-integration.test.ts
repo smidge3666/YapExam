@@ -18,7 +18,7 @@ import { visionPage } from "../test-support/vision-page.js";
  */
 
 import { createServer, type Server } from "node:http";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -610,6 +610,68 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
 });
 
 describe("Gate 4 — nothing calls a model before an explicit Start", () => {
+  it.each(["question", "scheme"] as const)("preserves the run and saved scope if the %s digest hits unreadable scan data", async slot => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession(1);
+    try {
+      const path = join(f.dir, `${slot}.pdf`);
+      await copyFile("fixtures/40-scan.pdf", path);
+      const harness = await seedCommittedPage(f.service, { pageNumber: 1, box: { x: 10, y: 20, width: 30, height: 40 } });
+      f.service.beginAgentLogVisit(SUBJECT, SESSION, 1)();
+      await f.service.setPageRanges(SUBJECT, SESSION, { question: null, scheme: null });
+      const before = await harness.snapshot(AnalysisManifestDoc, BACKGROUND_CONTEXT);
+      const admit = vi.spyOn(f.service, "startAdmitted");
+      const saveRanges = vi.spyOn(f.service, "setPageRanges");
+      const requested: string[] = [];
+      const ipc = installHandlers(f.service, f.paths, endpoint);
+      blankRaster(f, requested);
+      const start = () => ipc.invoke("analysis:start", {
+        subjectId: SUBJECT, sessionId: SESSION, questionPageRange: "1", schemePageRange: "1",
+        questionPageCount: slot === "question" ? 40 : 1, schemePageCount: slot === "scheme" ? 40 : 1,
+      });
+
+      // PDF.js can count the scan without touching this byte. The sequential hash cannot.
+      const probe = await open(path, "r");
+      const prototype: FileHandle = Object.getPrototypeOf(probe);
+      await probe.close();
+      const original = prototype.read;
+      const positions = new WeakMap<FileHandle, number>();
+      const badByte = 16 * 1024 * 1024;
+      const read = vi.spyOn(prototype, "read").mockImplementation(function (this: FileHandle, ...args: unknown[]) {
+        const [, , length, position] = args;
+        const offset = typeof position === "number" ? position : positions.get(this) ?? 0;
+        if (typeof length === "number" && offset <= badByte && offset + length > badByte)
+          return Promise.reject(new Error(`I/O failure reading ${path}`));
+        return Reflect.apply(original, this, args).then((result: Awaited<ReturnType<FileHandle["read"]>>) => {
+          if (position == null) positions.set(this, offset + result.bytesRead);
+          return result;
+        });
+      });
+      try {
+        const label = slot === "question" ? "Question paper" : "Answer scheme";
+        await expect(start()).rejects.toMatchObject({
+          code: "E_INVALID", message: `${label}: could not verify the entire PDF.`, detail: null,
+        });
+      } finally { read.mockRestore(); }
+      expect(admit).not.toHaveBeenCalled();
+      expect(saveRanges).not.toHaveBeenCalled();
+      expect(await harness.snapshot(AnalysisManifestDoc, BACKGROUND_CONTEXT)).toEqual(before);
+      expect(requested).toEqual([]);
+      expect(endpoint.calls).toEqual([]);
+
+      await expect(start()).resolves.toMatchObject({ status: "running" });
+      await f.service.runnerForTest(SUBJECT, SESSION)!.waitForIdle();
+      expect(admit).toHaveBeenCalledTimes(1);
+      expect(requested.sort()).toEqual(["q:01", "s:01"]);
+      expect(await f.service.manifest(SUBJECT, SESSION)).toMatchObject({
+        questionSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+        schemeSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+        pageRanges: { question: "1", scheme: "1" },
+      });
+      expect(endpoint.calls).toEqual([]);
+    } finally { await f.service.closeAll(); await endpoint.close(); }
+  });
+
   it.each(["finish", "reenter", "stop"] as const)("detached pending Retry can %s without losing the active Harness", async action => {
     const endpoint = await startCountingEndpoint();
     const f = await openSession();

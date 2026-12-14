@@ -28,6 +28,7 @@ function fixture(overrides: Partial<CapacitorBridge> = {}) {
     fsStat: vi.fn(async () => ({ kind: "file" as const, size: 4, mode: 0o600, mtimeMs: 1, ctimeMs: 2 })),
     fsReaddir: vi.fn(async () => ({ entries: ["file"] })),
     fsMkdir: vi.fn(async () => {}),
+    fsCopyFile: vi.fn(async () => {}),
     fsSha256: vi.fn(async () => ({ sha256: "a".repeat(64) })),
     fsReadFile: vi.fn(async () => ({ bytes: base64 })),
     fsReadRange: vi.fn(async () => ({ bytes: base64 })),
@@ -133,7 +134,12 @@ describe("Capacitor filesystem and driver assembly", () => {
     mobileFs.setMobileFsBackend(createCapacitorFsBackend(f.bridge));
     try {
       await mobileFs.copyFile(file, file + "-copy");
-      expect(f.rpc.fsWriteFile).toHaveBeenCalledWith({ path: file + "-copy", bytes: base64, mode: 0o600 });
+      expect(f.rpc.fsCopyFile).toHaveBeenCalledWith({ from: file, to: file + "-copy", mode: 0o600 });
+      expect(f.rpc.fsReadFile).not.toHaveBeenCalled();
+      expect(f.rpc.fsWriteFile).not.toHaveBeenCalled();
+      f.rpc.fsCopyFile.mockRejectedValueOnce(fsError("ENOSPC"));
+      await expect(mobileFs.copyFile(file, file + "-copy")).rejects.toMatchObject({ code: "ENOSPC" });
+      expect(f.rpc.fsReadFile).not.toHaveBeenCalled();
       await mobileFs.writeFile(file, bytes);
       expect(f.rpc.fsWriteFile).toHaveBeenCalledWith({ path: file, bytes: base64, mode: 0o600 });
       await mobileFs.writeFile(file + "-new", bytes, { mode: 0o100640 });
@@ -181,6 +187,16 @@ describe("Capacitor filesystem and driver assembly", () => {
   it("handles base64 for larger binary data without stack overflow", () => {
     const large = Uint8Array.from({ length: 200000 }, (_, i) => i % 256);
     expect(decodeBase64(encodeBase64(large))).toEqual(large);
+    const descriptor = Object.getOwnPropertyDescriptor(Uint8Array.prototype, "toBase64");
+    if (descriptor) Object.defineProperty(Uint8Array.prototype, "toBase64", { value: undefined });
+    try {
+      for (const n of [0, 1, 2, 3, 0x6000, 0x6001, 199999]) {
+        const view = large.subarray(1, n + 1);
+        expect(encodeBase64(view)).toBe(Buffer.from(view).toString("base64"));
+      }
+    } finally {
+      if (descriptor) Object.defineProperty(Uint8Array.prototype, "toBase64", descriptor);
+    }
   });
 });
 

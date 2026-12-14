@@ -63,7 +63,7 @@ import { AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferen
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
 import type { AnswerAddress, VoiceCode } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
-import type { PracticeCard, PracticeRegion, PracticeSnapshot, PracticeDeleteChoice } from "@shared/practice.js";
+import type { PracticeCard, PracticeRegion, PracticePreview, PracticeDeleteChoice } from "@shared/practice.js";
 import { Practice, PracticeContextPreview, PracticeUpdatePreview } from "./Practice.js";
 import { PRACTICE_STRINGS } from "../i18n.js";
 import { isMobile, isMobileAppActive, isMobileDrawer, registerMobileShell, registerMobilePaper } from "../mobile-lifecycle.js";
@@ -2185,7 +2185,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const [practiceLookup, setPracticeLookup] = useState<{address: AnswerAddress; card: PracticeCard | null} | null>(null);
   const [practiceBusy, setPracticeBusy] = useState(false);
   const practiceLock = useRef(false);
-  const [practicePreview, setPracticePreview] = useState<{ card: PracticeCard; candidates: PracticeCard[]; preview: PracticeSnapshot; address: AnswerAddress; regions?: PracticeRegion[]; conflict: boolean } | null>(null);
+  const [practicePreview, setPracticePreview] = useState<{ card: PracticeCard; candidates: PracticeCard[]; preview: PracticePreview; address: AnswerAddress; regions?: PracticeRegion[]; conflict: boolean } | null>(null);
   const [practiceRemove, setPracticeRemove] = useState<PracticeCard | null>(null);
   const [practiceError, setPracticeError] = useState<string | null>(null);
   const [contextReview, setContextReview] = useState<{ address: AnswerAddress; regions: PracticeRegion[] } | null>(null);

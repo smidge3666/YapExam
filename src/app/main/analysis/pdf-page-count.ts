@@ -17,63 +17,111 @@
  * catalogue and page tree, and main must not evaluate anything a PDF contains.
  */
 
+import { open, stat, type FileHandle } from "node:fs/promises";
+import { MAX_PDF_BYTES } from "../fs.js";
 import { log } from "../logger.js";
 
-/** Pages found in a PDF, or `null` when the file could not be read or parsed. */
-export async function countPdfPages(path: string): Promise<number | null> {
-  let bytes: Uint8Array;
-  try {
-    const { readFile } = await import("node:fs/promises");
-    bytes = new Uint8Array(await readFile(path));
-  } catch (error) {
-    log.warn("analysis.pdf.count_failed", "Could not read a PDF to count its pages", {
-      reason: error instanceof Error ? error.name : "unknown",
-    });
-    return null;
-  }
+const CHUNK = 8 * 1024;
 
+/** PDF.js may merge adjacent ranges, especially during recovery. Bound
+ * each bridge operation and never pass it a partial or pooled buffer. */
+async function readRange(file: FileHandle, size: number, begin = 0, end = size, limit = size): Promise<Uint8Array> {
+  if (!Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || begin < 0 || begin >= end || end > size)
+    throw new Error("Invalid PDF range");
+  const bytes = new Uint8Array(end - begin);
+  for (let offset = 0; offset < bytes.length;) {
+    const { bytesRead } = await file.read(bytes, offset, Math.min(bytes.length - offset, limit), begin + offset);
+    if (!bytesRead) throw new Error("Unexpected end of PDF");
+    offset += bytesRead;
+  }
+  return bytes;
+}
+
+/** Pages found in a PDF, or null if parsing, range I/O or release fails. */
+export async function countPdfPages(path: string): Promise<number | null> {
+  let file: FileHandle | undefined;
   let task: ReturnType<PdfjsModule["getDocument"]> | undefined;
   let count: number | null = null;
+  let stopped = false;
+  let pending = Promise.resolve();
+  let failureTimer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const handle = await open(path, "r");
+    file = handle;
+    const before = await handle.stat();
+    const { size } = before;
+    if (!before.isFile() || size < 1 || size > MAX_PDF_BYTES) throw new Error("Invalid PDF size");
     const pdfjs = await loadPdfjs();
-    // `data` is copied by PDF.js; `disableFontFace`, `isEvalSupported` and `isOffscreenCanvasSupported`
-    // keep this to structure-only parsing. No page content is rendered or executed.
+    // A single owned read is cheaper than many range requests for small
+    // desktop papers. The mobile bridge always avoids large base64 payloads.
+    let source;
+    let readFailed = false;
+    let rejectRange!: (reason: unknown) => void;
+    const failure = new Promise<never>((_, reject) => { rejectRange = reject; });
+    if (size <= (pdfjs.mobile ? CHUNK : 8 * 1024 * 1024)) {
+      source = { data: await readRange(handle, size) };
+    } else {
+      const range = new pdfjs.PDFDataRangeTransport(size, null);
+      range.requestDataRange = (begin, end) => {
+        pending = pending.then(async () => {
+          if (stopped) return;
+          let bytes: Uint8Array | undefined;
+          if (!readFailed) {
+            try { bytes = await readRange(handle, size, begin, end, 256 * 1024); }
+            catch (error) {
+              readFailed = true;
+              // During xref recovery PDF.js can wait for the entire stream
+              // even after a range rejects. Bound that failure path too.
+              failureTimer = setTimeout(() => rejectRange(error), 500);
+            }
+          }
+          // The pinned PDF.js transport has no error callback. Report a
+          // truncated chunk (neither aligned nor ending at EOF) to reject
+          // the pending request before destroying the worker. Never accept
+          // a count after a failed read, even if the parser recovers.
+          if (!stopped) range.onDataRange(begin, bytes ?? new Uint8Array(size - begin === 1 ? 2 : 1));
+        }).catch(rejectRange);
+      };
+      range.abort = () => { stopped = true; };
+      source = { range, rangeChunkSize: CHUNK };
+    }
     task = pdfjs.getDocument({
-      data: bytes,
+      ...source,
       isEvalSupported: false,
       disableFontFace: true,
       disableAutoFetch: true,
       disableStream: true,
-    } as Parameters<typeof pdfjs.getDocument>[0]);
-
-    const pages = (await task.promise).numPages;
-    if (!Number.isInteger(pages) || pages < 1) {
-      log.warn("analysis.pdf.count_unavailable", "A PDF reported no pages", {});
-    } else {
-      count = pages;
-    }
+    });
+    const { numPages } = await Promise.race([task.promise, failure]);
+    if (readFailed) throw new Error("PDF range unavailable");
+    const after = await stat(path);
+    if (before.dev !== after.dev || before.ino !== after.ino || size !== after.size ||
+        before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs)
+      throw new Error("PDF changed during page count");
+    if (Number.isInteger(numPages) && numPages > 0) count = numPages;
   } catch (error) {
-    // A damaged or encrypted file is a real answer ("cannot verify"), not a crash: the caller
-    // refuses the run rather than analysing pages it cannot confirm exist.
-    log.warn("analysis.pdf.count_failed", "A PDF could not be parsed to count its pages", {
+    log.warn("analysis.pdf.count_failed", "Could not verify a PDF page count", {
       reason: error instanceof Error ? error.name : "unknown",
     });
   } finally {
-    // Cleanup is page-cache eviction, not document/worker destruction. Even a failed load
-    // owns a task that must be released. Refuse verification if release itself fails.
-    if (task) {
-      try { await task.destroy(); }
-      catch (error) {
-        log.error("analysis.pdf.count_release_failed", "Could not release the PDF after counting its pages", error, {});
-        count = null;
-      }
+    stopped = true;
+    await pending;
+    clearTimeout(failureTimer);
+    try { await task?.destroy(); }
+    catch (error) {
+      log.error("analysis.pdf.count_release_failed", "Could not release PDF parser", error, {});
+      count = null;
     }
+    try { await file?.close(); }
+    catch { count = null; }
   }
   return count;
 }
 
 /** The slice of the installed PDF.js surface this module uses. */
 interface PdfjsModule {
+  mobile?: boolean;
+  PDFDataRangeTransport: typeof import("pdfjs-dist").PDFDataRangeTransport;
   getDocument(source: unknown): { promise: Promise<{ readonly numPages: number }>; destroy(): Promise<void> };
 }
 

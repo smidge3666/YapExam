@@ -108,7 +108,7 @@ export interface IpcContract {
   "subject:delete": { request: { subjectId: string; choice?: P.PracticeDeleteChoice; expectedCount?: number }; response: void };
 
   "practice:list": { request: void; response: P.PracticeCard[] };
-  "practice:detail": { request: { id: string }; response: P.PracticeDetail | null };
+  "practice:detail": { request: { id: string; displayOnly?: boolean }; response: P.PracticeDetail | null };
   "practice:lookup": { request: V.AnswerAddress; response: P.PracticeCard | null };
   "practice:save": { request: P.PracticeSaveRequest; response: P.PracticeSaveResult };
   "practice:remove": { request: { id: string; revision: number }; response: void };

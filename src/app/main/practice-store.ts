@@ -3,8 +3,8 @@ import { stat } from "node:fs/promises";
 import type { SqlDatabase } from "./sql-database.js";
 import { openNodeSqlDatabase } from "./sql-database-node.js";
 import type { StoredGrade } from "@shared/analysis.js";
-import type { PracticeAssessment, PracticeAsset, PracticeCard, PracticeDeleteChoice, PracticeDetail, PracticeReviewRequest, PracticeSaveRequest, PracticeSaveResult, PracticeSnapshot } from "@shared/practice.js";
-import { practiceVisualEvidenceReady } from "@shared/practice.js";
+import type { PracticeAssessment, PracticeAsset, PracticeCard, PracticeDeleteChoice, PracticeDetail, PracticePreview, PracticeReviewRequest, PracticeSaveRequest, PracticeSaveResult, PracticeSnapshot } from "@shared/practice.js";
+import { isFullPageEvidence, practiceVisualEvidenceReady } from "@shared/practice.js";
 import type { Subject } from "@shared/types.js";
 import { E } from "@shared/errors.js";
 import { newId } from "./fs.js";
@@ -35,6 +35,11 @@ const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(
     .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => [k, canonical(v)])) : value;
 const json = (value: unknown) => JSON.stringify(canonical(value));
 const withoutBytes = ({ bytes: _bytes, ...metadata }: PracticeAsset) => metadata;
+
+function comparisonPreview(snapshot: PracticeSnapshot): PracticePreview {
+  const { unit, stimuli, schemaDigest, schemaLanguage, gradingBlock, assets } = snapshot;
+  return { unit, stimuli, schemaDigest, schemaLanguage, gradingBlock, images: assets.filter(asset => !isFullPageEvidence(asset)) };
+}
 
 /** Material digest excludes provenance, generated asset IDs and raster encoding. The
  * capture service establishes the visual digest from the actual source pixels.
@@ -137,7 +142,7 @@ function validatedSnapshot(s: PracticeSnapshot, r: PracticeSaveRequest): Practic
 }
 
 type CardRow = { id: string; data: string };
-type AssetRow = { assetId: string; bytes: Uint8Array };
+type AssetRow = { assetId: string; bytes: Uint8Array | null; size?: number; checksum?: string | null };
 type AttemptRequest = { id: string; revision: number; attemptId: string; answer: string };
 
 /** Main-only store. Image bytes and card metadata share one transaction and
@@ -149,7 +154,7 @@ export class PracticeStore {
     const db = await openDb(practiceDatabaseFile(paths));
     try {
       const version = (await db.get("PRAGMA user_version"))?.user_version;
-      if (version !== 0 && version !== 4) fail("Unsupported practice database version. A fresh workspace is required.", E.INTERNAL);
+      if (version !== 0 && version !== 4 && version !== 5) fail("Unsupported practice database version. A fresh workspace is required.", E.INTERNAL);
       await db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;");
       if (version === 0) await db.transaction(() => db.exec(`
         CREATE TABLE cards (
@@ -174,6 +179,20 @@ export class PracticeStore {
         ) STRICT;
         PRAGMA user_version=4;
       `));
+      // Additive upgrade. Leave existing cards and their original inline images
+      // untouched. New full-page evidence can be shared across saved subparts.
+      if (version !== 5) await db.transaction(() => db.exec(`
+        CREATE TABLE page_images (
+          checksum TEXT PRIMARY KEY, bytes BLOB NOT NULL
+        ) STRICT;
+        CREATE TABLE page_refs (
+          cardId TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+          assetId TEXT NOT NULL, checksum TEXT NOT NULL REFERENCES page_images(checksum),
+          PRIMARY KEY(cardId, assetId)
+        ) STRICT;
+        CREATE INDEX page_refs_checksum ON page_refs(checksum);
+        PRAGMA user_version=5;
+      `));
       return new PracticeStore(paths, db);
     } catch (error) {
       await db.close();
@@ -187,7 +206,7 @@ export class PracticeStore {
     let card: PracticeCard;
     try { card = JSON.parse(row.data) as PracticeCard; }
     catch { return fail("Invalid stored practice card.", E.INTERNAL); }
-    if (!card || card.id !== row.id || !Array.isArray(card.assets) ||
+    if (!card || card.id !== row.id || !Array.isArray(card.assets) || card.assets.length > MAX_ASSETS ||
         typeof card.practiceSubjectKey !== "string" || (card.liveSubjectId !== null && card.liveSubjectId !== card.practiceSubjectKey) ||
         !card.source || !SHA.test(card.source.questionSha256) || !bounded(card.source.locator, 4096) ||
         !card.unit || !bounded(card.unit.questionText, MAX_CARD_BYTES) || !validRubric(card) ||
@@ -219,7 +238,24 @@ export class PracticeStore {
   }
   private async insertAssets(id: string, assets: PracticeAsset[]): Promise<void> {
     await this.db.run("DELETE FROM assets WHERE cardId=?", [id]);
-    for (const asset of assets) await this.db.run("INSERT INTO assets(cardId,assetId,bytes) VALUES(?,?,?)", [id, asset.id, asset.bytes]);
+    const removed = await this.db.run("DELETE FROM page_refs WHERE cardId=?", [id]);
+    for (const asset of assets) {
+      if (!isFullPageEvidence(asset)) {
+        await this.db.run("INSERT INTO assets(cardId,assetId,bytes) VALUES(?,?,?)", [id, asset.id, asset.bytes]);
+        continue;
+      }
+      // Compare in SQLite so a damaged shared row cannot silently invalidate
+      // a new card. Only a verified, exact SHA-256 match may supply these bytes.
+      await this.db.run(`INSERT INTO page_images(checksum,bytes) VALUES(?,?)
+        ON CONFLICT(checksum) DO UPDATE SET bytes=excluded.bytes
+        WHERE page_images.bytes<>excluded.bytes`, [asset.checksum, asset.bytes]);
+      await this.db.run("INSERT INTO page_refs(cardId,assetId,checksum) VALUES(?,?,?)", [id, asset.id, asset.checksum]);
+    }
+    if (removed.changes) await this.pruneImages();
+  }
+  private async pruneImages(): Promise<void> {
+    // Always inside the same transaction as the last reference removal.
+    await this.db.run("DELETE FROM page_images WHERE NOT EXISTS (SELECT 1 FROM page_refs WHERE page_refs.checksum=page_images.checksum)");
   }
   private async checkDeletion(subjectId: string): Promise<void> {
     if (await this.deleting(subjectId))
@@ -248,15 +284,42 @@ export class PracticeStore {
     const rows = (await this.db.all("SELECT id,data FROM cards ORDER BY rowid DESC")) as CardRow[];
     return rows.map(r => this.decode(r));
   }
-  async detail(id: string): Promise<PracticeDetail | null> {
+  async detail(id: string, mode: "full" | "display" = "full"): Promise<PracticeDetail | null> {
     return this.db.transaction(async () => {
       const card = await this.read(id);
       if (!card) return null;
-      const rows = (await this.db.all("SELECT assetId,bytes FROM assets WHERE cardId=?", [id])) as AssetRow[];
-      const lookup = new Map(rows.map(r => [r.assetId, r.bytes]));
-      const images = card.assets.map(a => ({ ...a, bytes: lookup.get(a.id)! }));
-      if (rows.length !== images.length || !images.every(validAsset))
-        return fail("Practice image data is missing or damaged.", E.INTERNAL);
+      // Keep metadata and check references even in the display projection.
+      // A full read (including every grade) verifies every byte. Older databases
+      // may have full pages in assets, so project those out in SQL as well.
+      const hidden = mode === "display" ? card.assets.filter(isFullPageEvidence).map(a => a.id) : [];
+      const projection = hidden.length ? `CASE WHEN assetId NOT IN (${hidden.map(() => "?").join(",")}) THEN bytes END` : "bytes";
+      const rows = mode === "display"
+        ? await this.db.all<AssetRow>(`
+            SELECT assetId, ${projection} AS bytes, length(bytes) AS size, NULL AS checksum FROM assets WHERE cardId=?
+            UNION ALL
+            SELECT r.assetId, NULL, length(p.bytes), r.checksum
+            FROM page_refs r JOIN page_images p ON p.checksum=r.checksum WHERE r.cardId=?`, [...hidden, id, id])
+        : await this.db.all<AssetRow>(`
+            SELECT assetId,bytes FROM assets WHERE cardId=?
+            UNION ALL
+            SELECT r.assetId,p.bytes FROM page_refs r JOIN page_images p ON p.checksum=r.checksum WHERE r.cardId=?`, [id, id]);
+      const lookup = new Map(rows.map(r => [r.assetId, r]));
+      const images: PracticeAsset[] = [];
+      let total = 0;
+      for (const a of card.assets) {
+        const row = lookup.get(a.id);
+        const size = row?.bytes?.byteLength ?? row?.size;
+        if (!row || !size || size > MAX_ASSET_BYTES || (row.checksum != null && row.checksum !== a.checksum))
+          return fail("Practice image data is missing or damaged.", E.INTERNAL);
+        lookup.delete(a.id);
+        total += size;
+        if (total > MAX_TOTAL_BYTES) return fail("Practice image data is missing or damaged.", E.INTERNAL);
+        if (mode === "display" && isFullPageEvidence(a)) continue;
+        if (!row.bytes || !validAsset({ ...a, bytes: row.bytes }))
+          return fail("Practice image data is missing or damaged.", E.INTERNAL);
+        images.push({ ...a, bytes: row.bytes });
+      }
+      if (rows.length !== card.assets.length) return fail("Practice image data is missing or damaged.", E.INTERNAL);
       return { ...card, images };
     });
   }
@@ -269,7 +332,7 @@ export class PracticeStore {
       const exact = exactRow ? this.decode(exactRow) : null;
       // Same paper and printed identity but different locator requires an
       // explicit match or distinct confirmation. Never reconcile by name.
-      const candidates = ((await this.db.all("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=?", [s.practiceSubjectKey, s.source.questionSha256])) as CardRow[]).map(r => this.decode(r))
+      const candidates = exact ? [] : ((await this.db.all("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=?", [s.practiceSubjectKey, s.source.questionSha256])) as CardRow[]).map(r => this.decode(r))
         .filter(c => (c.unit.printedUnitId ?? c.unit.unitId) === (s.unit.printedUnitId ?? s.unit.unitId));
       let old = exact;
       if (request.expected) {
@@ -279,12 +342,12 @@ export class PracticeStore {
             (exact && exact.id !== old.id) || (!exact && !candidates.some(c => c.id === old!.id)))
           return fail("Saved question changed; reopen the card before updating.", E.CONFLICT);
       } else if (!exact && candidates.length && !request.distinct) {
-        return { kind: "conflict", card: candidates[0]!, candidates, preview: s };
+        return { kind: "conflict", card: candidates[0]!, candidates, preview: comparisonPreview(s) };
       }
       if (old) {
         if (old.digest === s.digest && old.source.locator === s.source.locator)
           return { kind: "unchanged", card: old };
-        if (!request.expected) return { kind: "update", card: old, preview: s };
+        if (!request.expected) return { kind: "update", card: old, preview: comparisonPreview(s) };
         // Do not silently lose reviewed manual attachments in a recapture.
         if (old.capture === "reviewed" && s.capture !== "reviewed")
           return fail("Review the existing manual context before replacing it.", E.CONFLICT);
@@ -325,6 +388,7 @@ export class PracticeStore {
       await this.checkDeletion(card.practiceSubjectKey);
       if (card.revision !== revision) fail("Saved question changed; reopen before removing.", E.CONFLICT);
       await this.db.run("DELETE FROM cards WHERE id=?", [id]);
+      await this.pruneImages();
     });
   }
   async draft(id: string, revision: number, text: string): Promise<PracticeCard> {
@@ -443,8 +507,10 @@ export class PracticeStore {
   private async finishJournal(subjectId: string): Promise<void> {
     const journal = (await this.db.get("SELECT choice FROM subject_deletions WHERE subjectId=?", [subjectId]));
     if (!journal) return;
-    if (journal.choice === "delete") await this.db.run("DELETE FROM cards WHERE subjectKey=?", [subjectId]);
-    else await this.archive(subjectId);
+    if (journal.choice === "delete") {
+      await this.db.run("DELETE FROM cards WHERE subjectKey=?", [subjectId]);
+      await this.pruneImages();
+    } else await this.archive(subjectId);
     await this.db.run("DELETE FROM subject_deletions WHERE subjectId=?", [subjectId]);
   }
   private async archive(subjectId: string): Promise<void> {
