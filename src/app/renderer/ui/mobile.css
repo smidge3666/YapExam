@@ -141,15 +141,17 @@
 :root[data-mobile="true"] .page-section { min-width: 0; max-width: 100%; }
 :root[data-mobile="true"] .session-heatmap-scroll { max-width: 100%; overflow: visible; }
 :root[data-mobile="true"] .session-heatmap-grid {
-  grid-template-columns: 26px repeat(var(--heatmap-weeks), minmax(0, 18px));
+  --weekday-width: 26px;
+  --week-gap: 2px;
+  grid-template-columns: var(--weekday-width) repeat(var(--heatmap-weeks), minmax(0, 18px));
   min-width: 0;
-  gap: 2px;
 }
 :root[data-mobile="true"] .session-heatmap-grid .heatmap-tile { min-width: 0; }
 :root[data-mobile="true"] .session-heatmap-grid[data-annual="true"] {
-  grid-template-columns: 30px repeat(var(--heatmap-weeks), minmax(10px, 15px));
+  --weekday-width: 30px;
+  --week-gap: 3px;
+  grid-template-columns: var(--weekday-width) repeat(var(--heatmap-weeks), minmax(10px, 15px));
   min-width: calc(30px + var(--heatmap-weeks) * 13px);
-  gap: 3px;
 }
 :root[data-mobile="true"] .session-heatmap-grid[data-annual="true"] .heatmap-tile { min-width: 10px; }
 :root[data-mobile="true"] .heatmap-month,

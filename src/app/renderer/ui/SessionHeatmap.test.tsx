@@ -36,8 +36,9 @@ describe("session activity", () => {
     const html = renderToStaticMarkup(<SessionHeatmap sessions={[]} />);
     const march = new Date(2026, 2, 31).toLocaleDateString(undefined, { month: "short" });
     const april = new Date(2026, 3, 1).toLocaleDateString(undefined, { month: "short" });
-    expect(html).toContain(`style="grid-row:1;grid-column:1">${march}</span>`);
-    expect(html).toContain(`style="grid-row:1;grid-column:2">${april}</span>`);
+    expect(html).toContain('class="heatmap-months" data-leading="true"');
+    expect(html).toContain(`style="--month-weeks:0">${march}</span>`);
+    expect(html).toContain(`style="--month-weeks:4">${april}</span>`);
   });
 
   it("offers Automatic first and retains the three fixed ranges", () => {

@@ -856,10 +856,22 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .wordmark-y { width: .65em; height: .92em; vertical-align: -.21em; mask-image: url('/wordmark-y.png'); margin-right: .015em; }
 .wordmark-sum { width: .76em; height: .89em; vertical-align: -.07em; mask-image: url('/wordmark-sum.png'); margin-inline: .025em .01em; }
 .session-heatmap-scroll { overflow-x: auto; padding: 4px 2px 8px; min-width: 0; }
-.session-heatmap-grid { display: grid; grid-template-columns: 30px repeat(var(--heatmap-weeks), minmax(10px, 15px)); grid-template-rows: 16px repeat(7, auto); gap: 3px; min-width: calc(30px + var(--heatmap-weeks) * 13px); }
+.session-heatmap-grid { --weekday-width: 29px; --week-gap: 3px; display: grid; grid-template-columns: var(--weekday-width) repeat(var(--heatmap-weeks), minmax(10px, 15px)); grid-template-rows: 16px repeat(7, auto); gap: var(--week-gap); min-width: calc(30px + var(--heatmap-weeks) * 13px); }
+/* Reserve one pixel inside the desktop grid so the 2px focus outline and 1px offset fit in the scroller. */
+:root:not([data-mobile="true"]) .session-heatmap-grid { box-sizing: border-box; padding-right: 1px; }
 .heatmap-month, .heatmap-weekday { color: var(--muted); font-size: 10px; line-height: 1.2; white-space: nowrap; }
-.heatmap-month { width: 0; overflow: visible; }
-.heatmap-month[data-last-week="true"] { width: max-content; justify-self: end; }
+/* Share space between adjacent labels when a translated name is wider than its weeks. */
+.heatmap-months {
+  grid-area: 1 / 1 / 2 / -1;
+  display: flex;
+  min-width: 0;
+  --leading: calc(var(--weekday-width) + var(--week-gap));
+  --week: calc((100% - var(--weekday-width)) / var(--heatmap-weeks));
+}
+.heatmap-month { flex: 0 1 calc(var(--month-weeks) * var(--week)); min-width: max-content; }
+.heatmap-month:not(:last-child) { padding-right: 2px; }
+.heatmap-months:not([data-leading]) .heatmap-month:first-child { margin-left: var(--leading); }
+.heatmap-months[data-leading] .heatmap-month:first-child { flex-basis: calc(var(--leading) + var(--month-weeks) * var(--week)); }
 .heatmap-weekday { align-self: center; }
 .heatmap-tile { display: block; background: var(--raised); aspect-ratio: 1; min-width: 10px; max-width: 18px; border-radius: 2px; }
 .heatmap-tile[data-level="1"] { background: color-mix(in srgb, var(--heatmap-color) 30%, var(--raised)); }

@@ -248,19 +248,31 @@ async function runUx(userData, launch, stop, check) {
     const automaticPreference = await evaluate("localStorage.getItem('yapexam-session-heatmap')");
     await setHeatmapWidth(719);
     await checkHeatmap(365,2,"Automatic heatmap uses 365 days at 719 CSS px");
-    const annualGeometry = await evaluate(`(() => {
+    await page.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+    await page.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+    await evaluate("document.querySelector('[data-today=true]').focus()");
+    await poll("document.activeElement?.matches('[data-today=true]:focus-visible')","annual edge tile keyboard focus");
+    const measureAnnual = () => evaluate(`(() => {
       const scroll=document.querySelector('.session-heatmap-scroll'), grid=document.querySelector('.session-heatmap-grid');
       const scrollRect=scroll.getBoundingClientRect(), gridRect=grid.getBoundingClientRect(), style=getComputedStyle(scroll);
       const left=scrollRect.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft);
       const right=scrollRect.right-parseFloat(style.borderRightWidth)-parseFloat(style.paddingRight);
       const dates=[...grid.querySelectorAll('[data-date]')], last=dates.at(-1), lastRect=last.getBoundingClientRect();
       const labels=[...grid.querySelectorAll('.heatmap-month')];
-      const inside=labels.every(label=>{const r=label.getBoundingClientRect();return r.left>=left-1 && r.right<=right+1;});
-      const outline=parseFloat(getComputedStyle(last).outlineWidth)+parseFloat(getComputedStyle(last).outlineOffset);
-      return {contentWidth:right-left,gridWidth:gridRect.width,labelsInside:inside,finalDateInside:lastRect.left>=left-1 && lastRect.right<=right+1,
-        focusRingInside:lastRect.right+outline<=scrollRect.right-parseFloat(style.borderRightWidth)+1,scrolls:scroll.scrollWidth>scroll.clientWidth+1};
+      const bounds=labels.map(label=>{const range=document.createRange();range.selectNodeContents(label);return range.getBoundingClientRect();});
+      const inside=bounds.every((r,i)=>r.width>0 && r.left>=(bounds[i-1]?.right ?? left) && r.right<=right);
+      const focusStyle=getComputedStyle(last), outlineWidth=parseFloat(focusStyle.outlineWidth), outlineOffset=Math.max(0,parseFloat(focusStyle.outlineOffset));
+      const outline=outlineWidth+outlineOffset, clipLeft=scrollRect.left+parseFloat(style.borderLeftWidth), clipRight=scrollRect.right-parseFloat(style.borderRightWidth);
+      const clipTop=scrollRect.top+parseFloat(style.borderTopWidth), clipBottom=scrollRect.bottom-parseFloat(style.borderBottomWidth);
+      const focusVisible=last.matches(':focus-visible') && focusStyle.outlineStyle!=='none' && outlineWidth>0;
+      return {contentWidth:right-left,gridWidth:gridRect.width,labelsInside:inside,finalDateInside:lastRect.left>=left && lastRect.right<=right,focusVisible,outlineWidth,outlineOffset,
+        focusRingInside:focusVisible && lastRect.left-outline>=clipLeft && lastRect.right+outline<=clipRight && lastRect.top-outline>=clipTop && lastRect.bottom+outline<=clipBottom,
+        scrolls:scroll.scrollWidth>scroll.clientWidth};
     })()`);
-    check("Annual grid, month labels, final date and focus outline fit at the 719 px threshold",annualGeometry.contentWidth>=719 && annualGeometry.gridWidth<=annualGeometry.contentWidth+1 && annualGeometry.labelsInside && annualGeometry.finalDateInside && annualGeometry.focusRingInside && !annualGeometry.scrolls,JSON.stringify(annualGeometry));
+    const annualGeometry = await measureAnnual();
+    check("Annual grid, rendered month labels, final date and keyboard focus ring fit at the 719 px threshold",annualGeometry.contentWidth>=719 && annualGeometry.gridWidth<=annualGeometry.contentWidth+1 && annualGeometry.labelsInside && annualGeometry.finalDateInside && annualGeometry.focusVisible && annualGeometry.outlineWidth===2 && annualGeometry.outlineOffset===1 && annualGeometry.focusRingInside && !annualGeometry.scrolls,JSON.stringify(annualGeometry));
+    await evaluate("document.querySelector('[data-today=true]').blur()");
+    await poll("document.querySelector('.heatmap-detail')?.textContent===''","focused edge tile detail cleared");
     await evaluate(`document.querySelector('[data-date="${olderDateKey}"]').click()`);
     check("Annual view exposes details for a session older than 90 days",await poll("document.querySelector('.heatmap-detail')?.textContent.endsWith(': 1 session')","older session details"));
     await setHeatmapWidth(720);
@@ -387,6 +399,30 @@ async function runUx(userData, launch, stop, check) {
     await evaluate(`${button("Configure model","document.querySelector('.inspector-recovery')")}.click()`);
     await poll("Boolean(document.querySelector('.settings-content[aria-label=models]'))","grading direct model setup");
     check("Grading's Configure model opens Models directly",true);
+    // Force a long localized label in the last and penultimate weeks.
+    await page.send("Page.enable");
+    for (const [locale, day] of [["vi-VN", 1], ["vi-VN", 8], ["hu-HU", 8]]) {
+      await page.send("Emulation.setLocaleOverride", { locale });
+      const { identifier } = await page.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `window.Date = class extends Date {
+          constructor(...args) { if (args.length) super(...args); else super(2026, 8, ${day}, 12); }
+        };`,
+      });
+      try {
+        await page.send("Page.reload");
+        await poll(`document.querySelector('[data-today=true]')?.dataset.date === '2026-09-0${day}' && new Intl.DateTimeFormat().resolvedOptions().locale === '${locale}'`, "localized Home");
+        await setHeatmapWidth(719);
+        await poll("document.querySelectorAll('[data-date]').length===365", "localized annual grid");
+        const desktop = await measureAnnual();
+        await evaluate(`(() => {document.documentElement.dataset.mobile='true'; const style=document.createElement('style');style.textContent=${JSON.stringify(mobileCss)};document.head.append(style)})()`);
+        const mobile = await measureAnnual();
+        check(`Annual month labels fit in ${locale} on September ${day} on desktop and mobile`,
+          [desktop, mobile].every(g => g.labelsInside && !g.scrolls), JSON.stringify({ desktop, mobile }));
+      } finally {
+        await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+        await page.send("Emulation.setLocaleOverride", { locale: "" });
+      }
+    }
   } finally { page?.close(); }
 }
 

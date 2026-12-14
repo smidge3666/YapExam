@@ -57,10 +57,10 @@ describe("mobile settings layout", () => {
     expect(rules(".home-action-tiles")).toContain("grid-template-columns: repeat(2, minmax(0, 1fr))");
     expect(rules(".home-action-tiles:not(:has(.home-recent-tile))")).toContain("grid-template-columns: minmax(0, 1fr)");
     expect(rules(".session-heatmap-scroll")).toContain("overflow: visible");
-    expect(rules(".session-heatmap-grid")).toContain("grid-template-columns: 26px repeat(var(--heatmap-weeks), minmax(0, 18px))");
+    expect(rules(".session-heatmap-grid")).toContain("grid-template-columns: var(--weekday-width) repeat(var(--heatmap-weeks), minmax(0, 18px))");
     expect(rules(".session-heatmap-grid")).toContain("min-width: 0");
     expect(rules(".session-heatmap-grid .heatmap-tile")).toContain("min-width: 0");
-    expect(rules('.session-heatmap-grid[data-annual="true"]')).toContain("grid-template-columns: 30px repeat(var(--heatmap-weeks), minmax(10px, 15px))");
+    expect(rules('.session-heatmap-grid[data-annual="true"]')).toContain("grid-template-columns: var(--weekday-width) repeat(var(--heatmap-weeks), minmax(10px, 15px))");
     expect(rules('.session-heatmap-grid[data-annual="true"]')).toContain("min-width: calc(30px + var(--heatmap-weeks) * 13px)");
     expect(rules('.session-heatmap-grid[data-annual="true"] .heatmap-tile')).toContain("min-width: 10px");
     for (const selector of [".link-button", ".subject-settings-toggle", "button.row"]) {
