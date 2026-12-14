@@ -1,20 +1,21 @@
 import { useSyncExternalStore } from "react";
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
 
-export type HeatmapRange = 30 | 60 | 90;
+export type HeatmapRange = "auto" | 30 | 60 | 90;
+export type HeatmapDays = 30 | 60 | 90 | 365;
 export interface HeatmapPreferences {
   enabled: boolean;
   days: HeatmapRange;
   color: string | null;
   mondayFirst: boolean;
 }
-export const DEFAULT_HEATMAP: HeatmapPreferences = { enabled: true, days: 90, color: null, mondayFirst: true };
+export const DEFAULT_HEATMAP: HeatmapPreferences = { enabled: true, days: "auto", color: null, mondayFirst: true };
 
 export function resolveHeatmap(value: unknown): HeatmapPreferences {
   const v = value && typeof value === "object" ? value as Partial<HeatmapPreferences> : {};
   return {
     enabled: typeof v.enabled === "boolean" ? v.enabled : true,
-    days: v.days === 30 || v.days === 60 ? v.days : 90,
+    days: v.days === "auto" || v.days === 30 || v.days === 60 || v.days === 90 ? v.days : "auto",
     color: typeof v.color === "string" && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : null,
     mondayFirst: typeof v.mondayFirst === "boolean" ? v.mondayFirst : true,
   };
@@ -47,7 +48,7 @@ export function localDay(date: Date): string {
 export function heatLevel(count: number): number {
   return count <= 0 ? 0 : count === 1 ? 1 : count === 2 ? 2 : count <= 4 ? 3 : 4;
 }
-export function buildSessionCalendar(sessions: readonly SessionDate[], now: Date, days: HeatmapRange, mondayFirst: boolean) {
+export function buildSessionCalendar(sessions: readonly SessionDate[], now: Date, days: HeatmapDays, mondayFirst: boolean) {
   const counts = new Map<string, number>();
   const seen = new Set<string>();
   for (const session of sessions) {

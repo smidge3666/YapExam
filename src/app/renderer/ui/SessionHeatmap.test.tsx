@@ -36,14 +36,16 @@ describe("session activity", () => {
     const html = renderToStaticMarkup(<SessionHeatmap sessions={[]} />);
     const march = new Date(2026, 2, 31).toLocaleDateString(undefined, { month: "short" });
     const april = new Date(2026, 3, 1).toLocaleDateString(undefined, { month: "short" });
-    expect(html).toContain(`style="grid-row:1;grid-column:1">${march}</span>`);
-    expect(html).toContain(`style="grid-row:1;grid-column:2">${april}</span>`);
+    expect(html).toContain('class="heatmap-months" data-leading="true"');
+    expect(html).toContain(`style="--month-weeks:0">${march}</span>`);
+    expect(html).toContain(`style="--month-weeks:4">${april}</span>`);
   });
 
-  it("offers only the three supported ranges", () => {
+  it("offers Automatic first and retains the three fixed ranges", () => {
     const html = renderToStaticMarkup(<SessionHeatmapSettings />);
+    expect(html).toContain('<option value="auto" selected="">Automatic</option>');
     for (const days of [30, 60, 90]) expect(html).toContain(`Last ${days} days</option>`);
-    expect(html).not.toMatch(/Last (180|365) days/);
-    expect(html).toContain('value="90" selected=""');
+    expect(html).not.toMatch(/Last 365 days/);
+    expect(html.indexOf('value="auto"')).toBeLessThan(html.indexOf('value="30"'));
   });
 });

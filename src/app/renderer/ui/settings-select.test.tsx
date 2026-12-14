@@ -46,6 +46,9 @@ describe("mobile settings selectors", () => {
         [renderToStaticMarkup(<SessionHeatmapSettings />), ["heatmap-range-setting", "heatmap-first-day-setting"]],
         [renderToStaticMarkup(<NativePrompt prompt={{id:"fixture",kind:"select",message:"Choose",options:[{id:"choice",label:"Choice"}]}} busy={false} language="en" onAction={vi.fn()} />), ["native-prompt-value"]],
       ] as const;
+      const heatmap = renderToStaticMarkup(<SessionHeatmapSettings />);
+      expect(heatmap).toContain("Automatic");
+      expect(heatmap).toContain(mobile ? 'data-value="auto"' : '<option value="auto" selected="">Automatic</option>');
       for (const [html, ids] of cases) {
         for (const id of ids) {
           expect(html).toMatch(new RegExp('<label for="' + id + '">[^<]+</label>'));
