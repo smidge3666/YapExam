@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import type { SqlDatabase } from "./sql-database.js";
 import { openNodeSqlDatabase } from "./sql-database-node.js";
 import type { StoredGrade } from "@shared/analysis.js";
-import type { PracticeAssessment, PracticeAsset, PracticeCard, PracticeDeleteChoice, PracticeDetail, PracticeReviewRequest, PracticeSaveRequest, PracticeSaveResult, PracticeSnapshot } from "@shared/practice.js";
+import type { PracticeAssessment, PracticeAsset, PracticeCard, PracticeDeleteChoice, PracticeDetail, PracticePreview, PracticeReviewRequest, PracticeSaveRequest, PracticeSaveResult, PracticeSnapshot } from "@shared/practice.js";
 import { isFullPageEvidence, practiceVisualEvidenceReady } from "@shared/practice.js";
 import type { Subject } from "@shared/types.js";
 import { E } from "@shared/errors.js";
@@ -35,6 +35,11 @@ const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(
     .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => [k, canonical(v)])) : value;
 const json = (value: unknown) => JSON.stringify(canonical(value));
 const withoutBytes = ({ bytes: _bytes, ...metadata }: PracticeAsset) => metadata;
+
+function comparisonPreview(snapshot: PracticeSnapshot): PracticePreview {
+  const { unit, stimuli, schemaDigest, schemaLanguage, gradingBlock, assets } = snapshot;
+  return { unit, stimuli, schemaDigest, schemaLanguage, gradingBlock, images: assets.filter(asset => !isFullPageEvidence(asset)) };
+}
 
 /** Material digest excludes provenance, generated asset IDs and raster encoding. The
  * capture service establishes the visual digest from the actual source pixels.
@@ -337,12 +342,12 @@ export class PracticeStore {
             (exact && exact.id !== old.id) || (!exact && !candidates.some(c => c.id === old!.id)))
           return fail("Saved question changed; reopen the card before updating.", E.CONFLICT);
       } else if (!exact && candidates.length && !request.distinct) {
-        return { kind: "conflict", card: candidates[0]!, candidates, preview: s };
+        return { kind: "conflict", card: candidates[0]!, candidates, preview: comparisonPreview(s) };
       }
       if (old) {
         if (old.digest === s.digest && old.source.locator === s.source.locator)
           return { kind: "unchanged", card: old };
-        if (!request.expected) return { kind: "update", card: old, preview: s };
+        if (!request.expected) return { kind: "update", card: old, preview: comparisonPreview(s) };
         // Do not silently lose reviewed manual attachments in a recapture.
         if (old.capture === "reviewed" && s.capture !== "reviewed")
           return fail("Review the existing manual context before replacing it.", E.CONFLICT);

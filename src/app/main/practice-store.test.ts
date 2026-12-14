@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { PracticeSnapshot, PracticeSaveRequest } from "@shared/practice.js";
+import { isFullPageEvidence, type PracticeSnapshot, type PracticeSaveRequest } from "@shared/practice.js";
 import type { ResolvedMarks, StoredGrade } from "@shared/analysis.js";
 import type { Subject } from "@shared/types.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
@@ -78,6 +78,52 @@ describe("PracticeStore", () => {
     s.digest = practiceContentDigest(s);
     return s;
   }
+
+  it.each(["update", "conflict"] as const)("sends only visible images on %s and keeps grading evidence", async kind => {
+    function illustrated(locator: string, id: string) {
+      const s = fullPages(locator);
+      s.assets.unshift({ ...snapshot().assets[0]!, id });
+      s.unit.questionText = s.stimuli[0]!.text = `Explain ${id}.`;
+      s.digest = practiceContentDigest(s);
+      return s;
+    }
+    const original = illustrated("first", "old-figure");
+    const card = (await store.save(original, request)).card;
+    if (kind === "conflict")
+      await store.save(illustrated("second", "other-figure"), { ...request, distinct: true });
+    const next = illustrated(kind === "update" ? "first" : "moved", "new-figure");
+    const result = await store.save(next, request);
+    expect(result.kind).toBe(kind);
+    if (!("preview" in result)) throw new Error("Missing comparison");
+    if (result.kind === "conflict") expect(result.candidates).toHaveLength(2);
+    const old = await store.detail(card.id, "display");
+    expect(old?.images.map(a => a.id)).toEqual(["old-figure"]);
+    expect(result.preview).toEqual({
+      unit: next.unit, stimuli: next.stimuli, schemaDigest: next.schemaDigest,
+      schemaLanguage: next.schemaLanguage, gradingBlock: next.gradingBlock, images: [next.assets[0]],
+    });
+    for (const side of [old!, result.preview]) {
+      expect(side.images.filter(isFullPageEvidence).reduce((n, a) => n + a.bytes.byteLength, 0)).toBe(0);
+      expect(Buffer.from(side.images[0]!.bytes)).toEqual(png);
+    }
+    const confirmation = { ...request, expected: { id: card.id, revision: card.revision } };
+    const saved = await store.save(next, confirmation);
+    expect(saved.kind).toBe("saved");
+    await expect(store.save(next, confirmation)).rejects.toMatchObject({ code: "E_CONFLICT" });
+    const full = await store.detail(card.id);
+    expect(full?.digest).toBe(next.digest);
+    expect(full?.images.map(a => [a.id, sha(a.bytes)])).toEqual([
+      ["new-figure", sha(png)], ["question", sha(png)], ["scheme", sha(png)],
+    ]);
+    await store.beginGrade(card.id, saved.card.assessmentRevision, "confirmed-grade");
+  });
+
+  it("shows historical question and scheme crops in a comparison", async () => {
+    const next = structuredSnapshot();
+    await store.save(fullPages(next.source.locator), request);
+    const result = await store.save(next, request);
+    expect(result).toMatchObject({ kind: "update", preview: { images: next.assets } });
+  });
 
   it("shares exact pages across cards, retaining them through updates and until the last deletion", async () => {
     const a = (await store.save(fullPages("first"), request)).card;

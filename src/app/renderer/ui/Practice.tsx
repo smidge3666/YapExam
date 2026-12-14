@@ -1,6 +1,6 @@
 import { encodeBase64 } from "@shared/base64.js";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
-import type { PracticeAsset, PracticeCard, PracticeDetail, PracticeSnapshot } from "@shared/practice.js";
+import type { PracticeAsset, PracticeCard, PracticeDetail, PracticePreview } from "@shared/practice.js";
 import { isFullPageEvidence, practiceVisualEvidenceReady } from "@shared/practice.js";
 import type { PracticeRegion } from "@shared/practice.js";
 import type { AnswerAddress } from "@shared/voice.js";
@@ -50,7 +50,7 @@ function assetSrc(asset: PracticeAsset): string {
   return url;
 }
 
-export function PracticePrompt({ card, images }: { card: Pick<PracticeSnapshot, "unit" | "stimuli">; images: readonly PracticeAsset[] }) {
+export function PracticePrompt({ card, images }: { card: Pick<PracticePreview, "unit" | "stimuli">; images: readonly PracticeAsset[] }) {
   const t = PRACTICE_STRINGS[currentAppLanguage()];
   const rendered = new Set<string>();
   const picture = (asset: PracticeAsset) => {
@@ -81,7 +81,7 @@ export function PracticeRubric({ unit, images = [] }: { unit: PracticeCard["unit
   </section>;
 }
 
-export function PracticeUpdatePreview({ preview, card, candidates, onConfirm, onClose, busy, conflict, onDistinct }: { preview: PracticeSnapshot; card: PracticeCard; candidates: readonly PracticeCard[]; onConfirm: (card: PracticeCard) => void; onClose: () => void; busy: boolean; conflict: boolean; onDistinct: () => void }) {
+export function PracticeUpdatePreview({ preview, card, candidates, onConfirm, onClose, busy, conflict, onDistinct }: { preview: PracticePreview; card: PracticeCard; candidates: readonly PracticeCard[]; onConfirm: (card: PracticeCard) => void; onClose: () => void; busy: boolean; conflict: boolean; onDistinct: () => void }) {
   const t = PRACTICE_STRINGS[currentAppLanguage()];
   const [chosenId, setChosenId] = useState(conflict ? "" : card.id);
   const chosen = (conflict ? candidates : [card]).find(item => item.id === chosenId);
@@ -109,7 +109,7 @@ export function PracticeUpdatePreview({ preview, card, candidates, onConfirm, on
     {chosen && <><p>{t.oldVersion} · {practiceMaximum(chosen.unit) ?? "?"} {t.marks}</p>
       {old?.id === chosen.id ? <><PracticePrompt card={old} images={old.images} /><PracticeRubric unit={old.unit} images={old.images} /></> : <p role="status">{t.loading}</p>}</>}
     <p>{t.newVersion} · {practiceMaximum(preview.unit) ?? "?"} {t.marks}</p>
-    <PracticePrompt card={preview} images={preview.assets} /><PracticeRubric unit={preview.unit} images={preview.assets} />
+    <PracticePrompt card={preview} images={preview.images} /><PracticeRubric unit={preview.unit} images={preview.images} />
     <div className="modal-actions"><button type="button" data-mobile-back autoFocus className="secondary-button" disabled={busy} onClick={onClose}>{t.keepVersion}</button>
       {conflict && <button type="button" className="secondary-button" disabled={busy} onClick={onDistinct}>{t.distinct}</button>}
       <button type="button" className="primary-button" disabled={busy || !chosen || old?.id !== chosen.id || old.revision !== chosen.revision} onClick={() => { if (chosen) onConfirm(chosen); }}>{t.update}</button></div>

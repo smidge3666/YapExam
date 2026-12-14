@@ -54,6 +54,8 @@ Each column reports the median of three process runs. Each run discards one warm
 | Review 12 cards | 59.43 | 18.13 | 67.09 | 21.26 |
 | Load all 12 cards for grading | 59.54 | 65.24 | 67.75 | 88.96 |
 
+The review measurement covers 12 display-only store reads. It excludes comparison previews, IPC and rendering.
+
 Separate-process timings were noisy. Import ranged from 68–196 ms before and 39–96 ms after. To investigate the two apparent regressions, a follow-up ran both stores in one worker with separate Practice databases, alternating order, two warmups and 21 measured pairs without forced garbage collection. Median import fell from 103.4 to 45.9 ms, and review from 57.5 to 3.3 ms. Full grading reads took 57.9 and 56.5 ms, with CPU time of 70.6 and 70.9 ms. Treat import speed as workload-dependent and grading reads as roughly unchanged.
 
 | Resource | Before | After |
@@ -65,7 +67,7 @@ Separate-process timings were noisy. Import ranged from 68–196 ms before and 3
 
 The Android measurement exercises the real JavaScript shim and codec with Node file operations standing in for Kotlin. It excludes metadata, picker staging, device latency and provider network traffic. New Practice storage savings depend on exact page reuse. Existing cards retain their inline bytes. Full grading still validates every attachment.
 
-Regression tests check bounded scan reads, range failure and recovery, picker hash counts, copy cleanup, exact digests, database upgrades, rollback, last-reference deletion, corruption, and native copy dispatch. The mobile browser count test also rejects unexpected whole-file reads. Keep wall time out of CI assertions.
+Regression tests check bounded scan reads, range failure and recovery, full-digest failure in either slot before admission, picker hash counts, source swaps, truncation, short copies, cleanup, exact digests, database upgrades, rollback, last-reference deletion, corruption, and native copy dispatch. Practice tests check both comparison responses for hidden image bytes and verify the full evidence after confirmation. The mobile browser count test also rejects unexpected whole-file reads. Keep wall time out of CI assertions.
 
 ## Focused offline acceptance
 

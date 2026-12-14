@@ -58,7 +58,7 @@ describe("Practice rendering", () => {
   });
   it("shows resolved and unknown maxima independently in the update preview", () => {
     const saved = card({ unit: { ...emptyUnit("3(b)"), marks: knownMarks } });
-    const preview = { ...saved, assets: [], unit: { ...saved.unit, marks: { ...knownMarks, maximum: null, source: "unknown" as const, status: "unknown" as const } } };
+    const preview = { ...saved, images: [], unit: { ...saved.unit, marks: { ...knownMarks, maximum: null, source: "unknown" as const, status: "unknown" as const } } };
     const html = renderToStaticMarkup(<PracticeUpdatePreview card={saved} preview={preview} candidates={[]} onConfirm={() => {}} onClose={() => {}} onDistinct={() => {}} busy={false} conflict={false} />);
     expect(html).toContain("Saved version · 2 marks");
     expect(html).toContain("New version · ? marks");

@@ -84,7 +84,7 @@ Answers, unsent drafts, manual corrections, grades and clear generations are sep
 
 The Practice SQLite schema upgrades from version 4 to 5 in one transaction. This is separate from the workspace version and card snapshot version. Existing inline assets remain readable in place. Newly saved full-page PNGs share a row by SHA-256 with per-card references. Removing the last reference deletes the image in the same transaction. SQLite can reuse free pages without shrinking the file. Older builds that require database version 4 cannot open the upgraded database.
 
-Practice review and comparison request display images only. These reads check page references and sizes, retain the evidence metadata, and avoid transferring hidden pages. A full read, including every grade, loads the original evidence and validates every checksum. The renderer reuses a diagram’s data URL while its immutable asset is live.
+Review and the saved side of a comparison check page references and sizes, retain evidence metadata and transfer only display images. For both update and ambiguous matches, the proposed version crosses IPC with the unit, stimuli, schema digest and language, grading block, inline illustrations and historical crops. Revision-checked confirmation uses a complete validated capture. A full read, including every grade, loads the original evidence and validates every checksum. The renderer reuses a diagram’s data URL while its immutable asset is live.
 
 Each Practice assessment has its own persisted attempt identity; uncertain/interrupted dispatches are not automatically replayed. Source session answers and grades are never modified.
 
