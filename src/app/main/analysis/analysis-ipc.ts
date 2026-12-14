@@ -429,12 +429,16 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     const schema = await schemaFor(subjectId);
     if (!schema.ok) throw appError(E.INVALID, "The active schema could not be read");
 
-    await openForWork(subjectId, sessionId);
-
+    // A sparse page count can succeed even if another part of the PDF is unreadable.
     const [questionSha256, schemeSha256] = await Promise.all([
       sha256File(`${dir}/question.pdf`).catch(() => null),
       sha256File(`${dir}/scheme.pdf`).catch(() => null),
     ]);
+
+    if (!questionSha256) throw appError(E.INVALID, "Question paper: could not verify the entire PDF.");
+    if (!schemeSha256) throw appError(E.INVALID, "Answer scheme: could not verify the entire PDF.");
+
+    await openForWork(subjectId, sessionId);
 
     // Resume vs new run. If the manifest's run matches the same PDFs and the same page
     // selection, its committed pages are still valid for this request, so reusing the run
