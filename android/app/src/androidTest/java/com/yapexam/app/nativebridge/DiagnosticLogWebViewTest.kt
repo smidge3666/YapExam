@@ -63,8 +63,7 @@ class DiagnosticLogWebViewTest {
 
     private fun closeControls(activity: MainActivity) {
         if (js(activity, "document.querySelector('#paper-controls')?.dataset.open==='true'") != "true") return
-        js(activity, """[...document.querySelectorAll('.mobile-paper-controls-toggle,.paper-controls-toggle')]
-            .find(e=>e.getClientRects().length)?.click(); true""")
+        js(activity, """(document.querySelector('.paper-panel-close') ?? document.querySelector('.paper-controls-toggle'))?.click(); true""")
         waitFor("Paper controls did not close") {
             js(activity, "document.querySelector('#paper-controls')?.dataset.open==='false'") == "true"
         }
@@ -308,7 +307,7 @@ class DiagnosticLogWebViewTest {
             js(opened, "$editor.blur(); true")
             js(opened, """(() => {
                 if(document.querySelector('#paper-controls')?.dataset.open!=='true') {
-                    const controls = [...document.querySelectorAll('.mobile-paper-controls-toggle,.paper-controls-toggle')].find(e=>e.getClientRects().length);
+                    const controls = [...document.querySelectorAll('.paper-controls-toggle')].find(e=>e.getClientRects().length);
                     controls?.click();
                 }
                 return true;

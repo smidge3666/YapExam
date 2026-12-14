@@ -6,7 +6,6 @@ import type { ReviewRegion } from "@shared/analysis.js";
 import type { SessionSummary } from "@shared/types.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
 import { bindPanelResize, QuestionPaper } from "./QuestionPaper.js";
-import { panelSnapAtHeight } from "./MobilePanelHandle.js";
 import { STORAGE_KEYS } from "../storage.js";
 import { HandwritingController } from "./handwriting.js";
 
@@ -111,7 +110,7 @@ describe("question paper review activation", () => {
 });
 
 describe("paper controls overlay resize", () => {
-  it.each(["desktop", "narrow", "wide"])("keeps scheme in the shared overlay with compact close controls (%s)", layout => {
+  it.each(["desktop", "wide"])("keeps scheme in the shared overlay with compact close controls (%s)", layout => {
     if (layout !== "desktop") {
       vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
       vi.stubGlobal("window", { matchMedia: () => ({ matches: layout === "narrow" }) });
@@ -231,12 +230,19 @@ describe("mobile paper sheets", () => {
     try {
       const loaded = renderToStaticMarkup(<QuestionPaper {...props} />);
       expect(loaded.match(/Sidebar fixture/g)).toHaveLength(1);
+      expect(loaded).toContain('aria-label="Show paper controls" aria-expanded="false" aria-controls="paper-controls"');
+      expect(loaded).not.toContain('id="paper-scheme"');
       const empty = renderToStaticMarkup(<QuestionPaper {...props} session={{ ...session, questionPdf: null }} />);
       expect(empty).toContain('class="pdf-mobile-sidebar"><button aria-controls="app-sidebar">Sidebar fixture');
       const withScheme = { ...session, schemePdf: { fileName: "scheme.pdf", bytes: 1000, sha256: "c".repeat(64) } };
       const scheme = renderToStaticMarkup(<QuestionPaper {...props} session={withScheme} activePanel="scheme" />);
       expect(scheme.match(/Sidebar fixture/g)).toHaveLength(1);
-      expect(scheme.indexOf("Sidebar fixture")).toBeGreaterThan(scheme.indexOf('id="paper-scheme"'));
+      expect(scheme).toContain('aria-expanded="true" aria-controls="paper-controls"');
+      expect(scheme).toContain('class="session-side-panel controls-scroll" hidden=""');
+      expect(scheme).toMatch(/<aside id="paper-controls"[^>]+data-open="true".*id="paper-scheme".*<\/aside>/);
+      expect(scheme).not.toContain("paper-scheme-close");
+      expect(scheme.match(/class="window-control paper-panel-close"/g)).toHaveLength(1);
+      expect(scheme.indexOf("Sidebar fixture")).toBeLessThan(scheme.indexOf('id="paper-scheme"'));
     } finally { vi.unstubAllGlobals(); }
   });
   it("keeps the mobile pencil in the bottom dock and keeps the orb in the question pane only", () => {
@@ -255,15 +261,6 @@ describe("mobile paper sheets", () => {
       expect(mobile).toMatch(/class="floating-audio-orb">Orb fixture<\/div><\/div><aside id="paper-controls"/);
     } finally { vi.unstubAllGlobals(); }
   });
-  it("snaps a vertical drag to collapsed, half, or full height in proportion to the paper area", () => {
-    expect(panelSnapAtHeight(100, 600)).toBeNull();
-    expect(panelSnapAtHeight(150, 600)).toBe("half");
-    expect(panelSnapAtHeight(300, 600)).toBe("half");
-    expect(panelSnapAtHeight(425, 600)).toBe("half");
-    expect(panelSnapAtHeight(426, 600)).toBe("full");
-    expect(panelSnapAtHeight(552, 600)).toBe("full");
-    expect(panelSnapAtHeight(1000, 1200)).toBe("full");
-  });
   it.each([true, false])("eagerly mounts the closed scheme wrapper only on narrow mobile (%s)", narrow => {
     vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
     vi.stubGlobal("window", { matchMedia: () => ({ matches: narrow }) });
@@ -276,7 +273,7 @@ describe("mobile paper sheets", () => {
       expect(open.slice(open.indexOf('id="paper-scheme"'))).not.toContain("mobile-panel-handle");
     } finally { vi.unstubAllGlobals(); }
   });
-  it("adds the mobile handle without duplicating the header control", () => {
+  it("keeps a single dismissible side pane without a scheme PDF", () => {
     const props = { subjectId: session.subjectId, session, activePanel: "controls" as const, onPanelChange: vi.fn(), controls: <div>Analysis</div>, onError: vi.fn() };
     const desktop = renderToStaticMarkup(<QuestionPaper {...props} />);
     expect(desktop).not.toContain("mobile-panel-handle");
@@ -285,8 +282,10 @@ describe("mobile paper sheets", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     try {
       const mobile = renderToStaticMarkup(<QuestionPaper {...props} />);
-      expect(mobile).toContain('data-panel-snap="half"');
-      expect(mobile).toContain('class="mobile-panel-handle"');
+      expect(mobile).not.toContain("data-panel-snap");
+      expect(mobile).not.toContain("mobile-panel-handle");
+      expect(mobile).toContain("paper-panel-backdrop");
+      expect(mobile).toContain("paper-panel-close");
       expect(mobile).not.toContain("mobile-paper-controls-toggle");
       expect(mobile.match(/id="paper-controls"/g)).toHaveLength(1);
     } finally { vi.unstubAllGlobals(); }

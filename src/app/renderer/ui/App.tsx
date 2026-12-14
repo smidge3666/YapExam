@@ -541,10 +541,9 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   // Keep the listener alive across drawer state changes so a swipe's synthetic
   // click cannot land on the newly revealed sidebar or paper.
-  const drawerSwipe = useRef<{ getCollapsed: () => boolean | null; setOpen: (open: boolean) => void; fromRight: () => boolean } | null>(null);
+  const drawerSwipe = useRef<{ getCollapsed: () => boolean | null; setOpen: (open: boolean) => void } | null>(null);
   useLayoutEffect(() => {
     drawerSwipe.current = {
-      fromRight: () => paperOpen,
       getCollapsed: () => isMobileDrawer() && isMobileAppActive() && !settingsOpen && !nativeClosing &&
         !checkingClose && !leaving && !departurePrompt && !navigation.current && !checkingDeparture.current ? sidebarCollapsed : null,
       setOpen: open => {
@@ -556,7 +555,21 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   });
   useLayoutEffect(() => {
     if (!isMobile()) return;
-    return bindMobileDrawerSwipe(() => drawerSwipe.current?.getCollapsed() ?? null, open => drawerSwipe.current?.setOpen(open), () => drawerSwipe.current?.fromRight() ?? false);
+    const narrow = window.matchMedia("(max-width: 959px)");
+    let unbind: (() => void) | undefined;
+    const update = () => {
+      unbind?.();
+      if (!narrow.matches) return;
+      // Wide layouts can show both sides. Keep the selected paper tab when
+      // they become mutually exclusive, leaving a lone navigation drawer open.
+      if (document.querySelector('.question-paper:is([data-active-panel="controls"], [data-active-panel="scheme"])')) {
+        setShowPaperSidebar(false);
+      }
+      unbind = bindMobileDrawerSwipe(() => drawerSwipe.current?.getCollapsed() ?? null, open => drawerSwipe.current?.setOpen(open));
+    };
+    update();
+    narrow.addEventListener("change", update);
+    return () => { narrow.removeEventListener("change", update); unbind?.(); };
   }, []);
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
@@ -2411,12 +2424,24 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       setRemovingQuestion(false);
     }
   };
+  const [narrowMobile, setNarrowMobile] = useState(isMobileDrawer);
+  useLayoutEffect(() => {
+    if (!isMobile()) return;
+    const narrow = window.matchMedia("(max-width: 959px)");
+    const update = () => setNarrowMobile(narrow.matches);
+    update();
+    narrow.addEventListener("change", update);
+    return () => narrow.removeEventListener("change", update);
+  }, []);
   const [paperPanel, setPaperPanel] = useState<"controls" | "scheme" | "sheet" | null>("controls");
   const wasAnalyzing = useRef(visionActive);
   useLayoutEffect(() => {
-    if (isMobile() && wasAnalyzing.current && !visionActive && (status === "complete" || status === "complete_with_failures")) setPaperPanel(panel => panel === null ? "controls" : panel);
+    if (isMobile() && wasAnalyzing.current && !visionActive && (status === "complete" || status === "complete_with_failures")) {
+      const navigating = narrowMobile && document.querySelector(".app-frame:not(.rail-collapsed), .app-frame[data-drawer-motion]");
+      if (!navigating) setPaperPanel(panel => panel === null ? "controls" : panel);
+    }
     wasAnalyzing.current = visionActive;
-  }, [visionActive, status]);
+  }, [visionActive, status, narrowMobile]);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const sessionMenu = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -2428,7 +2453,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
   }, [sessionMenuOpen]);
   const sidePanelHidden = paperPanel !== "controls";
-  const schemeOpen = paperPanel === "scheme" && !!session.schemePdf && removingSlot !== "scheme";
+  const schemeAvailable = !!session.schemePdf && removingSlot !== "scheme";
+  const schemeOpen = paperPanel === "scheme" && schemeAvailable;
   useLayoutEffect(() => registerMobilePaper({
     closePanel: () => {
       if (document.querySelector(".app-shell[inert]")) return false;
@@ -2465,13 +2491,20 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     if (pdf) setViewerCounts(previous => ({ ...previous, [slot]: { hash: pdf.sha256, count } }));
   };
   const navigatePage = (slot: PdfSlot, page: number) => {
-    setPaperPanel(slot === "scheme" && session.schemePdf ? "scheme" : "controls");
+    setPaperPanel(slot === "scheme" && schemeAvailable ? "scheme" : narrowMobile ? null : "controls");
     setPageNavigation(previous => ({ slot, page, revision: (previous?.revision ?? 0) + 1 }));
   };
   const [sideChoice, setSideChoice] = useState<{ key: string; tab: "analysis" | "grading" } | null>(null);
   const sideKey = JSON.stringify([session.id, runId, grading.enabled]);
   const sideTab = sideChoice?.key === sideKey ? sideChoice.tab : grading.enabled ? "grading" : "analysis";
   const selectSideTab = (tab: "analysis" | "grading") => setSideChoice({ key: sideKey, tab });
+  const tabs: ("analysis" | "grading" | "scheme")[] = ["analysis", "grading"];
+  if (narrowMobile && schemeAvailable) tabs.push("scheme");
+  const selectedTab = narrowMobile && schemeOpen ? "scheme" : sideTab;
+  const chooseTab = (tab: typeof tabs[number]) => {
+    if (tab !== "scheme") selectSideTab(tab);
+    setPaperPanel(tab === "scheme" ? "scheme" : "controls");
+  };
   const closeAnswer = () => {
     heldVoice.current = null;
     if (sessionVoice?.isStreaming) void sessionVoice.stopStreaming("commit", "release");
@@ -2584,7 +2617,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         <h1>{session.name}</h1>
       </div>
       <div className="page-bar-actions">
-        <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(value => value === "controls" ? null : "controls")}>◫</button>
+        {!narrowMobile && <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(value => value === "controls" ? null : "controls")}>◫</button>}
         <div className="paper-session-menu" ref={sessionMenu}>
           <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => setSessionMenuOpen(open => !open)}>⋯</button>
           {sessionMenuOpen && <div className="paper-session-options">
@@ -2661,21 +2694,23 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             if (runId && added?.length === 1 && analysis.isActive()) setSelection({ runId, unitId: added[0]!.unitId });
           }}
           repairBlocked={!runId || leaving || !!removingSlot || visionActive || status === "stale" || (!gradingAddress && structure?.state !== "interrupted") || (!structure && status === "stopped") || grading.running || answerBusy || practiceBusy || drafts.hasPending}
-          controls={<>
-            <div className="paper-side-navigation">
+          narrowMobile={narrowMobile}
+          panelNavigation={<div className="paper-side-navigation">
             <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
-              {(["analysis", "grading"] as const).map(tab => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
-                aria-controls={`session-panel-${tab}`} aria-selected={sideTab === tab} tabIndex={sideTab === tab ? 0 : -1}
-                onClick={() => selectSideTab(tab)} onKeyDown={event => {
+              {tabs.map((tab, index) => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
+                aria-controls={tab === "scheme" ? "paper-scheme" : `session-panel-${tab}`} aria-selected={selectedTab === tab} tabIndex={selectedTab === tab ? 0 : -1}
+                onClick={() => chooseTab(tab)} onKeyDown={event => {
                   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
                   event.preventDefault();
-                  const next = event.key === "Home" ? "analysis" : event.key === "End" ? "grading" : tab === "analysis" ? "grading" : "analysis";
-                  selectSideTab(next);
+                  const next = event.key === "Home" ? tabs[0]! : event.key === "End" ? tabs[tabs.length - 1]!
+                    : tabs[(index + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length]!;
+                  chooseTab(next);
                   document.getElementById(`session-tab-${next}`)?.focus();
-                }}>{t[`session.tabs.${tab}`]}</button>)}
+                }}>{tab === "scheme" ? t["viewer.markingScheme"] : t[`session.tabs.${tab}`]}</button>)}
             </div>
-            {session.schemePdf && removingSlot !== "scheme" && <button type="button" className="paper-scheme-toggle" aria-controls="paper-scheme" onClick={() => setPaperPanel("scheme")}>{t["viewer.markingScheme"]}</button>}
-            </div>
+            {!narrowMobile && schemeAvailable && <button type="button" className="paper-scheme-toggle" aria-controls="paper-scheme" onClick={() => setPaperPanel("scheme")}>{t["viewer.markingScheme"]}</button>}
+          </div>}
+          controls={<>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-analysis" aria-labelledby="session-tab-analysis" hidden={sideTab !== "analysis"}>
             <SessionAnalysisPanel
               session={session}

@@ -700,7 +700,7 @@ export class PdfViewerController {
       // Horizontal overflow changes viewport height, not fit width. No second zoom pass.
       if (this.#scroll.clientWidth === this.#measuredWidth) { this.#positionFeedback(); this.#schedule(); return; }
       this.#cancelScrollAnimation?.();
-      const anchor = this.#captureAnchor();
+      const anchor = this.captureAnchor();
       this.#invalidateRenders();
       this.#measure();
       this.#restoreAnchor(anchor);
@@ -717,7 +717,7 @@ export class PdfViewerController {
     // Remember a selection made while PDF.js is still reading the document geometry.
     if (this.#pages.size === 0) return;
     this.#cancelScrollAnimation?.();
-    const anchor = this.#captureAnchor();
+    const anchor = this.captureAnchor();
     this.#invalidateRenders();
     this.#measure();
     this.#restoreAnchor(anchor);
@@ -754,7 +754,7 @@ export class PdfViewerController {
     this.#scroll.scrollLeft = (this.#scroll.scrollWidth - this.#scroll.clientWidth) / 2;
   }
 
-  #captureAnchor(): { page: number; fraction: number } | null {
+  captureAnchor(): { page: number; fraction: number } | null {
     const top = this.#scroll.scrollTop;
     for (const record of this.#pages.values()) {
       const start = record.wrapper.offsetTop;

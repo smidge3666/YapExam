@@ -17,12 +17,20 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
   for (const slot of ["question", "scheme"]) await copyFile(source, join(dir, slot + ".pdf"));
   await writeFile(join(subject, "subject.json"), JSON.stringify({
     version: 1, id: subjectId, name: "Motion subject", createdAt: new Date().toISOString(),
-    settings: { schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 1,
+    settings: { schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 2,
   }));
   await writeFile(join(dir, "session.json"), JSON.stringify({
     version: 1, id: sessionId, subjectId, name: "Motion paper", createdAt: new Date().toISOString(),
     questionPdf: { fileName: "question.pdf", bytes, sha256 },
     schemePdf: { fileName: "scheme.pdf", bytes, sha256 }, pairing: "unknown", pairingNote: null,
+  }));
+  const singleId = "c".repeat(32);
+  const single = join(subject, "sessions", singleId);
+  await mkdir(single, { recursive: true });
+  await copyFile(source, join(single, "question.pdf"));
+  await writeFile(join(single, "session.json"), JSON.stringify({
+    version: 1, id: singleId, subjectId, name: "No scheme", createdAt: new Date().toISOString(),
+    questionPdf: { fileName: "question.pdf", bytes, sha256 }, schemePdf: null, pairing: "unknown", pairingNote: null,
   }));
   const entry = join(dirname(profile), "offline-main.mjs");
   const blocked = join(dirname(profile), "blocked");
@@ -54,6 +62,48 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
   })()`);
   const visible = selector => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).visibility === 'visible'`);
   const rect = selector => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })()`);
+  const touchSwipe = async (selector, dx, excluded = "") => {
+    const point = await evaluate(`(() => {
+      const root = document.querySelector(${JSON.stringify(selector)});
+      if (!root) return null;
+      const r = root.getBoundingClientRect();
+      const blocked = ${JSON.stringify(excluded)};
+      for (const yf of [.12,.24,.38,.52,.68,.82,.92]) for (const xf of [.08,.2,.35,.5,.65,.8,.92]) {
+        const x = r.left + r.width * (${dx} < 0 ? 1 - xf : xf), y = r.top + r.height * yf;
+        if (x + ${dx} < 0 || x + ${dx} >= innerWidth) continue;
+        const target = document.elementFromPoint(x, y);
+        if (target && root.contains(target) && (!blocked || !target.closest(blocked))) return { x, y };
+      }
+      return null;
+    })()`);
+    assert.ok(point, `No eligible touch start in ${selector}`);
+    const touch = (type, x) => page.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: point.y }] });
+    await touch("touchStart", point.x);
+    for (const progress of [.25,.5,.75,1]) {
+      await new Promise(resolve => setTimeout(resolve, 18));
+      await touch("touchMove", point.x + dx * progress);
+    }
+    await touch("touchEnd", point.x + dx);
+  };
+  const overlayState = () => evaluate(`(() => {
+    const frame = document.querySelector('.app-frame');
+    const paper = document.querySelector('.question-paper');
+    const drawer = document.querySelector('#app-sidebar');
+    const pane = document.querySelector('#paper-controls');
+    const backdrops = [...document.querySelectorAll('.mobile-drawer-backdrop,.paper-panel-backdrop')].filter(el => {
+      const style = getComputedStyle(el), r = el.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility === 'visible' && Number(style.opacity) > .01 && r.width > 0 && r.height > 0;
+    });
+    const drawerRect = drawer?.getBoundingClientRect(), paneRect = pane?.getBoundingClientRect();
+    return {
+      width: innerWidth, panel: paper?.dataset.activePanel ?? null,
+      drawerOpen: !!frame && !frame.classList.contains('rail-collapsed'),
+      drawerVisible: !!drawer && !drawer.inert && drawer.getAttribute('aria-hidden') !== 'true' && getComputedStyle(drawer).visibility === 'visible' && drawerRect.width > 0,
+      paneVisible: !!pane && !pane.inert && pane.getAttribute('aria-hidden') !== 'true' && getComputedStyle(pane).visibility === 'visible' && paneRect.width > 0,
+      backdrops: backdrops.length,
+      selectedTab: document.querySelector('[role=tab][aria-selected=true]')?.id ?? null
+    };
+  })()`);
   const scheme = ".paper-scheme-toggle", controls = ".paper-controls-toggle", rail = ".sidebar-toggle";
   try {
     await evaluate(openSessionByName("Motion paper"));
@@ -185,29 +235,189 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await eventually(() => evaluate("!document.querySelector('.settings-window') && !document.querySelector('.app-shell').inert"), "reduced motion settings exit");
     console.log("PASS startup sidebar slide, settings entrance and exit, modal barriers and reduced motion");
     console.log("PASS independent speed control, 50%/10% timing, slow teardown, persisted speed");
-    // Exercise the real shared renderer with its Android stylesheet in a phone viewport.
+    // Install Android mode and its styles in the new document before React mounts,
+    // matching the subject/session-card harness. Start wide to exercise the live
+    // 960px transition rather than only mounting an already-narrow paper.
     const mobileCss = (await Promise.all(["mobile.css", "mobile-pdf-controls.css", "mobile-session-panels.css"].map(name => readFile("src/app/renderer/ui/" + name, "utf8")))).join("\n");
-    await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
-    await evaluate(`(() => { document.documentElement.dataset.mobile = "true"; const style = document.createElement("style"); style.textContent = ${JSON.stringify(mobileCss)}; document.head.append(style); })()`);
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: true });
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await page.send("Page.enable");
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+      document.addEventListener("readystatechange", () => {
+        if (document.readyState !== "interactive") return;
+        document.documentElement.dataset.mobile = "true";
+        const style = document.createElement("style");
+        style.textContent = ${JSON.stringify(mobileCss)};
+        document.head.append(style);
+      });` });
+    await page.send("Page.reload");
+    await eventually(() => evaluate("document.documentElement?.dataset.mobile === 'true' && !!document.querySelector('.app-frame')"), "mobile shell before paper mount", 20000);
     await evaluate(openSessionByName("Motion paper"));
     await waitPanel("controls");
-    await click(scheme);
-    await waitPanel("scheme");
-    await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "mobile scheme paint", 30000);
-    assert.equal(await evaluate(`(() => { const pane = document.querySelector('.scheme-pane'); const close = pane.querySelector('.pdf-toolbar-end .paper-scheme-close'); return close?.textContent === '×' && close.getBoundingClientRect().width >= 44 && !pane.querySelector('.mobile-panel-handle-row, .scheme-panel-navigation') && pane.querySelectorAll('button[aria-label="Close marking scheme"]').length === 1; })()`), true, "single touch-sized mobile scheme close control");
-    assert.equal(await evaluate("/^\\d+\\/40$/.test(document.querySelector('.scheme-pane .pdf-page-indicator').textContent) && /^\\d+\\/40$/.test(document.querySelector('.question-pane .pdf-page-indicator').textContent)"), true, "compact mobile page indicators");
-    await click(".scheme-pane .paper-scheme-close");
-    await waitPanel("controls");
-    await eventually(() => evaluate("!document.querySelector('.scheme-pane .pdf-viewer')"), "mobile scheme reader release");
-    await click(".controls-pane .mobile-panel-close");
+    await eventually(() => evaluate("!!document.querySelector('.question-pane canvas')"), "wide Android question paint", 30000);
+    await click("#session-tab-grading");
+    await eventually(() => evaluate("document.querySelector('#session-tab-grading')?.getAttribute('aria-selected') === 'true'"), "wide grading tab");
+    await click(rail);
+    await eventually(() => evaluate("!document.querySelector('.app-frame').classList.contains('rail-collapsed') && document.querySelector('#app-sidebar').getBoundingClientRect().width > 200"), "wide Android navigation opens beside paper pane");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 959, height: 800, deviceScaleFactor: 1, mobile: true });
+    await eventually(() => evaluate("innerWidth === 959 && matchMedia('(max-width: 959px)').matches"), "cross into narrow Android");
+    await eventually(async () => {
+      const state = await overlayState();
+      return state.width === 959 && state.panel === "controls" && !state.drawerOpen && !state.drawerVisible && state.paneVisible && state.backdrops === 1 && state.selectedTab === "session-tab-grading";
+    }, "narrow transition keeps Grading and collapses navigation");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
+    await eventually(() => evaluate("innerWidth === 360"), "phone viewport");
+    assert.deepEqual(await overlayState(), { width: 360, panel: "controls", drawerOpen: false, drawerVisible: false, paneVisible: true, backdrops: 1, selectedTab: "session-tab-grading" });
+    // The right pane remains independently dismissible after the transition.
+    await touchSwipe(".controls-pane", 145, "input,textarea,select,button,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=slider],[data-gesture-exclude],.floating-audio-orb,.pdf-toolbar,.pdf-writing-toolbar,.answer-sheet-canvas,.scheme-selecting,.scheme-repair,.scheme-resize-handle");
     await waitPanel("none");
-    // The wide Android layout also needs a reachable X, without restoring a
-    // second DOM button or the bottom-sheet grab handle.
-    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: true });
+    await eventually(() => evaluate("!document.querySelector('.paper-panel-backdrop')"), "right pane reverse swipe closes only paper pane");
     await click(controls);
     await waitPanel("controls");
+    await click(".paper-panel-backdrop");
+    await waitPanel("none");
+    await eventually(() => evaluate("document.querySelector('.app-frame').classList.contains('rail-collapsed')"), "paper backdrop leaves navigation closed");
+    // Reopen the opposite surface; its reverse swipe and backdrop must also work.
+    await click(rail);
+    await eventually(() => evaluate("!document.querySelector('.app-frame').classList.contains('rail-collapsed')"), "phone navigation opens after pane dismissal");
+    await touchSwipe(".sidebar-main-nav", -145);
+    await eventually(() => evaluate("document.querySelector('.app-frame').classList.contains('rail-collapsed')"), "navigation reverse swipe closes drawer");
+    await click(rail);
+    await eventually(() => evaluate("!document.querySelector('.app-frame').classList.contains('rail-collapsed')"), "navigation reopens for backdrop dismissal");
+    await click(".mobile-drawer-backdrop");
+    await eventually(() => evaluate("document.querySelector('.app-frame').classList.contains('rail-collapsed')"), "navigation backdrop closes only drawer");
+    console.log("PASS 1100→959→360 overlay exclusivity, retained Grading tab, independent reverse swipes and backdrop dismissal");
+    await click(controls);
+    await waitPanel("controls");
+    const mobileGeometry = await geometry();
+    await click("#session-tab-grading");
+    await click("#session-tab-scheme");
+    await waitPanel("scheme");
+    await eventually(() => evaluate("!!document.querySelector('.controls-pane .scheme-pane canvas')"), "mobile scheme paint", 30000);
+    assert.equal(await evaluate(`(() => {
+      const pane = document.querySelector('.controls-pane'), close = pane.querySelector('.paper-panel-close');
+      return close.getBoundingClientRect().width >= 44 && !pane.querySelector('.mobile-panel-handle-row, .paper-scheme-close') &&
+        pane.querySelectorAll('[role=tab]').length === 3 && pane.querySelector('#session-tab-scheme').ariaSelected === 'true';
+    })()`), true, "single shared mobile pane with persistent tabs");
+    assert.equal(await evaluate("/^\\d+\\/40$/.test(document.querySelector('.scheme-pane .pdf-page-indicator').textContent) && /^\\d+\\/40$/.test(document.querySelector('.question-pane .pdf-page-indicator').textContent)"), true, "compact mobile page indicators");
+    const schemeReading = () => evaluate(`(() => {
+      const scroll = document.querySelector('.scheme-pane .pdf-scroll');
+      return [document.querySelector('.scheme-pane select')?.value, scroll?.scrollTop, scroll?.scrollLeft];
+    })()`);
+    await evaluate(`(() => {
+      const zoom = document.querySelector('.scheme-pane select');
+      zoom.value = '1.5';
+      zoom.dispatchEvent(new Event('change',{bubbles:true}));
+      const scroll = document.querySelector('.scheme-pane .pdf-scroll');
+      scroll.scrollTop = scroll.querySelector('[data-page="8"]').offsetTop + 38;
+      scroll.scrollLeft = 25;
+    })()`);
+    const reading = await schemeReading();
+    assert.ok(reading[0] === '1.5' && reading[1] > 500 && reading[2] > 0);
+    await click("#session-tab-grading");
+    await eventually(() => evaluate("!document.querySelector('.scheme-pane .pdf-viewer')"), "scheme released on tab switch");
+    await click("#session-tab-scheme");
+    await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "scheme restored", 30000);
+    assert.deepEqual(await schemeReading(), reading, "scheme zoom and position after switching tabs");
+    await click("#session-tab-analysis");
+    await waitPanel("controls");
+    await eventually(() => evaluate("!document.querySelector('.scheme-pane .pdf-viewer')"), "mobile scheme reader release");
+    await click("#session-panel-analysis .page-map-slot:nth-of-type(2) button[data-page='2']");
+    await waitPanel("scheme");
+    // Several short pages can fit in this viewport. The indicator follows the
+    // upper third of the viewer, while a jump aligns the target page at the top.
+    const pageAtTop = (pane, number) => evaluate(`(() => {
+      const scroll = document.querySelector('.${pane}-pane .pdf-scroll');
+      const target = scroll?.querySelector('.pdf-page[data-page="${number}"]');
+      return !!target && target.offsetTop > 0 && Math.abs(target.offsetTop - scroll.scrollTop) < 2;
+    })()`);
+    await eventually(() => pageAtTop("scheme", 2), "scheme page jump", 30000);
+    assert.equal((await schemeReading())[0], "1.5", "new scheme jump overrides position but retains zoom");
+    await evaluate("document.querySelector('.scheme-pane .pdf-scroll').scrollTop += 500");
+    const afterJump = await schemeReading();
+    await click("#session-tab-analysis");
+    await waitPanel("controls");
+    await click("#session-tab-scheme");
+    await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "return after scheme jump");
+    assert.deepEqual(await schemeReading(), afterJump, "a previous page jump must not replay");
+    await click(".paper-panel-backdrop");
+    await waitPanel("none");
+    assert.deepEqual(await geometry(), mobileGeometry, "tab changes and dismissal preserve the question PDF");
+    assert.equal(await evaluate("document.activeElement.matches('.paper-controls-toggle')"), true, "return focus on dismiss");
+    await click(controls);
+    await waitPanel("controls");
+    await click("#session-panel-analysis .page-map-slot:nth-of-type(1) button[data-page='3']");
+    await waitPanel("none");
+    await eventually(() => pageAtTop("question", 3), "question page jump");
+    // Two consecutive swipes in the same direction switch sides without
+    // waiting for the outgoing overlay to finish animating.
+    const switchSides = async reduced => {
+      await click(controls);
+      await waitPanel("controls");
+      await touchSwipe(".paper-panel-backdrop", 145);
+      await waitPanel("none");
+      if (!reduced) assert.equal(await evaluate("document.querySelector('.question-paper').dataset.panelGesture"), "settle");
+      await touchSwipe(".question-pane .pdf-scroll", 145);
+      await eventually(() => evaluate("!document.querySelector('.app-frame').classList.contains('rail-collapsed') && !document.querySelector('.app-frame').dataset.drawerMotion"), "navigation opens during pane dismissal");
+      assert.equal((await overlayState()).backdrops, 1);
+      await touchSwipe(".sidebar-main-nav", -145);
+      await eventually(() => evaluate("document.querySelector('.app-frame').classList.contains('rail-collapsed')"), "drawer closes");
+      if (!reduced) assert.equal(await evaluate("document.querySelector('.app-frame').dataset.drawerMotion"), "settle");
+      await touchSwipe(".question-pane .pdf-scroll", -145);
+      await waitPanel("controls");
+      await eventually(async () => (await overlayState()).backdrops === 1, "only one backdrop after switching sides");
+      await click(".paper-panel-close");
+      await waitPanel("none");
+    };
+    await switchSides(true);
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+    await switchSides(false);
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    console.log("PASS rapid swipes in both directions and retained scheme reading position");
+    for (const [width, height] of [[411, 860], [800, 360], [959, 600], [960, 600]]) {
+      await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+      await eventually(() => evaluate(`innerWidth === ${width} && !!document.querySelector('.pdf-toolbar .paper-controls-toggle') === ${width < 960}`), "paper layout at " + width);
+      if (width < 960) {
+        await click(controls);
+        await waitPanel("controls");
+        await eventually(() => evaluate("Math.abs(document.querySelector('#paper-controls').getBoundingClientRect().right - document.querySelector('.question-paper').getBoundingClientRect().right) < 1"), "right-aligned pane");
+        await click(".paper-panel-close");
+        await waitPanel("none");
+      }
+    }
+    // Returning to wide Android restores the two independently usable surfaces.
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: true });
+    await eventually(() => evaluate("innerWidth === 1100 && !matchMedia('(max-width: 959px)').matches"), "return to wide Android");
+    await click(".page-bar .paper-controls-toggle");
+    await waitPanel("controls");
+    await click(rail);
+    await eventually(() => evaluate("!document.querySelector('.app-frame').classList.contains('rail-collapsed')"), "wide navigation coexists with controls");
+    assert.equal((await overlayState()).backdrops, 0, "wide overlays do not render narrow backdrops");
     await click(scheme);
     await waitPanel("scheme");
+    await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "wide scheme is mounted", 30000);
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 959, height: 600, deviceScaleFactor: 1, mobile: true });
+    await eventually(() => evaluate("innerWidth === 959"), "scheme crosses into narrow Android");
+    await eventually(async () => {
+      const state = await overlayState();
+      return state.panel === "scheme" && !state.drawerOpen && !state.drawerVisible && state.paneVisible && state.backdrops === 1 && state.selectedTab === "session-tab-scheme";
+    }, "narrow transition retains Scheme and collapses navigation");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
+    await eventually(() => evaluate("innerWidth === 360 && document.querySelector('#session-tab-scheme')?.getAttribute('aria-selected') === 'true'"), "Scheme tab remains selected at phone width");
+    assert.deepEqual(await overlayState(), { width: 360, panel: "scheme", drawerOpen: false, drawerVisible: false, paneVisible: true, backdrops: 1, selectedTab: "session-tab-scheme" });
+    await click(".paper-panel-backdrop");
+    await waitPanel("none");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: true });
+    await eventually(() => evaluate("innerWidth === 1100"), "second return to wide Android");
+    await click(".page-bar .paper-controls-toggle");
+    await waitPanel("controls");
+    await click(scheme);
+    await waitPanel("scheme");
+    await click(rail);
+    await eventually(() => evaluate("!document.querySelector('.app-frame').classList.contains('rail-collapsed') && getComputedStyle(document.querySelector('.scheme-pane')).visibility === 'visible'"), "wide Android navigation and scheme coexist");
+    assert.equal((await overlayState()).backdrops, 0, "wide Scheme and navigation have no narrow backdrops");
+    // The wide Android layout also needs a reachable X, without restoring a
+    // second DOM button or the bottom-sheet grab handle.
     await eventually(() => evaluate(`(() => {
       const pane = document.querySelector('.scheme-pane'), close = pane?.querySelector('.pdf-toolbar-end .paper-scheme-close');
       const toolbar = pane?.querySelector('.pdf-toolbar');
@@ -220,7 +430,37 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     })()`), "single reachable wide Android scheme close control");
     await click(".scheme-pane .paper-scheme-close");
     await waitPanel("controls");
-    console.log("PASS compact mobile indicators, single scheme close control and shared panel dismissal on narrow and wide Android layouts");
+    console.log("PASS narrow Android shared tabs, scheme jump, focus, dismissal, breakpoint and wide Android scheme controls");
+    // The other paper has no scheme. Start with the default animation speed
+    // and check that crossing the breakpoint retains a lone drawer or pane.
+    await evaluate("localStorage.removeItem('yapexam-animation-speed')");
+    await page.send("Page.reload");
+    await eventually(() => evaluate("!!document.querySelector('.home-page') && document.documentElement.dataset.mobile === 'true'"), "mobile Home");
+    await evaluate(openSessionByName("No scheme"));
+    await waitPanel("controls");
+    await eventually(() => evaluate("!!document.querySelector('.question-pane canvas')"), "question-only paper");
+    const size = async width => {
+      await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: true });
+      await eventually(() => evaluate(`innerWidth === ${width} && !!document.querySelector('.paper-panel-header') === ${width < 960}`), "updated layout at " + width);
+    };
+    await size(960);
+    await size(959);
+    assert.equal(await evaluate("document.querySelectorAll('.paper-panel-header [role=tab]').length===2 && !document.querySelector('#session-tab-scheme')"), true);
+    assert.equal((await overlayState()).selectedTab, "session-tab-analysis");
+    await click(".paper-panel-close");
+    await waitPanel("none");
+    await size(960);
+    await click(rail);
+    await eventually(() => evaluate("!document.querySelector('.app-frame').classList.contains('rail-collapsed')"), "wide navigation alone");
+    await size(959);
+    await size(360);
+    const alone = await overlayState();
+    assert.ok(alone.drawerVisible && !alone.paneVisible && alone.backdrops === 1, JSON.stringify(alone));
+    await click(".mobile-drawer-backdrop");
+    await eventually(() => evaluate("document.querySelector('.app-frame').classList.contains('rail-collapsed')"), "dismiss lone navigation");
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+    await switchSides(false);
+    console.log("PASS default-speed cross-drawer swipes, missing scheme, lone navigation and Analysis through resize");
     assert.equal(await readFile(blocked, "utf8"), "", "no external network attempts");
     console.log("PASS 75% defaults, shared overlay dimensions, left/right geometry and scroll stability, rapid toggles, reduced motion, scheme teardown, zero network attempts");
   } finally { page.close(); }

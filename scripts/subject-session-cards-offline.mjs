@@ -251,11 +251,13 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await poll("document.querySelector('.question-pane .pdf-page canvas')", "open real question PDF from card");
     await poll("document.querySelector('.pdf-bottom-center .pdf-draw-toggle:not(:disabled)')", "bottom dock Draw mode ready");
     await poll("[...document.querySelectorAll('.controls-pane')].every(e => !e.getAnimations().length)", "paper panel settled");
-    await openDrawerFrom("#session-tab-grading", -120);
+    await click(".paper-panel-close");
+    await poll("getComputedStyle(document.querySelector('.controls-pane')).visibility === 'hidden'", "paper panel closed");
+    await openDrawerFrom(".question-pane .pdf-scroll");
     assert.equal(await ev("document.querySelector('#session-tab-analysis').getAttribute('aria-selected')"), "true");
     await click(".mobile-drawer-backdrop");
     await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-    console.log("PASS drawer from Practice filter, subject card and paper Grading tab without activating buttons");
+    console.log("PASS drawer from Practice filter, subject card and question PDF without activating buttons");
     assert.equal(await ev("document.querySelectorAll('.pdf-toolbar .sidebar-toggle').length"), 1);
     assert.equal(await ev("document.querySelector('.question-pane .pdf-page-indicator').textContent"), "1/1");
     await click(".pdf-bottom-center .pdf-draw-toggle");
