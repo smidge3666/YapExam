@@ -497,6 +497,9 @@ export class GradeService {
     const currentId = await this.deps.host.schemaId(this.deps.ids.subjectId);
     const current = currentId ? await this.deps.host.grader.load(currentId).catch(() => null) : null;
     const pinned = manifest.schemaSnapshot;
+    const schemaMatched = !!current && !!pinned && currentId === pinned.schemaId && current.schemaDigest === pinned.digest;
+    const mayRunWithoutSchema = currentId === null && pinned === null && manifest.extractionVersion === 4;
+    requireGrade(allowSchemaMismatch || schemaMatched || mayRunWithoutSchema, E.GRADE_SCHEMA);
     // A stale schema cannot authorize work; the pinned snapshot can still identify
     // a previously committed grade for read-only display.
     const schemaId = pinned?.schemaId ?? null;
@@ -508,11 +511,7 @@ export class GradeService {
       if (page?.status === "committed" && page.runId === runId) pages.push(JSON.parse(JSON.stringify(page)) as PageAnalysis);
     }
     const { units } = await projectCommittedUnits(manifest, pages, this.#h, ctx, tx);
-    // Only local choices can run without a schema. A removed, added or
-    // unreadable schema is still a mismatch. Written units require #inputs.
-    const schemaCurrent = currentId === null && pinned === null
-      ? manifest.extractionVersion === 4 && units.some(unit => unit.choice)
-      : !!current && !!pinned && currentId === pinned.schemaId && current.schemaDigest === pinned.digest;
+    const schemaCurrent = schemaMatched || (mayRunWithoutSchema && units.some(unit => unit.choice));
     requireGrade(allowSchemaMismatch || schemaCurrent, E.GRADE_SCHEMA);
     return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages,
       units: manifest.extractionVersion === 4 ? units : units.filter(u => u.fragments.length > 0), schemaId, loaded, schemaCurrent };
@@ -729,11 +728,21 @@ export class GradeService {
     const inspection = await this.#h.inspect(ctx);
     requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
     const first = await this.#paper(runId);
-    requireGrade(!retryUnitId || first.units.some(u => u.unitId === retryUnitId));
+    const target = retryUnitId ? first.units.find(u => u.unitId === retryUnitId) : undefined;
+    requireGrade(!retryUnitId || target);
     // The automatic path must never fall through to the provider-backed grader.
-    if (job.choiceOnly) requireGrade(first.units.some(u => u.unitId === retryUnitId && u.choice));
+    if (job.choiceOnly) requireGrade(target?.choice);
+    if (target && !target.choice) requireGrade(first.loaded, E.GRADE_SCHEMA);
     await this.#compareChoices(first, job);
-    if (job.choiceOnly) return { running: false, rows: this.#closing ? [] : await this.#rows(runId) };
+    if (job.choiceOnly || !first.loaded) {
+      const rows = this.#closing ? [] : await this.#rows(runId);
+      if (!retryUnitId && !job.stopped && !job.controller.signal.aborted && !this.#closing) {
+        // Rows already contain only answered units. Warn once for the whole batch.
+        const answered = new Set(rows.map(row => row.unitId));
+        if (first.units.some(unit => !unit.choice && answered.has(unit.unitId))) this.#notice(E.GRADE_SCHEMA, false);
+      }
+      return { running: false, rows };
+    }
     for (const listed of first.units) {
       if (listed.choice) continue;
       if (job.stopped || job.controller.signal.aborted || this.#closing) break;
