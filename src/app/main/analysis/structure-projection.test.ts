@@ -50,6 +50,73 @@ function fixture(withAnswerSpace=false){
 }
 const revised=(p:AssembledStructure,digest="b".repeat(64)):AssembledStructure=>({...structuredClone(p),inputDigest:digest});
 const markConflict=(u:GradableUnit)=>({...u,unitId:"merge",fragments:[...u.fragments]});
+describe("Objective answer tables", () => {
+  function table(paperType: "auto" | "objective" | "subjective" = "objective") {
+    const { current: original, harness } = fixture();
+    const observation = (printedLabel: string | null, markdown: string): Observation =>
+      ({ printedLabel, markdown, box: [.1,.1,.7,.1], kind: "text", marks: null, requiresVisualGrading: false, figureRefs: [] });
+    const pages = [page("question", [], [], ["8.", "10.", "15.", "16."].map(l => observation(l, l + " Select A B C"))),
+      page("scheme", [], [], [observation(null, "8. A\n10. B/A\n15. ~~A~~ B\n16. C")])];
+    const manifest = { ...original, paperType };
+    const snapshot = buildStructureSnapshot({ manifest, pages, pageCounts: {question:1,scheme:1}, promptHash });
+    const units = ["8.", "10.", "15.", "16."].map((label,i) => {
+      const question = ["Q1."+(i+1)];
+      return { label, question, scheme: ["S1.1"], marks: i===3 ? 2 : null,
+        choice: { options: [..."ABC"].map(id=>({id,sources:question})), key: {id:"ABBC"[i],source:"S1.1"} } };
+    });
+    const { verified } = verifyStructure(snapshot, JSON.stringify({version:5,inputDigest:snapshot.input.inputDigest,units}));
+    const projection = assembleStructure(snapshot, verified);
+    const current: ManifestDoc = { ...manifest, structure: {
+      ...manifest.structure!, inputDigest: projection.inputDigest, projection, state: "review" } };
+    return { current, harness, pages, verified, projection };
+  }
+  it("keeps explicit marks, isolates alternatives, and scores an explicit correction", async () => {
+    const f = table();
+    const result = await projectCommittedUnits(f.current, f.pages, f.harness, ctx);
+    expect(result.units.map(u => [u.choice?.key?.id, u.marks?.maximum, u.marks?.source])).toEqual([
+      ["A",1,"practice"], [undefined,null,"unknown"], ["B",1,"practice"], ["C",2,"scheme"]]);
+    expect(result.units[0]!.rubric?.marks.schemeMaximum).toBeNull();
+    expect(result.units[0]!.rubric?.schemeText).toContain("16. C");
+  });
+  it("recovers older runs only with the original correction proposal and matching digest", async () => {
+    const f = table();
+    const corrected = f.projection.units[2]!;
+    delete corrected.choice!.key;
+    for (const u of f.projection.units.slice(0,3)) {
+      for (const marks of [u.marks!,u.rubric!.marks]) Object.assign(marks,{maximum:null,status:"unknown",source:"unknown"});
+    }
+    const record = { runId, inputDigest:f.projection.inputDigest, verified:f.verified };
+    const read = (inputDigest: string) => {
+      const harness = { snapshot: vi.fn().mockResolvedValueOnce({ ...record, inputDigest }) } as unknown as Harness;
+      return projectCommittedUnits(f.current, f.pages, harness, ctx);
+    };
+    const units = (await read(f.projection.inputDigest)).units;
+    expect(units[0]!.marks?.source).toBe("practice");
+    expect(units[2]!.choice?.key?.id).toBe("B");
+    expect(corrected.choice?.key).toBeUndefined();
+    expect((await read("stale")).units[2]!.marks?.maximum).toBeNull();
+  });
+  it("withholds practice scoring for an observed allocation or a lost source key", async () => {
+    const f = table();
+    const question = f.pages[0]!.observation!.fragments[0]!;
+    question.marks = { text: "[?]", amounts: [] };
+    const first = (await projectCommittedUnits(f.current, f.pages, f.harness, ctx)).units[0]!;
+    expect(first.marks?.maximum).toBeNull();
+    expect(first.choice?.key?.id).toBe("A");
+    question.marks = null;
+    f.pages[1]!.observation!.fragments[0]!.markdown += "\n8. C";
+    const duplicate = (await projectCommittedUnits(f.current, f.pages, f.harness, ctx)).units[0]!;
+    expect(duplicate.marks?.maximum).toBeNull();
+    expect(duplicate.choice?.key).toBeUndefined();
+  });
+  it.each(["auto","subjective"] as const)("leaves unallocated %s questions unresolved", async mode => {
+    const f = table(mode);
+    const result = await projectCommittedUnits(f.current, f.pages, f.harness, ctx);
+    expect(result.units[0]!.marks?.maximum).toBeNull();
+    expect(result.units[2]!.choice?.key).toBeUndefined();
+  });
+});
+
 describe("committed v4 projection and answer identity",()=>{
   it.each(["scheme", "marks"] as const)("keeps a grounded question answerable and repairs missing %s", async missing => {
     const f=fixture();

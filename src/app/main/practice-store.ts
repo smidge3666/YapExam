@@ -90,7 +90,9 @@ function validRubric(s: Pick<PracticeSnapshot, "unit" | "gradingBlock" | "snapsh
         typeof s.unit.requiresVisualGrading !== "boolean")) return false;
   const mark = (v: unknown) => v === null || typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= 1000;
   if (!marks || !["resolved", "unknown", "conflict"].includes(marks.status) ||
-      !["scheme", "question", "children", "agreement", "manual", "unknown"].includes(marks.source) ||
+      !["scheme", "question", "children", "agreement", "manual", "unknown", "practice"].includes(marks.source) ||
+      (marks.source === "practice" && (!v4 || !s.unit.choice?.key || marks.maximum !== 1 ||
+        marks.questionMaximum !== null || marks.schemeMaximum !== null || marks.childrenMaximum !== null)) ||
       ![marks.maximum, marks.questionMaximum, marks.schemeMaximum, marks.childrenMaximum].every(mark) ||
       (marks.status === "resolved" ? marks.maximum === null : marks.maximum !== null) ||
       !Array.isArray(marks.children) || typeof marks.shared !== "boolean") return false;

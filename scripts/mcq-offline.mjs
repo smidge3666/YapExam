@@ -64,7 +64,7 @@ const server = createServer(async (req,res) => {
       assert.equal(meta.input.paperType,paperType);
       result={version:5,inputDigest:meta.input.inputDigest,units:[paperType === "objective" ? "A" : "B","C"].map((id,i)=>{
         const question=["Q"+(i+1)+".1"];
-        return {label:String(i+1),question,scheme:["S1.1"],marks:i+1,
+        return {label:String(i+1),question,scheme:["S1.1"],marks:paperType==="objective" && !i ? null : i+1,
           choice:{options:[...(i ? "ABC" : firstOptions())].map(letter=>({id:letter,sources:question})),key:{source:"S1.1",id}}};
       })};
       if (paperType === "objective" || mixed) delete result.units[1].choice;
@@ -77,7 +77,7 @@ const server = createServer(async (req,res) => {
       const fragments = objectiveScheme ? [{...pages[page][0],kind:"table",markdown:"1. A\n2. C"}] : pages[page];
       if(page === "question:1" && firstOptions().length < 4) {
         const options = firstOptions() === "A" ? "A blue" : "A red B blue";
-        result={version:4,fragments:[{...fragments[0],markdown:"1 Choose blue. "+options}],figures:[]};
+        result={version:4,fragments:[{...fragments[0],marks:paperType==="objective"?null:fragments[0].marks,markdown:"1 Choose blue. "+options}],figures:[]};
       } else result={version:4,fragments,figures:[]};
     }else{
       calls.push("unexpected");
@@ -288,6 +288,22 @@ try {
           const row=(await value("grading:state",target)).rows[0];
           assert.equal(row.grade,null);
           assert.match(row.reviewReason,/verified answer key/);
+          const first=current[0], practiceRun={...address,runId:state.runId};
+          assert.equal(first.marks.source,"practice");
+          assert.equal(first.marks.schemeMaximum,null);
+          await poll("document.querySelector('.choice-composer')?.textContent.includes('Practice scoring')","practice scoring label");
+          await value("answer:choice",{...practiceRun,unitId:first.unitId,structureRevision:first.structureRevision,
+            submissionId:randomUUID(),choice:"A",expectedRevision:0});
+          await value("grading:start",practiceRun);
+          const score=await eventually(async()=>{
+            const grading=await value("grading:state",practiceRun);
+            return !grading.running && grading.rows.find(r=>r.unitId===first.unitId)?.grade;
+          },"practice point");
+          assert.equal(score.maximumSource,"practice");
+          assert.equal(score.schemeMaxMarks,null);
+          assert.equal(score.finalMarks,1);
+          assert.equal(score.effectiveMaximum,1);
+          console.log("PASS Objective local practice scoring with a missing allocation and an independent unresolved key");
         }
       }
       assert.equal(calls.length,16); assert.deepEqual(errors,[]);

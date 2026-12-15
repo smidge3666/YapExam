@@ -178,7 +178,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const scopeReason = savingRange || scopeOpen || scopeDirty ? t["analysis.disabled.estimatePending"] : null;
   const formatterReason = props.formatterBlockReason ?? null;
   const reviewUnits = analysis.units.filter(unit => unit.structureReview ||
-    (structure && (unit.marks?.status !== "resolved" || unit.rubric?.completeness !== "complete")));
+    (structure && ((unit.choice && !unit.choice.key) || unit.marks?.status !== "resolved" || unit.rubric?.completeness !== "complete")));
   const retryReason = admissionReason ?? ((!hasRun || structure) ? formatterReason : null) ?? scopeReason;
   const estimateReason = !estimate ? t[estimateError ? "analysis.disabled.estimateUnavailable" : "analysis.disabled.estimatePending"] : null;
   const resumeReason = retryReason ?? estimateReason;

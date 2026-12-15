@@ -13,7 +13,7 @@ import { currentAppLanguage, PRACTICE_STRINGS } from "../i18n.js";
 import { VoiceCapture, type CaptureView } from "../voice/capture.js";
 import { practiceVoiceAdapter } from "./practice-voice.js";
 import { practiceMaximum } from "./practice-marks.js";
-import { SchemeMarkdown } from "./SchemeMarkdown.js";
+import { UnitScheme } from "./SchemeMarkdown.js";
 import { GradeItems } from "./AnswerPanel.js";
 import { savedMaximum } from "./mark-display.js";
 import { registerMobilePractice } from "../mobile-lifecycle.js";
@@ -76,7 +76,7 @@ export function PracticeRubric({ unit, images = [] }: { unit: PracticeCard["unit
   const t = PRACTICE_STRINGS[currentAppLanguage()];
   return <section className="practice-rubric" aria-label={t.scheme}>
     <h3>{t.scheme}</h3>
-    {unit.rubric?.schemeText ? <SchemeMarkdown source={unit.rubric.schemeText} /> : <p className="hint">{t.noScheme}</p>}
+    <UnitScheme unit={unit} empty={t.noScheme} />
     {images.filter(asset => asset.evidenceKind === "scheme" && !isFullPageEvidence(asset)).map(asset => <figure key={asset.id}><img src={assetSrc(asset)} alt={`${t.scheme} · ${asset.pageKey}`} /><figcaption>{asset.pageKey}</figcaption></figure>)}
   </section>;
 }

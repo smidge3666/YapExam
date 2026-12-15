@@ -1,4 +1,4 @@
-import { keyMatcher, printedLabel } from "./choice-evidence.js";
+import { keyMatcher, objectiveScore, printedLabel } from "./choice-evidence.js";
 import { createHash } from "node:crypto";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { Box, MaximumResolution } from "@shared/analysis.js";
@@ -32,8 +32,9 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
   const sourceToUnit: Record<string, string> = Object.create(null);
   const units: GradableUnit[] = [];
   const reviewRegions = verified.reviewRegions.slice();
+  const objective = snapshot.input.paperType === "objective";
   const matchesKey = proposal.units.some(u => u.choice?.key) && keyMatcher(
-    proposal.units.map(u => u.label), [...sources.values()].filter(s => s.slot === "scheme").map(s => s.observation));
+    proposal.units.map(u => u.label), [...sources.values()].filter(s => s.slot === "scheme").map(s => s.observation), objective);
   for (const proposed of proposal.units) {
     const tasks = unique(proposed.question.map(get));
     const rubrics = unique(proposed.scheme.map(get));
@@ -88,6 +89,7 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
       ...(questionVisual !== undefined ? { questionRequiresVisualGrading: questionVisual } : {}),
       ...(questionVisual !== undefined && schemeVisual !== undefined ? { requiresVisualGrading: questionVisual || schemeVisual } : {}),
     };
+    if (objective) objectiveScore(unit, [...questionContext, ...rubrics].some(s => s.observation.marks !== null));
     units.push(unit);
   }
   units.sort((a, b) => byPhysicalOrder(get(a.fragments[0]!.fragmentId!), get(b.fragments[0]!.fragmentId!)));
