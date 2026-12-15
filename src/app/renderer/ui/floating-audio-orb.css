@@ -150,9 +150,17 @@
   color: inherit;
   text-decoration: underline;
 }
+[data-mobile=true] .question-pane {
+  --choice-orb-rest-bottom: calc(max(72px, var(--composer-clearance, 72px)) + 66px);
+  --choice-orb-size: 64px;
+  --choice-orb-fan-overhang: 51px;
+}
+[data-mobile=true] .question-pane[data-choice-orb] {
+  --choice-orb-clearance: calc(var(--choice-orb-rest-bottom) + var(--choice-orb-size) + var(--choice-orb-fan-overhang) + 12px);
+}
 [data-mobile=true] .floating-audio-orb.choice-orb:not([data-held=true]) {
   right: max(72px, var(--mobile-paper-dock-right, 16px));
-  bottom: calc(max(72px, var(--composer-clearance, 72px)) + 66px);
+  bottom: var(--choice-orb-rest-bottom, calc(max(72px, var(--composer-clearance, 72px)) + 66px));
 }
 [data-mobile=true] .floating-audio-orb.choice-orb .audio-orb-button[aria-expanded=true] {
   scale: 1; background: color-mix(in srgb,var(--panel) 52%,transparent);
@@ -165,7 +173,7 @@
 [data-mobile=true] .choice-fan { position: absolute; inset: 0; animation: choice-in calc(120ms * var(--motion-factor, 1)) ease-out; }
 @keyframes choice-in { from { opacity: 0; transform: scale(.82); } }
 [data-mobile=true] .orb-arrows {
-  position: absolute; inset: -51px 14px;
+  position: absolute; inset: calc(-1 * var(--choice-orb-fan-overhang)) 14px;
   background: color-mix(in srgb, var(--panel) 28%, transparent);
   border: 1px solid color-mix(in srgb,var(--accent) 42%,transparent);
   border-radius: 24px; pointer-events: none; display: flex;
@@ -205,6 +213,7 @@
 }
 @media (max-height: 460px), (max-width: 300px) {
   [data-mobile=true] .choice-orb { display: none; }
+  [data-mobile=true] .question-pane[data-choice-orb] { --choice-orb-clearance: 0px; }
 }
 @media (prefers-reduced-motion: reduce) {
   [data-mobile=true] .choice-fan { animation: none; }

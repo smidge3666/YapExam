@@ -9,6 +9,7 @@ import type { GradableUnit } from "@shared/gradable-unit.js";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox, type FeedbackTarget } from "../pdf/controller.js";
 import { admitsStoredInk, boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
+import type { RegionFraming } from "../pdf/region-framing.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { captureCoverThumb } from "../pdf/cover-thumb-queue.js";
 import { APP_STRINGS, DEBUG_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
@@ -38,7 +39,7 @@ export interface PdfReadingPosition {
   navigationRevision?: number;
 }
 
-export interface PdfViewerHandle { scrollToPage(page: number, top?: number, topOffset?: number, smoothDurationMs?: number): boolean; }
+export interface PdfViewerHandle { scrollToPage(page: number, top?: number, topOffset?: number, smoothDurationMs?: number, region?: RegionFraming): boolean; }
 
 /**
  * Overlay input for one viewer (Gate 4).
@@ -137,7 +138,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const slot = documentKey.endsWith("/scheme") ? "scheme" : "question";
   const sourceHash = (slot === "scheme" ? session.schemePdf : session.questionPdf)?.sha256;
 
-  useImperativeHandle(ref, () => ({ scrollToPage: (page, top, topOffset, smoothDurationMs) => controllerRef.current?.scrollToPage(page, top, topOffset, smoothDurationMs) ?? false }), []);
+  useImperativeHandle(ref, () => ({ scrollToPage: (page, top, topOffset, smoothDurationMs, region) => controllerRef.current?.scrollToPage(page, top, topOffset, smoothDurationMs, region) ?? false }), []);
   useLayoutEffect(() => { onPageCountRef.current = onPageCount; }, [onPageCount]);
   useLayoutEffect(() => { onDrawTargetRef.current = onDrawTarget; onCurrentPageRef.current = onCurrentPage; }, [onDrawTarget, onCurrentPage]);
   useSchemeSelection(hostRef, schemeSelection, pages);

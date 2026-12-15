@@ -288,6 +288,14 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     observer.observe(scroll);
     return () => { observer.disconnect(); pane.style.removeProperty("--writing-clearance"); host?.style.removeProperty("--mobile-writing-toolbar-height"); };
   }, [writingEnabled, overlay?.selectedUnitId, mobile]);
+  // Reserve resting orb room before revealing the selected question. CSS handles
+  // the small-screen fallback without using the held orb position or moving its dock.
+  useLayoutEffect(() => {
+    const pane = questionPaneRef.current;
+    if (!pane) return;
+    pane.toggleAttribute("data-choice-orb", mobile && !!selected?.choice && !writingEnabled &&
+      navigationEnabled && !!pane.querySelector(".choice-orb"));
+  }, [mobile, selected?.choice, writingEnabled, navigationEnabled, audioOrb]);
   // The accepted selection mounts or replaces the composer. Reveal only after its
   // clearance has been applied above and the floating writing toolbar is laid out.
   useLayoutEffect(() => {
@@ -301,7 +309,16 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     const target = targets.find(item => item.unitId === pending.unitId);
     // Page geometry may still be loading; onPageCount re-renders this paper
     // when measurement finishes. Keep the request only while its selection is current.
-    if (!target || questionRef.current?.scrollToPage(target.page, target.top, revealTopOffset(), animationDuration(260, animationSpeed))) pendingReveal.current = null;
+    const region = target?.optionRegion;
+    const duration = animationDuration(260, animationSpeed);
+    const stack = questionPaneRef.current?.querySelector(".pdf-page-stack");
+    const bottomOffset = stack ? parseFloat(getComputedStyle(stack).paddingBottom) || 0 : 0;
+    const revealed = region
+      ? questionRef.current?.scrollToPage(region.page, region.top, writingTopOffset(), duration, {
+          bottom: region.bottom, bottomOffset, align: region.continuesNextPage ? "top" : "center",
+        })
+      : target && questionRef.current?.scrollToPage(target.page, target.top, revealTopOffset(), duration);
+    if (!target || revealed) pendingReveal.current = null;
   });
   useEffect(() => {
     if (!navigationEnabled) return;

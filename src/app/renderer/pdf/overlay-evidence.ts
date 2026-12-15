@@ -75,6 +75,7 @@ export interface OverlayBox {
   /** Explicit source identity for v4 ink admission. */
   readonly sourceId?: string;
   readonly isAnswerSpace?: boolean;
+  readonly isChoiceOption?: boolean;
   readonly requiresVisualGrading?: boolean;
 }
 
@@ -163,12 +164,15 @@ export function boxesByPage(
         questionMarks: null, schemeMaxMarks: null, sectionTag: "", drift: [], mark: null });
       index.set(space.pageNumber, list);
     }
+    const optionSourceIds = !unit.manualQuestion && unit.choice?.options.length
+      ? new Set(unit.choice.options.flatMap(option => option.sources)) : undefined;
     for (const region of unitQuestionRegions(unit, v4)) {
       const list = index.get(region.pageNumber) ?? [];
       list.push({
         id: region.id,
         ...(region.sourceId ? { sourceId: region.sourceId } : {}),
         box: region.box,
+        ...(region.sourceId && optionSourceIds?.has(region.sourceId) ? { isChoiceOption: true } : {}),
         unitId: unit.unitId,
         questionMarks: unit.questionMarks,
         schemeMaxMarks: unit.marks?.schemeMaximum ?? null,

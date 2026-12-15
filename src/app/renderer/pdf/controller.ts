@@ -20,6 +20,7 @@ import { sameCounters } from "./viewer-counters.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import { bindOverlayActivation, reanchorDisclosure, type DisclosureAnchor, type OverlayMark } from "./overlay-evidence.js";
 import type { Box } from "@shared/analysis.js";
+import { regionRevealOffset, type RegionFraming } from "./region-framing.js";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -1178,11 +1179,11 @@ export class PdfViewerController {
     record.canvasHost.replaceChildren();
   }
 
-  scrollToPage(pageNumber: number, top?: number, topOffset = 16, smoothDurationMs = 0): boolean {
+  scrollToPage(pageNumber: number, top?: number, topOffset = 16, smoothDurationMs = 0, region?: RegionFraming): boolean {
     const record = this.#pages.get(pageNumber);
     if (!record || record.viewportHeight <= 0) return false;
     this.#cancelScrollAnimation?.();
-    const target = () => Math.max(0, Math.min(this.scrollableHeight, record.wrapper.offsetTop + (top === undefined ? 0 : top * record.viewportHeight - topOffset)));
+    const target = () => Math.max(0, Math.min(this.scrollableHeight, record.wrapper.offsetTop + (top === undefined ? 0 : top * record.viewportHeight - regionRevealOffset(top, topOffset, region, record.viewportHeight, this.#scroll.clientHeight))));
     const start = this.#scroll.scrollTop;
     const initialEnd = target();
     const animate = smoothDurationMs > 0 && Math.abs(initialEnd - start) >= 1 &&
