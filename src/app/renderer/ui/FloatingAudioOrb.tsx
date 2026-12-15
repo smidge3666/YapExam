@@ -190,8 +190,8 @@ export function ChoiceOrb({ disabled, value, ready, choose, navigate }: {
     </div>}
     <button type="button" className="audio-orb-button" disabled={disabled} aria-expanded={open}
       aria-label={ms ? "Pilih jawapan" : "Choose answer"}
-      aria-description={ms ? "Tahan dan seret menyerong untuk memilih. Kembali ke tengah sebelum meleret ke atas atau bawah." :
-        "Tap for choices or hold and drag diagonally. Return to the centre before sliding up or down."}
+      aria-description={ms ? "Tahan dan seret antara huruf untuk menukar jawapan. Kembali ke tengah sebelum dan selepas menukar soalan." :
+        "Tap for choices or hold and slide between letters. Return to the centre before and after changing questions."}
       onContextMenu={e => e.preventDefault()}
       onClick={e => { if (e.detail === 0 && !held) setPinned(p => !p); }}
       onPointerDown={e => {

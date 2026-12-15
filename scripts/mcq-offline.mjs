@@ -168,6 +168,9 @@ try {
       const move=(dx,dy)=>touch("touchMove",dx,dy);
       await touch("touchStart");
       await poll("document.querySelectorAll('.choice-target').length===4","four choices");
+      await move(-50,-50);
+      await eventually(async()=> (await answer(shared))?.finalText==="A","mobile A");
+      await move(0,-50); // Cross the previous arrow without returning to the centre.
       await move(50,-50);
       await eventually(async()=> (await answer(shared))?.finalText==="B","mobile B");
       assert.equal(await evaluate("document.querySelectorAll('.pdf-overlay-saved-control').length"),0);
@@ -179,7 +182,9 @@ try {
       }
       await move(0,0); await move(0,58);
       await poll("document.querySelector('.choice-row')?.innerText.includes('2M') && document.querySelector('.choice-buttons button:enabled')","next");
-      await move(0,0); await move(50,50);
+      await move(0,0); await move(-50,50);
+      await eventually(async()=> (await answer(other))?.finalText==="C","mobile C");
+      await move(0,50); await move(50,50);
       await eventually(async()=> (await answer(other))?.finalText==="D","mobile D");
       await move(0,0); await move(0,-58);
       await poll("document.querySelector('.choice-target[data-choice=B][aria-pressed=true]')","revisit B");
@@ -191,7 +196,7 @@ try {
       await eventually(async()=> (await answer(shared))?.finalText==="A","tap A");
       await click("B",".choice-fan");
       await eventually(async()=> (await answer(shared))?.finalText==="B","tap B");
-      console.log("PASS one continuous touch across two questions, restored choice and pinned buttons without speech configuration");
+      console.log("PASS direct A to B and C to D slides in one continuous touch across two questions, restored choice and pinned buttons without speech configuration");
       await value("grading:start",run);
       const rows=await eventually(async()=>{
         const state=await value("grading:state",run);

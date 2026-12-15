@@ -2,9 +2,9 @@ import type { Choice } from "@shared/gradable-unit.js";
 
 export type ChoiceAction = Choice | "previous" | "next";
 
-/** One action per excursion. Dead space between lanes absorbs diagonal drift. */
+/** Letters can change during a slide. Only a fresh move from centre can navigate. */
 export class ChoiceGesture {
-  private locked = false;
+  private last?: ChoiceAction;
   moved = false;
   constructor(readonly id: number, readonly x: number, readonly y: number) {}
 
@@ -13,14 +13,17 @@ export class ChoiceGesture {
     const dx = x - this.x, dy = y - this.y;
     const ax = Math.abs(dx), ay = Math.abs(dy), radius = Math.hypot(dx, dy);
     if (radius > 12) this.moved = true;
-    if (radius < 22) this.locked = false;
-    if (this.locked || radius < 39) return;
+    if (radius < 22) this.last = undefined;
+    if (radius < 39 || this.last === "previous" || this.last === "next") return;
     if (ay >= 48 && ax <= 0.4 * ay) {
-      this.locked = true;
-      return dy < 0 ? "previous" : "next";
+      if (this.last) return;
+      this.last = dy < 0 ? "previous" : "next";
+      return this.last;
     }
     if (ax < 24 || ay < 24 || ax / ay < 0.62 || ax / ay > 1.62) return;
-    this.locked = true;
-    return dy < 0 ? dx < 0 ? "A" : "B" : dx < 0 ? "C" : "D";
+    const choice = dy < 0 ? dx < 0 ? "A" : "B" : dx < 0 ? "C" : "D";
+    if (choice === this.last) return;
+    this.last = choice;
+    return choice;
   }
 }
