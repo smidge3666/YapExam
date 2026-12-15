@@ -7,8 +7,8 @@ import { appPaths } from "../paths.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { bindPageObservation, parsePageObservation } from "./page-validation.js";
 import { loadPagePrompt } from "./analysis-prompt.js";
-import { sha256 } from "./role-prompt.js";
-import { extractionVersionOf } from "./run-manifest.js";
+import { MAX_PROMPT_BYTES, sha256 } from "./role-prompt.js";
+import { extractionVersionOf, usesObjectiveSchemePrompt } from "./run-manifest.js";
 import { boundedValidationFeedback } from "./page-model-caller.js";
 
 const fragment = (changes: Partial<Observation> = {}): Observation => ({
@@ -148,6 +148,40 @@ describe("versioned Vision prompt", () => {
     expect(extractionVersionOf({})).toBe(3);
     expect(extractionVersionOf({extractionVersion:4})).toBe(4);
     expect(()=>extractionVersionOf({extractionVersion:5 as 4})).toThrow();
+  });
+
+  it("adds the MCQ instructions only to explicit v4 Objective scheme pages", async () => {
+    const paths = appPaths(await trackTempDir("vision-mcq-"));
+    const resources = join(process.cwd(), "resources");
+    const extra = await readFile(join(resources, "agents", "vision-mcq.md"), "utf8");
+    for (const version of [3, 4] as const) {
+      const base = await loadPagePrompt(paths, resources, "vision", version);
+      for (const paperType of [undefined, "auto", "subjective", "objective"] as const) {
+        for (const slot of ["scheme", "question"] as const) {
+          const prompt = await loadPagePrompt(paths, resources, "vision", version,
+            usesObjectiveSchemePrompt(version, paperType, slot));
+          const expected = version === 4 && paperType === "objective" && slot === "scheme"
+            ? base.text + "\n" + extra : base.text;
+          expect(prompt.text).toBe(expected);
+          expect(prompt.promptHash).toBe(sha256(expected));
+        }
+      }
+    }
+  });
+
+  it("keeps user Vision overrides and rejects empty or oversized combined MCQ instructions", async () => {
+    const paths = appPaths(await trackTempDir("vision-mcq-user-"));
+    const resources = join(process.cwd(), "resources");
+    const dir = join(paths.userData, "agents");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "vision.md"), "legacy\n<!-- yapexam:vision-contract-v4 -->\ncustom");
+    const load = () => loadPagePrompt(paths, resources, "vision", 4, true);
+    expect(await load()).toMatchObject({ source: "user", text: expect.stringMatching(/^custom\n/) });
+    for (const invalid of [" ", "x".repeat(MAX_PROMPT_BYTES)]) {
+      await writeFile(join(dir, "vision-mcq.md"), invalid);
+      await expect(load()).rejects.toThrow("Invalid MCQ prompt");
+      expect((await loadPagePrompt(paths, resources, "vision", 4)).text).toBe("custom");
+    }
   });
 
   it("keeps old user prompts usable for v3 and fails closed for unversioned v4 overrides", async () => {

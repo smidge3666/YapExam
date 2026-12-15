@@ -236,7 +236,10 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     if (!resolved.ok) throw appError(E.INVALID, resolved.message);
     return resolved.schema;
   });
-  sessionService.setPromptHashLoader(async version => (await loadPagePrompt(paths, resourcesDir, "vision", version)).promptHash);
+  const loadVisionPrompt: PartialPageTaskDeps["loadPrompt"] = (version, objectiveScheme) =>
+    loadPagePrompt(paths, resourcesDir, "vision", version, objectiveScheme);
+  sessionService.setPromptHashLoader(async (version, objectiveScheme) =>
+    (await loadVisionPrompt(version, objectiveScheme)).promptHash);
 
   /** Build the page Task's host dependencies for this session. */
   const buildDeps = async (
@@ -245,7 +248,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   ): Promise<PartialPageTaskDeps> => {
     return {
       config: pageAnalysisConfig(deps.pageTimeoutSeconds?.()),
-      loadPrompt: (version) => loadPagePrompt(paths, resourcesDir, "vision", version),
+      loadPrompt: loadVisionPrompt,
       // The subject is bound here, so the resolver can apply that subject's overrides.
       resolveTarget: () => resolveVisionTarget(subjectId),
       caller: modelCaller,

@@ -12,6 +12,8 @@ const name = "MCQ fixture";
 const calls = [], errors = [];
 let paperType = "auto";
 let mixed = false;
+const vision = (await readFile("resources/agents/vision.md", "utf8")).split("\n<!-- yapexam:vision-contract-v4 -->\n")[1];
+const mcq = await readFile("resources/agents/vision-mcq.md", "utf8");
 
 const obs = (printedLabel,markdown,box,marks,kind="text") => ({printedLabel,markdown,box,kind,marks:marks===null?null:{text:`[${marks}]`,amounts:[marks]},requiresVisualGrading:false,figureRefs:[]});
 const pages = {
@@ -67,7 +69,12 @@ const server = createServer(async (req,res) => {
       if (paperType === "objective" || mixed) delete result.units[1].choice;
     }else if(meta.version===4 && meta.slot){
       const page=meta.slot+":"+meta.pageNumber; calls.push(page); assert.equal(images.length,1);
-      assert.ok(pages[page],page); result={version:4,fragments:pages[page],figures:[]};
+      const objectiveScheme = paperType === "objective" && meta.slot === "scheme";
+      const system = request.messages.find(m=>m.role==="system" || m.role==="developer");
+      assert.equal(system?.content, objectiveScheme ? vision+"\n"+mcq : vision);
+      assert.ok(pages[page],page);
+      const fragments = objectiveScheme ? [{...pages[page][0],kind:"table",markdown:"1. B\n2. C"}] : pages[page];
+      result={version:4,fragments,figures:[]};
     }else{
       calls.push("unexpected");
       throw Error("MCQs should never reach the grader");
@@ -216,6 +223,15 @@ try {
           return s.runId===fresh.runId && ["ready","review"].includes(s.structure?.state)?s:null;
         },"fresh "+paperType,30000);
         assert.equal(state.structure.paperType,paperType);
+        assert.equal(state.promptChanged,false);
+        const overrides=join(profile,"agents");
+        await mkdir(overrides,{recursive:true});
+        await writeFile(join(overrides,"vision-mcq.md"),mcq+"\nEdited instructions");
+        const changed=await value("analysis:state",address);
+        assert.equal(changed.promptChanged,paperType==="objective");
+        assert.equal(changed.stale,false);
+        await writeFile(join(overrides,"vision-mcq.md"),mcq);
+        assert.equal((await value("analysis:state",address)).promptChanged,false);
         const current=await value("analysis:units",address);
         assert.equal(current.length,2);
         if (mixed) {
@@ -232,6 +248,7 @@ try {
           assert.equal(await evaluate("document.querySelectorAll('.audio-orb-button').length"),0);
         } else assert.ok(current.every(u=>!!u.choice===(paperType==="objective")));
         if(paperType==="objective"){
+          assert.equal(current[0].choice.key.id,"B");
           const target={...address,runId:state.runId,unitId:current[1].unitId};
           assert.deepEqual(current[1].choice,{options:[]});
           const save={...target,structureRevision:current[1].structureRevision,submissionId:randomUUID(),choice:"C",expectedRevision:0};
