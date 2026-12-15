@@ -9,7 +9,13 @@
  * This module is pure. It decides; the caller writes the manifest and shows the icon.
  */
 
-import type { ExtractionVersion, StalenessVerdict } from "@shared/analysis.js";
+import type { ExtractionVersion, PaperSlot, StalenessVerdict } from "@shared/analysis.js";
+import type { PaperType } from "@shared/types.js";
+
+/** Dispatch and saved prompt comparisons must choose the same variant for each page. */
+export function usesObjectiveSchemePrompt(version: ExtractionVersion, paperType: PaperType | undefined, slot: PaperSlot): boolean {
+  return version === 4 && paperType === "objective" && slot === "scheme";
+}
 
 /** Missing discriminator is the historical protocol, not a migration to v4. */
 export function extractionVersionOf(record: { extractionVersion?: ExtractionVersion }): ExtractionVersion {

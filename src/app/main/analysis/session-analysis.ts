@@ -53,7 +53,7 @@ import type { LogShareSink } from "../router-host.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, GradableUnitDoc, RunStateDocToken } from "./analysis-docs.js";
 import { AnalysisRunner, type RunClaim, type RunProgress } from "./analysis-runner.js";
 import { BitmapBroker, BitmapRejected, type BitmapAcceptance, type PageBitmap } from "./bitmap-broker.js";
-import { computeStaleness, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
+import { computeStaleness, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey, usesObjectiveSchemePrompt } from "./run-manifest.js";
 import { deriveAnalysis } from "./pairing.js";
 import { projectCommittedUnits } from "./structure-projection.js";
 import { isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
@@ -2342,10 +2342,10 @@ export class SessionAnalysisService {
   }
 
   /** Read only: prompt changes offer a new run but never make evidence stale. */
-  setPromptHashLoader(loader: (version: ExtractionVersion) => Promise<string>): void {
+  setPromptHashLoader(loader: (version: ExtractionVersion, objectiveScheme?: boolean) => Promise<string>): void {
     this.#loadPromptHash = loader;
   }
-  #loadPromptHash: ((version: ExtractionVersion) => Promise<string>) | null = null;
+  #loadPromptHash: ((version: ExtractionVersion, objectiveScheme?: boolean) => Promise<string>) | null = null;
 
   /** Every committed page for the session, newest last. Gate 4 reads this. */
   async readPageStates(
@@ -2771,7 +2771,7 @@ export class SessionAnalysisService {
     // run (contract §16g-quater), and a list built from another run would name pages it refuses.
     const failedPages: { pageKey: string; pageNumber: number; slot: PaperSlot; error: string | null }[] = [];
     const pageStates: PageMapState[] = [];
-    const promptHashes = new Set<string>();
+    const promptHashes = new Map<boolean, Set<string>>();
     if (run && run.runId === manifest?.runId) {
       // A legacy manifest can omit its page list; its matching run document still
       // records the complete selected set. Preserve the existing run-key basis for
@@ -2785,7 +2785,10 @@ export class SessionAnalysisService {
         if (mapKeys.has(pageKey)) pageStates.push({ pageKey, ...parsed, status: page?.status ?? "pending" });
         if (!runKeys.has(pageKey)) continue;
         if (comparePrompt && page?.status === "committed" && page.producer === "vision" && /^[a-f0-9]{64}$/i.test(page.prompt?.promptHash ?? "")) {
-          promptHashes.add(page.prompt!.promptHash);
+          const objectiveScheme = usesObjectiveSchemePrompt(extractionVersionOf(manifest), manifest.paperType, parsed.slot);
+          const hashes = promptHashes.get(objectiveScheme) ?? new Set<string>();
+          hashes.add(page.prompt!.promptHash);
+          promptHashes.set(objectiveScheme, hashes);
         }
         if (!page || page.status !== "failed") continue;
         failedPages.push({
@@ -2802,8 +2805,10 @@ export class SessionAnalysisService {
     // A blank-only run has no prompt provenance and does not need a prompt read.
     let promptChanged = false;
     if (!staleness.stale && promptHashes.size && this.#loadPromptHash) {
-      const current = await this.#loadPromptHash(extractionVersionOf(manifest ?? {})).catch(() => null);
-      promptChanged = current !== null && [...promptHashes].some(hash => hash !== current);
+      for (const [objectiveScheme, hashes] of promptHashes) {
+        const current = await this.#loadPromptHash(extractionVersionOf(manifest ?? {}), objectiveScheme).catch(() => null);
+        if (current !== null && [...hashes].some(hash => hash !== current)) promptChanged = true;
+      }
     }
 
     const schemaContextChanged = !!manifest?.runId && await this.#schemaChanged(subjectId, manifest.schemaSnapshot);

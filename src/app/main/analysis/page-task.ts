@@ -18,7 +18,7 @@ import { boundedValidationFeedback, canonicalClosedUnitId, type PageCallInput, t
 import { NativeTransportFault } from "../pi-native-transport.js";
 import { bindPageObservation, parsePageObservation, parseVisionPage, type PageNeighbours } from "./page-validation.js";
 import type { RolePrompt } from "./role-prompt.js";
-import { attemptDocKey, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey } from "./run-manifest.js";
+import { attemptDocKey, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey, usesObjectiveSchemePrompt } from "./run-manifest.js";
 
 export interface PageTaskInput {
   runId: string;
@@ -83,7 +83,7 @@ export interface PageTaskDeps {
     | "backoffMaxMs"
     | "lowConfidenceThreshold"
   >;
-  loadPrompt(version?: ExtractionVersion): Promise<RolePrompt>;
+  loadPrompt(version?: ExtractionVersion, objectiveScheme?: boolean): Promise<RolePrompt>;
   resolveTarget(): Promise<ResolvedVisionTarget>;
   caller: PageModelCaller;
   /** Run-owned latch; not persisted and not used by ordinary Stop. */
@@ -317,7 +317,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             }
             let prompt: RolePrompt, resolved: ResolvedVisionTarget;
             try {
-              prompt = await deps.loadPrompt(version);
+              prompt = await deps.loadPrompt(version, usesObjectiveSchemePrompt(version, manifest?.paperType, slot));
             } catch {
               return classify("missing_role_prompt");
             }

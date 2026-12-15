@@ -99,7 +99,7 @@ async function tryRead(path: string): Promise<string | null> {
   }
 }
 
-const MAX_PROMPT_BYTES = 512 * 1024;
+export const MAX_PROMPT_BYTES = 512 * 1024;
 
 const PROMPT_IDS: readonly AgentPromptRef["id"][] = ROLES;
 
