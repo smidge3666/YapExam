@@ -295,8 +295,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     if (!pane) return;
     pane.toggleAttribute("data-choice-orb", mobile && !!selected?.choice && !writingEnabled &&
       navigationEnabled && !!pane.querySelector(".choice-orb"));
-    return () => pane.removeAttribute("data-choice-orb");
-  });
+  }, [mobile, selected?.choice, writingEnabled, navigationEnabled, audioOrb]);
   // The accepted selection mounts or replaces the composer. Reveal only after its
   // clearance has been applied above and the floating writing toolbar is laid out.
   useLayoutEffect(() => {

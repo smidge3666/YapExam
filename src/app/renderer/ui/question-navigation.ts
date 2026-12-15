@@ -83,11 +83,20 @@ export function questionTargets(pages: ReadonlyMap<number, readonly OverlayBox[]
     // A substantial upwards jump into a disjoint right column is a column wrap,
     // not a single tall option block. Aligned side-by-side options still combine.
     const ordered = [...boxes].sort((a, b) => a.box[0] - b.box[0]);
-    const wrap = ordered.find(left => ordered.some(right =>
-      left.box[0] + left.box[2] <= right.box[0] &&
-      left.box[1] >= right.box[1] + right.box[3] + .15));
-    const cluster = wrap ? boxes.filter(item =>
-      item.box[0] < wrap.box[0] + wrap.box[2]) : boxes;
+    let cluster = boxes;
+    for (const right of ordered) {
+      const splitX = right.box[0];
+      const leftColumn = boxes.filter(item => item.box[0] + item.box[2] <= splitX);
+      if (!leftColumn.length) continue;
+      const rightColumn = boxes.filter(item => item.box[0] >= splitX);
+      if (leftColumn.length + rightColumn.length !== boxes.length) continue; // Straddles the split.
+      const leftMinTop = Math.min(...leftColumn.map(item => item.box[1]));
+      const rightMaxBottom = Math.max(...rightColumn.map(item => item.box[1] + item.box[3]));
+      if (leftMinTop >= rightMaxBottom + .15) {
+        cluster = leftColumn;
+        break;
+      }
+    }
     targets.get(unitId)!.optionRegion = {
       page, top: Math.min(...cluster.map(item => item.box[1])),
       bottom: Math.max(...cluster.map(item => item.box[1] + item.box[3])),

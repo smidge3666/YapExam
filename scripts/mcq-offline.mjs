@@ -132,9 +132,25 @@ try {
         await poll("document.querySelector('.choice-buttons button:enabled')","choices");
       };
       const navKey=async letter=>{for(const type of ["keyDown","keyUp"]) await dispatchKey(type,letter,"Key"+letter.toUpperCase(),letter.toUpperCase().charCodeAt(0));};
-      const optionsVisible = async u => {
+      const optionsVisible = async (u, restingOrbTop = null) => {
         const selector=JSON.stringify('.pdf-overlay-box[data-unit-id="'+u.unitId+'"]');
-        await poll(`(()=>{const boxes=[...document.querySelectorAll(${selector})];if(boxes.length!==2)return false;const r=boxes[1].getBoundingClientRect(),scroll=document.querySelector('.question-pane .pdf-scroll'),v=scroll.getBoundingClientRect(),stack=scroll.querySelector('.pdf-page-stack'),padding=parseFloat(getComputedStyle(stack).paddingBottom);return r.top>=v.top-2 && r.bottom<=v.bottom-padding+3;})()`,"printed options above resting chrome");
+        await poll(`(()=>{
+          const pane=document.querySelector('.question-pane'), boxes=pane.querySelectorAll(${selector});
+          if(boxes.length!==2 || boxes[1].getAttribute("aria-pressed")!=="true" || !pane.querySelector(".choice-buttons button:enabled"))return false;
+          const r=boxes[1].getBoundingClientRect(), v=pane.querySelector('.pdf-scroll').getBoundingClientRect();
+          const controls=[...pane.querySelectorAll('.pdf-composer-island, .pdf-bottom-bar')].filter(el=>el.getClientRects().length);
+          if(!controls.length)return false;
+          let limit=Math.min(v.bottom,...controls.map(el=>el.getBoundingClientRect().top));
+          const restingTop=${restingOrbTop};
+          if(restingTop!==null){
+            const orb=pane.querySelector('.choice-orb[data-held=true]'), arrows=orb?.querySelector('.choice-fan .orb-arrows');
+            if(!arrows?.getClientRects().length)return false;
+            const fanTop=arrows.getBoundingClientRect().top;
+            limit=Math.min(limit,fanTop,restingTop+fanTop-orb.getBoundingClientRect().top);
+          }
+          // Leave a visible gap even after rounding the 12px control inset.
+          return r.top>=v.top-2 && r.bottom<=limit-8;
+        })()`,"printed options above visible controls");
       };
       await select(shared);
       await navKey("s"); await optionsVisible(other);
@@ -229,7 +245,7 @@ try {
       await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
       await new Promise(resolve=>setTimeout(resolve,350));
       console.log("PASS hidden orb fallback and resize without a new reveal");
-      const {x,y}=await evaluate("(()=>{const r=document.querySelector('.choice-orb .audio-orb-button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+      const {x,y,restingOrbTop}=await evaluate("(()=>{const orb=document.querySelector('.choice-orb'),r=orb.querySelector('.audio-orb-button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,restingOrbTop:orb.getBoundingClientRect().top}})()");
       const touch=(type,dx=0,dy=0)=>send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:x+dx,y:y+dy}]});
       const move=(dx,dy)=>touch("touchMove",dx,dy);
       await touch("touchStart");
@@ -256,9 +272,9 @@ try {
       await poll("document.querySelector('.choice-row')?.innerText.includes('2M') && document.querySelector('.choice-buttons button:enabled')","next");
       assert.equal(await evaluate("[...document.querySelectorAll('.choice-target')].map(b=>b.dataset.choice).join('')"),"ABC");
       assert.equal(await evaluate("document.querySelectorAll('.choice-orb svg circle').length"),3);
-      await optionsVisible(other);
+      await optionsVisible(other,restingOrbTop);
       assert.equal(await evaluate("document.querySelector('.choice-orb').dataset.held"),"true");
-      console.log("PASS held ChoiceOrb navigation exposes final-page options above resting dock");
+      console.log("PASS held ChoiceOrb navigation exposes final-page options above the open fan");
       await move(0,0); await move(-50,50);
       await eventually(async()=> (await answer(other))?.finalText==="C","mobile C");
       await move(0,50); await move(50,50);

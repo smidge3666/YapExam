@@ -56,8 +56,27 @@ describe("question navigation", () => {
       { page: 1, top: .1, bottom: .6 }, { page: 1, top: .65, bottom: .75 }, undefined,
     ]);
   });
+  const choice = (unitId: string, coords: OverlayBox["box"]) => box(unitId, coords[1], { box: coords, isChoiceOption: true });
+  it("combines both rows of a tall option grid including the taller bottom-right choice", () => {
+    const [target] = questionTargets(new Map([[1, [
+      choice("grid", [.1,.3,.3,.18]), choice("grid", [.6,.3,.3,.18]),
+      choice("grid", [.1,.65,.3,.18]), choice("grid", [.6,.65,.3,.22]),
+    ]]]));
+    expect(target?.optionRegion).toEqual({ page: 1, top: .3, bottom: .65 + .22 });
+  });
+  it("keeps an indented sibling after a narrow first choice in a wrapped column", () => {
+    const [target] = questionTargets(new Map([[1, [
+      choice("wrap", [.6,.1,.3,.2]), choice("wrap", [.1,.6,.08,.1]), choice("wrap", [.2,.75,.32,.1]),
+    ]]]));
+    expect(target?.optionRegion).toEqual({ page: 1, top: .6, bottom: .85 });
+  });
+  it("keeps the full region when an option straddles the column split", () => {
+    const [target] = questionTargets(new Map([[1, [
+      choice("wide", [.1,.6,.35,.1]), choice("wide", [.4,.75,.3,.1]), choice("wide", [.6,.1,.3,.2]),
+    ]]]));
+    expect(target?.optionRegion).toEqual({ page: 1, top: .1, bottom: .85 });
+  });
   it("targets the left column on a wrap but combines aligned side-by-side choices", () => {
-    const choice = (unitId: string, coords: OverlayBox["box"]) => box(unitId, coords[1], {box: coords,isChoiceOption:true});
     const targets = questionTargets(new Map([[1, [
       box("wrap", .05), choice("wrap", [.6,.15,.3,.2]), choice("wrap", [.1,.75,.3,.1]),
       choice("aligned", [.1,.4,.3,.1]), choice("aligned", [.6,.42,.3,.12]),
@@ -74,6 +93,8 @@ describe("question navigation", () => {
     expect(regionRevealOffset(.3, 20, {...region, align:"top"}, 1000, 800)).toBe(20);
     expect(regionRevealOffset(.3, 100, {bottom:.5,bottomOffset:1000}, 1000, 120)).toBe(100);
     for (const bottom of [NaN, Infinity, .2]) expect(regionRevealOffset(.3, 20, {bottom}, 1000, 800)).toBe(20);
+    expect(regionRevealOffset(.3, 20, region, 0, 800)).toBe(20);
+    expect(regionRevealOffset(.3, 20, region, 1000, -1)).toBe(20);
     expect(regionRevealOffset(undefined, 20, region, 1000, 800)).toBe(20);
     expect(regionRevealOffset(.3, 20, undefined, 1000, 800)).toBe(20);
   });
