@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_HOLD_SHORTCUT } from "../voice/shortcut.js";
 import { DEFAULT_DRAWING_SHORTCUTS } from "./drawing-shortcuts.js";
+import { regionRevealOffset } from "../pdf/region-framing.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { adjacentQuestion, consumeQuestionShortcut, DEFAULT_QUESTION_SHORTCUTS, questionAction, questionKeyAvailable, questionKeyLabel, questionRevealTopOffset, questionTargets, readQuestionShortcuts, resolveQuestionShortcuts, writeQuestionShortcuts } from "./question-navigation.js";
 
@@ -31,6 +32,50 @@ describe("question navigation", () => {
     expect(adjacentQuestion(targets, "2(a)", "previous")).toBe(targets[1]);
     expect(adjacentQuestion(targets, "2(a)", "next")).toBeUndefined();
     expect(adjacentQuestion([], null, "next")).toBeUndefined();
+  });
+  it("keeps canonical prompt order while revealing options on later pages", () => {
+    const targets = questionTargets(new Map([
+      [1, [box("one", .1), box("two", .4)]],
+      [2, [box("one", .7, { isChoiceOption: true })]],
+      [3, [box("one", .1, { isChoiceOption: true })]],
+    ]));
+    expect(targets).toEqual([
+      { unitId: "one", page: 1, top: .1, optionRegion: { page: 2, top: .7, bottom: .7 + .1, continuesNextPage: true } },
+      { unitId: "two", page: 1, top: .4 },
+    ]);
+  });
+  it("frames a single coarse or options-only box and ignores invalid and shared options", () => {
+    const targets = questionTargets(new Map([[1, [
+      box("coarse", .1, { isChoiceOption: true, box: [.1,.1,.8,.5] }),
+      box("only", .65, { isChoiceOption: true }),
+      box("written", .8),
+      box("written", .9, { isChoiceOption: true, box: [.1,.9,.5,.2] }),
+      box("written", .2, { isChoiceOption: true, stimulusUnitIds: ["written"] }),
+    ]]]));
+    expect(targets.map(t => t.optionRegion)).toEqual([
+      { page: 1, top: .1, bottom: .6 }, { page: 1, top: .65, bottom: .75 }, undefined,
+    ]);
+  });
+  it("targets the left column on a wrap but combines aligned side-by-side choices", () => {
+    const choice = (unitId: string, coords: OverlayBox["box"]) => box(unitId, coords[1], {box: coords,isChoiceOption:true});
+    const targets = questionTargets(new Map([[1, [
+      box("wrap", .05), choice("wrap", [.6,.15,.3,.2]), choice("wrap", [.1,.75,.3,.1]),
+      choice("aligned", [.1,.4,.3,.1]), choice("aligned", [.6,.42,.3,.12]),
+    ]]]));
+    expect(targets[0]?.optionRegion).toEqual({page:1,top:.75,bottom:.85});
+    expect(targets[1]?.optionRegion).toEqual({page:1,top:.4,bottom:.54});
+  });
+  it("centres a fitting region and top-aligns tall and continuing regions with live dimensions", () => {
+    const region = { bottom: .5, bottomOffset: 200 };
+    expect(regionRevealOffset(.3, 20, region, 1000, 800)).toBeCloseTo(210);
+    expect(regionRevealOffset(.3, 20, region, 2000, 800)).toBeCloseTo(110);
+    expect(regionRevealOffset(.3, 20, region, 1000, 600)).toBeCloseTo(110);
+    expect(regionRevealOffset(.3, 20, region, 4000, 800)).toBe(20);
+    expect(regionRevealOffset(.3, 20, {...region, align:"top"}, 1000, 800)).toBe(20);
+    expect(regionRevealOffset(.3, 100, {bottom:.5,bottomOffset:1000}, 1000, 120)).toBe(100);
+    for (const bottom of [NaN, Infinity, .2]) expect(regionRevealOffset(.3, 20, {bottom}, 1000, 800)).toBe(20);
+    expect(regionRevealOffset(undefined, 20, region, 1000, 800)).toBe(20);
+    expect(regionRevealOffset(.3, 20, undefined, 1000, 800)).toBe(20);
   });
   it("accepts default and customized keys, without taking modifiers, composition or undo", () => {
     expect(questionAction(key("w"), DEFAULT_QUESTION_SHORTCUTS)).toBe("previous");

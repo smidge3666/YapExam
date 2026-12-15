@@ -18,8 +18,8 @@ const mcq = await readFile("resources/agents/vision-mcq.md", "utf8");
 
 const obs = (printedLabel,markdown,box,marks,kind="text") => ({printedLabel,markdown,box,kind,marks:marks===null?null:{text:`[${marks}]`,amounts:[marks]},requiresVisualGrading:false,figureRefs:[]});
 const pages = {
-  "question:1":[obs("1","1 Which colour has a shorter wavelength than green? A red B blue C orange D yellow",[.075,.13,.85,.34],1)],
-  "question:2":[obs("2","2 Which direction is opposite to north? A north B east C south",[.075,.13,.85,.34],2)],
+  "question:1":[obs("1","1 Which colour has a shorter wavelength than green?",[.075,.13,.85,.08],1), obs("A","A red B blue C orange D yellow",[.12,.21,.75,.24],null)],
+  "question:2":[obs("2","2 Which direction is opposite to north?",[.075,.13,.85,.08],2), obs("A","A north B east C south",[.12,.72,.75,.23],null)],
   "scheme:1":[obs(null,"| 1 | B | 2 | C |",[.1,.1,.8,.1],null)]
 };
 // Match the physical page inventory to the selected scope so pairing can be ready.
@@ -36,7 +36,7 @@ function fixturePdf(count){
     const content=count===1 ? text(50,700,20,"1   |   B   |   2   |   C") :
       [text(50,745,16,"PHYSICS     /     Multiple choice"),text(510,745,16,(i+1)+" / 2"),
         "0.4 G 50 729 m 550 729 l S",text(60,661,18,(i+1)+"    "+stem),
-        ...options.map((o,j)=>text(92,608-j*46,19,"ABCD"[j]+"       "+o)),
+        ...options.map((o,j)=>text(92,(i===1?205:608)-j*46,19,"ABCD"[j]+"       "+o)),
         text(50,46,13,"Practice paper     /     Select one answer for each question.")].join("\n");
     objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents ${4+2*i} 0 R >>`,
       `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
@@ -63,9 +63,9 @@ const server = createServer(async (req,res) => {
       calls.push("structure"); assert.equal(images.length,0); assert.equal(meta.repair,null);
       assert.equal(meta.input.paperType,paperType);
       result={version:5,inputDigest:meta.input.inputDigest,units:[paperType === "objective" ? "A" : "B","C"].map((id,i)=>{
-        const question=["Q"+(i+1)+".1"];
+        const question=["Q"+(i+1)+".1","Q"+(i+1)+".2"];
         return {label:String(i+1),question,scheme:["S1.1"],marks:paperType==="objective" && !i ? null : i+1,
-          choice:{options:[...(i ? "ABC" : firstOptions())].map(letter=>({id:letter,sources:question})),key:{source:"S1.1",id}}};
+          choice:{options:[...(i ? "ABC" : firstOptions())].map(letter=>({id:letter,sources:[question[1]]})),key:{source:"S1.1",id}}};
       })};
       if (paperType === "objective" || mixed) delete result.units[1].choice;
     }else if(meta.version===4 && meta.slot){
@@ -77,7 +77,7 @@ const server = createServer(async (req,res) => {
       const fragments = objectiveScheme ? [{...pages[page][0],kind:"table",markdown:"1. A\n2. C"}] : pages[page];
       if(page === "question:1" && firstOptions().length < 4) {
         const options = firstOptions() === "A" ? "A blue" : "A red B blue";
-        result={version:4,fragments:[{...fragments[0],marks:paperType==="objective"?null:fragments[0].marks,markdown:"1 Choose blue. "+options}],figures:[]};
+        result={version:4,fragments:[{...fragments[0],marks:paperType==="objective"?null:fragments[0].marks,markdown:"1 Choose blue."},{...fragments[1],markdown:options}],figures:[]};
       } else result={version:4,fragments,figures:[]};
     }else{
       calls.push("unexpected");
@@ -131,7 +131,17 @@ try {
         await evaluate("document.querySelector("+selector+").click()");
         await poll("document.querySelector('.choice-buttons button:enabled')","choices");
       };
+      const navKey=async letter=>{for(const type of ["keyDown","keyUp"]) await dispatchKey(type,letter,"Key"+letter.toUpperCase(),letter.toUpperCase().charCodeAt(0));};
+      const optionsVisible = async u => {
+        const selector=JSON.stringify('.pdf-overlay-box[data-unit-id="'+u.unitId+'"]');
+        await poll(`(()=>{const boxes=[...document.querySelectorAll(${selector})];if(boxes.length!==2)return false;const r=boxes[1].getBoundingClientRect(),scroll=document.querySelector('.question-pane .pdf-scroll'),v=scroll.getBoundingClientRect(),stack=scroll.querySelector('.pdf-page-stack'),padding=parseFloat(getComputedStyle(stack).paddingBottom);return r.top>=v.top-2 && r.bottom<=v.bottom-padding+3;})()`,"printed options above resting chrome");
+      };
       await select(shared);
+      await navKey("s"); await optionsVisible(other);
+      await navKey("w"); await optionsVisible(shared);
+      await navKey("s"); await navKey("w"); await optionsVisible(shared);
+      await poll("document.querySelector('.pdf-overlay-box[data-unit-id=\""+shared.unitId+"\"]')?.getAttribute('aria-pressed')==='true' || document.querySelector('.choice-row')?.innerText.includes('1M')","latest rapid navigation target");
+      console.log("PASS desktop option-focused W/S including final-page and rapid navigation");
       assert.equal(await evaluate("document.querySelector('.question-pane .pdf-toolbar option[value=\"1\"]')?.textContent"),"Fill");
       for(const type of ["keyDown","keyUp"])await dispatchKey(type,"2","Digit2",50);
       await eventually(async()=> (await answer(shared))?.finalText==="B","keyboard B");
@@ -201,6 +211,24 @@ try {
       await evaluate("(()=>{const z=document.querySelector('.question-pane .pdf-toolbar select'); z.value='1'; z.dispatchEvent(new Event('change',{bubbles:true}));})()");
       await select(shared);
       await poll("document.querySelector('.choice-orb .audio-orb-button:enabled')","mobile selector");
+      // CSS clearance must track the resting dock even if the orb is hidden by
+      // a short viewport, and a resize alone must not reveal the selected MCQ.
+      const padding = () => evaluate("parseFloat(getComputedStyle(document.querySelector('.question-pane .pdf-page-stack')).paddingBottom)");
+      const dockPadding=await padding();
+      await send("Emulation.setDeviceMetricsOverride",{width:360,height:450,deviceScaleFactor:1,mobile:true});
+      await poll("getComputedStyle(document.querySelector('.choice-orb')).display==='none'","short viewport hides choice orb");
+      assert.ok(await padding()<dockPadding);
+      await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
+      await poll("getComputedStyle(document.querySelector('.choice-orb')).display!=='none'","choice orb restored");
+      await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop=40");
+      await new Promise(resolve=>setTimeout(resolve,350));
+      const manualTop=await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop");
+      await send("Emulation.setDeviceMetricsOverride",{width:360,height:700,deviceScaleFactor:1,mobile:true});
+      await new Promise(resolve=>setTimeout(resolve,350));
+      assert.ok(Math.abs(await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop")-manualTop)<=2,"resize must not initiate a new reveal");
+      await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
+      await new Promise(resolve=>setTimeout(resolve,350));
+      console.log("PASS hidden orb fallback and resize without a new reveal");
       const {x,y}=await evaluate("(()=>{const r=document.querySelector('.choice-orb .audio-orb-button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
       const touch=(type,dx=0,dy=0)=>send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:x+dx,y:y+dy}]});
       const move=(dx,dy)=>touch("touchMove",dx,dy);
@@ -228,6 +256,9 @@ try {
       await poll("document.querySelector('.choice-row')?.innerText.includes('2M') && document.querySelector('.choice-buttons button:enabled')","next");
       assert.equal(await evaluate("[...document.querySelectorAll('.choice-target')].map(b=>b.dataset.choice).join('')"),"ABC");
       assert.equal(await evaluate("document.querySelectorAll('.choice-orb svg circle').length"),3);
+      await optionsVisible(other);
+      assert.equal(await evaluate("document.querySelector('.choice-orb').dataset.held"),"true");
+      console.log("PASS held ChoiceOrb navigation exposes final-page options above resting dock");
       await move(0,0); await move(-50,50);
       await eventually(async()=> (await answer(other))?.finalText==="C","mobile C");
       await move(0,50); await move(50,50);
@@ -306,6 +337,7 @@ try {
         if (mixed) {
           assert.deepEqual(current.map(u=>!!u.choice),[true,false]);
           await poll("document.querySelector('.answer-editor textarea') && !document.querySelector('.choice-orb')","mixed boundary");
+          assert.equal(await evaluate("document.querySelector('.question-pane').hasAttribute('data-choice-orb')"),false);
           await touch("touchEnd");
           assert.equal(await evaluate("document.querySelectorAll('.audio-orb-button').length"),0);
         } else assert.ok(current.every(u=>!!u.choice===(paperType==="objective")));

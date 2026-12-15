@@ -3,6 +3,7 @@ import { isMobile } from "../mobile-lifecycle.js";
 import { currentAppLanguage } from "../i18n.js";
 import { shortcutFromKey, type HoldShortcut } from "../voice/shortcut.js";
 import { DRAWING_KEYS, voiceUsesDrawingKey, type DrawingShortcuts } from "./drawing-shortcuts.js";
+import { isValidUnitBox } from "@shared/ink-regions.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 
 export type QuestionShortcuts = { previous: string; next: string };
@@ -57,20 +58,43 @@ export function consumeQuestionShortcut(event: KeyboardEvent, bindings: Question
   return action;
 }
 
-export type QuestionTarget = { unitId: string; page: number; top: number };
+export type QuestionTarget = {
+  unitId: string; page: number; top: number;
+  optionRegion?: { page: number; top: number; bottom: number; continuesNextPage?: boolean };
+};
 
 /** Match the drawable prompt boxes, not detached answer areas or review-only regions. */
 export function questionTargets(pages: ReadonlyMap<number, readonly OverlayBox[]>): QuestionTarget[] {
-  const targets: QuestionTarget[] = [];
-  const seen = new Set<string>();
+  const targets = new Map<string, QuestionTarget>();
+  const options = new Map<string, { page: number; boxes: OverlayBox[]; continues: boolean }>();
   for (const [page, boxes] of [...pages].sort(([a], [b]) => a - b)) {
     for (const item of boxes) {
-      if (!item.unitId || item.isAnswerSpace || item.reviewRegion || item.stimulusUnitIds || seen.has(item.unitId)) continue;
-      seen.add(item.unitId);
-      targets.push({ unitId: item.unitId, page, top: item.box[1] });
+      if (!item.unitId || item.isAnswerSpace || item.reviewRegion || item.stimulusUnitIds || !isValidUnitBox(item.box)) continue;
+      if (!targets.has(item.unitId)) targets.set(item.unitId, { unitId: item.unitId, page, top: item.box[1] });
+      if (!item.isChoiceOption) continue;
+      const region = options.get(item.unitId);
+      if (!region) options.set(item.unitId, { page, boxes: [item], continues: false });
+      else if (region.page === page) region.boxes.push(item);
+      else region.continues = true;
     }
   }
-  return targets;
+  for (const [unitId, region] of options) {
+    const { page, boxes, continues } = region;
+    // A substantial upwards jump into a disjoint right column is a column wrap,
+    // not a single tall option block. Aligned side-by-side options still combine.
+    const ordered = [...boxes].sort((a, b) => a.box[0] - b.box[0]);
+    const wrap = ordered.find(left => ordered.some(right =>
+      left.box[0] + left.box[2] <= right.box[0] &&
+      left.box[1] >= right.box[1] + right.box[3] + .15));
+    const cluster = wrap ? boxes.filter(item =>
+      item.box[0] < wrap.box[0] + wrap.box[2]) : boxes;
+    targets.get(unitId)!.optionRegion = {
+      page, top: Math.min(...cluster.map(item => item.box[1])),
+      bottom: Math.max(...cluster.map(item => item.box[1] + item.box[3])),
+      ...(continues ? { continuesNextPage: true } : {}),
+    };
+  }
+  return [...targets.values()];
 }
 
 export function adjacentQuestion(targets: readonly QuestionTarget[], selected: string | null | undefined, direction: keyof QuestionShortcuts): QuestionTarget | undefined {

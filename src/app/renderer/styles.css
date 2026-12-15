@@ -505,7 +505,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .session-tab-panel .grading-controls .answer-actions button{grid-column:1/-1;width:100%;margin:0}
 .pdf-composer-island{pointer-events:auto;flex:1 1 0;min-width:0;max-width:640px;max-height:calc(100vh - 140px);overflow:auto;border-radius:24px;box-shadow:0 12px 36px #0008;scrollbar-width:thin}
 .pdf-composer-island .answer-panel{max-height:min(42vh,320px);overflow:auto}
-.question-pane .pdf-page-stack{padding-bottom:max(24px,var(--composer-clearance,24px))}
+.question-pane .pdf-page-stack{padding-bottom:max(24px,var(--composer-clearance,24px),var(--choice-orb-clearance,0px))}
 .agent-log-dock{margin-top:auto;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-size:12px;flex-shrink:0;min-width:0}
 .agent-log-panel{padding:8px 10px}
 .agent-log-recent{padding:0 10px 8px;color:var(--muted)}

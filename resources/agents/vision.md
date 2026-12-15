@@ -137,7 +137,9 @@ Each fragment has exactly seven fields:
 - figureRefs: unique IDs of visible page-local figures referenced or placed in this
   fragment. Never invent an off-page figure or infer its association with a task.
 
-Keep coarse boxes. On the question lane, group contiguous printed question text
+Keep coarse boxes. On the question lane, separate a clearly printed multiple-choice stem from its options.
+Group contiguous A–D options (including option diagrams and tables) into one fragment;
+split only physically disjoint option regions, such as across pages or columns. Otherwise group contiguous printed question text
 with its own immediately attached answer space and mark badge. A detached or shared
 writing region must be its own `answer_space` fragment, never absorbed into the
 last subpart or discarded as page furniture. Observe the entire exact writing

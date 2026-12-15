@@ -87,6 +87,17 @@ describe("verified v4 question structure", () => {
   };
   const ready: StructureSummary = {state:"ready",code:null,canRetry:false,reviewRegions:[]};
   const options = {runId:"current",hidden:null,structure:ready};
+  it("tags only owned MCQ option sources, not shared stimuli, manual or empty choices", () => {
+    const mcq: GradableUnit = {...structured, choice:{ options:[
+      {id:"A",sources:["task:3"]}, {id:"B",sources:["stem:1"]},
+    ]}};
+    const tagged = (u: GradableUnit) => [...boxesByPage([u],options).values()].flat().filter(b => b.isChoiceOption).map(b => b.id);
+    expect(tagged(mcq)).toEqual(["task:3"]);
+    expect(tagged({...mcq,choice:{options:[]}})).toEqual([]);
+    expect(tagged({...mcq,choice:{options:[{id:"B",sources:["stem:1"]}]}})).toEqual([]);
+    expect(tagged({...mcq,runId:"stale"})).toEqual([]);
+    expect(tagged({...mcq,manualQuestion:{revision:"r",unitId:mcq.unitId,originalUnitId:mcq.unitId,content:{printedUnitId:"5",questionText:"Choose.",questionMarks:2},regions:[{pageNumber:3,box:top}],stimulusRegions:[],contextComplete:true,requiresVisualGrading:false}})).toEqual([]);
+  });
   it("uses host fragment keys and the same answer address across continuation and bilingual regions", () => {
     const index = boxesByPage([structured], options);
     expect([...index.values()].flat().filter(box => box.unitId).map(box => [box.id,box.unitId])).toEqual([
