@@ -69,7 +69,7 @@ export type QuestionScope = {
   requirement: "required" | "optional" | "unclear";
   instruction: string | null;
 };
-export type MaximumSource = "scheme" | "question" | "children" | "agreement" | "manual" | "unknown";
+export type MaximumSource = "practice" | "scheme" | "question" | "children" | "agreement" | "manual" | "unknown";
 export type MaximumResolution = {
   status: "resolved" | "unknown" | "conflict";
   maximum: number | null;

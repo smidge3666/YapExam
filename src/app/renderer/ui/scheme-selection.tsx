@@ -8,7 +8,7 @@ import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { currentAppLanguage, SCHEME_REPAIR_STRINGS, type AppLanguage } from "../i18n.js";
 import { allocationLine } from "./mark-display.js";
-import { SchemeMarkdown } from "./SchemeMarkdown.js";
+import { SchemeMarkdown, UnitScheme } from "./SchemeMarkdown.js";
 
 export const schemeStrings = (language: AppLanguage) => SCHEME_REPAIR_STRINGS[language];
 
@@ -418,7 +418,7 @@ export function useSchemeRepair({
         {!valid && <p role="status">{t.invalid}</p>}
       </fieldset> : !regions && <details open><summary>{t.current}</summary>
         {unit.marks && <p>{allocationLine(unit.marks, currentAppLanguage())}</p>}
-        {unit.rubric?.schemeText ? <SchemeMarkdown source={unit.rubric.schemeText} /> : <p>{t.noCriteria}</p>}
+        <UnitScheme unit={unit} empty={t.noCriteria} />
       </details>}
     </div>
   </section>;

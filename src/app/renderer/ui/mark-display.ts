@@ -15,6 +15,7 @@ export function savedScore(grade: StoredGrade): string {
 
 export function allocationLine(marks: ResolvedMarks, language: AppLanguage): string {
   const t = GRADING_STRINGS[language];
+  if (marks.source === "practice") return language === "ms" ? "Pemarkahan latihan · 1 mata" : "Practice scoring · 1 point";
   const total = marks.status === "conflict" ? t.allocationConflict : marks.maximum === null ? t.allocationUnknown : t.allocation(marks.maximum);
   const children = marks.shared ? "" : marks.children.map(child => `${child.label} ${child.maxMarks ?? "—"}`).join(", ");
   const evidence = [marks.questionMaximum, marks.schemeMaximum, marks.childrenMaximum];

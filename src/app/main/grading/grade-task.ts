@@ -558,7 +558,8 @@ export class GradeService {
       return { pageKeys: paper.pages.map(p => p.pageKey), links: [],
         identity: { runId: unit.runId, unitId: unit.unitId, answerRevision: answer.revision, gradingInputDigest },
         local: { gradingInputDigest, route: { providerId: null, model: null, thinking: null }, confidence: null,
-          choiceResult: { selected, correct }, effectiveMaximum: maximum, schemeMaxMarks: maximum,
+          choiceResult: { selected, correct }, effectiveMaximum: maximum,
+          maximumSource: unit.marks!.source, schemeMaxMarks: unit.marks!.schemeMaximum,
           finalMarks: award, awardedMarks: award,
           items: [{ id: "choice", scope: null, availableMarks: maximum, awardedMarks: award,
             reason: selected === correct ? "Correct" : "Incorrect" }] } };

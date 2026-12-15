@@ -6,8 +6,29 @@ import { E } from "@shared/errors.js";
 import type { AppLanguage } from "../i18n.js";
 import { GradeReview, resetDraftOverride } from "./AnswerPanel.js";
 import { maximumConfirmationRequired, validSchemeEdit } from "./scheme-selection.js";
+import { emptyUnit } from "@shared/gradable-unit.js";
+import { UnitScheme } from "./SchemeMarkdown.js";
 import { allocationLine } from "./mark-display.js";
 import { validPrintedLabel } from "./question-repair.js";
+
+it("shows only the current MCQ row and labels an unprinted practice point", () => {
+  const unit = emptyUnit("unit");
+  const marks = { status: "resolved" as const, maximum: 1, source: "practice" as const, questionMaximum: null,
+    schemeMaximum: null, childrenMaximum: null, children: [], shared: false };
+  unit.rubric = { contractVersion: 4, completeness: "complete", unitId: "unit", schemeText: "7. B\n8. A\n10. B/A", fragments: [], marks };
+  unit.printedUnitId = "8.";
+  unit.choice = { options: [{ id: "A", sources: ["question"] }], key: { id: "A", source: "scheme" } };
+  const render = () => renderToStaticMarkup(createElement(UnitScheme, { unit, empty: "No scheme" }));
+  expect(render()).toContain("8. <strong>A</strong>");
+  expect(render()).not.toContain("7. B");
+  expect(allocationLine(marks, "en")).toBe("Practice scoring · 1 point");
+  unit.printedUnitId = "10.";
+  delete unit.choice.key;
+  expect(render()).toContain("10. B/A");
+  expect(render()).not.toContain("8. A");
+  delete unit.choice;
+  expect(render()).toContain("<li>B</li><li>A</li><li>B/A</li>");
+});
 
 const row: GradeRow = {
   unitId: "1(a)", revision: 4, state: "committed", code: null,

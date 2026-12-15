@@ -1,7 +1,7 @@
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { currentAppLanguage, VOICE_STRINGS } from "../i18n.js";
 import { allocationLine } from "./mark-display.js";
-import { SchemeMarkdown } from "./SchemeMarkdown.js";
+import { UnitScheme } from "./SchemeMarkdown.js";
 
 export function MarkingSchemeDebug({ unit }: { unit: GradableUnit }) {
   const language = currentAppLanguage();
@@ -18,6 +18,6 @@ export function MarkingSchemeDebug({ unit }: { unit: GradableUnit }) {
       {rubric && <><dt>{t.debugProvenance}</dt><dd>{rubric.completeness} · {rubric.fragments.map(f => `${f.pageKey}:${f.partIndex}`).join(", ") || "—"}</dd></>}
       {unit.driftFlags.length > 0 && <><dt>{t.debugDrift}</dt><dd>{unit.driftFlags.join(", ")}</dd></>}
     </dl>
-    {rubric?.schemeText ? <SchemeMarkdown source={rubric.schemeText} /> : <p>{t.debugNoCriteria}</p>}
+    <UnitScheme unit={unit} empty={t.debugNoCriteria} />
   </details>;
 }

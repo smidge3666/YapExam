@@ -1,4 +1,4 @@
-import { CHOICES, isChoice, type Choice, type ChoiceEvidence } from "@shared/gradable-unit.js";
+import { CHOICES, isChoice, type Choice, type ChoiceEvidence, type GradableUnit } from "@shared/gradable-unit.js";
 import type { StoredPageObservation } from "@shared/analysis.js";
 import type { StructureSnapshot } from "./paper-structure-types.js";
 
@@ -28,17 +28,43 @@ export function choiceEvidence(snapshot: StructureSnapshot, raw: unknown, prompt
   return { options, key: { id: key.id, source: snapshot.sources.get(key.source)!.observation.fragmentId } };
 }
 
+/** A practice point is a scoring policy, never a printed allocation. Recompute
+ * on read so existing scans work and a lost key cannot retain the fallback. */
+export function objectiveScore(unit: GradableUnit, hasMarkEvidence: boolean): void {
+  const { marks, rubric } = unit;
+  if (!marks || !rubric || (marks.source !== "practice" && (marks.status !== "unknown" || marks.maximum !== null))) return;
+  const eligible = !!unit.choice?.key && !unit.structureReview && !unit.manualScheme && !unit.manualQuestion &&
+    rubric.completeness === "complete" && !hasMarkEvidence && !unit.schemeMaximumConflict &&
+    marks.questionMaximum === null && marks.schemeMaximum === null && marks.childrenMaximum === null;
+  if (eligible === (marks.source === "practice")) return;
+  const resolution = eligible
+    ? { status: "resolved", source: "practice", maximum: 1 } as const
+    : { status: "unknown", source: "unknown", maximum: null } as const;
+  unit.marks = { ...marks, ...resolution };
+  unit.rubric = { ...rubric, marks: { ...rubric.marks, ...resolution } };
+}
+
 const clean = (s: string) => s.trim().replace(/[*_\x60]/g, "").replace(/[.:)]$/, "").replace(/^\(/, "").trim();
 export const printedLabel = (s: string) => clean(s).toLowerCase();
 
+export const correctedPair = (line: string) => line.trim().match(/^(\d+)[.:)]?\s+~~[A-D]~~\s+([A-D])$/);
+
 /** Accept complete alternating pairs or aligned number/letter rows, never a free letter search.
  * Preserve empty cells so a blank cannot shift the next answer into the wrong column. */
-export function keyEntries(markdown: string, printed: string | null): { label: string; id: Choice }[] {
+export function keyEntries(markdown: string, printed: string | null, objective = false): { label: string; id: Choice }[] {
   const entries: { label: string; id: Choice }[] = [];
   let previous: string[] | undefined;
   const text = markdown.trim();
   if (printed && isChoice(clean(text))) return [{ label: printedLabel(printed), id: clean(text) as Choice }];
   for (const line of text.split(/\r?\n/)) {
+    // A single explicitly struck-out letter followed by one replacement.
+    // Never choose between alternatives such as B/A.
+    const correction = objective && correctedPair(line);
+    if (correction && isChoice(correction[2])) {
+      entries.push({ label: correction[1]!, id: correction[2] });
+      previous = undefined;
+      continue;
+    }
     const cells = line.includes("|") ? line.trim().replace(/^\||\x7c$/g, "").split("|").map(clean)
       : line.trim()
         .replace(/([A-D])\s*[,;]\s*(?=\d)/g, "$1 ")
@@ -64,7 +90,7 @@ export function keyEntries(markdown: string, printed: string | null): { label: s
 
 /** Check the whole selected scheme, including unclaimed tables, once per projection.
  * Duplicated printed labels or competing entries cannot identify a unique cell. */
-export function keyMatcher(labels: string[], fragments: StoredPageObservation["fragments"]) {
+export function keyMatcher(labels: string[], fragments: StoredPageObservation["fragments"], objective = false) {
   const seen = new Set<string>();
   const duplicate = new Set<string>();
   for (const label of labels.map(printedLabel)) {
@@ -73,7 +99,13 @@ export function keyMatcher(labels: string[], fragments: StoredPageObservation["f
   }
   const matches = new Map<string, ChoiceEvidence["key"]>();
   for (const f of fragments) {
-    for (const entry of keyEntries(f.markdown, f.printedLabel)) {
+    if (objective) {
+      for (const line of f.markdown.split(/\r?\n/)) {
+        const alternatives = line.trim().match(/^(\d+)[.:)]?\s+[A-D](?:\s*\/\s*[A-D])+$/);
+        if (alternatives) duplicate.add(alternatives[1]!);
+      }
+    }
+    for (const entry of keyEntries(f.markdown, f.printedLabel, objective)) {
       if (matches.has(entry.label)) duplicate.add(entry.label);
       matches.set(entry.label, { source: f.fragmentId, id: entry.id });
     }

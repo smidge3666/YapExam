@@ -1,4 +1,20 @@
 import type { ReactNode } from "react";
+import type { GradableUnit } from "@shared/gradable-unit.js";
+import { currentAppLanguage, GRADING_STRINGS } from "../i18n.js";
+
+/** Keep the verbatim table for source verification, but reveal just this question. */
+export function UnitScheme({ unit, empty }: { unit: GradableUnit; empty: string }) {
+  const text = unit.rubric?.schemeText;
+  if (!unit.choice || unit.manualScheme || unit.manualQuestion)
+    return text ? <SchemeMarkdown source={text} /> : <p>{empty}</p>;
+  const label = unit.printedUnitId?.trim().replace(/[.:)]$/, "");
+  if (unit.choice.key) return <p>{label && label + ". "}<strong>{unit.choice.key.id}</strong></p>;
+  const rows = text?.split(/\r?\n/).filter(line => {
+    const row = line.trim().match(/^(\d+)[.:)]?\s+([A-D](?:\s*\/\s*[A-D])+)$/);
+    return row && row[1] === label;
+  });
+  return <p>{rows?.length === 1 && rows[0] + " · "}{GRADING_STRINGS[currentAppLanguage()].needsReview}</p>;
+}
 
 /** Deliberately bounded Markdown subset. All source strings are React text nodes. */
 function inline(source: string, depth = 0): ReactNode {

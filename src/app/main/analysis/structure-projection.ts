@@ -1,4 +1,5 @@
-import { keyMatcher } from "./choice-evidence.js";
+import { correctedPair, keyMatcher, objectiveScore, printedLabel } from "./choice-evidence.js";
+import { PaperStructureDoc, paperStructureKey } from "./paper-structure-task.js";
 import { createHash } from "node:crypto";
 import type { Harness, Tx } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
@@ -256,9 +257,41 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
   // Durable transaction documents are mutable proxies, not structured-cloneable.
   // Detach the JSON-safe projection before editing or returning units.
   const automatic=projection.units.filter(u=>!removed.has(u.unitId)).map(u=>JSON.parse(JSON.stringify(u)) as GradableUnit);
+  const objective = manifest.paperType === "objective";
+  const observed = objective ? [...pageMap.values()].flatMap(p => p.observation?.fragments ?? []) : [];
+  const byId = new Map(observed.map(f => [f.fragmentId, f]));
+  // Older projections discarded the key for a struck-out answer even when the
+  // Formatter correctly identified its replacement. Recover only that original
+  // proposal for the exact run, digest and question, then recheck it below.
+  const corrections = objective ? automatic.filter(u => u.choice?.options.length && !u.choice.key &&
+    !u.structureReview && u.rubric?.schemeText.split(/\r?\n/).some(line =>
+      correctedPair(line)?.[1] === printedLabel(u.printedUnitId ?? ""))) : [];
+  if (corrections.length) {
+    const seed = { runId, inputDigest: projection.inputDigest };
+    const key = paperStructureKey(seed);
+    const record = tx ? await tx.doc(PaperStructureDoc, key, seed) : await harness.snapshot(PaperStructureDoc, key, context);
+    const proposal = record?.verified?.proposal;
+    if (record?.runId === runId && record.inputDigest === seed.inputDigest && proposal?.inputDigest === seed.inputDigest) {
+      for (const u of corrections) {
+        const label = printedLabel(u.printedUnitId ?? "");
+        if (!/^\d+$/.test(label)) continue;
+        const match = proposal.units.find(p => printedLabel(p.label) === label && equals([...p.question].sort(), anchors(u)));
+        const candidate = match?.choice?.key;
+        if (!match || !candidate || !match.scheme.includes(candidate.source)) continue;
+        const row = byId.get(candidate.source)?.markdown.split(/\r?\n/).some(line => {
+          const pair = correctedPair(line);
+          return pair?.[1] === label && pair[2] === candidate.id;
+        });
+        if (row && u.fragments.some(ref => {
+          const f = byId.get(ref.fragmentId ?? "");
+          return f && printedLabel(f.printedLabel || f.markdown.trim().split(/\s+/, 1)[0]!) === label;
+        })) u.choice!.key = { id: candidate.id, source: candidate.source };
+      }
+    }
+  }
   const matchesKey = automatic.some(u => u.choice?.key) && keyMatcher(
     projection.units.map(u => u.printedUnitId ?? ""),
-    [...pageMap.values()].flatMap(p => p.slot === "scheme" ? p.observation?.fragments ?? [] : []));
+    [...pageMap.values()].flatMap(p => p.slot === "scheme" ? p.observation?.fragments ?? [] : []), objective);
   const records=activeQuestionRepairs(manifest);
   const units:GradableUnit[]=[];
   for(const base of automatic){
@@ -268,6 +301,10 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
       if (!options.some(o => o.id === key.id) || !matchesKey || !matchesKey(base.printedUnitId ?? "", key) ||
           !base.schemeRegions?.some(r => r.fragmentId === key.source) ||
           !options.every(o => o.sources.every(id => ids.has(id)))) base.choice = { options };
+    }
+    if (objective && base.choice) {
+      const refs = [...base.fragments, ...base.stimulusSources ?? [], ...base.answerSpaces ?? [], ...base.schemeRegions ?? []];
+      objectiveScore(base, refs.some(r => byId.get(r.fragmentId ?? "")?.marks !== null));
     }
     const original=base;
     const invalidAnswerSpace=base.answerSpaces?.some(f=>!checkAnswerSpace(f))===true;

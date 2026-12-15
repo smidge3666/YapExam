@@ -23,6 +23,7 @@ import "./answer-composer.css";
 
 export function compactAnswerPlaceholder(unit: Pick<GradableUnit, "printedUnitId" | "marks" | "questionMarks">, fallback: string): string {
   const id = (unit.printedUnitId ?? fallback).replace(/^(\d+)\s*\(([a-z])\)/i, "$1$2").toUpperCase();
+  if (unit.marks?.source === "practice") return id;
   const maximum = unit.marks ? (unit.marks.status === "resolved" ? unit.marks.maximum : null) : unit.questionMarks;
   return maximum === null || maximum === undefined ? id : `${id} (${maximum}M)`;
 }
@@ -230,6 +231,8 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
   const mcqs = new Set(units.filter(u => u.choice).map(u => u.unitId));
   const answers = rows.filter(r => mcqs.has(r.unitId));
   const scores = answers.flatMap(r => r.grade?.choiceResult ? [r.grade] : []);
+  const practiceScores = scores.filter(g => g.maximumSource === "practice");
+  const printedScores = scores.filter(g => g.maximumSource !== "practice");
   const review = new Set(units.filter(u => u.choice && structuredGradingNeedsReview(u)).map(u => u.unitId));
   for (const row of answers) if (reviewCode(undefined, row)) review.add(row.unitId);
   const ms = currentAppLanguage() === "ms";
@@ -245,7 +248,8 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
     </div>
     {grading.state && mcqs.size > 0 && <p className="field-note" role="status">
       MCQ · {mcqs.size - answers.length} {ms ? "belum dijawab" : "unanswered"} · {review.size} {ms ? "perlu disemak" : "need review"}
-      {scores.length > 0 && <> · {scores.reduce((sum, g) => sum + g.finalMarks, 0)}/{scores.reduce((sum, g) => sum + (g.effectiveMaximum ?? 0), 0)} {ms ? "markah dinilai" : "graded marks"}</>}
+      {practiceScores.length > 0 && <> · {ms ? "Pemarkahan latihan" : "Practice score"} {practiceScores.reduce((sum, g) => sum + g.finalMarks, 0)}/{practiceScores.length}</>}
+      {printedScores.length > 0 && <> · {printedScores.reduce((sum, g) => sum + g.finalMarks, 0)}/{printedScores.reduce((sum, g) => sum + (g.effectiveMaximum ?? 0), 0)} {ms ? "markah dinilai" : "graded marks"}</>}
     </p>}
     {selected && <div className="grading-clear" data-testid="grade-clear-selected">
       <span><strong>{t.unit(displayId(selected.unitId))}</strong> · {savedScore(selected.grade!)}</span>
@@ -926,6 +930,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       {pendingChoice?.error === "retry" && <button type="button" onClick={() => void drafts?.flush(address)}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
       {(answerReadFailed || draftReadFailed) && <button type="button" onClick={() => { load(); hydrateDraft(); }}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
       {changed && <span role="alert">{ms ? "Soalan berubah. Semak jawapan." : "Question changed. Check the saved answer."} {saved?.text}</span>}
+      {unit.marks?.source === "practice" && <small>{allocationLine(unit.marks, currentAppLanguage())}</small>}
       {(!unit.choice.key || reviewReason) && <small>{GRADING_STRINGS[currentAppLanguage()].needsReview} · {ms ? "Semak skema dan markah" : "Check the key and marks"}</small>}
       {grade && result && <small>{result.selected === result.correct ? ms ? "Betul" : "Correct" : ms ? "Salah" : "Incorrect"} · {savedScore(grade)} · {ms ? "Skema" : "Key"} {result.correct}</small>}
     </section>;
