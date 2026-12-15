@@ -81,6 +81,10 @@ export function assertGradeReview(unit: GradableUnit): void {
     "The manually selected question may be missing required context. Fix the question before grading.");
 }
 export function prepareGrade(unit: GradableUnit, answer: StoredAnswer, schema: ParsedSchema): Prepared {
+  return { ...prepareGradeEvidence(unit, answer), schemaBody: schema.body };
+}
+
+export function prepareGradeEvidence(unit: GradableUnit, answer: StoredAnswer): Omit<Prepared, "schemaBody"> {
   check(answer.answered && answer.runId === unit.runId && answer.unitId === unit.unitId &&
     Number.isSafeInteger(answer.revision) && answer.revision > 0, E.GRADE_STALE);
   const handwriting = answerImage(answer);
@@ -95,7 +99,7 @@ export function prepareGrade(unit: GradableUnit, answer: StoredAnswer, schema: P
     throw new GradeFault(E.GRADE_REVIEW, undefined, "Fractional maximum marks need review; the grading response currently supports whole marks only.");
   check(marks?.status === "resolved" && typeof marks.maximum === "number" &&
     Number.isSafeInteger(marks.maximum) && marks.maximum >= 0 && marks.maximum <= 1000, E.GRADE_MAXIMUM);
-  return { unit, text: answer.finalText, schemeText: scheme.schemeText, maximum: marks.maximum, schemaBody: schema.body, handwriting };
+  return { unit, text: answer.finalText, schemeText: scheme.schemeText, maximum: marks.maximum, handwriting };
 }
 
 export function validateGrade(prepared: Prepared, value: unknown): GradeEvidence {
