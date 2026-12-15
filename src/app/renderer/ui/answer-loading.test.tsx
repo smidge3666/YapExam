@@ -46,7 +46,7 @@ describe("answer composer loading", () => {
   it("uses the editor placeholder and a screen-reader-only status on initial question selection", () => {
     vi.stubGlobal("window", { harness: {} });
     try {
-      const grading: GradingView = { enabled: false, state: null, error: null, running: false,
+      const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: false, state: null, error: null, running: false,
         stopping: false, started: false, clearing: false, refresh: () => {}, run: async () => {}, runUnit: async () => null, stop: async () => {}, clear: async () => {} };
       const html = renderToStaticMarkup(<AnswerPanel
         address={{ subjectId: "subject", sessionId: "session", runId: "run", unitId: "1(a)" }}
@@ -63,7 +63,7 @@ describe("answer composer loading", () => {
   it("does not duplicate global Draw mode in the question composer", () => {
     vi.stubGlobal("window", { harness: {} });
     try {
-      const grading: GradingView = { enabled: false, state: null, error: null, running: false,
+      const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: false, state: null, error: null, running: false,
         stopping: false, started: false, clearing: false, refresh: () => {}, run: async () => {}, runUnit: async () => null, stop: async () => {}, clear: async () => {} };
       const handwriting = new HandwritingController(); handwriting.setEnabled(true);
       const html = renderToStaticMarkup(<AnswerPanel address={{ subjectId: "subject", sessionId: "session", runId: "run", unitId: "1(a)" }}
@@ -94,19 +94,22 @@ describe("answer composer loading", () => {
   });
   it("counts unanswered unkeyed MCQs and counts an answered review only once", () => {
     const units = ["a", "b"].map(id => ({ ...emptyUnit(id), choice: { options: [] } }));
-    const grading: GradingView = { enabled: true, state: { running: false, rows: [
+    const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: true, state: { running: false, rows: [
       { unitId: "a", revision: 1, state: "ungraded", grade: null, code: E.GRADE_REVIEW },
     ] }, error: null, running: false, stopping: false, started: false, clearing: false,
       refresh: vi.fn(), run: vi.fn(), runUnit: vi.fn(), stop: vi.fn(), clear: vi.fn() };
     const html = renderToStaticMarkup(<GradingControls grading={grading} units={units} />);
     expect(html).toContain("1 unanswered · 2 need review");
+    expect(html).toContain("Show MCQ marks instantly");
+    expect(html).not.toContain('checked=""');
   });
   it("disables the grading batch and removes per-unit retry when only a structure-blocked answer remains", () => {
     const unit = { ...emptyUnit("opaque-123"), printedUnitId: "問題 α", structureReview: "identity_conflict" };
-    const grading: GradingView = { enabled: true, state: { running: false, rows: [{ unitId: unit.unitId, revision: 1, state: "failed", grade: null, code: null }] }, error: null, running: false,
+    const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: true, state: { running: false, rows: [{ unitId: unit.unitId, revision: 1, state: "failed", grade: null, code: null }] }, error: null, running: false,
       stopping: false, started: false, clearing: false, refresh: () => {}, run: async () => {}, runUnit: async () => null, stop: async () => {}, clear: async () => {} };
     const html = renderToStaticMarkup(<GradingControls grading={grading} units={[unit]} selectedUnitId={unit.unitId} runId="run" />);
     expect(html).toContain("問題 α");
+    expect(html).not.toContain("Show MCQ marks instantly");
     expect(html).toContain('class="primary-button" disabled=""');
     expect(html).not.toContain('class="secondary-button"');
   });

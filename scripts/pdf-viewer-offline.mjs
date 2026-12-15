@@ -230,7 +230,7 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
           const filter = document.querySelector('.pdf-filter-disclosure'), log = document.querySelector('.agent-log-panel');
           return filter === window.viewerProbe.disclosures.filter && log === window.viewerProbe.disclosures.log &&
             filter.open && log.open && document.querySelectorAll('.pdf-filter-disclosure').length === 1 &&
-            document.querySelectorAll('.agent-log-panel').length === 1 && document.querySelectorAll('.analysis-page-map').length === 1;
+            document.querySelectorAll('.agent-log-panel').length === 1 && document.querySelectorAll('.analysis-page-map').length === ${tab === "analysis" ? 1 : 0};
         })()`), true, "shared disclosures stay mounted and expanded across tabs");
       }
       await evaluate("document.querySelector('.agent-log-panel summary').click(); delete window.viewerProbe.disclosures");
