@@ -681,9 +681,9 @@ async function seedPaper(service: SessionAnalysisService, paths: ReturnType<type
   }, ctx);
   return { dir, harness };
 }
-async function durableSetup(diagram = false) {
+async function durableSetup(diagram = false, schemaId: string | null = "spm-science-en") {
   const f = await setup();
-  const host = { grader: f.call, schemaId: async () => "spm-science-en" };
+  const host = { grader: f.call, schemaId: async () => schemaId };
   const voiceHost: VoiceHost = {
     policy: async () => ({ schema, digest: "fixture-policy", language: schema.language, schemaDigest: schema.digest }),
     acquireCapture: () => { throw new Error("live capture forbidden"); },
@@ -711,7 +711,7 @@ async function durableSetup(diagram = false) {
     service.setNotifier(notify);
     await service.ensureOpenForRead(ids.subjectId, ids.sessionId);
   };
-  return { ...f, ...seeded, notify, grading, service: () => service, reopen, make, cropCalls };
+  return { ...f, ...seeded, host, notify, grading, service: () => service, reopen, make, cropCalls };
 }
 describe("5b pinned SQLite grading lifecycle", () => {
   it("passes committed scheme page context through the durable service and invalidates grades when it changes", async () => {
@@ -1339,38 +1339,125 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(JSON.stringify(f.requests[0])).toContain("Clean scheme source");
     expect(f.requests[0]).toMatchObject({ model:"visual" });
   });
-  async function seedVerifiedUnit(f: Awaited<ReturnType<typeof durableSetup>>, paperType: "subjective" | "objective") {
+  async function seedVerifiedUnit(f: Awaited<ReturnType<typeof durableSetup>>, paperType: "subjective" | "objective" | "auto",
+      { pinned = true, keyed = false, extraWritten = 0 } = {}) {
     let target = "";
+    const labels = Array.from({ length: 1 + extraWritten }, (_, i) => String(i + 1));
     await f.harness.commit(async tx => {
       const manifest = await tx.doc(AnalysisManifestDoc);
       const pages: PageDoc[] = [];
       for (const slot of ["question", "scheme"] as const) {
         const pageKey = slot === "question" ? "q:01" : "s:01";
         const p = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId,pageKey),pageKey);
-        Object.assign(p,{extractionVersion:4,attempts:1,committedAt:100,units:[],observation:bindPageObservation({version:4,fragments:[{
-          printedLabel:"1",markdown:slot === "question" ? "Explain." : "P1: light energy [1]",
-          box:[.1,.1,.5,.2],kind:"text",marks:{text:"[1]",amounts:[1]},requiresVisualGrading:slot === "question",figureRefs:[],
-        }],figures:[]},{runId:ids.runId,slot,pageNumber:1,attempt:1})});
+        Object.assign(p,{extractionVersion:4,attempts:1,committedAt:100,units:[],observation:bindPageObservation({version:4,fragments:labels.map((printedLabel, i) => ({
+          printedLabel, markdown:keyed && i === 0 ? (slot === "question" ? "1. Choose. A Red B Blue" : "1. B")
+            : slot === "question" ? "Explain." : "P1: light energy [1]",
+          box:[.1,.1 + .3 * i,.5,.2],kind:"text",marks:{text:"[1]",amounts:[1]},requiresVisualGrading:slot === "question",figureRefs:[],
+        })),figures:[]},{runId:ids.runId,slot,pageNumber:1,attempt:1})});
         pages.push(JSON.parse(JSON.stringify(p)));
       }
       manifest.extractionVersion = 4;
       manifest.paperType = paperType;
+      if (!pinned) manifest.schemaSnapshot = null;
       const promptHash = "a".repeat(64);
       const pageCounts = {question:1,scheme:1};
       const snapshot = buildStructureSnapshot({manifest,pages,pageCounts,promptHash});
-      const verified = verifyStructure(snapshot,JSON.stringify({version:5,inputDigest:snapshot.input.inputDigest,units:[{label:"1",question:["Q1.1"],scheme:["S1.1"],marks:1}]}));
+      const choice = keyed ? { options: ["A", "B"].map(id => ({ id, sources: ["Q1.1"] })), key: { source: "S1.1", id: "B" } } : undefined;
+      const units = labels.map(label => ({ label, question: ["Q1." + label], scheme: ["S1." + label], marks: 1,
+        choice: label === "1" ? choice : undefined }));
+      const verified = verifyStructure(snapshot,JSON.stringify({version:5,inputDigest:snapshot.input.inputDigest,units}));
       expect(verified.errors).toEqual([]);
       const projection = reconcileStructure(null,assembleStructure(snapshot,verified.verified));
       manifest.structure = {state:"ready",code:null,canRetry:false,inputDigest:projection.inputDigest,promptHash,routeHash:"fixture",pageCounts,projection};
       target = projection.units[0]!.unitId;
-      if (paperType === "subjective") {
-        const seed = {runId:ids.runId,unitId:target};
+      for (const { unitId } of projection.units) {
+        if (unitId === target && paperType !== "subjective") continue;
+        const seed = {runId:ids.runId,unitId};
         const cell = await tx.doc(AnswerDoc,answerKey(seed),seed);
         cell.current = {...answer(),...seed};
       }
     },ctx);
     return target;
   }
+  it.each([
+    { paperType: "subjective", pinned: false, schemaId: null },
+    { paperType: "objective", pinned: true, schemaId: null },
+    { paperType: "objective", pinned: false, schemaId: "spm-science-en" },
+    { paperType: "objective", pinned: true, schemaId: "missing-schema" },
+  ] as const)("keeps schema checks for $paperType with pinned=$pinned and current=$schemaId", async ({ paperType, pinned, schemaId }) => {
+    const f = await durableSetup(false, schemaId);
+    const unitId = await seedVerifiedUnit(f, paperType, { pinned, keyed: paperType === "objective" });
+    await expect(f.grading().startUnit(ids.runId, unitId, 1, paperType === "objective"))
+      .rejects.toMatchObject({ code: E.GRADE_SCHEMA });
+    expect(f.requests).toHaveLength(0);
+  });
+  async function saveKeyedChoice(f: Awaited<ReturnType<typeof durableSetup>>, unitId: string) {
+    const [unit] = await f.service().readUnits(ids.subjectId, ids.sessionId);
+    const voice = f.service().voice(ids.subjectId, ids.sessionId);
+    await voice.saveChoice({ identity: {}, live: () => true, send: vi.fn() },
+      { ...ids, unitId, choice: "B", structureRevision: unit!.structureRevision!, expectedRevision: 0, submissionId: "mcq-save" });
+  }
+  it.each([1, 2])("grades only the MCQ and warns once for %i written answers without a schema", async extraWritten => {
+    const f = await durableSetup(false, null);
+    const unitId = await seedVerifiedUnit(f, "auto", { pinned: false, keyed: true, extraWritten });
+    await saveKeyedChoice(f, unitId);
+    const written = (await f.service().readUnits(ids.subjectId, ids.sessionId)).filter(u => !u.choice);
+    expect(written).toHaveLength(extraWritten);
+    await expect(f.grading().startUnit(ids.runId, written[0]!.unitId, 1)).rejects.toMatchObject({ code: E.GRADE_SCHEMA });
+    expect(f.requests).toHaveLength(0);
+
+    f.notify.mockClear();
+    const result = await f.grading().start(ids.runId);
+    expect(result.rows).toMatchObject([
+      { unitId, state: "committed", grade: { finalMarks: 1, route: { providerId: null } } },
+      ...written.map(u => ({ unitId: u.unitId, state: "ungraded", grade: null, code: E.GRADE_SCHEMA })),
+    ]);
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith("Grading incomplete", expect.stringMatching(/choose.*schema.*reanalyse/i), "warning");
+    expect(f.requests).toHaveLength(0);
+  });
+  it("skips schema warnings for a targeted choice or an unanswered written question", async () => {
+    const f = await durableSetup(false, null);
+    const unitId = await seedVerifiedUnit(f, "auto", { pinned: false, keyed: true, extraWritten: 1 });
+    await saveKeyedChoice(f, unitId);
+    f.notify.mockClear();
+    const result = await f.grading().startUnit(ids.runId, unitId, 1);
+    expect(result.rows[0]?.state).toBe("committed");
+    const written = result.rows[1]!;
+    await f.harness.commit(async tx => {
+      const seed = { runId: ids.runId, unitId: written.unitId };
+      (await tx.doc(AnswerDoc, answerKey(seed), seed)).current = null;
+    }, ctx);
+    expect((await f.grading().start(ids.runId)).rows).toEqual([result.rows[0]]);
+    expect(f.notify).not.toHaveBeenCalled();
+    expect(f.requests).toHaveLength(0);
+  });
+  it("keeps a local grade readable and clearable after adding a schema but blocks new grades before reading pages", async () => {
+    const f = await durableSetup(false, null);
+    const unitId = await seedVerifiedUnit(f, "objective", { pinned: false, keyed: true });
+    await saveKeyedChoice(f, unitId);
+    const result = await f.grading().startUnit(ids.runId, unitId, 1, true);
+    const row = result.rows[0]!;
+    expect(row.state).toBe("committed");
+    f.host.schemaId = async () => "spm-science-en";
+    expect((await f.grading().state(ids.runId)).rows).toEqual(result.rows);
+    const cleared = await f.grading().clear(ids.runId, unitId, row.revision, row.grade!.gradingInputDigest, row.grade!.committedAt);
+    expect(cleared.rows).toMatchObject([{ unitId, state: "ungraded", grade: null, code: E.GRADE_SCHEMA }]);
+    const reads = vi.spyOn(f.harness, "snapshot");
+    await expect(f.grading().startUnit(ids.runId, unitId, 1, true)).rejects.toMatchObject({ code: E.GRADE_SCHEMA });
+    await expect(f.grading().start(ids.runId)).rejects.toMatchObject({ code: E.GRADE_SCHEMA });
+    expect(reads.mock.calls.map(([doc]) => doc)).not.toContain(PageAnalysisDoc);
+    expect(f.requests).toHaveLength(0);
+  });
+  it("scores a verified choice instantly and reopens the grade without a subject schema", async () => {
+    const f = await durableSetup(false, null);
+    const unitId = await seedVerifiedUnit(f, "objective", { pinned: false, keyed: true });
+    await saveKeyedChoice(f, unitId);
+    const result = await f.grading().startUnit(ids.runId, unitId, 1, true);
+    expect(result.rows).toMatchObject([{ unitId, state: "committed", grade: { finalMarks: 1, route: { providerId: null } } }]);
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows).toEqual(result.rows);
+    expect(f.requests).toHaveLength(0);
+  });
   it("rejects text and ink draft saves for an MCQ even with the current structure revision", async () => {
     const f = await durableSetup();
     const unitId = await seedVerifiedUnit(f, "objective");

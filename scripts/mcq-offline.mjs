@@ -9,6 +9,7 @@ import { loopbackMainEntry, pageHelpers } from "./smoke/harness.mjs";
 
 const address = {subjectId:"a".repeat(32),sessionId:"b".repeat(32)};
 const name = "MCQ fixture";
+const schemaId = process.argv.includes("--with-schema") ? "spm-maths-en" : null;
 const calls = [], errors = [];
 let paperType = "auto";
 let mixed = false;
@@ -99,7 +100,7 @@ try {
     const fingerprint=pdf=>({sha256:createHash("sha256").update(pdf).digest("hex"),bytes:pdf.length});
     await writeFile(join(dir,"question.pdf"),question);await writeFile(join(dir,"scheme.pdf"),scheme);
     await writeFile(join(dir,"session.json"),JSON.stringify({version:1,id:address.sessionId,subjectId:address.subjectId,name,createdAt:new Date().toISOString(),questionPdf:{fileName:"question.pdf",...fingerprint(question)},schemePdf:{fileName:"scheme.pdf",...fingerprint(scheme)},pairing:"unknown",pairingNote:null,pageRanges:{question:"1-2",scheme:"1"}}));
-    await writeFile(join(profile,"subjects",address.subjectId,"subject.json"),JSON.stringify({version:1,id:address.subjectId,name:"Maths fixture",createdAt:new Date().toISOString(),sessionCount:1,settings:{schemaId:"spm-maths-en",roleOverrides:{},customModels:[]}}));
+    await writeFile(join(profile,"subjects",address.subjectId,"subject.json"),JSON.stringify({version:1,id:address.subjectId,name:"Maths fixture",createdAt:new Date().toISOString(),sessionCount:1,settings:{schemaId,roleOverrides:{},customModels:[]}}));
     const port=await freePort(), entry=await loopbackMainEntry(profile);
     const page=await connectTestPage(port,launch(port,"ignore",entry,["--password-store=basic"]));
     try {
