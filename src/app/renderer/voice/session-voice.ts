@@ -306,6 +306,14 @@ export class SessionVoiceController {
     }
     return s.close;
   }
+  async finishForChoice() {
+    const session = this.#session;
+    await this.stopStreaming("commit", "release");
+    // Navigation may already have queued the outgoing cut and cleared #active.
+    if (session) await session.tail;
+    if (session && this.#session === session && !this.#active && !this.#pendingStart)
+      await this.close("idle");
+  }
   close(reason: CloseReason = "leave"): Promise<void> {
     this.#cancelPendingStart();
     return this.#session ? this.#shutdown(this.#session, reason) : Promise.resolve();

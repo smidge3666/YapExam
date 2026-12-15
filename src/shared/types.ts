@@ -391,7 +391,13 @@ export interface PdfQuestionSource {
   readonly subjectId: string;
 }
 
+export type PaperType = "auto" | "objective" | "subjective";
+export function isPaperType(value: unknown): value is PaperType {
+  return value === "auto" || value === "objective" || value === "subjective";
+}
+
 export interface SessionSummary {
+  readonly paperType?: PaperType;
   readonly id: string;
   readonly subjectId: string;
   readonly name: string;
@@ -415,6 +421,7 @@ export interface SessionSummary {
 }
 
 export interface CreateSessionInput {
+  readonly paperType?: PaperType;
   readonly subjectId: string;
   readonly name: string;
   /** Exactly two entries, one per slot. Main rejects a missing or duplicate slot. */

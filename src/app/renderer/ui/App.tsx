@@ -57,7 +57,8 @@ import { AnswerActionsContext, AnswerPanel, ReadOnlyAnswerPanel, GradingControls
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
 import { SessionVoiceController } from "../voice/session-voice.js";
-import { FloatingAudioOrb } from "./FloatingAudioOrb.js";
+import { PaperTypePicker } from "./PaperTypePicker.js";
+import { ChoiceOrb, FloatingAudioOrb } from "./FloatingAudioOrb.js";
 import { consumeHoldKeyDown, consumeHoldKeyUp, wasHoldKeyConsumed, forgetConsumedHoldKey, prepareHeldUnit, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
@@ -1061,6 +1062,7 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: (su
 function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: string; subjects?: readonly Subject[]; close: () => void; onCreated: () => Promise<void> }) {
   const [chosenSubjectId, setChosenSubjectId] = useState(subjectId);
   const [name, setName] = useState("");
+  const [paperType, setPaperType] = useState<import("@shared/types.js").PaperType>("auto");
   const customName = useRef(false);
   const [question, setQuestion] = useState<{ selectionId: string; fileName: string } | null>(null);
   const [scheme, setScheme] = useState<{ selectionId: string; fileName: string } | null>(null);
@@ -1078,7 +1080,7 @@ function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: s
   };
   const create = async () => {
     setBusy(true);
-    const result = await window.harness["session:create"]({ subjectId: chosenSubjectId, name, pdfs: question && scheme ? [{ slot: "question", selectionId: question.selectionId }, { slot: "scheme", selectionId: scheme.selectionId }] : [] });
+    const result = await window.harness["session:create"]({ subjectId: chosenSubjectId, name, paperType, pdfs: question && scheme ? [{ slot: "question", selectionId: question.selectionId }, { slot: "scheme", selectionId: scheme.selectionId }] : [] });
     setBusy(false);
     if (result.ok) await onCreated();
     else setError(result.error.message);
@@ -1092,6 +1094,7 @@ function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: s
         <PdfSlotButton label="Question paper" value={question?.fileName} onClick={() => void choose("question")} />
         <PdfSlotButton label="Answer scheme" value={scheme?.fileName} onClick={() => void choose("scheme")} />
       </div>
+      <PaperTypePicker value={paperType} onChange={setPaperType} />
       <p className="hint">Choose each PDF explicitly. Files are copied into this session folder; originals are unchanged.</p>
       {error && <div className="inline-error">{error}</div>}
       <div className="modal-actions"><button type="button" className="secondary-button" onClick={close}>Cancel</button><button type="button" className="primary-button" disabled={busy || !name.trim() || !question || !scheme} onClick={() => void create()}>{busy ? "Importing…" : "Create session"}</button></div>
@@ -2273,10 +2276,14 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   }, [sessionVoice]);
   const heldVoice = useRef<HeldKey | null>(null);
   const consumedVoiceKeys = useRef(new Set<string>());
-  const voiceContext = useRef({ address: answerAddress, readOnly: !!selected?.structureReview, leaving, handwriting });
+  const voiceContext = useRef({ address: answerAddress, readOnly: !!selected?.structureReview || !!selected?.choice, leaving, handwriting });
   useLayoutEffect(() => {
-    voiceContext.current = { address: answerAddress, readOnly: !!selected?.structureReview, leaving, handwriting };
-  }, [answerAddress, selected?.structureReview, leaving, handwriting]);
+    voiceContext.current = { address: answerAddress, readOnly: !!selected?.structureReview || !!selected?.choice, leaving, handwriting };
+  }, [answerAddress, selected?.structureReview, selected?.choice, leaving, handwriting]);
+  useEffect(() => {
+    if (!selected?.choice || !sessionVoice) return;
+    void sessionVoice.finishForChoice().catch(() => {});
+  }, [!!selected?.choice, sessionVoice]);
   const [deepgramConfigured, setDeepgramConfigured] = useState(false);
   useEffect(() => {
     // The orb cannot mount without a run. A status check includes an
@@ -2458,6 +2465,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   useLayoutEffect(() => registerMobilePaper({
     closePanel: () => {
       if (document.querySelector(".app-shell[inert]")) return false;
+      if (!window.dispatchEvent(new Event("yapexam:choice-back", { cancelable: true }))) return true;
       if (sessionMenuOpen) {
         flushSync(() => setSessionMenuOpen(false));
         return true;
@@ -2555,10 +2563,10 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         const nextUnit = analysis.units.find(unit => unit.runId === runId && unit.unitId === unitId);
         if (unitId === selectedUnit || !nextUnit) return;
         const select = () => {
-          if (nextUnit.structureReview) heldVoice.current = null;
+          if (nextUnit.structureReview || nextUnit.choice) heldVoice.current = null;
           if (sessionVoice?.isStreaming) {
             handwriting.finishGesture();
-            if (nextUnit.structureReview) {
+            if (nextUnit.structureReview || nextUnit.choice) {
               void sessionVoice.stopStreaming("commit", "release");
             } else {
               void sessionVoice.switchUnit({ subjectId: session.subjectId, sessionId: session.id, runId, unitId }, freshUnits.current.has(unitId));
@@ -2659,7 +2667,15 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           backgroundPaused={visionActive || grading.running || answerBusy || leaving || !!removingSlot}
           onError={reportPdfError}
           overlay={overlay}
-          audioOrb={isMobile() && deepgramConfigured && sessionVoice ? navigate =>
+          audioOrb={isMobile() && selected?.choice && answerAddress ? navigate =>
+            <ChoiceOrb key={runId} disabled={!!selected.structureReview || leaving || !!removingSlot || settingsOpen ||
+              !!contextReview || !!draftDeparture || !!draftInvalidate || handwriting.enabled || !!removeTarget ||
+              (narrowMobile && !!paperPanel) || sessionMenuOpen || grading.running}
+              value={drafts.pendingChoice(answerAddress) ? drafts.pendingChoice(answerAddress)!.latest :
+                selectedSavedAnswer?.inputBasis === "choice" ? selectedSavedAnswer.text : null}
+              ready={() => !!answerPanel.current?.canChoose()}
+              choose={id => !!answerPanel.current?.choose(id)} navigate={navigate} />
+            : isMobile() && deepgramConfigured && sessionVoice ? navigate =>
             <FloatingAudioOrb key={`${runId}/${session.questionPdf?.sha256}`} controller={sessionVoice} disabled={!answerAddress || !!selected?.structureReview || leaving || !!removingSlot || settingsOpen || !!contextReview}
               start={startOrb} navigate={navigate}
               canReset={() => !!answerPanel.current?.canResetOrb()}
@@ -2766,7 +2782,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       <div className="modal-actions">
         <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDraftDeparture(null)}>{draftT.cancel}</button>
         <button type="button" className="secondary-button" onClick={() => { const { after, retry } = draftDeparture; setDraftDeparture(null); if (retry) retry(); else guardInk(after, true); }}>{draftT.retry}</button>
-        <button type="button" className="danger-link" onClick={() => { const after = draftDeparture.after; setDraftDeparture(null); after(); }}>{draftT.leaveAnyway}</button>
+        <button type="button" className="danger-link" onClick={() => { const after = draftDeparture.after; drafts.discardFailedChoices(); setDraftDeparture(null); after(); }}>{draftT.leaveAnyway}</button>
       </div>
     </div></div>}
     {draftInvalidate && <div className="modal-backdrop"><div className="modal small-modal draft-invalidate-dialog" role="alertdialog" aria-modal="true" aria-labelledby="draft-invalidate-title" aria-describedby="draft-invalidate-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setDraftInvalidate(null); } }}>

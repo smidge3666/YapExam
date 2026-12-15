@@ -71,6 +71,10 @@ Regression tests check bounded scan reads, range failure and recovery, full-dige
 
 ## Focused offline acceptance
 
+After a desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/mcq-offline.mjs`. Its synthetic loopback paper checks the Auto picker, shared compact answer table, Fill, desktop number keys, immediate save, clear, stale writes, Android-style touch navigation and pinned choices without a speech account. It also verifies local marks, clear grade, reopen, forced paper types and a missing key. Set `YAPEXAM_MCQ_PREVIEW` to a writable PNG path to capture the selected letter in the emulated layout.
+
+Run `scripts/mobile-orb-offline.mjs` and `scripts/speech-navigation-offline.mjs` with the same Node command for held arrows, continuous dictation and question boundaries. These checks use emulated touch and synthetic speech. Test real PDF extraction, thumb reach, gesture cancellation and microphone behaviour on a physical Android device separately.
+
 Use disposable profiles, mocked provider responses and an isolated loopback-only environment when scripts might dispatch. Headless Electron can be enabled with YAPEXAM_TEST_HEADLESS=1 on supported scripts. Headless CDP input is not native keyboard/display acceptance. Do not disable Electron sandboxing or use an active account for test convenience.
 
 | Area | Script (under scripts/) |

@@ -69,6 +69,7 @@ export interface StartRunInput {
   readonly questionPages: readonly number[];
   readonly schemePages: readonly number[];
   readonly fingerprint: RecordedFingerprint;
+  readonly paperType?: import("@shared/types.js").PaperType;
   readonly schemaSnapshot?: ParsedSchema | null;
   readonly context: Context;
   /**
@@ -385,6 +386,7 @@ export class AnalysisRunner {
         manifest.structure = undefined;
         manifest.removedUnitIds = [];
         manifest.questionRepairs = {};
+        manifest.paperType = input.paperType;
         manifest.schemaSnapshot = input.schemaSnapshot ? { ...input.schemaSnapshot } : null;
       } else if (!sameSchema(manifest.schemaSnapshot, input.schemaSnapshot ?? null)) {
         throw new Error("The schema context changed. Start a fresh analysis.");

@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { PaperTypePicker } from "./PaperTypePicker.js";
 import { createPortal } from "react-dom";
 import type { SessionSummary, PdfSlot } from "@shared/types.js";
 import type { PairingStatus } from "@shared/pairing.js";
@@ -116,6 +117,11 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const [savingRange, setSavingRange] = useState(false);
   const [scopeOpen, setScopeOpen] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [paperType, setPaperType] = useState<import("@shared/types.js").PaperType>("auto");
+  const confirm = () => {
+    setPaperType(analysis.state?.structure?.paperType ?? session.paperType ?? "auto");
+    setConfirming(estimateKey);
+  };
   const retryLock = useRef(false);
   const [retrying, setRetrying] = useState(false);
   const [stoppingRetry, setStoppingRetry] = useState(false);
@@ -266,12 +272,13 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
         // is asked to verify, not values it trusts (contract §16g-ter).
         questionPageCount: estimate.question.pagesTotal,
         schemePageCount: estimate.scheme.pagesTotal,
+        ...(fresh || !hasRun ? { paperType } : {}),
         ...(fresh ? { fresh: true } : {}),
       });
       if (!result.ok) props.onError(result.error.message);
       await analysis.refresh();
     } finally { finishAction?.(); }
-  }, [session.subjectId, session.id, questionRange, schemeRange, disabledReason, resumeReason, estimate, analysis, props, hasRun, structure]);
+  }, [session.subjectId, session.id, questionRange, schemeRange, disabledReason, resumeReason, estimate, analysis, props, hasRun, structure, paperType]);
 
   const requestStart = (fresh = false) => {
     setConfirming(null);
@@ -355,21 +362,21 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
       {t["analysis.resume"]}
     </button>
     {canRetry && retryButton(false)}
-    <button type="button" className="secondary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+    <button type="button" className="secondary-button" onClick={confirm} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.rerun"]}
     </button></>
   ) : canRetry ? (
     <>{retryButton(true)}
     <p className="field-note analysis-retry-note">{structure ? (ms ? "Cubaan semula mengekalkan halaman berjaya. Permintaan baharu menggunakan kuota model anda." : "Retry keeps successful pages. New requests use your model allowance.") : t["analysis.retryNote"]}</p>
-    <button type="button" className="secondary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>{t["analysis.rerun"]}</button></>
+    <button type="button" className="secondary-button" onClick={confirm} disabled={disabledReason !== null} title={disabledReason ?? undefined}>{t["analysis.rerun"]}</button></>
   ) : structureRetry ? (
-    <button type="button" className="secondary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>{t["analysis.rerun"]}</button>
+    <button type="button" className="secondary-button" onClick={confirm} disabled={disabledReason !== null} title={disabledReason ?? undefined}>{t["analysis.rerun"]}</button>
   ) : hasRun ? (
-    <button type="button" className="primary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+    <button type="button" className="primary-button" onClick={confirm} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.rerun"]}
     </button>
   ) : (
-    <button type="button" className="primary-button" onClick={() => setConfirming(estimateKey)} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
+    <button type="button" className="primary-button" onClick={confirm} disabled={disabledReason !== null} title={disabledReason ?? undefined}>
       {t["analysis.start"]}
     </button>
   );
@@ -492,6 +499,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
 
     {confirming === estimateKey && estimate && disabledReason === null ? analysisDialog(
       <ConfirmDialog
+        picker={<PaperTypePicker value={paperType} onChange={setPaperType} />}
         title={t["analysis.confirm.title"]}
         body={hasRun ? t["analysis.confirm.fresh"] : t["analysis.confirm.body"]}
         model={props.modelLabel ? t["analysis.confirm.model"](props.modelLabel) : t["analysis.disabled.noVisionModel"]}
@@ -551,6 +559,7 @@ function SlotRow(props: {
 }
 
 function ConfirmDialog(props: {
+  readonly picker: ReactNode;
   readonly title: string;
   readonly body: string;
   readonly model: string;
@@ -568,6 +577,7 @@ function ConfirmDialog(props: {
         <button type="button" className="close-button" onClick={props.onNotNow} aria-label={props.notNowLabel}>×</button>
       </div>
       <p className="modal-body">{props.body}</p>
+      {props.picker}
       {/* The scope is stated as selected-of-total, never as a total that hides the selection. */}
       <ul className="analysis-estimate confirm-summary">
         <li>{t["session.slot.question"]}: {t["analysis.estimate.pages"](props.estimate.question.pagesSelected, props.estimate.question.pagesTotal)}</li>

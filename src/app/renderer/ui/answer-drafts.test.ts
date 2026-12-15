@@ -41,6 +41,25 @@ function fixture(unitIds: string[] = ["a", "b"]) {
 }
 
 describe("answer draft coordinator", () => {
+  it("serializes rapid choice edits, retries the same failed submission and flushes the latest clear", async () => {
+    const saved = vi.fn();
+    const choice = vi.fn(async (request: import("@shared/voice.js").SaveChoice) =>
+      ok({ unitId: request.unitId, revision: request.expectedRevision + 1, answered: request.choice !== null }));
+    choice.mockRejectedValueOnce(new Error("offline"));
+    const drafts = new AnswerDrafts({ ...fixture().transport, "answer:choice": choice });
+    const a = address("one");
+    drafts.choose(a, "structure", 0, "A", saved);
+    drafts.choose(a, "structure", 0, "D", saved);
+    drafts.choose(a, "structure", 0, null, saved);
+    expect(await drafts.flushAll()).toBe(false);
+    expect(drafts.hasSaveError).toBe(true);
+    expect(await drafts.flushAll()).toBe(true);
+    expect(choice.mock.calls[0]).toEqual(choice.mock.calls[1]);
+    expect(choice.mock.calls[2]?.[0]).toMatchObject({ choice: null, expectedRevision: 1 });
+    expect(saved.mock.calls).toEqual([["A",1],["",2]]);
+    expect(drafts.hasPending).toBe(false);
+  });
+
   it("automatically persists the only question's typed, finalized spoken and ink edits without navigation", async () => {
     vi.useFakeTimers();
     try {

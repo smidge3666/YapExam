@@ -9,11 +9,22 @@ This file is the primary product reference. The subsystem documents define the i
 1. Create a subject and choose a schema. The schema defines the answer language and provides examination guidance.
 2. Create a session with separate question and marking-scheme PDFs. The editable session name defaults to the question filename without the extension.
 3. Open the session, review the page selection and models, and explicitly start Analysis. Page-range edits are validated only when saved (including Enter); page selection and analysis confirmation open in viewport-level dialogs that scroll on short windows. The session status reports Needs review when structuring is unresolved or produces no units. Once page extraction and whole-paper structuring are verified, detected question boxes become selectable and answerable (unresolved regions are marked for review).
-4. Select a question and type an answer, dictate with the microphone or draw in Write Mode. Unsent wording and editable ink are automatically saved per answer unit and restored when returning to that unit or reopening the session. For typed answers, Normalize is optional and does not submit or grade; Save/Send stores an answer. Paper dictation automatically formats and saves finalized speech in the background; explicit Grade grades the applicable saved revision.
+4. Select a question. Choose a letter for a single-answer MCQ. For a written question, type an answer, dictate with the microphone or draw in Write Mode. Unsent wording and editable ink are automatically saved per answer unit and restored when returning to that unit or reopening the session. For typed answers, Normalize is optional and does not submit or grade; Save/Send stores an answer. Paper dictation automatically formats and saves finalized speech in the background; explicit Grade grades the applicable saved revision.
 5. Review the mark and feedback next to the question. Open the original marking scheme beside the Analysis/Grading tabs when desired. Clear grade removes the current assessment without deleting the answer.
 6. Save an interesting question to Practice. Review it independently, reveal the saved scheme, mark Known/Try again locally, or explicitly request AI grading.
 
 No provider is necessary to create subjects, import or read PDFs. AI operations require appropriate configured roles, usable evidence and explicit user action. Never silently widen the selected page range, substitute a different provider or infer missing marks.
+
+## Paper type and multiple choice
+
+The import picker starts on **Auto** for each session. Confirm or change it in the existing Start analysis dialog. Auto can switch between written questions and single-answer A–D questions in one paper. **Subjective** always uses written controls. **Objective (MCQ)** always offers letters on answerable questions. Changing a completed analysis requires a fresh start.
+
+- On desktop, click A–D or press 1–4. Use the configured previous and next shortcuts (W and S by default). A conflicting custom binding takes priority.
+- On Android, tap the four-dot orb to pin the choices, or hold and slide diagonally. A and B sit above the centre, C and D below. Return to the centre between actions. Slide straight down for next or up for previous. Keep holding across consecutive MCQs. Tap the centre or use Back to dismiss pinned choices. Very small screens show inline buttons.
+- A selection saves immediately and stays on the same question. Clear explicitly removes the answer. Revisiting restores the last saved letter. Grade compares saved choices to verified keys. Questions with missing evidence remain available for review.
+- Written questions show only up and down arrows during a mic hold. Moving between written questions sends each utterance to its own question while the same recording session continues. Entering an MCQ finishes the last utterance and ends capture. Letter selection works without speech credentials.
+
+**Fill** fits the widest page to the available reading width in both PDF panes. It uses the existing 100% width setting and keeps vertical scrolling.
 
 ## Interface
 

@@ -40,7 +40,7 @@ export function reviewCode(marks?: ResolvedMarks, row?: GradeRow) {
 /** A grounded v4 question can still accept answers while its grading evidence
  * needs repair. Do not conflate this with a quarantined question identity. */
 export function structuredGradingNeedsReview(unit: GradableUnit): boolean {
-  return !!unit.structureReview || ((unit.rubric?.contractVersion === 4 || !!unit.structureRevision) &&
+  return !!unit.structureReview || (!!unit.choice && !unit.choice.key) || ((unit.rubric?.contractVersion === 4 || !!unit.structureRevision) &&
     (unit.rubric?.completeness !== "complete" || unit.marks?.status !== "resolved" ||
       !Number.isSafeInteger(unit.marks.maximum)));
 }

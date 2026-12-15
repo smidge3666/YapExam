@@ -52,6 +52,8 @@ On Android, the document picker copies content URIs into a private UUID-named st
 
 Relevant source: [workspace-version.ts](../src/app/main/workspace-version.ts), [subject-store.ts](../src/app/main/subject-store.ts), [session-store.ts](../src/app/main/session-store.ts).
 
+The session manifest pins the paper type alongside the analysis inputs. The shared desktop and mobile hosts accept `answer:choice` through the existing answer IPC boundary. It uses the same per-unit answer records and the same writer as other submissions. The mobile choice orb belongs to the paper pane so pointer capture survives a change of composer. The zoom value 1 is displayed as Fill and continues to use the PDF controller's width measurement.
+
 ## PDF viewer
 
 PDF.js uses range reads via the local protocol. Visible pages take precedence over offscreen warm rendering. Keep a bounded nearby-page window, reuse rendered pages, and cache compressed bitmaps for later visits rather than re-rendering unnecessarily. Source-image rejection must not silently blank large scanned pages. Display inversion, saturation, zoom and themes are presentation only: analysis and grading require original-theme source evidence.

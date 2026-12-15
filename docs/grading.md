@@ -12,6 +12,14 @@ YapExam grades one saved answer revision against the active question and verbati
 
 Source: [AnswerPanel.tsx](../src/app/renderer/ui/AnswerPanel.tsx), [QuestionPaper.tsx](../src/app/renderer/ui/QuestionPaper.tsx), [answer-service.ts](../src/app/main/voice/answer-service.ts), [handwriting.ts](../src/app/main/voice/handwriting.ts).
 
+## Single-answer MCQs
+
+A choice is a submitted answer. The host validates the run, option, structure revision, expected answer revision and submission ID. It stores the letter as the final text with a choice input basis and no language or speech evidence. Clear writes an unanswered revision, preserving stale-write protection. Rapid changes serialize per question. Navigation and exit flush pending choices. A failed write can retry with the same submission ID.
+
+Explicit Grade compares a verified single letter locally. A match earns the resolved whole maximum and a mismatch earns zero. Missing keys, unsupported scoring, changed evidence and unresolved marks require review. Unanswered questions stay outside the graded subtotal. A graphic in an option does not require image grading for an exact letter comparison.
+
+The grading service checks the active schema and source PDFs and commits eligible comparisons together in the session writer. Grades bind the evidence, answer revision and allocation to the existing grade identity and clear generation. They record selected and correct letters with null provider, model, thinking and confidence. Clear grade keeps the answer. Written questions continue through the existing grader. Practice uses its independent assessment flow.
+
 ## Schemas and agents
 
 Schemas are bounded Markdown files, identified by filename stem. YAML frontmatter contains one required canonical BCP-47 language tag and an optional boolean visionGrading. All remaining Markdown is examination guidance, not executable host rules.
@@ -40,7 +48,7 @@ Source: [schema-parser.ts](../src/app/main/analysis/schema-parser.ts), [schema-s
 
 Resolve maximum marks using explicit question/scheme allocations and complete required child sums. Distinguish absent, unknown and conflicting marks. Do not replace an explicit unknown or conflict with a guessed number. A confirmed manual maximum may override a conflict for that unit without modifying original extraction evidence. A parent footer is aggregate evidence, not necessarily a single unit cap. Shared marks and Roman child allocations retain their scope.
 
-A grade requires current, sufficient question/rubric/context evidence, a resolved valid maximum, the saved answer revision, matching schema and a suitable assigned role. Preserve raw source provenance; reject missing, stale, ambiguous or incomplete required evidence. Do not lower the guard to increase benchmark coverage.
+A grade requires current, sufficient question/rubric/context evidence, a resolved valid maximum, the saved answer revision, matching schema and, for semantic grading, a suitable assigned role. Preserve raw source provenance; reject missing, stale, ambiguous or incomplete required evidence. Do not lower the guard to increase benchmark coverage.
 
 ## Adaptive visual route
 

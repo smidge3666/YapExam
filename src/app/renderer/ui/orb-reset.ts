@@ -3,8 +3,8 @@ import type { HarnessApi } from "@shared/ipc.js";
 import type { AnswerDrafts } from "./answer-drafts.js";
 import type { OrbUndo } from "./FloatingAudioOrb.js";
 
-export function canResetOrb(loaded: boolean, savedBasis: "handwriting" | undefined, blocked: boolean): boolean {
-  return loaded && savedBasis !== "handwriting" && !blocked;
+export function canResetOrb(loaded: boolean, savedBasis: "handwriting" | "choice" | undefined, blocked: boolean): boolean {
+  return loaded && savedBasis === undefined && !blocked;
 }
 
 /**

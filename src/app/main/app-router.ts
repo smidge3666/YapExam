@@ -844,10 +844,9 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
    * and session ids from the call site rather than closing over one, so a single installation
    * serves every session.
    */
-  analysis.setPairingMirror(async ({ subjectId, sessionId, status, note }) => {
+  analysis.setPairingMirror(async ({ subjectId, sessionId, status, note, paperType }) => {
     await sessions.setPairing(subjectId, sessionId, {
-      status: status,
-      note,
+      status, note, paperType,
     });
   });
 

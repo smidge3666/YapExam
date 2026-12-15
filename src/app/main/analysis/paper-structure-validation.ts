@@ -1,3 +1,4 @@
+import { choiceEvidence } from "./choice-evidence.js";
 import type { Alias, ReviewRegion, SourceFragment, StructureError, StructureOutput,
   StructureSnapshot, StructureUnit, StructureVerification, VerifiedStructure } from "./paper-structure-types.js";
 
@@ -28,7 +29,7 @@ const referenceFields = ["question", "stimulus", "answerSpace", "scheme"] as con
 
 function normalize(snapshot: StructureSnapshot, raw: unknown, path: string): StructureUnit {
   if (!object(raw)) throw new UnitFault("shape", path);
-  const allowed = ["label", ...referenceFields, "marks", "note"];
+  const allowed = ["label", ...referenceFields, "marks", "note", "choice"];
   if (Object.keys(raw).some(k => !allowed.includes(k))) throw new UnitFault("shape", path);
   if (typeof raw.label !== "string" || !raw.label.trim() || Buffer.byteLength(raw.label.trim()) > 512)
     throw new UnitFault("invalid_label", path + ".label");
@@ -58,7 +59,8 @@ function normalize(snapshot: StructureSnapshot, raw: unknown, path: string): Str
   const note = raw.note;
   if (note !== undefined && (typeof note !== "string" || Buffer.byteLength(note) > 512))
     throw new UnitFault("invalid_note", path + ".note");
-  return { label: raw.label.trim(), question, stimulus, answerSpace, scheme, marks,
+  const choice = choiceEvidence(snapshot, raw.choice, [...question, ...stimulus], scheme);
+  return { ...(choice ? { choice } : {}), label: raw.label.trim(), question, stimulus, answerSpace, scheme, marks,
     ...(typeof note === "string" && note.trim() ? { note: note.trim() } : {}) };
 }
 

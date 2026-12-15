@@ -259,7 +259,7 @@ export type AnalysisStatus =
 export type StructureState = "extracting" | "structuring" | "ready" | "review" | "interrupted";
 export type ReviewRegion = { fragmentId: string; slot: PaperSlot; pageKey: string; box: Box;
   reason: string; candidateUnitIds: string[] };
-export type StructureSummary = { state: StructureState; code: string | null; canRetry: boolean; unitCount?: number;
+export type StructureSummary = { paperType?: import("./types.js").PaperType; state: StructureState; code: string | null; canRetry: boolean; unitCount?: number;
   reviewRegions: ReviewRegion[] };
 
 /** Counters a run publishes. Small, monotone, cheap to rewrite. */
@@ -323,7 +323,8 @@ export type GradeEvidence = {
   awardedMarks: number;
   finalMarks: number;
   schemeMaxMarks: number | null;
-  confidence: { source: "grader_estimate"; value: number };
+  confidence: { source: "grader_estimate"; value: number } | null;
+  choiceResult?: { selected: string; correct: string };
   effectiveMaximum?: number | null;
   maximumSource?: MaximumSource;
   childSubtotals?: { label: string; marks: number }[];

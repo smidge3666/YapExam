@@ -254,6 +254,7 @@ export interface IpcContract {
       schemePageCount: number;
       /** Explicitly confirmed new run, even if the previous run is resumable. */
       fresh?: boolean;
+      paperType?: import("./types.js").PaperType;
     };
     response: {
       readonly runId: string;
@@ -405,6 +406,7 @@ export interface IpcContract {
   "answer:review": { request: V.ReviewAnswer; response: V.ReviewedAnswer };
   "answer:normalize": { request: V.NormalizeAnswer; response: V.NormalizedAnswer };
   "answer:send": { request: V.SendAnswer; response: V.AnswerReceipt };
+  "answer:choice": { request: V.SaveChoice; response: { unitId: string; revision: number; answered: boolean } };
   "handwriting:save": { request: V.HandwritingSave; response: V.AnswerReceipt };
   "agentLog:export": { request: Pick<AgentLogRequest, "subjectId" | "sessionId">; response: "saved" | "canceled" | "shared" };
   "agentLog:read": { request: AgentLogRequest; response: AgentLogPage };
@@ -510,7 +512,7 @@ export const INVOKABLE_CHANNELS = [
   "voice:sessionOpen", "voice:holdStart", "voice:holdChunk", "voice:holdCut", "voice:sessionClose",
   "voice:start", "voice:chunk", "voice:stop",
   "answer:get", "answer:draftGet", "answer:draftSave", "answer:listDrafts", "answer:listAnswered", "answer:review", "answer:normalize", "answer:send",
-  "handwriting:save",
+  "answer:choice", "handwriting:save",
   "agentLog:read", "agentLog:export",
   "grading:state", "grading:start", "grading:startUnit", "grading:retry", "grading:clear", "grading:stop",
   "schemeRepair:read", "schemeRepair:apply", "schemeRepair:restore",

@@ -61,6 +61,8 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
       const before = speech.frameSizes.length;
       await touch("touchStart", point);
       await state("recording");
+      assert.equal(await evaluate("document.querySelectorAll('.orb-arrows span').length"), 2);
+      assert.equal(await evaluate("document.querySelectorAll('.choice-target').length"), 0);
       await eventually(() => speech.frameSizes.length > before, "new PCM");
       await atFinger(point);
       return point;

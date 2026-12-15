@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Box, Observation, PaperSlot } from "@shared/analysis.js";
+import { verifyStructure } from "./paper-structure-validation.js";
 import { assembleStructure } from "./paper-structure-assembler.js";
 import type { SourceFragment, StructureSnapshot, StructureOutput, VerifiedStructure } from "./paper-structure-types.js";
 
@@ -27,6 +28,37 @@ function proposal(units: StructureOutput["units"]): StructureOutput {
 const leaf = (label: string, question: SourceFragment[], scheme: SourceFragment[]) =>
   ({ label, question: question.map(id), scheme: scheme.map(id), marks: 2 });
 const verified = (p: StructureOutput): VerifiedStructure => ({ proposal: p, reviewRegions: [] });
+
+describe("MCQ grounding", () => {
+  function project(table: string, paperType: "auto" | "objective" | "subjective" = "auto", extra = "", firstLabel = "1") {
+    const a = source("question",1,0,"1. Choose one: A 0 B 1 C 2 D 3");
+    const b = source("question",1,1,"2. Choose one: A red B green C yellow D blue");
+    const c = source("question",1,2,"3. Explain.");
+    const scheme = source("scheme",1,0,table);
+    const snap = snapshot([a,b,c,scheme,...(extra ? [source("scheme",2,0,extra)] : [])]);
+    snap.input.paperType = paperType;
+    const rows = [a,b,c].map((q,i) => ({ label: i === 0 ? firstLabel : String(i+1), marks: 1, question: [q.alias], scheme: [scheme.alias],
+      choice: { options: ["A","B","C","D"].map(id => ({ id, sources: [q.alias] })),
+        key: { source: scheme.alias, id: i ? "C" : "B" } } }));
+    const result = verifyStructure(snap, JSON.stringify({version:5, inputDigest:"digest", units:rows}));
+    expect(result.errors).toEqual([]);
+    return assembleStructure(snap, result.verified).units.map(u=>u.choice);
+  }
+  it.each(["| 1 | B | 2 | C |", "1.B 2.C", "| Q | 1 | 2 |\n|---|---|---|\n| Answer | B | C |", "1 B\n2 C"])("grounds each shared cell independently in %s", table => {
+    const choices = project(table);
+    expect(choices.map(c=>c?.key?.id)).toEqual(["B","C",undefined]);
+    expect(choices[0]?.options[0]).toEqual({id:"A",sources:["full:Q1.1"]});
+    expect(choices[2]).toBeUndefined();
+  });
+  it("honours overrides and never manufactures missing evidence", () => {
+    expect(project("1 D", "subjective")).toEqual([undefined,undefined,undefined]);
+    expect(project("1 D", "objective")[2]).toEqual({options:[]});
+    expect(project("1 D")[0]?.key).toBeUndefined();
+    expect(project("7 B", "auto", "", "7")[0]?.key).toBeUndefined();
+    expect(project("|1|2|\n||B|")[0]?.key).toBeUndefined();
+    expect(project("1 B 2 C", "auto","1 D").map(c=>c?.key?.id)).toEqual([undefined,"C",undefined]);
+  });
+});
 
 describe("verified paper structure assembly", () => {
   it("keeps disjoint same-page and cross-page regions separate, preserving exact positions and physical text order", () => {

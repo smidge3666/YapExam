@@ -1,8 +1,16 @@
+import type { SaveChoice } from "@shared/voice.js";
 import { E } from "@shared/errors.js";
 import type { AnswerAddress, AnswerDraft, AnswerDraftSave, AnswerRun, DraftInkStroke } from "@shared/voice.js";
 
 type DraftTransport = Pick<Window["harness"], "answer:draftGet" | "answer:draftSave"> &
-  Partial<Pick<Window["harness"], "answer:listDrafts">>;
+  Partial<Pick<Window["harness"], "answer:listDrafts" | "answer:choice">>;
+type ChoiceWrite = {
+  request: SaveChoice;
+  latest: SaveChoice["choice"];
+  saved: (text: string, revision: number) => void;
+  saving?: Promise<boolean>;
+  error?: boolean;
+};
 type PendingEdit = { address: AnswerAddress; patch: Partial<Pick<AnswerDraft, "text" | "voice" | "ink">> };
 type Entry = {
   address: AnswerAddress;
@@ -25,6 +33,58 @@ const entryHasDraft = (draft: AnswerDraft) =>
 /** One coordinator per paper run. Never infer a write address from current selection. */
 export class AnswerDrafts {
   #entries = new Map<string, Entry>();
+  #choices = new Map<string, ChoiceWrite>();
+
+  pendingChoice(address: AnswerAddress) { return this.#choices.get(this.#key(address)); }
+
+  // Unlike editable text, each deliberate letter is already a complete answer.
+  // Keep the pending write in the existing navigation/close barrier. A failed
+  // request retains its submission ID and revision for an idempotent retry.
+  choose(address: AnswerAddress, structureRevision: string, expectedRevision: number,
+      choice: SaveChoice["choice"], saved: ChoiceWrite["saved"]) {
+    const key = this.#key(address);
+    let write = this.#choices.get(key);
+    if (write) {
+      if (write.request.structureRevision !== structureRevision || write.error) return;
+      write.latest = choice;
+      write.saved = saved;
+    } else {
+      write = { request: { ...address, structureRevision, expectedRevision, submissionId: crypto.randomUUID(), choice },
+        latest: choice, saved };
+      this.#choices.set(key, write);
+    }
+    void this.#saveChoice(key, write);
+    this.#notify();
+  }
+
+  #saveChoice(key: string, write: ChoiceWrite) {
+    if (write.saving) return write.saving;
+    write.error = false;
+    write.saving = Promise.resolve().then(async () => {
+      while (this.#choices.get(key) === write) {
+        const request = write.request;
+        const result = await this.api["answer:choice"]!(request);
+        if (!result.ok) { write.error = true; return false; }
+        const revision = result.value.revision;
+        write.saved(request.choice ?? "", revision);
+        if (write.latest === request.choice) {
+          this.#choices.delete(key);
+          break;
+        }
+        write.request = { ...request, choice: write.latest, expectedRevision: revision, submissionId: crypto.randomUUID() };
+      }
+      return true;
+    }).catch(() => { write.error = true; return false; }).finally(() => {
+      write.saving = undefined;
+      this.#notify();
+    });
+    return write.saving;
+  }
+
+  discardFailedChoices() {
+    for (const [key, write] of this.#choices) if (write.error && !write.saving) this.#choices.delete(key);
+    this.#notify();
+  }
   #pendingEdits = new Map<string, PendingEdit>();
   #loads = new Map<string, Promise<AnswerDraft | undefined>>();
   #listeners = new Set<() => void>();
@@ -42,15 +102,15 @@ export class AnswerDrafts {
   subscribeSync = (listener: DraftSyncListener) => { this.#syncListeners.add(listener); return () => { this.#syncListeners.delete(listener); }; };
   getSnapshot = () => this.#version;
   get hasError() { return this.#loadErrors.size > 0 || [...this.#entries.values()].some(e => e.error); }
-  get hasSaveError() { return [...this.#pendingEdits.keys()].some(key => this.#loadErrors.has(key)) || [...this.#entries.values()].some(e => e.error); }
-  get hasPending() { return this.#pendingEdits.size > 0 || [...this.#entries.values()].some(e => e.dirty || !!e.saving); }
+  get hasSaveError() { return [...this.#choices.values()].some(c => c.error) || [...this.#pendingEdits.keys()].some(key => this.#loadErrors.has(key)) || [...this.#entries.values()].some(e => e.error); }
+  get hasPending() { return this.#choices.size > 0 || this.#pendingEdits.size > 0 || [...this.#entries.values()].some(e => e.dirty || !!e.saving); }
   hasPendingFor(address: AnswerAddress) {
     const key = this.#key(address), e = this.#entries.get(key);
-    return this.#pendingEdits.has(key) || !!(e?.dirty || e?.saving);
+    return this.#choices.has(key) || this.#pendingEdits.has(key) || !!(e?.dirty || e?.saving);
   }
   hasErrorFor(address: AnswerAddress) {
     const key = this.#key(address);
-    return (this.#pendingEdits.has(key) && this.#loadErrors.has(key)) || !!this.#entries.get(key)?.error;
+    return !!this.#choices.get(key)?.error || (this.#pendingEdits.has(key) && this.#loadErrors.has(key)) || !!this.#entries.get(key)?.error;
   }
   get hasAnyDraft() {
     if (this.#persistedDraftUnits.size > 0 || this.#pendingEdits.size > 0) return true;
@@ -229,6 +289,8 @@ export class AnswerDrafts {
   }
   async flush(address: AnswerAddress): Promise<boolean> {
     const key = this.#key(address);
+    const choice = this.#choices.get(key);
+    if (choice && !await this.#saveChoice(key, choice)) return false;
     const e = this.#entries.get(key);
     if (!e) {
       if (!this.#pendingEdits.has(key)) return true;
@@ -300,6 +362,8 @@ export class AnswerDrafts {
   }
   async flushAll(): Promise<boolean> {
     const addresses = [...this.#entries.values(), ...this.#pendingEdits.values()].map(e => e.address);
+    for (const [key, write] of this.#choices)
+      if (!this.#entries.has(key) && !this.#pendingEdits.has(key)) addresses.push(write.request);
     const results = await Promise.all(addresses.map(address => this.flush(address)));
     return results.every(Boolean);
   }
