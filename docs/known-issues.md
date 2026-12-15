@@ -18,6 +18,14 @@ Base application development is complete; **live release readiness remains unver
 | Provider availability | Pi-native supports standard API-key and OAuth chat providers; five cloud/environment providers and classifier-only Typesafe remain unavailable. A [live Android OpenAI test](testing.md#android-openai-browser-sign-in) verified one account and model. Built-in models may be unavailable to a particular subscription. Other accounts and actual speech recognition remain unverified. |
 | Distribution | The inspected package provides dev/build/preview scripts, not evidence of tested installer or cross-platform release packages. |
 
+## Other exam formats (backlog)
+
+- **Open-ended grading.** YapExam needs a marking scheme to grade written answers. It can’t assess questions that accept any well-reasoned answer without a fixed rubric.
+- **Printed marks.** Grading needs a clear maximum score. That favours papers like SPM and IGCSE and can leave questions without printed marks ungraded.
+- **Page layout.** We don’t know how reliably YapExam reads a whole exam packed onto one landscape page, with questions labelled A, B, C across columns instead of numbered down the page.
+
+Longer term, simplify the rules and let the LLM interpret more of each paper’s layout and grading criteria.
+
 ## Known bugs
 
 Individual bug reports and feature tasks are tracked in [GitHub Issues](https://github.com/smidge3666/YapExam/issues):
