@@ -62,6 +62,35 @@ describe("MCQ grounding", () => {
   it.each(["1. B or C", "1. B, 2.", "1. B,, 2. C", "|1|2|\n||B|", "|1||2|C|"])("rejects incomplete or ambiguous cells in %s", table => {
     expect(keyEntries(table, null)).toEqual([]);
   });
+  function shortQuestion(printed: string, proposed: string, key: string, mode: "objective" | "subjective" | "auto") {
+    const q = source("question", 1, 0, "1. Select one.");
+    const options = source("question", 2, 0, [...printed].join(" | "));
+    const scheme = source("scheme", 1, 0, "1. " + key);
+    const snap = snapshot([q, options, scheme]);
+    snap.input.paperType = mode;
+    const row = { label: "1", question: [q.alias, options.alias], scheme: [scheme.alias], marks: 1,
+      choice: { options: [...proposed].map(id => ({ id, sources: [options.alias] })), key: { id: key, source: scheme.alias } } };
+    const result = verifyStructure(snap, JSON.stringify({ version: 5, inputDigest: "digest", units: [row] }));
+    return assembleStructure(snap, result.verified).units[0]!.choice;
+  }
+  it.each(["A", "AB", "ABC", "ABCD", "AC"])("keeps the printed set %s across pages", letters => {
+    const key = letters.at(-1)!;
+    for (const mode of ["auto", "objective"] as const) {
+      const choice = shortQuestion(letters, [...letters].reverse().join(""), key, mode);
+      expect(choice?.options.map(o => o.id).join("")).toBe(letters);
+      expect(choice?.key?.id).toBe(key);
+    }
+    expect(shortQuestion(letters, letters, key, "subjective")).toBeUndefined();
+  });
+  it("rejects a key outside the printed set without losing the available choices", () => {
+    const choice = shortQuestion("AB", "AB", "C", "objective");
+    expect(choice?.options.map(o => o.id)).toEqual(["A", "B"]);
+    expect(choice?.key).toBeUndefined();
+  });
+  it.each(["", "AA", "ABC", "E", "ABCDE"])("rejects unsupported or ungrounded options %s", proposed => {
+    expect(shortQuestion("AB", proposed, "A", "auto")).toBeUndefined();
+    expect(shortQuestion("AB", proposed, "A", "objective")).toEqual({ options: [] });
+  });
   it("honours overrides and never manufactures missing evidence", () => {
     expect(project("1 D", "subjective")).toEqual([undefined,undefined,undefined]);
     expect(project("1 D", "objective")[2]).toEqual({options:[]});

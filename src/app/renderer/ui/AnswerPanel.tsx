@@ -4,7 +4,7 @@ import { createPortal, flushSync } from "react-dom";
 import { E } from "@shared/errors.js";
 import type { AppNotification } from "@shared/types.js";
 import { drawingShortcutBlocked, voiceUsesDrawingKey } from "./drawing-shortcuts.js";
-import { CHOICES, type Choice, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, CHOICES, type Choice, type GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer, VoicePipelineEvent } from "@shared/voice.js";
 import type { GradeRow, GradingState } from "@shared/analysis.js";
 import { currentAppLanguage, DRAFT_STRINGS, GRADING_STRINGS, HANDWRITING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
@@ -643,10 +643,11 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const writing = handwriting?.enabled;
   const pendingChoice = drafts?.pendingChoice(address);
   const letter = pendingChoice ? pendingChoice.latest : saved?.inputBasis === "choice" ? saved.text : "";
+  const choices = unit.choice ? availableChoices(unit.choice) : [];
   const canChoose = () => !!unit.choice && !!unit.structureRevision && !!drafts && orbReady() &&
     !writing && !grading.running && !pendingChoice?.error && (!saved || saved.inputBasis === "choice");
   const choose = (choice: Choice | null) => {
-    if (!canChoose() || !drafts || !unit.structureRevision || ((letter || null) === choice && (!saved || pendingChoice || saved.choiceRevision === unit.structureRevision))) return false;
+    if ((choice !== null && !choices.includes(choice)) || !canChoose() || !drafts || !unit.structureRevision || ((letter || null) === choice && (!saved || pendingChoice || saved.choiceRevision === unit.structureRevision))) return false;
     const visit = readRevision.current;
     return drafts.choose(address, unit.structureRevision, saved?.revision ?? 0, choice, (text, revision) => {
       if (live.current && visit === readRevision.current && sameAnswer(currentAddress.current, address))
@@ -668,8 +669,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           event.altKey || event.shiftKey || drawingShortcutBlocked(event, host) || choiceKeys.current.reserved(event.key) ||
           !/^[1-4]$/.test(event.key) || !host.getClientRects().length ||
           document.querySelector('[role="menu"], .paper-session-options, .mobile-pdf-menu, .scheme-repair, .model-picker-menu')) return;
-      event.preventDefault();
-      choiceKeys.current.choose(CHOICES[Number(event.key) - 1]!);
+      if (choiceKeys.current.choose(CHOICES[Number(event.key) - 1]!)) event.preventDefault();
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
@@ -896,8 +896,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           <small>{!loaded || !draftLoaded ? loadStatus : pendingChoice?.error ? DRAFT_STRINGS[currentAppLanguage()].saveFailed :
             pendingChoice ? h.saving : letter ? (ms ? "✓ Disimpan" : "✓ Saved") : ms ? "Belum dijawab" : "Unanswered"}</small>
         </span>
-        <div className="choice-buttons">{CHOICES.map((id, i) => {
-          const key = String(i + 1);
+        <div className="choice-buttons">{choices.map(id => {
+          const key = String(CHOICES.indexOf(id) + 1);
           const hint = !isMobile() && !reserved(key);
           return <button key={id} type="button" aria-keyshortcuts={hint ? key : undefined}
             aria-pressed={letter === id} disabled={!canChoose()} onClick={() => choose(id)}>

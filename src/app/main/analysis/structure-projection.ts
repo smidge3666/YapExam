@@ -265,7 +265,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
     if (base.choice?.key) {
       const { key, options } = base.choice;
       const ids = new Set([...base.fragments, ...base.stimulusSources ?? []].map(f => f.fragmentId));
-      if (!matchesKey || !matchesKey(base.printedUnitId ?? "", key) ||
+      if (!options.some(o => o.id === key.id) || !matchesKey || !matchesKey(base.printedUnitId ?? "", key) ||
           !base.schemeRegions?.some(r => r.fragmentId === key.source) ||
           !options.every(o => o.sources.every(id => ids.has(id)))) base.choice = { options };
     }

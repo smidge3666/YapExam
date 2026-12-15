@@ -9,7 +9,7 @@ export function choiceEvidence(snapshot: StructureSnapshot, raw: unknown, prompt
   if (snapshot.input.paperType === "subjective") return;
   const fallback = snapshot.input.paperType === "objective" ? { options: [] } : undefined;
   if (!object(raw) || Object.keys(raw).some(k => k !== "options" && k !== "key") ||
-      !Array.isArray(raw.options) || raw.options.length !== CHOICES.length) return fallback;
+      !Array.isArray(raw.options) || !raw.options.length || raw.options.length > CHOICES.length) return fallback;
   const options: ChoiceEvidence["options"] = [];
   for (const option of raw.options) {
     if (!object(option) || Object.keys(option).length !== 2 || !isChoice(option.id) ||
@@ -23,7 +23,7 @@ export function choiceEvidence(snapshot: StructureSnapshot, raw: unknown, prompt
   }
   options.sort((a, b) => a.id.localeCompare(b.id));
   const key = raw.key;
-  if (!object(key) || Object.keys(key).length !== 2 || !isChoice(key.id) ||
+  if (!object(key) || Object.keys(key).length !== 2 || !isChoice(key.id) || !options.some(o => o.id === key.id) ||
       typeof key.source !== "string" || !scheme.includes(key.source)) return { options };
   return { options, key: { id: key.id, source: snapshot.sources.get(key.source)!.observation.fragmentId } };
 }

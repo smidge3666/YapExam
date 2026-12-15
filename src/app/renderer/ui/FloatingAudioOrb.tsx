@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { CHOICES, isChoice, type Choice } from "@shared/gradable-unit.js";
+import { availableChoices, CHOICES, isChoice, type Choice, type ChoiceEvidence } from "@shared/gradable-unit.js";
 import { ChoiceGesture } from "./choice-gesture.js";
 import type { SessionVoiceController } from "../voice/session-voice.js";
 import { currentAppLanguage } from "../i18n.js";
@@ -128,7 +128,8 @@ function ArrowStrip({ navigate }: { navigate?: (direction: Direction) => void })
 }
 
 /** Stays mounted at the paper dock across consecutive questions, independent of speech. */
-export function ChoiceOrb({ disabled, value, ready, choose, navigate }: {
+export function ChoiceOrb({ choice, disabled, value, ready, choose, navigate }: {
+  choice: ChoiceEvidence;
   disabled: boolean;
   value: string | null;
   ready(): boolean;
@@ -137,6 +138,7 @@ export function ChoiceOrb({ disabled, value, ready, choose, navigate }: {
 }) {
   const ms = currentAppLanguage() === "ms";
   const dock = useRef<HTMLDivElement>(null);
+  const choices = availableChoices(choice);
   const contact = useRef<ChoiceGesture | null>(null);
   const [held, setHeld] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -172,7 +174,7 @@ export function ChoiceOrb({ disabled, value, ready, choose, navigate }: {
   }, [cancel, pinned]);
   const act = (action: Choice | Direction) => {
     if (disabled || !ready() || document.querySelector('[aria-modal="true"], dialog[open], .app-shell[inert]')) return;
-    if (isChoice(action) ? choose(action) : navigate(action) !== null) orbHaptic("tick");
+    if (isChoice(action) ? choices.includes(action) && choose(action) : navigate(action) !== null) orbHaptic("tick");
   };
   const move = (event: React.PointerEvent<HTMLButtonElement>) => {
     const gesture = contact.current;
@@ -185,7 +187,7 @@ export function ChoiceOrb({ disabled, value, ready, choose, navigate }: {
   return <div ref={dock} className="floating-audio-orb choice-orb" data-held={held}>
     {open && <div className="choice-fan">
       <ArrowStrip navigate={act} />
-      {CHOICES.map(id => <button type="button" className="choice-target" key={id} data-choice={id}
+      {choices.map(id => <button type="button" className="choice-target" key={id} data-choice={id}
         aria-pressed={value === id} onClick={() => act(id)}>{id}</button>)}
     </div>}
     <button type="button" className="audio-orb-button" disabled={disabled} aria-expanded={open}
@@ -219,7 +221,7 @@ export function ChoiceOrb({ disabled, value, ready, choose, navigate }: {
       onPointerCancel={cancel}
       onLostPointerCapture={e => { if (contact.current?.id === e.pointerId) cancel(); }}>
       <svg aria-hidden="true" viewBox="0 0 24 24">
-        {CHOICES.map((id, i) => <circle key={id} cx={i % 2 ? 18 : 6} cy={i < 2 ? 6 : 18} r="3.5"
+        {CHOICES.map((id, i) => choices.includes(id) && <circle key={id} cx={i % 2 ? 18 : 6} cy={i < 2 ? 6 : 18} r="3.5"
           fill={id === value ? "currentColor" : "none"} />)}
       </svg>
     </button>

@@ -4,7 +4,7 @@ import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import { E } from "@shared/errors.js";
 import type { Box, PageAnalysis, PaperSlot, StoredGrade, GradeAttemptState, GradeRow, GradingState } from "@shared/analysis.js";
 import type { StoredAnswer } from "@shared/voice.js";
-import { CHOICES, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
+import { isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
 import { loadDefinitionHelpers } from "../durable.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc, type PageDoc } from "../analysis/analysis-docs.js";
 import { pageDocKey, pageKeyFor } from "../analysis/run-manifest.js";
@@ -540,10 +540,13 @@ export class GradeService {
     if (unit.choice || answer.inputBasis === "choice") {
       const choice = unit.choice;
       if (!choice?.key || !isChoice(choice.key.id) || unit.manualScheme || unit.manualQuestion ||
-          choice.options.length !== CHOICES.length || !CHOICES.every(id => choice.options.some(o => o.id === id && o.sources.length)) ||
+          !choice.options.some(o => o.id === choice.key!.id) ||
+          new Set(choice.options.map(o => o.id)).size !== choice.options.length ||
+          !choice.options.every(o => isChoice(o.id) && o.sources.length) ||
           !unit.schemeRegions?.some(r => r.fragmentId === choice.key!.source))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "No unique, verified answer key for this question.");
-      if (answer.inputBasis !== "choice" || answer.choiceRevision !== unit.structureRevision || !isChoice(answer.finalText))
+      if (answer.inputBasis !== "choice" || answer.choiceRevision !== unit.structureRevision ||
+          !isChoice(answer.finalText) || !choice.options.some(o => o.id === answer.finalText))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "Check your selection against the current question.");
       requireGrade(paper.loaded, E.GRADE_SCHEMA);
       const { maximum } = prepareGrade(unit, answer, paper.loaded.schema);

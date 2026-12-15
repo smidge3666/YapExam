@@ -2669,7 +2669,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           onError={reportPdfError}
           overlay={overlay}
           audioOrb={isMobile() && selected?.choice && answerAddress ? navigate =>
-            <ChoiceOrb key={runId} disabled={!!selected.structureReview || leaving || !!removingSlot || settingsOpen ||
+            <ChoiceOrb key={runId} choice={selected.choice!} disabled={!!selected.structureReview || leaving || !!removingSlot || settingsOpen ||
               !!contextReview || !!draftDeparture || !!draftInvalidate || handwriting.enabled || !!removeTarget ||
               (narrowMobile && !!paperPanel) || sessionMenuOpen || grading.running}
               value={pendingChoice ? pendingChoice.latest :
