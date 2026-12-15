@@ -8,6 +8,11 @@ export type ChoiceEvidence = {
   key?: { source: string; id: Choice };
 };
 
+/** Forced Objective questions without usable evidence remain selectable for review. */
+export function availableChoices(choice: ChoiceEvidence): readonly Choice[] {
+  return choice.options.length ? choice.options.map(option => option.id) : CHOICES;
+}
+
 export type GradableUnit = {
   /** Only single-choice units. Empty evidence is permitted for a forced objective paper. */
   choice?: ChoiceEvidence;

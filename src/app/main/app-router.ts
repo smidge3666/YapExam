@@ -855,7 +855,9 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     broadcast: (channel, payload) => host.broadcast(channel, payload),
     paths,
     resourcesDir,
-    prepareStructure: subjectId => preparePaperStructureCaller(roleChatDeps, subjectId),
+    prepareStructure: subjectId => preparePaperStructureCaller({
+      ...roleChatDeps, provider: id => providers.get(id) ?? native.structureRoute(id),
+    }, subjectId),
     pageTimeoutSeconds: () => settings.pageTimeoutSeconds,
     visionConcurrency: () => settings.visionConcurrency,
     clerk: { notify: (title, message, severity) => notify(title, message, severity) },

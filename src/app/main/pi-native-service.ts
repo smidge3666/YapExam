@@ -92,6 +92,14 @@ export class PiNativeService {
     return { kind: "pi-native", id: row.id, upstreamId: row.upstreamId, label: provider?.name ?? row.upstreamId,
       connectionState, authType: row.type, models, modelConfigs: [], createdAt: row.createdAt, updatedAt: row.updatedAt, lastDiscovery: null };
   }
+  /** Pin the active login for the lifetime of a paper scan. A routine OAuth
+   * refresh rewrites updatedAt, but only a login or disconnect changes the epoch. */
+  structureRoute(id: string) {
+    const summary = this.get(id);
+    if (summary?.authType !== "oauth") return summary;
+    const { updatedAt: _updatedAt, ...route } = summary;
+    return { ...route, loginEpoch: this.#epoch(summary.upstreamId) };
+  }
   list(): readonly PiNativeProviderSummary[] { return this.#store.metadata().flatMap(row => this.get(row.id) ?? []); }
   status(id: string): Omit<PiNativeStatus, "prompt"> {
     const row = this.#metadata(id) ?? this.#upstream(id);

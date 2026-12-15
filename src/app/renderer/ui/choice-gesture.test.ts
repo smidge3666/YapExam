@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { ChoiceGesture } from "./choice-gesture.js";
 
-it("chooses, navigates and revisits in one hold, requiring a neutral return", () => {
+it("requires a neutral return before and after navigation in one hold", () => {
   const g = new ChoiceGesture(1, 100, 100);
   expect(g.move(2, 150, 50)).toBeUndefined();
   expect(g.moved).toBe(false);
@@ -12,6 +12,21 @@ it("chooses, navigates and revisits in one hold, requiring a neutral return", ()
     expect(g.move(1, 100+dx, 100+dy)).toBe(action);
     expect(g.move(1, 100+dx, 100+dy)).toBeUndefined();
   }
+});
+it("slides directly between letters without navigating across the arrows or repeating a choice", () => {
+  const g = new ChoiceGesture(1, 0, 0);
+  expect(g.move(1, -50, -50)).toBe("A");
+  expect(g.move(1, 0, -50)).toBeUndefined();
+  expect(g.move(1, -50, -50)).toBeUndefined();
+  expect(g.move(1, 50, -50)).toBe("B");
+  expect(g.move(1, 50, 0)).toBeUndefined();
+  expect(g.move(1, 50, 50)).toBe("D");
+  expect(g.move(1, 0, 50)).toBeUndefined();
+  expect(g.move(1, -50, 50)).toBe("C");
+  expect(g.move(1, -50, -50)).toBe("A");
+  expect(g.move(1, 0, 0)).toBeUndefined();
+  expect(g.move(1, 0, 55)).toBe("next");
+  expect(g.move(1, 50, 50)).toBeUndefined();
 });
 it("ignores jitter, ambiguous diagonals and horizontal swipes", () => {
   const g = new ChoiceGesture(1, 0, 0);

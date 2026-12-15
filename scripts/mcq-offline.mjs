@@ -12,20 +12,21 @@ const name = "MCQ fixture";
 const calls = [], errors = [];
 let paperType = "auto";
 let mixed = false;
+const firstOptions = () => paperType === "objective" ? "A" : mixed ? "AB" : "ABCD";
 const vision = (await readFile("resources/agents/vision.md", "utf8")).split("\n<!-- yapexam:vision-contract-v4 -->\n")[1];
 const mcq = await readFile("resources/agents/vision-mcq.md", "utf8");
 
 const obs = (printedLabel,markdown,box,marks,kind="text") => ({printedLabel,markdown,box,kind,marks:marks===null?null:{text:`[${marks}]`,amounts:[marks]},requiresVisualGrading:false,figureRefs:[]});
 const pages = {
   "question:1":[obs("1","1 Which colour has a shorter wavelength than green? A red B blue C orange D yellow",[.075,.13,.85,.34],1)],
-  "question:2":[obs("2","2 Which direction is opposite to north? A north B east C south D west",[.075,.13,.85,.34],2)],
+  "question:2":[obs("2","2 Which direction is opposite to north? A north B east C south",[.075,.13,.85,.34],2)],
   "scheme:1":[obs(null,"| 1 | B | 2 | C |",[.1,.1,.8,.1],null)]
 };
 // Match the physical page inventory to the selected scope so pairing can be ready.
 function fixturePdf(count){
   const questions=[
     ["Which colour has a shorter wavelength than green?", "Red", "Blue", "Orange", "Yellow"],
-    ["Which direction is opposite to north?", "North", "East", "South", "West"]
+    ["Which direction is opposite to north?", "North", "East", "South"]
   ];
   const text=(x,y,size,words)=>`BT /F ${size} Tf ${x} ${y} Td (${words}) Tj ET`;
   const objects=["<< /Type /Catalog /Pages 2 0 R >>",
@@ -61,10 +62,10 @@ const server = createServer(async (req,res) => {
     if(meta.input){
       calls.push("structure"); assert.equal(images.length,0); assert.equal(meta.repair,null);
       assert.equal(meta.input.paperType,paperType);
-      result={version:5,inputDigest:meta.input.inputDigest,units:["B","C"].map((id,i)=>{
+      result={version:5,inputDigest:meta.input.inputDigest,units:[paperType === "objective" ? "A" : "B","C"].map((id,i)=>{
         const question=["Q"+(i+1)+".1"];
         return {label:String(i+1),question,scheme:["S1.1"],marks:i+1,
-          choice:{options:[..."ABCD"].map(letter=>({id:letter,sources:question})),key:{source:"S1.1",id}}};
+          choice:{options:[...(i ? "ABC" : firstOptions())].map(letter=>({id:letter,sources:question})),key:{source:"S1.1",id}}};
       })};
       if (paperType === "objective" || mixed) delete result.units[1].choice;
     }else if(meta.version===4 && meta.slot){
@@ -73,8 +74,11 @@ const server = createServer(async (req,res) => {
       const system = request.messages.find(m=>m.role==="system" || m.role==="developer");
       assert.equal(system?.content, objectiveScheme ? vision+"\n"+mcq : vision);
       assert.ok(pages[page],page);
-      const fragments = objectiveScheme ? [{...pages[page][0],kind:"table",markdown:"1. B\n2. C"}] : pages[page];
-      result={version:4,fragments,figures:[]};
+      const fragments = objectiveScheme ? [{...pages[page][0],kind:"table",markdown:"1. A\n2. C"}] : pages[page];
+      if(page === "question:1" && firstOptions().length < 4) {
+        const options = firstOptions() === "A" ? "A blue" : "A red B blue";
+        result={version:4,fragments:[{...fragments[0],markdown:"1 Choose blue. "+options}],figures:[]};
+      } else result={version:4,fragments,figures:[]};
     }else{
       calls.push("unexpected");
       throw Error("MCQs should never reach the grader");
@@ -146,6 +150,13 @@ try {
       assert.equal((await answer(shared)).revision,3);
       for(const type of ["keyDown","keyUp"])await dispatchKey(type,"4","Digit4",52);
       await eventually(async()=> (await answer(shared))?.finalText==="D","save after conflict");
+      await select(other);
+      assert.deepEqual(await evaluate("[...document.querySelectorAll('.choice-buttons button')].map(b=>b.getAttribute('aria-keyshortcuts'))"),["1","2","3"]);
+      for(const type of ["keyDown","keyUp"])await dispatchKey(type,"4","Digit4",52);
+      const absent={...addr(other),structureRevision:other.structureRevision,submissionId:randomUUID(),choice:"D",expectedRevision:0};
+      assert.equal(await evaluate("window.harness['answer:choice']("+JSON.stringify(absent)+").then(r=>r.ok)"),false);
+      assert.ok(!(await answer(other))?.answered);
+      console.log("PASS desktop hides D, ignores 4 and rejects an unavailable choice at save");
       console.log("PASS conflicting choice reload preserves the newer revision and accepts another selection");
       const css=(await Promise.all(["mobile.css","mobile-pdf-controls.css","mobile-session-panels.css"].map(n=>readFile("src/app/renderer/ui/"+n,"utf8")))).join("\n");
       await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
@@ -168,6 +179,13 @@ try {
       const move=(dx,dy)=>touch("touchMove",dx,dy);
       await touch("touchStart");
       await poll("document.querySelectorAll('.choice-target').length===4","four choices");
+      await move(-50,50);
+      await eventually(async()=> (await answer(shared))?.finalText==="C","mobile C on four-choice question");
+      await move(0,50); await move(50,50);
+      await eventually(async()=> (await answer(shared))?.finalText==="D","mobile D on four-choice question");
+      await move(-50,-50);
+      await eventually(async()=> (await answer(shared))?.finalText==="A","mobile A");
+      await move(0,-50); // Cross the previous arrow without returning to the centre.
       await move(50,-50);
       await eventually(async()=> (await answer(shared))?.finalText==="B","mobile B");
       assert.equal(await evaluate("document.querySelectorAll('.pdf-overlay-saved-control').length"),0);
@@ -179,8 +197,14 @@ try {
       }
       await move(0,0); await move(0,58);
       await poll("document.querySelector('.choice-row')?.innerText.includes('2M') && document.querySelector('.choice-buttons button:enabled')","next");
-      await move(0,0); await move(50,50);
-      await eventually(async()=> (await answer(other))?.finalText==="D","mobile D");
+      assert.equal(await evaluate("[...document.querySelectorAll('.choice-target')].map(b=>b.dataset.choice).join('')"),"ABC");
+      assert.equal(await evaluate("document.querySelectorAll('.choice-orb svg circle').length"),3);
+      await move(0,0); await move(-50,50);
+      await eventually(async()=> (await answer(other))?.finalText==="C","mobile C");
+      await move(0,50); await move(50,50);
+      await move(50,-50);
+      await eventually(async()=> (await answer(other))?.finalText==="B","mobile B after crossing absent D");
+      assert.equal((await answer(other)).revision,2);
       await move(0,0); await move(0,-58);
       await poll("document.querySelector('.choice-target[data-choice=B][aria-pressed=true]')","revisit B");
       await touch("touchEnd");
@@ -191,14 +215,14 @@ try {
       await eventually(async()=> (await answer(shared))?.finalText==="A","tap A");
       await click("B",".choice-fan");
       await eventually(async()=> (await answer(shared))?.finalText==="B","tap B");
-      console.log("PASS one continuous touch across two questions, restored choice and pinned buttons without speech configuration");
+      console.log("PASS direct A to B and C to B slides past an absent D in one continuous touch across two questions, restored choice and pinned buttons without speech configuration");
       await value("grading:start",run);
       const rows=await eventually(async()=>{
         const state=await value("grading:state",run);
         return state.rows.filter(r=>r.state==="committed").length===2 ? state.rows:null;
       },"local comparison",8000).catch(async e=>{console.error(await value("grading:state",run));throw e;});
       assert.deepEqual(rows.map(r=>r.grade.finalMarks),[1,0]);
-      assert.deepEqual(rows[1].grade.choiceResult,{selected:"D",correct:"C"});
+      assert.deepEqual(rows[1].grade.choiceResult,{selected:"B",correct:"C"});
       assert.deepEqual(calls.sort(),["question:1","question:2","scheme:1","structure"]);
       assert.deepEqual(errors,[]);
       console.log("PASS compact shared key, correct and incorrect local scoring with no grader request");
@@ -234,21 +258,28 @@ try {
         assert.equal((await value("analysis:state",address)).promptChanged,false);
         const current=await value("analysis:units",address);
         assert.equal(current.length,2);
-        if (mixed) {
-          assert.deepEqual(current.map(u=>!!u.choice),[true,false]);
+        if (mixed || paperType === "objective") {
           await send("Page.reload");
           await openPaper(name);
           await evaluate("document.querySelector('.paper-panel-close')?.click()");
           await select(current[0]);
           const before=await evaluate("(()=>{const r=document.querySelector('.choice-orb .audio-orb-button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
           await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[before]});
-          await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...before,y:before.y+58}]});
+          await poll("document.querySelector('.choice-target')","short choice list");
+          const targets=await evaluate("[...document.querySelectorAll('.choice-target')].map(b=>{const r=b.getBoundingClientRect();return [b.dataset.choice,r.x+r.width/2,r.y+r.height/2]})");
+          assert.equal(targets.map(t=>t[0]).join(""),firstOptions());
+          for(const [letter,x,y] of targets) assert.ok(y < before.y && (letter==="A"? x < before.x : x > before.x));
+          if (mixed) await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...before,y:before.y+58}]});
+          else await touch("touchEnd");
+        }
+        if (mixed) {
+          assert.deepEqual(current.map(u=>!!u.choice),[true,false]);
           await poll("document.querySelector('.answer-editor textarea') && !document.querySelector('.choice-orb')","mixed boundary");
           await touch("touchEnd");
           assert.equal(await evaluate("document.querySelectorAll('.audio-orb-button').length"),0);
         } else assert.ok(current.every(u=>!!u.choice===(paperType==="objective")));
         if(paperType==="objective"){
-          assert.equal(current[0].choice.key.id,"B");
+          assert.equal(current[0].choice.key.id,"A");
           const target={...address,runId:state.runId,unitId:current[1].unitId};
           assert.deepEqual(current[1].choice,{options:[]});
           const save={...target,structureRevision:current[1].structureRevision,submissionId:randomUUID(),choice:"C",expectedRevision:0};
@@ -260,7 +291,7 @@ try {
         }
       }
       assert.equal(calls.length,16); assert.deepEqual(errors,[]);
-      console.log("PASS forced paper types, duplicate save, review for ungrounded key and held MCQ to written transition");
+      console.log("PASS one and two choices on original diagonals, forced paper types, duplicate save, review for ungrounded key and held MCQ to written transition");
     }catch(e){console.error({errors,calls,ui:await pageHelpers(page).evaluate("document.body.innerText.slice(-700)")});throw e;}
     finally{page.close();}
   });

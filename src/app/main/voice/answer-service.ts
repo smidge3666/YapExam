@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, TaskId, Tx } from "@earendil-works/pi-durable";
 import { E } from "@shared/errors.js";
-import type { GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, type GradableUnit } from "@shared/gradable-unit.js";
 import type { DeepgramProfile, SubjectSettings } from "@shared/types.js";
 import type * as V from "@shared/voice.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc } from "../analysis/analysis-docs.js";
@@ -968,7 +968,8 @@ export class AnswerService {
   saveChoice(peer: VoicePeer, req: V.SaveChoice) {
     return this.#unitMutation(peer, req, async () => {
       const unit = await this.#unit(req);
-      if (!unit.choice || unit.structureRevision !== req.structureRevision) throw stale();
+      if (!unit.choice || unit.structureRevision !== req.structureRevision ||
+          (req.choice !== null && !availableChoices(unit.choice).includes(req.choice))) throw stale();
       if (this.#manualUnitBusy(req)) throw busy();
       const digest = createHash("sha256").update(JSON.stringify(["choice", req.choice, req.expectedRevision, req.structureRevision])).digest("hex");
       const receipt = await this.#commitAnswer(peer, req, digest, unit, "choice", async () => ({

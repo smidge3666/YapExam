@@ -7,6 +7,7 @@ import { createModels, getSupportedThinkingLevels, type Api, type Model, type OA
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { preparePaperStructureCaller } from "./analysis/paper-structure-caller.js";
 import { appPaths, chatGPTPlanHostFile, piNativeAuthDir, piNativeAuthFile, piNativeDeviceIdFile } from "./paths.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 import { PiNativeService, denyNativeAuthContext } from "./pi-native-service.js";
@@ -123,6 +124,34 @@ async function seed(f: Fixture, upstream: string, credential: OAuthCredential) {
 }
 
 describe("Pi native credentials and model admission (synthetic only)", () => {
+  it("keeps the pinned Formatter route through OAuth rotation but invalidates it on a new login", async () => {
+    const f = await fixture();
+    const { service, id } = await seed(f, "openai", oauth);
+    const original = service.get(id)!;
+    const summary = vi.spyOn(service, "get");
+    const model = original.models[0]!;
+    const caller = await preparePaperStructureCaller({
+      paths: f.paths, resourcesDir: join(process.cwd(), "resources"),
+      global: () => ({ formatter: { model: { providerId: id, modelId: model.id },
+        thinking: { kind: "preset", level: model.thinkingLevels![0]! }, temperature: null, maxOutputTokens: null } }),
+      subject: async () => ({ roleOverrides: {} }), provider: providerId => service.structureRoute(providerId),
+      credential: async () => null, dispatchNative: async (_provider, _input, admit) => {
+        await admit?.();
+        return { text: "{}", usage: { inputTokens: 1, outputTokens: 1, reasoningTokens: null, cost: null } };
+      },
+    }, "subject");
+    const before = vi.fn(async () => {});
+    const send = () => caller.call('{"input":{"pages":[]}}', new AbortController().signal, before, () => {});
+    // Rotation writes a new credential timestamp without a user connection change.
+    summary.mockReturnValueOnce({ ...original, updatedAt: new Date(Date.parse(original.updatedAt) + 1).toISOString() });
+    await expect(send()).resolves.toBe("{}");
+    // Even with matching provider metadata, explicit account changes must break the pin.
+    await service.saveKey("openai", key);
+    summary.mockReturnValueOnce(original);
+    await expect(send()).rejects.toMatchObject({ code: "route" });
+    expect(before).toHaveBeenCalledTimes(1);
+    summary.mockRestore();
+  });
   it("inventories all 43 factories and projects every enabled catalog without resolving credentials", async () => {
     const f = await fixture(), rows = await f.service.inventory();
     expect(rows).toHaveLength(43);
