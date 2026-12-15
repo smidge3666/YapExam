@@ -681,9 +681,9 @@ async function seedPaper(service: SessionAnalysisService, paths: ReturnType<type
   }, ctx);
   return { dir, harness };
 }
-async function durableSetup(diagram = false) {
+async function durableSetup(diagram = false, schemaId: string | null = "spm-science-en") {
   const f = await setup();
-  const host = { grader: f.call, schemaId: async () => "spm-science-en" };
+  const host = { grader: f.call, schemaId: async () => schemaId };
   const voiceHost: VoiceHost = {
     policy: async () => ({ schema, digest: "fixture-policy", language: schema.language, schemaDigest: schema.digest }),
     acquireCapture: () => { throw new Error("live capture forbidden"); },
@@ -1339,7 +1339,8 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(JSON.stringify(f.requests[0])).toContain("Clean scheme source");
     expect(f.requests[0]).toMatchObject({ model:"visual" });
   });
-  async function seedVerifiedUnit(f: Awaited<ReturnType<typeof durableSetup>>, paperType: "subjective" | "objective") {
+  async function seedVerifiedUnit(f: Awaited<ReturnType<typeof durableSetup>>, paperType: "subjective" | "objective",
+      { pinned = true, keyed = false } = {}) {
     let target = "";
     await f.harness.commit(async tx => {
       const manifest = await tx.doc(AnalysisManifestDoc);
@@ -1348,17 +1349,20 @@ describe("5b pinned SQLite grading lifecycle", () => {
         const pageKey = slot === "question" ? "q:01" : "s:01";
         const p = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId,pageKey),pageKey);
         Object.assign(p,{extractionVersion:4,attempts:1,committedAt:100,units:[],observation:bindPageObservation({version:4,fragments:[{
-          printedLabel:"1",markdown:slot === "question" ? "Explain." : "P1: light energy [1]",
+          printedLabel:"1",markdown:keyed ? (slot === "question" ? "1. Choose. A Red B Blue" : "1. B")
+            : slot === "question" ? "Explain." : "P1: light energy [1]",
           box:[.1,.1,.5,.2],kind:"text",marks:{text:"[1]",amounts:[1]},requiresVisualGrading:slot === "question",figureRefs:[],
         }],figures:[]},{runId:ids.runId,slot,pageNumber:1,attempt:1})});
         pages.push(JSON.parse(JSON.stringify(p)));
       }
       manifest.extractionVersion = 4;
       manifest.paperType = paperType;
+      if (!pinned) manifest.schemaSnapshot = null;
       const promptHash = "a".repeat(64);
       const pageCounts = {question:1,scheme:1};
       const snapshot = buildStructureSnapshot({manifest,pages,pageCounts,promptHash});
-      const verified = verifyStructure(snapshot,JSON.stringify({version:5,inputDigest:snapshot.input.inputDigest,units:[{label:"1",question:["Q1.1"],scheme:["S1.1"],marks:1}]}));
+      const choice = keyed ? { options: ["A", "B"].map(id => ({ id, sources: ["Q1.1"] })), key: { source: "S1.1", id: "B" } } : undefined;
+      const verified = verifyStructure(snapshot,JSON.stringify({version:5,inputDigest:snapshot.input.inputDigest,units:[{label:"1",question:["Q1.1"],scheme:["S1.1"],marks:1,choice}]}));
       expect(verified.errors).toEqual([]);
       const projection = reconcileStructure(null,assembleStructure(snapshot,verified.verified));
       manifest.structure = {state:"ready",code:null,canRetry:false,inputDigest:projection.inputDigest,promptHash,routeHash:"fixture",pageCounts,projection};
@@ -1371,6 +1375,31 @@ describe("5b pinned SQLite grading lifecycle", () => {
     },ctx);
     return target;
   }
+  it.each([
+    { paperType: "subjective", pinned: false, schemaId: null },
+    { paperType: "objective", pinned: true, schemaId: null },
+    { paperType: "objective", pinned: false, schemaId: "spm-science-en" },
+    { paperType: "objective", pinned: true, schemaId: "missing-schema" },
+  ] as const)("keeps schema checks for $paperType with pinned=$pinned and current=$schemaId", async ({ paperType, pinned, schemaId }) => {
+    const f = await durableSetup(false, schemaId);
+    const unitId = await seedVerifiedUnit(f, paperType, { pinned, keyed: paperType === "objective" });
+    await expect(f.grading().startUnit(ids.runId, unitId, 1, paperType === "objective"))
+      .rejects.toMatchObject({ code: E.GRADE_SCHEMA });
+    expect(f.requests).toHaveLength(0);
+  });
+  it("scores a verified choice instantly and reopens the grade without a subject schema", async () => {
+    const f = await durableSetup(false, null);
+    const unitId = await seedVerifiedUnit(f, "objective", { pinned: false, keyed: true });
+    const [unit] = await f.service().readUnits(ids.subjectId, ids.sessionId);
+    const voice = f.service().voice(ids.subjectId, ids.sessionId);
+    await voice.saveChoice({ identity: {}, live: () => true, send: vi.fn() },
+      { ...ids, unitId, choice: "B", structureRevision: unit!.structureRevision!, expectedRevision: 0, submissionId: "mcq-save" });
+    const result = await f.grading().startUnit(ids.runId, unitId, 1, true);
+    expect(result.rows).toMatchObject([{ unitId, state: "committed", grade: { finalMarks: 1, route: { providerId: null } } }]);
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows).toEqual(result.rows);
+    expect(f.requests).toHaveLength(0);
+  });
   it("rejects text and ink draft saves for an MCQ even with the current structure revision", async () => {
     const f = await durableSetup();
     const unitId = await seedVerifiedUnit(f, "objective");
