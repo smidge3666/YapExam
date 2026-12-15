@@ -691,9 +691,9 @@ export class GradeService {
         let candidate: Candidate;
         try { candidate = await this.#candidate(paper, unit, JSON.parse(JSON.stringify(answer)) as StoredAnswer); }
         catch (error) {
-          // State exposes an individual review reason. Other keys remain usable.
-          if (error instanceof GradeFault) continue;
-          throw error;
+          if (!(error instanceof GradeFault)) throw error;
+          if (error.code !== E.GRADE_UNCONFIRMED) this.#notice(error.code, false, unit.unitId);
+          continue;
         }
         requireGrade(candidate.local);
         const i = candidate.identity;

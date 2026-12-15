@@ -69,7 +69,7 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
     // to a different question. Check the physical task, excluding shared stimuli.
     const verifiedKey = key && matchesKey && matchesKey(proposed.label, key) && proposed.scheme.includes(key.source) &&
       tasks.some(({ observation: f }) => {
-        const observed = f.printedLabel || f.markdown.trim().split(/\s+/, 1)[0]!;
+        const observed = f.printedLabel || f.markdown.trim().replace(/^#{1,6}\s+/, "").split(/\s+/, 1)[0]!;
         return printedLabel(observed) === printedLabel(proposed.label);
       });
     const unit: GradableUnit = {

@@ -129,6 +129,17 @@ try {
       const stale={...addr(shared),structureRevision:shared.structureRevision,submissionId:randomUUID(),choice:"C",expectedRevision:1};
       assert.equal(await evaluate("window.harness['answer:choice']("+JSON.stringify(stale)+").then(r=>r.ok)"),false);
       console.log("PASS Fill, desktop number key, durable clear and stale write rejection");
+      // A second writer advances the answer without updating the open composer.
+      await value("answer:choice",{...stale,submissionId:randomUUID(),expectedRevision:2});
+      for(const type of ["keyDown","keyUp"])await dispatchKey(type,"1","Digit1",49);
+      await poll("document.querySelector('.choice-composer [role=alert]')","choice conflict");
+      assert.equal(await evaluate("document.querySelectorAll('.banner.error button').length"),0);
+      await click("Discard selection and reload",".choice-composer");
+      await poll("document.querySelector('.choice-buttons button:nth-child(3):enabled[aria-pressed=true]')","reload latest C");
+      assert.equal((await answer(shared)).revision,3);
+      for(const type of ["keyDown","keyUp"])await dispatchKey(type,"4","Digit4",52);
+      await eventually(async()=> (await answer(shared))?.finalText==="D","save after conflict");
+      console.log("PASS conflicting choice reload preserves the newer revision and accepts another selection");
       const css=(await Promise.all(["mobile.css","mobile-pdf-controls.css","mobile-session-panels.css"].map(n=>readFile("src/app/renderer/ui/"+n,"utf8")))).join("\n");
       await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
       await send("Emulation.setTouchEmulationEnabled",{enabled:true});

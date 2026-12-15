@@ -40,7 +40,10 @@ export function keyEntries(markdown: string, printed: string | null): { label: s
   if (printed && isChoice(clean(text))) return [{ label: printedLabel(printed), id: clean(text) as Choice }];
   for (const line of text.split(/\r?\n/)) {
     const cells = line.includes("|") ? line.trim().replace(/^\||\x7c$/g, "").split("|").map(clean)
-      : line.trim().split(/\s+|(?<=\d)[.:](?=[A-D]\b)/).map(clean);
+      : line.trim()
+        .replace(/([A-D])\s*[,;]\s*(?=\d)/g, "$1 ")
+        .replace(/(\d)\s*[-–]\s*(?=[A-D]\b)/g, "$1 ")
+        .split(/\s+|(?<=\d)[.:)](?=[A-D]\b)/).map(clean);
     if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
     const label = (c: string) => /^[a-zA-Z]*\d+[a-zA-Z]*(?:\([a-zA-Z0-9]+\))*$/.test(c);
     if (cells.length >= 2 && cells.length % 2 === 0 && cells.every((c,i) => i % 2 ? isChoice(c) : label(c))) {

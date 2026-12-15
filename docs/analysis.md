@@ -13,11 +13,11 @@ Key files: [analysis-ipc.ts](../src/app/main/analysis/analysis-ipc.ts), [analysi
 
 ## Single-answer detection
 
-The import preference defaults to Auto. Each new analysis pins the confirmed paper type in the manifest and whole-paper digest. Resume and retry use that value. Older runs without a preference retain the original digest. The pairing mirror also copies the confirmed setting to the session summary.
+The import preference defaults to Auto. Each new analysis pins the confirmed paper type in the manifest and whole-paper digest. Resume and retry use that value. An explicit type change requires a fresh analysis, even if the PDFs and selected ranges match. Older runs without a preference retain the original digest. The pairing mirror also copies the confirmed setting to the session summary.
 
 The existing [Formatter prompt](../resources/agents/paper-structure.md) requests optional choice evidence on each v5 unit. Vision still observes the physical pages once. Auto requires four distinct grounded A–D labels from the question or stimulus. Subjective ignores choice proposals. Objective supplies a letter selector even if the evidence is insufficient for grading. Missing evidence from custom prompts has the same fallback.
 
-The [choice verifier](../src/app/main/analysis/choice-evidence.ts) checks the proposed key against the linked scheme fragment and the full selected scheme. Compact alternating pairs such as `1 | B | 2 | C` and aligned question and answer rows can share a source. Repeated question numbers, competing entries and unsupported layouts block local comparison. Reading the committed projection rechecks key uniqueness and source membership. Manual question or scheme replacement invalidates the original comparison. Choice evidence affects the structure revision while the question anchors retain ownership of saved answers.
+The [choice verifier](../src/app/main/analysis/choice-evidence.ts) checks the proposed key against the linked scheme fragment and the full selected scheme. Compact alternating pairs such as `1 | B | 2 | C` and aligned question and answer rows can share a source. Plain keys support forms such as `1)B`, `1 – B` and `1. B, 2. C`. The leading question number may follow a Markdown heading marker. Repeated question numbers, competing entries and unsupported layouts block local comparison. Reading the committed projection rechecks key uniqueness and source membership. Manual question or scheme replacement invalidates the original comparison. Choice evidence affects the structure revision while the question anchors retain ownership of saved answers.
 
 ## Units, identity and evidence
 

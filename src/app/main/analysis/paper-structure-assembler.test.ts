@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Box, Observation, PaperSlot } from "@shared/analysis.js";
+import { keyEntries } from "./choice-evidence.js";
 import { verifyStructure } from "./paper-structure-validation.js";
 import { assembleStructure } from "./paper-structure-assembler.js";
 import type { SourceFragment, StructureSnapshot, StructureOutput, VerifiedStructure } from "./paper-structure-types.js";
@@ -30,8 +31,8 @@ const leaf = (label: string, question: SourceFragment[], scheme: SourceFragment[
 const verified = (p: StructureOutput): VerifiedStructure => ({ proposal: p, reviewRegions: [] });
 
 describe("MCQ grounding", () => {
-  function project(table: string, paperType: "auto" | "objective" | "subjective" = "auto", extra = "", firstLabel = "1") {
-    const a = source("question",1,0,"1. Choose one: A 0 B 1 C 2 D 3");
+  function project(table: string, paperType: "auto" | "objective" | "subjective" = "auto", extra = "", firstLabel = "1", heading = "") {
+    const a = source("question",1,0,heading + "1. Choose one: A 0 B 1 C 2 D 3");
     const b = source("question",1,1,"2. Choose one: A red B green C yellow D blue");
     const c = source("question",1,2,"3. Explain.");
     const scheme = source("scheme",1,0,table);
@@ -49,6 +50,17 @@ describe("MCQ grounding", () => {
     expect(choices.map(c=>c?.key?.id)).toEqual(["B","C",undefined]);
     expect(choices[0]?.options[0]).toEqual({id:"A",sources:["full:Q1.1"]});
     expect(choices[2]).toBeUndefined();
+  });
+  it.each(["1)B", "1) B", "1 - B", "1 – B"])("matches %s to a headed question", table => {
+    expect(keyEntries(table, null)).toEqual([{ label: "1", id: "B" }]);
+    expect(project(table, "auto", "", "1", "### ")[0]?.key?.id).toBe("B");
+  });
+  it.each(["1. B, 2. C", "1)B;2)C", "1 - B; 2 – C"])("checks every pair in %s", table => {
+    expect(keyEntries(table, null)).toEqual([{ label: "1", id: "B" }, { label: "2", id: "C" }]);
+    expect(project(table).map(c => c?.key?.id)).toEqual(["B", "C", undefined]);
+  });
+  it.each(["1. B or C", "1. B, 2.", "1. B,, 2. C", "|1|2|\n||B|", "|1||2|C|"])("rejects incomplete or ambiguous cells in %s", table => {
+    expect(keyEntries(table, null)).toEqual([]);
   });
   it("honours overrides and never manufactures missing evidence", () => {
     expect(project("1 D", "subjective")).toEqual([undefined,undefined,undefined]);

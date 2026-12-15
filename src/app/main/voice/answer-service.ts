@@ -375,6 +375,7 @@ export class AnswerService {
       const result = await this.harness.commit(async tx => {
         const manifest = await tx.doc(AnalysisManifestDoc);
         const current = await this.#writableInTx(tx, manifest, req, undefined, true);
+        if (current.choice) throw stale();
         const hasStructure = manifest.extractionVersion === 4 || !!manifest.structure;
         const structureRevision = draftStructureRevision(current, manifest.questionSha256, hasStructure);
         if (structureRevision !== req.structureRevision) throw stale();

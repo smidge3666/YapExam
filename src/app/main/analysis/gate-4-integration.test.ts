@@ -325,6 +325,25 @@ describe("main-owned failed-page retry IPC", () => {
     } finally { release(); await pending?.catch(() => {}); await closing?.catch(() => {}); await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
   });
 
+  it("refuses an explicit type change before altering a resumed run or its saved scope", async () => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession();
+    try {
+      await seedPartialRun(f, true);
+      const harness = await f.service.harnessForTest(SUBJECT, SESSION);
+      await harness.commit(async tx => { (await tx.doc(AnalysisManifestDoc)).paperType = "objective"; }, BACKGROUND_CONTEXT);
+      f.service.beginAgentLogVisit(SUBJECT, SESSION, 1)();
+      const before = await f.service.manifest(SUBJECT, SESSION);
+      const ipc = installHandlers(f.service, f.paths, endpoint);
+      const ranges = vi.spyOn(f.service, "setPageRanges");
+      await expect(ipc.invoke("analysis:start", { ...ids, questionPageRange: null, schemePageRange: null,
+        questionPageCount: 3, schemePageCount: 3, paperType: "subjective" })).rejects.toThrow(/paper type changed/);
+      expect(ranges).not.toHaveBeenCalled();
+      expect(await f.service.manifest(SUBJECT, SESSION)).toEqual(before);
+      expect(endpoint.calls).toHaveLength(0);
+    } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
+
   it("Continue for an incomplete complete_with_failures run preserves identity and skips failed pages", async () => {
     const endpoint = await startCountingEndpoint();
     const f = await openSession();

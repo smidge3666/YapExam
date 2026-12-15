@@ -388,6 +388,8 @@ export class AnalysisRunner {
         manifest.questionRepairs = {};
         manifest.paperType = input.paperType;
         manifest.schemaSnapshot = input.schemaSnapshot ? { ...input.schemaSnapshot } : null;
+      } else if (input.paperType !== undefined && input.paperType !== manifest.paperType) {
+        throw new Error("The paper type changed. Start a fresh analysis.");
       } else if (!sameSchema(manifest.schemaSnapshot, input.schemaSnapshot ?? null)) {
         throw new Error("The schema context changed. Start a fresh analysis.");
       }

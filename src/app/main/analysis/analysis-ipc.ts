@@ -449,6 +449,9 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     if (manifest?.runId && request.fresh !== true && !sameSchema(manifest.schemaSnapshot, schema.schema)) {
       throw appError(E.INVALID, "The schema context changed. Start a fresh analysis.");
     }
+    if (manifest?.runId && request.fresh !== true && request.paperType !== undefined && request.paperType !== manifest.paperType) {
+      throw appError(E.INVALID, "The paper type changed. Start a fresh analysis.");
+    }
     const sameInputs =
       request.fresh !== true &&
       manifest !== null &&

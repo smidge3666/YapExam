@@ -9,7 +9,7 @@ type ChoiceWrite = {
   latest: SaveChoice["choice"];
   saved: (text: string, revision: number) => void;
   saving?: Promise<boolean>;
-  error?: boolean;
+  error?: "retry" | "reload";
 };
 type PendingEdit = { address: AnswerAddress; patch: Partial<Pick<AnswerDraft, "text" | "voice" | "ink">> };
 type Entry = {
@@ -38,14 +38,14 @@ export class AnswerDrafts {
   pendingChoice(address: AnswerAddress) { return this.#choices.get(this.#key(address)); }
 
   // Unlike editable text, each deliberate letter is already a complete answer.
-  // Keep the pending write in the existing navigation/close barrier. A failed
-  // request retains its submission ID and revision for an idempotent retry.
+  // Keep pending choices in the navigation/close barrier. Transient failures
+  // retry the same submission. A stale revision needs an explicit reload.
   choose(address: AnswerAddress, structureRevision: string, expectedRevision: number,
-      choice: SaveChoice["choice"], saved: ChoiceWrite["saved"]) {
+      choice: SaveChoice["choice"], saved: ChoiceWrite["saved"]): boolean {
     const key = this.#key(address);
     let write = this.#choices.get(key);
     if (write) {
-      if (write.request.structureRevision !== structureRevision || write.error) return;
+      if (write.request.structureRevision !== structureRevision || write.error || write.latest === choice) return false;
       write.latest = choice;
       write.saved = saved;
     } else {
@@ -55,16 +55,22 @@ export class AnswerDrafts {
     }
     void this.#saveChoice(key, write);
     this.#notify();
+    return true;
   }
 
   #saveChoice(key: string, write: ChoiceWrite) {
     if (write.saving) return write.saving;
-    write.error = false;
+    if (write.error === "reload") return Promise.resolve(false);
+    write.error = undefined;
     write.saving = Promise.resolve().then(async () => {
       while (this.#choices.get(key) === write) {
         const request = write.request;
         const result = await this.api["answer:choice"]!(request);
-        if (!result.ok) { write.error = true; return false; }
+        if (!result.ok) {
+          const code = result.error.code;
+          write.error = code === E.ANSWER_CONFLICT || code === E.ANSWER_STALE ? "reload" : "retry";
+          return false;
+        }
         const revision = result.value.revision;
         write.saved(request.choice ?? "", revision);
         if (write.latest === request.choice) {
@@ -74,15 +80,17 @@ export class AnswerDrafts {
         write.request = { ...request, choice: write.latest, expectedRevision: revision, submissionId: crypto.randomUUID() };
       }
       return true;
-    }).catch(() => { write.error = true; return false; }).finally(() => {
+    }).catch(() => { write.error = "retry"; return false; }).finally(() => {
       write.saving = undefined;
       this.#notify();
     });
     return write.saving;
   }
 
-  discardFailedChoices() {
-    for (const [key, write] of this.#choices) if (write.error && !write.saving) this.#choices.delete(key);
+  discardFailedChoices(address?: AnswerAddress) {
+    const target = address && this.#key(address);
+    for (const [key, write] of this.#choices)
+      if ((!target || target === key) && write.error && !write.saving) this.#choices.delete(key);
     this.#notify();
   }
   #pendingEdits = new Map<string, PendingEdit>();

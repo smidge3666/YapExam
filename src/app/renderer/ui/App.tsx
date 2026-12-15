@@ -2183,6 +2183,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       ? { runId: index.runId, revisions: new Map(index.revisions).set(address.unitId, Math.max(saved.revision, index.revisions.get(address.unitId) ?? 0)) } : index);
   }, []);
   const selectedSavedAnswer = savedAnswer?.address === answerAddress ? savedAnswer : null;
+  const pendingChoice = answerAddress && drafts.pendingChoice(answerAddress);
   const visionActive = !!analysis.structureAction || [status, analysis.progress?.status].some(value => value === "running" || value === "stopping");
   const practiceT = PRACTICE_STRINGS[currentAppLanguage()];
   const [practiceLookup, setPracticeLookup] = useState<{address: AnswerAddress; card: PracticeCard | null} | null>(null);
@@ -2639,7 +2640,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     {/* The reason a hidden overlay is hidden, stated once, above the paper. */}
     {hidden === "stale" ? <div className="banner" role="status">{t["overlay.hiddenStale"]}</div> : null}
     {actionError ? <div className="banner error" role="alert">{actionError}</div> : null}
-    {drafts.hasSaveError && <div className="banner error" role="alert">{draftT.saveFailed} <button type="button" className="secondary-button" onClick={() => void drafts.flushAll()}>{draftT.retry}</button></div>}
+    {drafts.hasSaveError && pendingChoice?.error !== "reload" && <div className="banner error" role="alert">{draftT.saveFailed} <button type="button" className="secondary-button" onClick={() => void drafts.flushAll()}>{draftT.retry}</button></div>}
     {coverInk?.hasSaveError && <div className="banner error" role="alert">{COVER_PREVIEW_STRINGS[currentAppLanguage()].saveFailed} <button type="button" className="secondary-button" onClick={() => void coverInk.flush()}>{draftT.retry}</button></div>}
     {practiceError && <div className="banner error" role="alert">{practiceError} {practiceReady && answerAddress && !practiceBusy && !contextReview && <button type="button" className="secondary-button" onClick={() => setContextReview({ address: answerAddress, regions: [] })}>{practiceT.context}</button>}</div>}
     {contextReview && <div className="practice-context">
@@ -2671,7 +2672,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             <ChoiceOrb key={runId} disabled={!!selected.structureReview || leaving || !!removingSlot || settingsOpen ||
               !!contextReview || !!draftDeparture || !!draftInvalidate || handwriting.enabled || !!removeTarget ||
               (narrowMobile && !!paperPanel) || sessionMenuOpen || grading.running}
-              value={drafts.pendingChoice(answerAddress) ? drafts.pendingChoice(answerAddress)!.latest :
+              value={pendingChoice ? pendingChoice.latest :
                 selectedSavedAnswer?.inputBasis === "choice" ? selectedSavedAnswer.text : null}
               ready={() => !!answerPanel.current?.canChoose()}
               choose={id => !!answerPanel.current?.choose(id)} navigate={navigate} />
@@ -2770,6 +2771,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
             policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
             sessionVoice={sessionVoice} voiceFresh={freshUnits.current.has(answerAddress.unitId)} onVoiceFreshChange={onVoiceFreshChange}
+            onReloadChoice={analysis.refreshUnits}
             onNavigateSaveFailed={after => setDraftDeparture({ after, retry: () => answerPanel.current?.requestNavigate(after) })}
             initialAnswerRevision={answerIndex?.runId === runId ? answerIndex.revisions.get(answerAddress.unitId) ?? 0 : undefined} />
             : null}
@@ -2781,7 +2783,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       <p id="draft-departure-message">{draftT.leaveMessage}</p>
       <div className="modal-actions">
         <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDraftDeparture(null)}>{draftT.cancel}</button>
-        <button type="button" className="secondary-button" onClick={() => { const { after, retry } = draftDeparture; setDraftDeparture(null); if (retry) retry(); else guardInk(after, true); }}>{draftT.retry}</button>
+        {pendingChoice?.error !== "reload" && <button type="button" className="secondary-button" onClick={() => { const { after, retry } = draftDeparture; setDraftDeparture(null); if (retry) retry(); else guardInk(after, true); }}>{draftT.retry}</button>}
         <button type="button" className="danger-link" onClick={() => { const after = draftDeparture.after; drafts.discardFailedChoices(); setDraftDeparture(null); after(); }}>{draftT.leaveAnyway}</button>
       </div>
     </div></div>}

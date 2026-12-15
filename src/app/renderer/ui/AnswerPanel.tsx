@@ -227,10 +227,11 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
   const marked = rows.filter(row => row.state === "committed" && row.grade !== null).length;
   const retryable = rows.filter(row => row.state === "failed" || row.state === "uncertain");
   const remaining = rows.some(row => !blocked(row.unitId) && row.code !== E.GRADE_UNCONFIRMED && (row.state !== "committed" || row.grade === null));
-  const mcqs = new Set(units.filter(u => u.choice && !u.structureReview).map(u => u.unitId));
+  const mcqs = new Set(units.filter(u => u.choice).map(u => u.unitId));
   const answers = rows.filter(r => mcqs.has(r.unitId));
   const scores = answers.flatMap(r => r.grade?.choiceResult ? [r.grade] : []);
-  const review = answers.filter(r => blocked(r.unitId) || r.code === E.GRADE_REVIEW).length;
+  const review = new Set(units.filter(u => u.choice && structuredGradingNeedsReview(u)).map(u => u.unitId));
+  for (const row of answers) if (reviewCode(undefined, row)) review.add(row.unitId);
   const ms = currentAppLanguage() === "ms";
   const continued = grading.started || marked > 0 || retryable.length > 0;
   return <div className="grading-controls" aria-label={t.panel}>
@@ -243,7 +244,7 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
           onClick={() => void grading.run()}>{continued ? t.resume : t.start}</button>}
     </div>
     {grading.state && mcqs.size > 0 && <p className="field-note" role="status">
-      MCQ · {mcqs.size - answers.length} {ms ? "belum dijawab" : "unanswered"} · {review} {ms ? "perlu disemak" : "need review"}
+      MCQ · {mcqs.size - answers.length} {ms ? "belum dijawab" : "unanswered"} · {review.size} {ms ? "perlu disemak" : "need review"}
       {scores.length > 0 && <> · {scores.reduce((sum, g) => sum + g.finalMarks, 0)}/{scores.reduce((sum, g) => sum + (g.effectiveMaximum ?? 0), 0)} {ms ? "markah dinilai" : "graded marks"}</>}
     </p>}
     {selected && <div className="grading-clear" data-testid="grade-clear-selected">
@@ -346,13 +347,14 @@ export function inkPreviewUrl(bytes: ArrayBuffer): string {
   return "data:image/png;base64," + encodeBase64(new Uint8Array(bytes));
 }
 
-export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, onNavigateSaveFailed, initialAnswerRevision, sessionVoice, voiceFresh = false, onVoiceFreshChange }: {
+export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, onNavigateSaveFailed, onReloadChoice, initialAnswerRevision, sessionVoice, voiceFresh = false, onVoiceFreshChange }: {
   address: AnswerAddress; unit: GradableUnit; hasFormatter: boolean; visionBlocksNormalize: boolean;
   policyKey: string; policyLanguage: string | null; close(): void; ref?: Ref<PanelHandle>; grading: GradingView; onBusyChange?: (busy: boolean) => void;
   handwriting?: HandwritingController;
   drafts?: AnswerDrafts;
   onSavedChange?: (address: AnswerAddress, saved: SavedAnswerView | null) => void;
   onNavigateSaveFailed?: (after: () => void) => void;
+  onReloadChoice?: () => Promise<void | readonly GradableUnit[]>;
   /** A fresh paper-level answer index admits the first stroke before the selected composer loads. */
   initialAnswerRevision?: number;
   sessionVoice?: SessionVoiceController;
@@ -397,6 +399,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const [loaded, setLoaded] = useState(false);
   const [answerReadFailed, setAnswerReadFailed] = useState(false);
   const readRevision = useRef(0);
+  const currentAddress = useRef(address);
   const [draft, setDraftState] = useState<Draft | null>(null);
   const draftRef = useRef<Draft | null>(null);
   const [draftLoaded, setDraftLoaded] = useState(!drafts);
@@ -488,6 +491,12 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
 
   useLayoutEffect(() => {
     live.current = true;
+    if (!sameAnswer(currentAddress.current, address)) {
+      currentAddress.current = address;
+      readRevision.current++;
+      setSaved(null);
+      setLoaded(false);
+    }
     setNavigationPending(false);
     return () => {
       live.current = false;
@@ -638,29 +647,33 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     !writing && !grading.running && !pendingChoice?.error && (!saved || saved.inputBasis === "choice");
   const choose = (choice: Choice | null) => {
     if (!canChoose() || !drafts || !unit.structureRevision || ((letter || null) === choice && (!saved || pendingChoice || saved.choiceRevision === unit.structureRevision))) return false;
-    drafts.choose(address, unit.structureRevision, saved?.revision ?? 0, choice, (text, revision) => {
-      if (live.current) setSaved({ text, revision, inputBasis: "choice", choiceRevision: unit.structureRevision });
+    const visit = readRevision.current;
+    return drafts.choose(address, unit.structureRevision, saved?.revision ?? 0, choice, (text, revision) => {
+      if (live.current && visit === readRevision.current && sameAnswer(currentAddress.current, address))
+        setSaved({ text, revision, inputBasis: "choice", choiceRevision: unit.structureRevision });
       grading.refresh();
     });
-    return true;
   };
   const reserved = (key: string) => voiceUsesDrawingKey(shortcut, key) ||
     Object.values(drawingShortcuts).includes(key) || Object.values(questionShortcuts).includes(key);
   const choiceHost = useRef<HTMLElement>(null);
+  const choiceKeys = useRef({ choose, reserved });
+  useLayoutEffect(() => { choiceKeys.current = { choose, reserved }; }, [choose, reserved]);
+  const enableChoiceKeys = !!unit.choice && !isMobile() && !writing;
   useEffect(() => {
-    if (!unit.choice || isMobile() || writing) return;
+    if (!enableChoiceKeys) return;
     const keydown = (event: KeyboardEvent) => {
       const host = choiceHost.current;
       if (!event.isTrusted || !document.hasFocus() || !host || event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
-          event.altKey || event.shiftKey || drawingShortcutBlocked(event, host) || reserved(event.key) ||
+          event.altKey || event.shiftKey || drawingShortcutBlocked(event, host) || choiceKeys.current.reserved(event.key) ||
           !/^[1-4]$/.test(event.key) || !host.getClientRects().length ||
           document.querySelector('[role="menu"], .paper-session-options, .mobile-pdf-menu, .scheme-repair, .model-picker-menu')) return;
       event.preventDefault();
-      choose(CHOICES[Number(event.key) - 1]!);
+      choiceKeys.current.choose(CHOICES[Number(event.key) - 1]!);
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  });
+  }, [enableChoiceKeys]);
   useImperativeHandle(ref, () => ({
     choose, canChoose,
     requestDiscard, requestNavigate, cancelReading,
@@ -757,9 +770,9 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
 
   useLayoutEffect(() => {
     if (!handwriting) return;
-    return handwriting.registerEditAdmission(unitId => unitId === address.unitId && draftLoaded && !lock.current && !discard && !pendingNavRef.current &&
+    return handwriting.registerEditAdmission(unitId => !unit.choice && unitId === address.unitId && draftLoaded && !lock.current && !discard && !pendingNavRef.current &&
       capturePhase.current === "idle" && !inkAttempt.current);
-  }, [handwriting, address, draftLoaded, discard]);
+  }, [handwriting, address, draftLoaded, discard, unit.choice]);
   useLayoutEffect(() => {
     if (!handwriting) return;
     return handwriting.registerPenAdmission(unitId => {
@@ -893,7 +906,24 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         <button type="button" disabled={!canChoose() || !letter} onClick={() => choose(null)}>{ms ? "Kosongkan" : "Clear"}</button>
         <button type="button" className="composer-icon answer-close" aria-label={t.close} onClick={close}>×</button>
       </div>
-      {pendingChoice?.error && <button type="button" onClick={() => void drafts?.flush(address)}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
+      {pendingChoice?.error === "reload" && <div role="alert">
+        {ms ? "Soalan atau jawapan telah berubah." : "The question or saved answer changed."}
+        <button type="button" disabled={!loaded} onClick={async () => {
+          const visit = ++readRevision.current;
+          setLoaded(false);
+          try { await onReloadChoice?.(); }
+          catch {
+            if (live.current && visit === readRevision.current) setLoaded(true);
+            return;
+          }
+          if (drafts && drafts.pendingChoice(address) === pendingChoice) drafts.discardFailedChoices(address);
+          if (!live.current || visit !== readRevision.current) return;
+          setSaved(null);
+          load();
+          grading.refresh();
+        }}>{ms ? "Buang pilihan dan muat semula" : "Discard selection and reload"}</button>
+      </div>}
+      {pendingChoice?.error === "retry" && <button type="button" onClick={() => void drafts?.flush(address)}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
       {(answerReadFailed || draftReadFailed) && <button type="button" onClick={() => { load(); hydrateDraft(); }}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
       {changed && <span role="alert">{ms ? "Soalan berubah. Semak jawapan." : "Question changed. Check the saved answer."} {saved?.text}</span>}
       {(!unit.choice.key || reviewReason) && <small>{GRADING_STRINGS[currentAppLanguage()].needsReview} · {ms ? "Semak skema dan markah" : "Check the key and marks"}</small>}
