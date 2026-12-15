@@ -301,9 +301,9 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   handle("grading:state", async request => gradingRequest(request).state(request.runId));
   handle("grading:start", async request => gradingRequest(request).start(request.runId));
   handle("grading:startUnit", async request => {
-    if (!isUnitKey(request?.unitId) ||
+    if (!isUnitKey(request?.unitId) || (request.choiceOnly !== undefined && request.choiceOnly !== true) ||
         !Number.isSafeInteger(request.expectedAnswerRevision) || request.expectedAnswerRevision < 1) throw new GradeFault(E.GRADE_STALE);
-    return gradingRequest(request).startUnit(request.runId, request.unitId, request.expectedAnswerRevision);
+    return gradingRequest(request).startUnit(request.runId, request.unitId, request.expectedAnswerRevision, request.choiceOnly);
   });
   handle("grading:retry", async request => {
     if (!isUnitKey(request?.unitId)) throw new GradeFault(E.GRADE_STALE);

@@ -110,7 +110,7 @@ try {
       await poll("window.harness && document.querySelector('.sidebar-footer')","shell ready");
       const provider=await value("provider:save",{id:null,label:"Maths fixture",baseUrl:`http://127.0.0.1:${server.address().port}/v1`,apiKey:"sk-offline-maths",thinkingLevelMap:{off:"off"}});
       const route={model:{providerId:provider.id,modelId:"fixture"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:8192};
-      await value("settings:updateRoleRouting",{routing:{vision:route,formatter:route,grader:route}});
+      await value("settings:updateRoleRouting",{routing:{vision:route,formatter:route}});
       await page.send("Page.reload");
       await openPaper(name);
       if(await evaluate("document.querySelector('.paper-controls-toggle')?.getAttribute('aria-expanded')==='false'")) await click("Show paper controls");
@@ -158,6 +158,32 @@ try {
       assert.ok(!(await answer(other))?.answered);
       console.log("PASS desktop hides D, ignores 4 and rejects an unavailable choice at save");
       console.log("PASS conflicting choice reload preserves the newer revision and accepts another selection");
+      const toggle = async enabled => {
+        await poll("document.querySelector('.instant-mcq input:enabled')","instant switch available");
+        await evaluate("document.querySelector('.instant-mcq input').click()");
+        await poll("document.querySelector('.instant-mcq input').checked===" + enabled,"instant switch changed");
+      };
+      await evaluate("document.querySelector('#session-tab-grading').click()");
+      await poll("!document.querySelector('.analysis-page-map')","no page map under Grading");
+      assert.equal(await evaluate("document.querySelector('.instant-mcq input').checked"),false);
+      await toggle(true);
+      assert.equal((await value("grading:state",run)).rows[0].grade,null);
+      await select(shared);
+      const key=async n=>{for(const type of ["keyDown","keyUp"])await dispatchKey(type,String(n),"Digit"+n,48+n);};
+      await key(1);
+      await poll("document.querySelector('.choice-composer[data-result=incorrect] .choice-feedback')?.textContent.includes('0/1')","instant incorrect");
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.choice-buttons [aria-pressed=true]')).backgroundColor"),"rgb(179, 50, 56)");
+      await key(2);
+      await poll("document.querySelector('.choice-composer[data-result=correct] .choice-feedback')?.textContent.includes('1/1')","instant correct");
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.choice-buttons [aria-pressed=true]')).backgroundColor"),"rgb(22, 115, 68)");
+      await click("Clear",".choice-row");
+      await poll("!document.querySelector('.choice-feedback')","clear hides instant feedback");
+      await toggle(false);
+      await key(4);
+      await eventually(async()=> (await answer(shared))?.finalText==="D","manual mode D");
+      assert.equal((await value("grading:state",run)).rows[0].grade,null);
+      assert.equal(calls.length,4);
+      console.log("PASS instant grading opt-in, red and green, clear, disable and no Grader configured");
       const css=(await Promise.all(["mobile.css","mobile-pdf-controls.css","mobile-session-panels.css"].map(n=>readFile("src/app/renderer/ui/"+n,"utf8")))).join("\n");
       await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
       await send("Emulation.setTouchEmulationEnabled",{enabled:true});
@@ -170,6 +196,7 @@ try {
         });`});
       await send("Page.reload");
       await openPaper(name);
+      await toggle(true);
       await evaluate("document.querySelector('.paper-panel-close')?.click()");
       await evaluate("(()=>{const z=document.querySelector('.question-pane .pdf-toolbar select'); z.value='1'; z.dispatchEvent(new Event('change',{bubbles:true}));})()");
       await select(shared);
@@ -188,6 +215,8 @@ try {
       await move(0,-50); // Cross the previous arrow without returning to the centre.
       await move(50,-50);
       await eventually(async()=> (await answer(shared))?.finalText==="B","mobile B");
+      await poll("document.querySelector('.choice-orb[data-result=correct] .choice-target[data-choice=B][aria-pressed=true]')","held correct feedback");
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.choice-orb .choice-target[aria-pressed=true]')).backgroundColor"),"rgb(22, 115, 68)");
       assert.equal(await evaluate("document.querySelectorAll('.pdf-overlay-saved-control').length"),0);
       if(process.env.YAPEXAM_MCQ_PREVIEW){
         await poll("document.querySelector('.choice-target[data-choice=B][aria-pressed=true]')","selected B");
@@ -216,6 +245,8 @@ try {
       await click("B",".choice-fan");
       await eventually(async()=> (await answer(shared))?.finalText==="B","tap B");
       console.log("PASS direct A to B and C to B slides past an absent D in one continuous touch across two questions, restored choice and pinned buttons without speech configuration");
+      await poll("document.querySelector('.choice-orb[data-result=correct] .choice-target[data-choice=B][aria-pressed=true]')","pinned correct feedback");
+      assert.deepEqual((await value("grading:state",run)).rows.map(r=>r.grade?.finalMarks),[1,0]);
       await value("grading:start",run);
       const rows=await eventually(async()=>{
         const state=await value("grading:state",run);

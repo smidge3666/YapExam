@@ -66,6 +66,27 @@ describe("answer draft coordinator", () => {
     expect(saved.mock.calls).toEqual([["D",4]]);
   });
 
+  it("waits for an instant comparison and saves a letter changed during it before leaving", async () => {
+    const choice = vi.fn(async (request: import("@shared/voice.js").SaveChoice) =>
+      ok({ unitId: request.unitId, revision: request.expectedRevision + 1, answered: true }));
+    const drafts = new AnswerDrafts({ ...fixture().transport, "answer:choice": choice });
+    const a = address("one");
+    let finish!: () => void;
+    const comparing = new Promise<void>(resolve => { finish = resolve; });
+    const saved = vi.fn(async () => comparing);
+    drafts.choose(a, "structure", 0, "A", saved);
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledWith("A", 1));
+    expect(drafts.hasPending).toBe(true);
+    expect(drafts.choose(a, "structure", 1, "B", saved)).toBe(true);
+    const leaving = drafts.flushAll();
+    expect(choice).toHaveBeenCalledTimes(1);
+    finish();
+    expect(await leaving).toBe(true);
+    expect(choice.mock.calls[1]?.[0]).toMatchObject({ choice: "B", expectedRevision: 1 });
+    expect(saved.mock.calls).toEqual([["A", 1], ["B", 2]]);
+    expect(drafts.hasPending).toBe(false);
+  });
+
   it("serializes rapid choice edits, retries the same failed submission and flushes the latest clear", async () => {
     const saved = vi.fn();
     const choice = vi.fn(async (request: import("@shared/voice.js").SaveChoice) =>

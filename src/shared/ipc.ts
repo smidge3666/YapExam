@@ -412,7 +412,7 @@ export interface IpcContract {
   "agentLog:read": { request: AgentLogRequest; response: AgentLogPage };
   "grading:state": { request: V.AnswerRun; response: GradingState };
   "grading:start": { request: V.AnswerRun; response: GradingState };
-  "grading:startUnit": { request: V.AnswerAddress & { expectedAnswerRevision: number }; response: GradingState };
+  "grading:startUnit": { request: V.AnswerAddress & { expectedAnswerRevision: number; choiceOnly?: true }; response: GradingState };
   "grading:retry": { request: V.AnswerAddress & { expectedAnswerRevision?: number }; response: GradingState };
   "grading:clear": { request: V.AnswerAddress & { expectedAnswerRevision: number; expectedGradingInputDigest: string; expectedCommittedAt: number }; response: GradingState };
   "grading:stop": { request: V.AnswerRun; response: void };

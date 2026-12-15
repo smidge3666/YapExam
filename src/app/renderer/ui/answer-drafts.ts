@@ -7,7 +7,7 @@ type DraftTransport = Pick<Window["harness"], "answer:draftGet" | "answer:draftS
 type ChoiceWrite = {
   request: SaveChoice;
   latest: SaveChoice["choice"];
-  saved: (text: string, revision: number) => void;
+  saved: (text: string, revision: number) => void | Promise<void>;
   saving?: Promise<boolean>;
   error?: "retry" | "reload";
 };
@@ -72,7 +72,9 @@ export class AnswerDrafts {
           return false;
         }
         const revision = result.value.revision;
-        write.saved(request.choice ?? "", revision);
+        // Keep any local comparison inside the same flush barrier. A newer
+        // selection may arrive during the comparison and must still be saved.
+        await write.saved(request.choice ?? "", revision);
         if (write.latest === request.choice) {
           this.#choices.delete(key);
           break;

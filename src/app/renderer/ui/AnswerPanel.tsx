@@ -84,11 +84,12 @@ export function VoicePipelineNotice({ pipeline, hasText, busy, normalizeReason, 
   </div>;
 }
 
-// The session owns this read-only view of durable grades. Only the explicit button
-// handlers may invoke start/retry/stop; saving an answer merely invalidates the view.
+// Only an explicit grading action can invoke the AI grader. The optional
+// comparison after a choice save is restricted to that local MCQ revision.
 type GradingVisit = { address: AnswerRun; pending: boolean; clearing: boolean; stopping: boolean; started: boolean; generation: number };
 export function useGrading(address: AnswerRun | null) {
   const visit = useRef<GradingVisit | null>(null);
+  const [instantRun, setInstantRun] = useState<string | null>(null);
   const [view, setView] = useState<{ address: AnswerRun; state: GradingState } | null>(null);
   const [failure, setFailure] = useState<{ address: AnswerRun; code: string } | null>(null);
   const [readFailure, setReadFailure] = useState<{ address: AnswerRun; code: string } | null>(null);
@@ -181,6 +182,29 @@ export function useGrading(address: AnswerRun | null) {
       }
     }
   };
+  const markChoice = async (unitId: string, expectedAnswerRevision: number) => {
+    const target = visit.current;
+    if (!target || target.address !== address || target.pending) return;
+    // The draft queue serializes saves and comparisons without locking the orb.
+    const generation = ++target.generation;
+    setFailure(null);
+    try {
+      const result = await window.harness["grading:startUnit"]({ ...target.address, unitId, expectedAnswerRevision, choiceOnly: true });
+      if (visit.current !== target || target.generation !== generation) return;
+      if (result.ok) {
+        setReadFailure(null);
+        setView({ address: target.address, state: result.value });
+        return;
+      }
+      setFailure({ address: target.address, code: result.error.code });
+    } catch {
+      if (visit.current !== target || target.generation !== generation) return;
+      setFailure({ address: target.address, code: E.GRADE_RESPONSE });
+    }
+    // The answer is already saved. Refresh the grade without retrying the save.
+    setView(null);
+    setTick(n => n + 1);
+  };
   const clear = async (row: GradeRow): Promise<void> => {
     const target = visit.current;
     if (!target || target.address !== address || target.pending || view?.state.running || row.state !== "committed" || !row.grade) return;
@@ -203,6 +227,8 @@ export function useGrading(address: AnswerRun | null) {
   const current = visit.current?.address === address ? visit.current : null;
   const state = view?.address === address ? view.state : null;
   return { enabled: !!address, state,
+    instant: !!address && address.runId === instantRun,
+    setInstant: (enabled: boolean) => setInstantRun(enabled && address ? address.runId : null), markChoice,
     error: failure?.address === address ? failure.code : readFailure?.address === address ? readFailure.code : null,
     running: !!current?.pending || !!state?.running, stopping: !!current?.stopping,
     started: !!current?.started, clearing: !!current?.clearing, refresh, run, runUnit, stop, clear };
@@ -246,6 +272,11 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
         : <button type="button" className="primary-button" disabled={busy || !grading.state || !remaining}
           onClick={() => void grading.run()}>{continued ? t.resume : t.start}</button>}
     </div>
+    {mcqs.size > 0 && <label className="instant-mcq">
+      <input type="checkbox" role="switch" checked={grading.instant} disabled={busy || grading.running}
+        onChange={event => grading.setInstant(event.currentTarget.checked)} />
+      {ms ? "Papar markah MCQ serta-merta" : "Show MCQ marks instantly"}
+    </label>}
     {grading.state && mcqs.size > 0 && <p className="field-note" role="status">
       MCQ · {mcqs.size - answers.length} {ms ? "belum dijawab" : "unanswered"} · {review.size} {ms ? "perlu disemak" : "need review"}
       {practiceScores.length > 0 && <> · {ms ? "Pemarkahan latihan" : "Practice score"} {practiceScores.reduce((sum, g) => sum + g.finalMarks, 0)}/{practiceScores.length}</>}
@@ -319,6 +350,19 @@ export function GradeItems({ items, language }: { items: import("@shared/analysi
 
 type InkAttempt = { inkRevision: number | null; expectedRevision: number; grade: boolean; phase: "draw" | "confirm" | "exporting" | "saving" | "grading" };
 export type SavedAnswerView = { revision: number; text: string; inputBasis?: "handwriting" | "choice"; choiceRevision?: string; imageBase64?: string };
+
+/** A pending change or a stale revision must never borrow the previous mark. */
+export function savedChoiceGrade(rows: GradeRow[] | undefined, unit: GradableUnit, saved: SavedAnswerView | null, pending: boolean) {
+  if (pending || saved?.inputBasis !== "choice" || saved.choiceRevision !== unit.structureRevision) return;
+  const grade = rows?.find(r => r.unitId === unit.unitId && r.state === "committed" && r.revision === saved.revision)?.grade;
+  if (grade?.choiceResult?.selected !== saved.text) return;
+  return grade;
+}
+
+export function choiceFeedback(grade: ReturnType<typeof savedChoiceGrade>) {
+  const result = grade?.choiceResult;
+  return result && (result.selected === result.correct ? "correct" : "incorrect");
+}
 
 /** A retained answer is readable while its source identity or scheme is under review.
  * Do not mount capture, draft admission, grading, or shortcut handlers for this surface. */
@@ -653,10 +697,12 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const choose = (choice: Choice | null) => {
     if ((choice !== null && !choices.includes(choice)) || !canChoose() || !drafts || !unit.structureRevision || ((letter || null) === choice && (!saved || pendingChoice || saved.choiceRevision === unit.structureRevision))) return false;
     const visit = readRevision.current;
-    return drafts.choose(address, unit.structureRevision, saved?.revision ?? 0, choice, (text, revision) => {
+    return drafts.choose(address, unit.structureRevision, saved?.revision ?? 0, choice, async (text, revision) => {
       if (live.current && visit === readRevision.current && sameAnswer(currentAddress.current, address))
         setSaved({ text, revision, inputBasis: "choice", choiceRevision: unit.structureRevision });
-      grading.refresh();
+      if ((drafts.pendingChoice(address)?.latest ?? "") !== text) return;
+      if (text && grading.instant && !structuredGradingNeedsReview(unit)) await grading.markChoice(address.unitId, revision);
+      else grading.refresh();
     });
   };
   const reserved = (key: string) => voiceUsesDrawingKey(shortcut, key) ||
@@ -890,11 +936,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   }, [draft?.text, address.unitId]);
   if (unit.choice) {
     const ms = currentAppLanguage() === "ms";
-    const grade = !pendingChoice && saved && grading.state?.rows.find(r => r.unitId === unit.unitId &&
-      r.state === "committed" && r.revision === saved.revision)?.grade;
-    const result = grade && grade.choiceResult;
+    const grade = savedChoiceGrade(grading.state?.rows, unit, saved, !!pendingChoice);
+    const result = grade?.choiceResult;
     const changed = saved && saved.text && (saved.inputBasis !== "choice" || saved.choiceRevision !== unit.structureRevision);
-    return <section ref={choiceHost} className="answer-panel answer-island-panel choice-composer" aria-label={t.panel}>
+    return <section ref={choiceHost} className="answer-panel answer-island-panel choice-composer" data-result={choiceFeedback(grade)} aria-label={t.panel}>
       <div className="choice-row">
         <span role="status">{compactAnswerPlaceholder(unit, address.unitId)} {letter && <strong>· {letter}</strong>}
           <small>{!loaded || !draftLoaded ? loadStatus : pendingChoice?.error ? DRAFT_STRINGS[currentAppLanguage()].saveFailed :
@@ -932,7 +977,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       {changed && <span role="alert">{ms ? "Soalan berubah. Semak jawapan." : "Question changed. Check the saved answer."} {saved?.text}</span>}
       {unit.marks?.source === "practice" && <small>{allocationLine(unit.marks, currentAppLanguage())}</small>}
       {(!unit.choice.key || reviewReason) && <small>{GRADING_STRINGS[currentAppLanguage()].needsReview} · {ms ? "Semak skema dan markah" : "Check the key and marks"}</small>}
-      {grade && result && <small>{result.selected === result.correct ? ms ? "Betul" : "Correct" : ms ? "Salah" : "Incorrect"} · {savedScore(grade)} · {ms ? "Skema" : "Key"} {result.correct}</small>}
+      {grade && result && <small role="status" className="choice-feedback">{result.selected === result.correct ? ms ? "Betul" : "Correct" : ms ? "Salah" : "Incorrect"} · {savedScore(grade)} · {ms ? "Skema" : "Key"} {result.correct}</small>}
     </section>;
   }
   return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(unit.printedUnitId ?? address.unitId)}`}>

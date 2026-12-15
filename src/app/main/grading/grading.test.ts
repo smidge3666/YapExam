@@ -814,6 +814,11 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect((await started).rows[0]).toEqual(row);
     expect(f.requests).toHaveLength(2);
   });
+  it("refuses an instant MCQ grade on a written answer before provider work", async () => {
+    const f = await durableSetup();
+    await expect(f.grading().startUnit(ids.runId, "1(a)", 1, true)).rejects.toMatchObject({ code: E.GRADE_STALE });
+    expect(f.requests).toHaveLength(0);
+  });
   it("starts only the requested answer revision and does not implicitly retry failed grading", async () => {
     const f = await durableSetup();
     await expect(f.grading().startUnit(ids.runId, "1(a)", 2)).rejects.toMatchObject({ code: E.GRADE_STALE });

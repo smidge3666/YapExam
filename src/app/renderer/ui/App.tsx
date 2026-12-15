@@ -10,7 +10,7 @@ import { forgetCoverThumb } from "../pdf/cover-thumb-queue.js";
 import { useHandwriting } from "./handwriting.js";
 import { AnswerDrafts } from "./answer-drafts.js";
 import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
-import { AnalysisPageMap, PageMapColorSettings } from "./AnalysisPageMap.js";
+import { PageMapColorSettings } from "./AnalysisPageMap.js";
 import { PageMapThemeContext } from "./page-map-palette.js";
 import { SidebarBrand, SidebarToggle, WindowChrome } from "./WindowChrome.js";
 import type {
@@ -53,7 +53,7 @@ import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
 import { useSessionAnalysis, structureAllowsUnits } from "./use-session-analysis.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { invalidatePdfRenderCache } from "../pdf/render-cache.js";
-import { AnswerActionsContext, AnswerPanel, ReadOnlyAnswerPanel, GradingControls, useGrading, currentToastAction, type AnswerActions, type PanelHandle, type SavedAnswerView } from "./AnswerPanel.js";
+import { AnswerActionsContext, AnswerPanel, ReadOnlyAnswerPanel, GradingControls, useGrading, choiceFeedback, savedChoiceGrade, currentToastAction, type AnswerActions, type PanelHandle, type SavedAnswerView } from "./AnswerPanel.js";
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
 import { SessionVoiceController } from "../voice/session-voice.js";
@@ -2672,6 +2672,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             <ChoiceOrb key={runId} choice={selected.choice!} disabled={!!selected.structureReview || leaving || !!removingSlot || settingsOpen ||
               !!contextReview || !!draftDeparture || !!draftInvalidate || handwriting.enabled || !!removeTarget ||
               (narrowMobile && !!paperPanel) || sessionMenuOpen || grading.running}
+              feedback={choiceFeedback(savedChoiceGrade(grading.state?.rows, selected, selectedSavedAnswer, !!pendingChoice))}
               value={pendingChoice ? pendingChoice.latest :
                 selectedSavedAnswer?.inputBasis === "choice" ? selectedSavedAnswer.text : null}
               ready={() => !!answerPanel.current?.canChoose()}
@@ -2761,7 +2762,6 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
                 {!modelLabel && <button type="button" className="secondary-button" onClick={onConfigureModel}>{t["analysis.configureModel"]}</button>}
               </div>}
             </div>
-            {sideTab === "grading" && <AnalysisPageMap session={session} analysis={analysis} pageCounts={pageCounts} onNavigate={navigatePage} />}
             <hr className="paper-controls-divider" />
             <PdfDisplayFilter />
             <hr className="paper-controls-divider" />

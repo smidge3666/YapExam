@@ -128,7 +128,7 @@ export function createGraderTask(live?: (input: GradeAttempt) => Live | undefine
 }
 export const GraderTask = createGraderTask();
 export type GradeHost = { grader: Grader; schemaId(subjectId: string): Promise<string | null> };
-type Job = { runId: string; retryUnitId?: string; expectedAnswerRevision?: number; explicitRetry: boolean; controller: AbortController; stopped: boolean; done: Promise<GradingState> };
+type Job = { runId: string; retryUnitId?: string; expectedAnswerRevision?: number; choiceOnly: boolean; explicitRetry: boolean; controller: AbortController; stopped: boolean; done: Promise<GradingState> };
 type Paper = { manifest: ManifestDoc; pages: PageAnalysis[]; units: GradableUnit[]; schemaId: string | null; loaded: Awaited<ReturnType<Grader["load"]>> | null; schemaCurrent: boolean };
 
 /** A stopped slot is closed for a family only when its entire selection is
@@ -659,20 +659,20 @@ export class GradeService {
     if (this.#closing) return { running: false, rows: [] };
     return { running: false, rows: await this.#rows(runId) };
   }
-  startUnit(runId: string, unitId: string, expectedAnswerRevision: number): Promise<GradingState> {
+  startUnit(runId: string, unitId: string, expectedAnswerRevision: number, choiceOnly = false): Promise<GradingState> {
     requireGrade(isUnitKey(unitId) && Number.isSafeInteger(expectedAnswerRevision) && expectedAnswerRevision > 0);
-    return this.start(runId, unitId, expectedAnswerRevision);
+    return this.start(runId, unitId, expectedAnswerRevision, false, choiceOnly);
   }
-  start(runId: string, retryUnitId?: string, expectedAnswerRevision?: number, explicitRetry = !!retryUnitId && expectedAnswerRevision === undefined): Promise<GradingState> {
+  start(runId: string, retryUnitId?: string, expectedAnswerRevision?: number, explicitRetry = !!retryUnitId && expectedAnswerRevision === undefined, choiceOnly = false): Promise<GradingState> {
     this.#check();
     requireGrade(retryUnitId === undefined || isUnitKey(retryUnitId));
     requireGrade(!this.#clearing, E.GRADE_BUSY);
     if (this.#job) {
-      requireGrade(this.#job.runId === runId && this.#job.retryUnitId === retryUnitId && this.#job.expectedAnswerRevision === expectedAnswerRevision && this.#job.explicitRetry === explicitRetry, E.GRADE_BUSY);
+      requireGrade(this.#job.runId === runId && this.#job.retryUnitId === retryUnitId && this.#job.expectedAnswerRevision === expectedAnswerRevision && this.#job.explicitRetry === explicitRetry && this.#job.choiceOnly === choiceOnly, E.GRADE_BUSY);
       return this.#job.done;
     }
     requireGrade(this.deps.canStart(), E.GRADE_BUSY);
-    const job: Job = { runId, retryUnitId, expectedAnswerRevision, explicitRetry, controller: new AbortController(), stopped: false, done: undefined! };
+    const job: Job = { runId, retryUnitId, expectedAnswerRevision, choiceOnly, explicitRetry, controller: new AbortController(), stopped: false, done: undefined! };
     this.#job = job;
     job.done = this.#run(runId, job, retryUnitId).catch(error => { this.#notice(failure(error)); throw error; }).finally(() => { this.#job = undefined; });
     return job.done;
@@ -727,7 +727,10 @@ export class GradeService {
     requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
     const first = await this.#paper(runId);
     requireGrade(!retryUnitId || first.units.some(u => u.unitId === retryUnitId));
+    // The automatic path must never fall through to the provider-backed grader.
+    if (job.choiceOnly) requireGrade(first.units.some(u => u.unitId === retryUnitId && u.choice));
     await this.#compareChoices(first, job);
+    if (job.choiceOnly) return { running: false, rows: this.#closing ? [] : await this.#rows(runId) };
     for (const listed of first.units) {
       if (listed.choice) continue;
       if (job.stopped || job.controller.signal.aborted || this.#closing) break;

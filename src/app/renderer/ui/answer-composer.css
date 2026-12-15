@@ -4,6 +4,23 @@
 .choice-row small { display: block; color: var(--muted); }
 .choice-buttons button { background: var(--raised); color: var(--text); min-width: 42px; min-height: 34px; border-radius: 12px; border: 1px solid var(--line); }
 .choice-buttons button[aria-pressed=true] { background: var(--accent); color: var(--app-bg); font-weight: bold; }
+.grading-controls .instant-mcq {
+  display: flex; gap: 9px; align-items: center; min-height: 40px; font-size: 13px; cursor: pointer;
+}
+.instant-mcq input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+:is(.choice-composer, .choice-orb)[data-result=correct] { --choice-color: #167344; }
+:is(.choice-composer, .choice-orb)[data-result=incorrect] { --choice-color: #b33238; }
+.choice-composer[data-result] .choice-buttons button[aria-pressed=true],
+[data-mobile=true] .choice-orb[data-result] .choice-target[aria-pressed=true],
+[data-mobile=true] .choice-orb[data-result] .audio-orb-button {
+  background: var(--choice-color); border-color: var(--choice-color); outline-color: var(--choice-color);
+  color: white; text-shadow: none;
+}
+[data-mobile=true] .choice-orb[data-result=incorrect] .choice-target[aria-pressed=true]::after { content: "×"; }
+.choice-composer .choice-feedback {
+  display: block; padding: 4px 8px; border-radius: 6px; font-weight: 600;
+  background: var(--choice-color); color: white; text-shadow: none;
+}
 .choice-buttons kbd { margin-left: 6px; font-size: 11px; }
 [data-mobile=true] .answer-panel.choice-composer {
   background: color-mix(in srgb,var(--panel) 42%,transparent);

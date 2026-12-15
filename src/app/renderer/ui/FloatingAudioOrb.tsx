@@ -128,7 +128,8 @@ function ArrowStrip({ navigate }: { navigate?: (direction: Direction) => void })
 }
 
 /** Stays mounted at the paper dock across consecutive questions, independent of speech. */
-export function ChoiceOrb({ choice, disabled, value, ready, choose, navigate }: {
+export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, navigate }: {
+  feedback?: "correct" | "incorrect";
   choice: ChoiceEvidence;
   disabled: boolean;
   value: string | null;
@@ -184,7 +185,7 @@ export function ChoiceOrb({ choice, disabled, value, ready, choose, navigate }: 
     dock.current?.style.setProperty("--choice-y", Math.max(-78, Math.min(78, event.clientY - gesture.y)) + "px");
     if (action) act(action);
   };
-  return <div ref={dock} className="floating-audio-orb choice-orb" data-held={held}>
+  return <div ref={dock} className="floating-audio-orb choice-orb" data-result={feedback} data-held={held}>
     {open && <div className="choice-fan">
       <ArrowStrip navigate={act} />
       {choices.map(id => <button type="button" className="choice-target" key={id} data-choice={id}
