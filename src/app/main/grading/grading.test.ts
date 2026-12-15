@@ -28,6 +28,7 @@ import { mkdir, readFile, writeFile, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { E } from "@shared/errors.js";
+import { answerSheetFragment } from "@shared/ink-regions.js";
 import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 import type { StoredAnswer } from "@shared/voice.js";
 import { appPaths } from "../paths.js";
@@ -1333,8 +1334,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(JSON.stringify(f.requests[0])).toContain("Clean scheme source");
     expect(f.requests[0]).toMatchObject({ model:"visual" });
   });
-  it("passes verified full pages without crop or trim through the raster broker", async () => {
-    const f = await durableSetup();
+  async function seedVerifiedUnit(f: Awaited<ReturnType<typeof durableSetup>>, paperType: "subjective" | "objective") {
     let target = "";
     await f.harness.commit(async tx => {
       const manifest = await tx.doc(AnalysisManifestDoc);
@@ -1349,6 +1349,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
         pages.push(JSON.parse(JSON.stringify(p)));
       }
       manifest.extractionVersion = 4;
+      manifest.paperType = paperType;
       const promptHash = "a".repeat(64);
       const pageCounts = {question:1,scheme:1};
       const snapshot = buildStructureSnapshot({manifest,pages,pageCounts,promptHash});
@@ -1357,10 +1358,46 @@ describe("5b pinned SQLite grading lifecycle", () => {
       const projection = reconcileStructure(null,assembleStructure(snapshot,verified.verified));
       manifest.structure = {state:"ready",code:null,canRetry:false,inputDigest:projection.inputDigest,promptHash,routeHash:"fixture",pageCounts,projection};
       target = projection.units[0]!.unitId;
-      const seed = {runId:ids.runId,unitId:target};
-      const cell = await tx.doc(AnswerDoc,answerKey(seed),seed);
-      cell.current = {...answer(),...seed};
+      if (paperType === "subjective") {
+        const seed = {runId:ids.runId,unitId:target};
+        const cell = await tx.doc(AnswerDoc,answerKey(seed),seed);
+        cell.current = {...answer(),...seed};
+      }
     },ctx);
+    return target;
+  }
+  it("rejects text and ink draft saves for an MCQ even with the current structure revision", async () => {
+    const f = await durableSetup();
+    const unitId = await seedVerifiedUnit(f, "objective");
+    const address = { ...ids, unitId };
+    const voice = f.service().voice(ids.subjectId, ids.sessionId);
+    const peer = { identity: {}, live: () => true, send: vi.fn() };
+    const before = await voice.draftGet(peer, address);
+    const request = { ...address, expectedRevision: before.revision, structureRevision: before.structureRevision };
+    await expect(voice.draftSave(peer, { ...request, text: "typed", ink: [] })).rejects.toMatchObject({ code: E.ANSWER_STALE });
+    await expect(voice.draftSave(peer, { ...request, text: "", ink: [{
+      fragment: answerSheetFragment(unitId), color: "#111111", points: [{ x: 0.2, y: 0.3 }],
+    }] })).rejects.toMatchObject({ code: E.ANSWER_STALE });
+    expect(await voice.draftGet(peer, address)).toEqual(before);
+  });
+  it("notifies on an unkeyed MCQ GradeFault during batch grading only", async () => {
+    const f = await durableSetup();
+    const unitId = await seedVerifiedUnit(f, "objective");
+    const [choice] = await f.service().readUnits(ids.subjectId, ids.sessionId);
+    const voice = f.service().voice(ids.subjectId, ids.sessionId);
+    await voice.saveChoice({ identity: {}, live: () => true, send: vi.fn() },
+      { ...ids, unitId, choice: "B", structureRevision: choice!.structureRevision!, expectedRevision: 0, submissionId: "mcq-save" });
+    f.notify.mockClear();
+    expect((await f.grading().state(ids.runId)).rows[0]?.code).toBe(E.GRADE_REVIEW);
+    expect(f.notify).not.toHaveBeenCalled();
+    const result = await f.grading().start(ids.runId);
+    expect(result.rows).toMatchObject([{ unitId, grade: null, code: E.GRADE_REVIEW }]);
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith("Grading incomplete: " + unitId, expect.stringContaining("review"), "warning");
+    expect(f.requests).toHaveLength(0);
+  });
+  it("passes verified full pages without crop or trim through the raster broker", async () => {
+    const f = await durableSetup();
+    const target = await seedVerifiedUnit(f, "subjective");
     let request: IpcRequest<"analysis:requestPage"> | undefined;
     f.service().setPageRequester(r => { request = r; return 7; });
     const start = f.grading().start(ids.runId,target);

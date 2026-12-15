@@ -1,6 +1,16 @@
 import type { Box, QuestionScope, ResolvedMarks, StitchedRubric, SchemeRegion } from "./analysis.js";
 import type { DriftFlag } from "./pairing.js";
+export const CHOICES = ["A", "B", "C", "D"] as const;
+export type Choice = typeof CHOICES[number];
+export const isChoice = (value: unknown): value is Choice => CHOICES.some(id => id === value);
+export type ChoiceEvidence = {
+  options: { id: Choice; sources: string[] }[];
+  key?: { source: string; id: Choice };
+};
+
 export type GradableUnit = {
+  /** Only single-choice units. Empty evidence is permitted for a forced objective paper. */
+  choice?: ChoiceEvidence;
   unitId: string;
   /** v4 ambiguity retains the old answer address, but may not be graded or captured. */
   structureReview?: string;

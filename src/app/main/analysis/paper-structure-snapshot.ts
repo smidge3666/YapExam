@@ -182,10 +182,12 @@ export function buildStructureSnapshot({ manifest, pages, pageCounts, promptHash
   const inputDigest = createHash("sha256").update(JSON.stringify([
     4, runId, manifest.questionSha256, manifest.schemeSha256, promptHash,
     schema === null ? null : [schema.schemaId, schema.digest, schema.body, schema.language, schema.source, schema.visionGrading ?? null],
+    ...(manifest.paperType ? [manifest.paperType] : []),
     revisions,
   ])).digest("hex");
   const input: StructureInput = {
     version: 4, inputDigest,
+    ...(manifest.paperType ? { paperType: manifest.paperType } : {}),
     schema: schema === null ? null : { id: schema.schemaId, digest: schema.digest, body: schema.body },
     pages: wirePages,
   };

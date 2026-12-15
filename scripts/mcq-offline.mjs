@@ -1,0 +1,250 @@
+// End-to-end MCQ acceptance against a synthetic loopback provider.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { withTestElectron, freePort, connectTestPage, eventually } from "./test-electron.mjs";
+import { loopbackMainEntry, pageHelpers } from "./smoke/harness.mjs";
+
+const address = {subjectId:"a".repeat(32),sessionId:"b".repeat(32)};
+const name = "MCQ fixture";
+const calls = [], errors = [];
+let paperType = "auto";
+let mixed = false;
+
+const obs = (printedLabel,markdown,box,marks,kind="text") => ({printedLabel,markdown,box,kind,marks:marks===null?null:{text:`[${marks}]`,amounts:[marks]},requiresVisualGrading:false,figureRefs:[]});
+const pages = {
+  "question:1":[obs("1","1 Which colour has a shorter wavelength than green? A red B blue C orange D yellow",[.075,.13,.85,.34],1)],
+  "question:2":[obs("2","2 Which direction is opposite to north? A north B east C south D west",[.075,.13,.85,.34],2)],
+  "scheme:1":[obs(null,"| 1 | B | 2 | C |",[.1,.1,.8,.1],null)]
+};
+// Match the physical page inventory to the selected scope so pairing can be ready.
+function fixturePdf(count){
+  const questions=[
+    ["Which colour has a shorter wavelength than green?", "Red", "Blue", "Orange", "Yellow"],
+    ["Which direction is opposite to north?", "North", "East", "South", "West"]
+  ];
+  const text=(x,y,size,words)=>`BT /F ${size} Tf ${x} ${y} Td (${words}) Tj ET`;
+  const objects=["<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Count ${count} /Kids [${Array.from({length:count},(_,i)=>3+2*i+" 0 R").join(" ")}] >>`];
+  for(let i=0;i<count;i++){
+    const [stem,...options]=questions[i];
+    const content=count===1 ? text(50,700,20,"1   |   B   |   2   |   C") :
+      [text(50,745,16,"PHYSICS     /     Multiple choice"),text(510,745,16,(i+1)+" / 2"),
+        "0.4 G 50 729 m 550 729 l S",text(60,661,18,(i+1)+"    "+stem),
+        ...options.map((o,j)=>text(92,608-j*46,19,"ABCD"[j]+"       "+o)),
+        text(50,46,13,"Practice paper     /     Select one answer for each question.")].join("\n");
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents ${4+2*i} 0 R >>`,
+      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  }
+  let pdf="%PDF-1.4\n";
+  const offsets=objects.map((object,i)=>{const offset=pdf.length;pdf+=`${i+1} 0 obj\n${object}\nendobj\n`;return offset;});
+  const xref=pdf.length;pdf+=`xref\n0 ${offsets.length+1}\n0000000000 65535 f \n`;
+  for(const offset of offsets)pdf+=String(offset).padStart(10,"0")+" 00000 n \n";
+  return Buffer.from(pdf+`trailer\n<< /Size ${offsets.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+}
+const server = createServer(async (req,res) => {
+  try {
+    assert.equal(req.socket.remoteAddress,"127.0.0.1");
+    if (req.url === "/v1/models") return res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({data:[{id:"fixture",input_modalities:["text","image"],context_length:128000,max_output_tokens:16384}]}));
+    assert.equal(req.url,"/v1/chat/completions");
+    let raw=""; for await(const c of req)raw+=c;
+    const request=JSON.parse(raw), user=request.messages.find(m=>m.role==="user");
+    const parts=Array.isArray(user.content)?user.content:[{type:"text",text:user.content}];
+    const content=parts.find(p=>p.type==="text").text;
+    const meta=JSON.parse(content.split("\nClean source evidence in attachment order: ")[0]);
+    const images=parts.filter(p=>p.type==="image_url");
+    let result;
+    if(meta.input){
+      calls.push("structure"); assert.equal(images.length,0); assert.equal(meta.repair,null);
+      assert.equal(meta.input.paperType,paperType);
+      result={version:5,inputDigest:meta.input.inputDigest,units:["B","C"].map((id,i)=>{
+        const question=["Q"+(i+1)+".1"];
+        return {label:String(i+1),question,scheme:["S1.1"],marks:i+1,
+          choice:{options:[..."ABCD"].map(letter=>({id:letter,sources:question})),key:{source:"S1.1",id}}};
+      })};
+      if (paperType === "objective" || mixed) delete result.units[1].choice;
+    }else if(meta.version===4 && meta.slot){
+      const page=meta.slot+":"+meta.pageNumber; calls.push(page); assert.equal(images.length,1);
+      assert.ok(pages[page],page); result={version:4,fragments:pages[page],figures:[]};
+    }else{
+      calls.push("unexpected");
+      throw Error("MCQs should never reach the grader");
+    }
+    const base={id:"fixture",object:"chat.completion.chunk",created:1,model:"fixture"};
+    res.writeHead(200,{"content-type":"text/event-stream"});
+    res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:JSON.stringify(result)},finish_reason:null}]})+"\n\n");
+    res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}],usage:{prompt_tokens:20,completion_tokens:20}})+"\n\n");
+    res.end("data: [DONE]\n\n");
+  }catch(e){errors.push(String(e));if(!res.headersSent)res.writeHead(500);res.end();}
+});
+await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+try {
+  await withTestElectron("yapexam-mcq-",async(profile,launch)=>{
+    const dir=join(profile,"subjects",address.subjectId,"sessions",address.sessionId);
+    await mkdir(dir,{recursive:true});
+    const question=fixturePdf(2),scheme=fixturePdf(1);
+    const fingerprint=pdf=>({sha256:createHash("sha256").update(pdf).digest("hex"),bytes:pdf.length});
+    await writeFile(join(dir,"question.pdf"),question);await writeFile(join(dir,"scheme.pdf"),scheme);
+    await writeFile(join(dir,"session.json"),JSON.stringify({version:1,id:address.sessionId,subjectId:address.subjectId,name,createdAt:new Date().toISOString(),questionPdf:{fileName:"question.pdf",...fingerprint(question)},schemePdf:{fileName:"scheme.pdf",...fingerprint(scheme)},pairing:"unknown",pairingNote:null,pageRanges:{question:"1-2",scheme:"1"}}));
+    await writeFile(join(profile,"subjects",address.subjectId,"subject.json"),JSON.stringify({version:1,id:address.subjectId,name:"Maths fixture",createdAt:new Date().toISOString(),sessionCount:1,settings:{schemaId:"spm-maths-en",roleOverrides:{},customModels:[]}}));
+    const port=await freePort(), entry=await loopbackMainEntry(profile);
+    const page=await connectTestPage(port,launch(port,"ignore",entry,["--password-store=basic"]));
+    try {
+      const {evaluate,send,openPaper,dispatchKey}=pageHelpers(page);
+      const value=async(channel,input)=>{const result=await evaluate(`window.harness[${JSON.stringify(channel)}](${JSON.stringify(input)??"undefined"})`);assert.ok(result?.ok,channel+": "+JSON.stringify(result?.error));return result.value;};
+      const poll=(expr,label)=>eventually(()=>evaluate(`Boolean(${expr})`),label,15000);
+      const click=(label,root="body")=>eventually(()=>evaluate(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(root+" button")})].find(b=>!b.disabled&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)return false;b.click();return true})()`),label,15000);
+      await poll("window.harness && document.querySelector('.sidebar-footer')","shell ready");
+      const provider=await value("provider:save",{id:null,label:"Maths fixture",baseUrl:`http://127.0.0.1:${server.address().port}/v1`,apiKey:"sk-offline-maths",thinkingLevelMap:{off:"off"}});
+      const route={model:{providerId:provider.id,modelId:"fixture"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:8192};
+      await value("settings:updateRoleRouting",{routing:{vision:route,formatter:route,grader:route}});
+      await page.send("Page.reload");
+      await openPaper(name);
+      if(await evaluate("document.querySelector('.paper-controls-toggle')?.getAttribute('aria-expanded')==='false'")) await click("Show paper controls");
+      await click("Start analysis",".analysis-actions").catch(async e=>{console.error(await evaluate("document.querySelector('#paper-controls')?.innerText"));throw e;});
+      assert.equal(await evaluate("document.querySelector('.modal[role=dialog] select')?.value"),"auto");
+      await click("Start analysis",".modal[role=dialog]");
+      const settled=await eventually(async()=>{const state=await value("analysis:state",address);return state.structure?.state==="ready"?state:null;},"selected paper structured",30000).catch(async e=>{console.error({state:await value("analysis:state",address),calls,errors});throw e;});
+      assert.deepEqual(settled.structure.reviewRegions,[]);
+      const units=await value("analysis:units",address);
+      assert.equal(units.length,2); const shared=units.find(u=>u.printedUnitId==="1"),other=units.find(u=>u.printedUnitId==="2");
+      assert.deepEqual(units.map(u=>u.choice?.key?.id),["B","C"]);
+      const run={...address,runId:settled.runId};
+      const addr=u=>({...run,unitId:u.unitId});
+      const answer=async u=>(await value("answer:get",addr(u))).answer;
+      const select=async u=>{
+        const selector=JSON.stringify('.pdf-overlay-box[data-unit-id="'+u.unitId+'"]');
+        await poll("document.querySelector("+selector+")","question");
+        await evaluate("document.querySelector("+selector+").click()");
+        await poll("document.querySelector('.choice-buttons button:enabled')","choices");
+      };
+      await select(shared);
+      assert.equal(await evaluate("document.querySelector('.question-pane .pdf-toolbar option[value=\"1\"]')?.textContent"),"Fill");
+      for(const type of ["keyDown","keyUp"])await dispatchKey(type,"2","Digit2",50);
+      await eventually(async()=> (await answer(shared))?.finalText==="B","keyboard B");
+      await click("Clear",".choice-row");
+      await eventually(async()=> (await answer(shared))?.answered===false,"clear");
+      const stale={...addr(shared),structureRevision:shared.structureRevision,submissionId:randomUUID(),choice:"C",expectedRevision:1};
+      assert.equal(await evaluate("window.harness['answer:choice']("+JSON.stringify(stale)+").then(r=>r.ok)"),false);
+      console.log("PASS Fill, desktop number key, durable clear and stale write rejection");
+      // A second writer advances the answer without updating the open composer.
+      await value("answer:choice",{...stale,submissionId:randomUUID(),expectedRevision:2});
+      for(const type of ["keyDown","keyUp"])await dispatchKey(type,"1","Digit1",49);
+      await poll("document.querySelector('.choice-composer [role=alert]')","choice conflict");
+      assert.equal(await evaluate("document.querySelectorAll('.banner.error button').length"),0);
+      await click("Discard selection and reload",".choice-composer");
+      await poll("document.querySelector('.choice-buttons button:nth-child(3):enabled[aria-pressed=true]')","reload latest C");
+      assert.equal((await answer(shared)).revision,3);
+      for(const type of ["keyDown","keyUp"])await dispatchKey(type,"4","Digit4",52);
+      await eventually(async()=> (await answer(shared))?.finalText==="D","save after conflict");
+      console.log("PASS conflicting choice reload preserves the newer revision and accepts another selection");
+      const css=(await Promise.all(["mobile.css","mobile-pdf-controls.css","mobile-session-panels.css"].map(n=>readFile("src/app/renderer/ui/"+n,"utf8")))).join("\n");
+      await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
+      await send("Emulation.setTouchEmulationEnabled",{enabled:true});
+      await send("Page.enable");
+      await send("Page.addScriptToEvaluateOnNewDocument",{source:`
+        document.addEventListener("readystatechange",()=>{
+          if(document.readyState!=="interactive")return;
+          document.documentElement.dataset.mobile="true";
+          const style=document.createElement("style"); style.textContent=${JSON.stringify(css)};document.head.append(style);
+        });`});
+      await send("Page.reload");
+      await openPaper(name);
+      await evaluate("document.querySelector('.paper-panel-close')?.click()");
+      await evaluate("(()=>{const z=document.querySelector('.question-pane .pdf-toolbar select'); z.value='1'; z.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      await select(shared);
+      await poll("document.querySelector('.choice-orb .audio-orb-button:enabled')","mobile selector");
+      const {x,y}=await evaluate("(()=>{const r=document.querySelector('.choice-orb .audio-orb-button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+      const touch=(type,dx=0,dy=0)=>send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:x+dx,y:y+dy}]});
+      const move=(dx,dy)=>touch("touchMove",dx,dy);
+      await touch("touchStart");
+      await poll("document.querySelectorAll('.choice-target').length===4","four choices");
+      await move(50,-50);
+      await eventually(async()=> (await answer(shared))?.finalText==="B","mobile B");
+      assert.equal(await evaluate("document.querySelectorAll('.pdf-overlay-saved-control').length"),0);
+      if(process.env.YAPEXAM_MCQ_PREVIEW){
+        await poll("document.querySelector('.choice-target[data-choice=B][aria-pressed=true]')","selected B");
+        await new Promise(resolve=>setTimeout(resolve,350));
+        const screenshot=await send("Page.captureScreenshot",{format:"png"});
+        await writeFile(process.env.YAPEXAM_MCQ_PREVIEW,Buffer.from(screenshot.data,"base64"));
+      }
+      await move(0,0); await move(0,58);
+      await poll("document.querySelector('.choice-row')?.innerText.includes('2M') && document.querySelector('.choice-buttons button:enabled')","next");
+      await move(0,0); await move(50,50);
+      await eventually(async()=> (await answer(other))?.finalText==="D","mobile D");
+      await move(0,0); await move(0,-58);
+      await poll("document.querySelector('.choice-target[data-choice=B][aria-pressed=true]')","revisit B");
+      await touch("touchEnd");
+      await poll("!document.querySelector('.choice-target')","collapse");
+      await touch("touchStart"); await touch("touchEnd");
+      await poll("document.querySelector('.choice-target')","pin");
+      await click("A",".choice-fan");
+      await eventually(async()=> (await answer(shared))?.finalText==="A","tap A");
+      await click("B",".choice-fan");
+      await eventually(async()=> (await answer(shared))?.finalText==="B","tap B");
+      console.log("PASS one continuous touch across two questions, restored choice and pinned buttons without speech configuration");
+      await value("grading:start",run);
+      const rows=await eventually(async()=>{
+        const state=await value("grading:state",run);
+        return state.rows.filter(r=>r.state==="committed").length===2 ? state.rows:null;
+      },"local comparison",8000).catch(async e=>{console.error(await value("grading:state",run));throw e;});
+      assert.deepEqual(rows.map(r=>r.grade.finalMarks),[1,0]);
+      assert.deepEqual(rows[1].grade.choiceResult,{selected:"D",correct:"C"});
+      assert.deepEqual(calls.sort(),["question:1","question:2","scheme:1","structure"]);
+      assert.deepEqual(errors,[]);
+      console.log("PASS compact shared key, correct and incorrect local scoring with no grader request");
+      const grade=rows[0].grade;
+      await value("grading:clear",{...addr(shared),expectedAnswerRevision:rows[0].revision,
+        expectedGradingInputDigest:grade.gradingInputDigest,expectedCommittedAt:grade.committedAt});
+      assert.equal((await answer(shared)).finalText,"B");
+      assert.equal((await value("grading:state",run)).rows[0].grade,null);
+      await value("grading:start",run);
+      await eventually(async()=> (await value("grading:state",run)).rows[0].grade?.committedAt>grade.committedAt,"regrade");
+      await send("Page.reload");
+      await openPaper(name);
+      assert.deepEqual((await value("grading:state",run)).rows.map(r=>r.grade.finalMarks),[1,0]);
+      assert.equal(calls.length,4);
+      console.log("PASS clear grade preserves answer, regrade and reopen without extra model calls");
+      for (paperType of ["subjective","objective","auto"]) {
+        mixed=paperType==="auto";
+        const fresh=await value("analysis:start",{...address,questionPageRange:"1-2",schemePageRange:"1",
+          questionPageCount:2,schemePageCount:1,fresh:true,paperType});
+        const state=await eventually(async()=>{
+          const s=await value("analysis:state",address);
+          return s.runId===fresh.runId && ["ready","review"].includes(s.structure?.state)?s:null;
+        },"fresh "+paperType,30000);
+        assert.equal(state.structure.paperType,paperType);
+        const current=await value("analysis:units",address);
+        assert.equal(current.length,2);
+        if (mixed) {
+          assert.deepEqual(current.map(u=>!!u.choice),[true,false]);
+          await send("Page.reload");
+          await openPaper(name);
+          await evaluate("document.querySelector('.paper-panel-close')?.click()");
+          await select(current[0]);
+          const before=await evaluate("(()=>{const r=document.querySelector('.choice-orb .audio-orb-button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+          await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[before]});
+          await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...before,y:before.y+58}]});
+          await poll("document.querySelector('.answer-editor textarea') && !document.querySelector('.choice-orb')","mixed boundary");
+          await touch("touchEnd");
+          assert.equal(await evaluate("document.querySelectorAll('.audio-orb-button').length"),0);
+        } else assert.ok(current.every(u=>!!u.choice===(paperType==="objective")));
+        if(paperType==="objective"){
+          const target={...address,runId:state.runId,unitId:current[1].unitId};
+          assert.deepEqual(current[1].choice,{options:[]});
+          const save={...target,structureRevision:current[1].structureRevision,submissionId:randomUUID(),choice:"C",expectedRevision:0};
+          await value("answer:choice",save);
+          assert.equal((await value("answer:choice",save)).revision,1);
+          const row=(await value("grading:state",target)).rows[0];
+          assert.equal(row.grade,null);
+          assert.match(row.reviewReason,/verified answer key/);
+        }
+      }
+      assert.equal(calls.length,16); assert.deepEqual(errors,[]);
+      console.log("PASS forced paper types, duplicate save, review for ungrounded key and held MCQ to written transition");
+    }catch(e){console.error({errors,calls,ui:await pageHelpers(page).evaluate("document.body.innerText.slice(-700)")});throw e;}
+    finally{page.close();}
+  });
+}finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

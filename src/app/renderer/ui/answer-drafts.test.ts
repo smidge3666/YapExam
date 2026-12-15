@@ -41,6 +41,50 @@ function fixture(unitIds: string[] = ["a", "b"]) {
 }
 
 describe("answer draft coordinator", () => {
+  it.each([E.ANSWER_CONFLICT, E.ANSWER_STALE])("recovers %s without retrying stale revisions or dropping other choices", async code => {
+    const saved = vi.fn();
+    const choice = vi.fn<Window["harness"]["answer:choice"]>();
+    choice.mockResolvedValueOnce(fail(code)).mockResolvedValueOnce(fail(code));
+    const drafts = new AnswerDrafts({ ...fixture().transport, "answer:choice": choice });
+    const a = address("one"), b = address("two");
+    expect(drafts.choose(a, "old", 1, "A", saved)).toBe(true);
+    expect(drafts.choose(a, "old", 1, "A", saved)).toBe(false);
+    expect(drafts.choose(a, "new", 1, "B", saved)).toBe(false);
+    expect(drafts.choose(b, "old", 0, "C", saved)).toBe(true);
+    expect(await drafts.flushAll()).toBe(false);
+    expect(drafts.pendingChoice(a)?.error).toBe("reload");
+    expect(drafts.choose(a, "old", 1, "B", saved)).toBe(false);
+    expect(await drafts.flush(a)).toBe(false);
+    expect(choice).toHaveBeenCalledTimes(2);
+    drafts.discardFailedChoices(a);
+    expect(drafts.hasPendingFor(a)).toBe(false);
+    expect(drafts.hasErrorFor(b)).toBe(true);
+    choice.mockResolvedValueOnce(ok({unitId:a.unitId, revision:4, answered:true}));
+    expect(drafts.choose(a, "new", 3, "D", saved)).toBe(true);
+    expect(await drafts.flush(a)).toBe(true);
+    expect(choice.mock.calls[2]?.[0]).toMatchObject({structureRevision:"new",expectedRevision:3});
+    expect(saved.mock.calls).toEqual([["D",4]]);
+  });
+
+  it("serializes rapid choice edits, retries the same failed submission and flushes the latest clear", async () => {
+    const saved = vi.fn();
+    const choice = vi.fn(async (request: import("@shared/voice.js").SaveChoice) =>
+      ok({ unitId: request.unitId, revision: request.expectedRevision + 1, answered: request.choice !== null }));
+    choice.mockRejectedValueOnce(new Error("offline"));
+    const drafts = new AnswerDrafts({ ...fixture().transport, "answer:choice": choice });
+    const a = address("one");
+    drafts.choose(a, "structure", 0, "A", saved);
+    drafts.choose(a, "structure", 0, "D", saved);
+    drafts.choose(a, "structure", 0, null, saved);
+    expect(await drafts.flushAll()).toBe(false);
+    expect(drafts.hasSaveError).toBe(true);
+    expect(await drafts.flushAll()).toBe(true);
+    expect(choice.mock.calls[0]).toEqual(choice.mock.calls[1]);
+    expect(choice.mock.calls[2]?.[0]).toMatchObject({ choice: null, expectedRevision: 1 });
+    expect(saved.mock.calls).toEqual([["A",1],["",2]]);
+    expect(drafts.hasPending).toBe(false);
+  });
+
   it("automatically persists the only question's typed, finalized spoken and ink edits without navigation", async () => {
     vi.useFakeTimers();
     try {

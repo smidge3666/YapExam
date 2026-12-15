@@ -1,3 +1,4 @@
+import { isPaperType } from "@shared/types.js";
 import { randomBytes } from "node:crypto";
 import type {
   CreateSessionInput,
@@ -67,6 +68,8 @@ export class SessionStore {
   async create(input: CreateSessionInput): Promise<SessionSummary> {
     const subject = await this.subjects.get(input.subjectId);
     if (!subject) throw Object.assign(new Error("Subject not found"), { code: "E_NOT_FOUND" });
+    if (input.paperType !== undefined && !isPaperType(input.paperType))
+      throw Object.assign(new Error("Invalid paper type"), { code: "E_INVALID" });
     if (!input.name.trim()) throw Object.assign(new Error("Session name is required"), { code: "E_INVALID" });
     if (input.pdfs.length !== 2) throw Object.assign(new Error("Choose one PDF for each slot"), { code: "E_SLOT_MISSING" });
     const bySlot = new Map<PdfSlot, PendingSelection>();
@@ -108,6 +111,7 @@ export class SessionStore {
         id,
         subjectId: input.subjectId,
         name: input.name.trim(),
+        paperType: input.paperType ?? "auto",
         createdAt: new Date().toISOString(),
         questionPdf: { fileName: "question.pdf", ...q.value },
         schemePdf: { fileName: "scheme.pdf", ...s.value },
@@ -154,14 +158,15 @@ export class SessionStore {
   async setPairing(
     subjectId: string,
     sessionId: string,
-    pairing: { readonly status: PdfPairingStatus; readonly note: string | null },
+    pairing: { readonly status: PdfPairingStatus; readonly note: string | null; readonly paperType?: SessionSummary["paperType"] },
   ): Promise<void> {
     assertId(subjectId, "subjectId");
     assertId(sessionId, "sessionId");
     const path = sessionFile(this.paths, subjectId, sessionId);
     const session = await readJson<StoredSession | null>(path, null);
     if (!session) return;
-    await writeJsonAtomic(path, { ...session, pairing: pairing.status, pairingNote: pairing.note });
+    await writeJsonAtomic(path, { ...session, pairing: pairing.status, pairingNote: pairing.note,
+      ...(pairing.paperType ? { paperType: pairing.paperType } : {}) });
   }
 
   async remove(subjectId: string, sessionId: string): Promise<void> {

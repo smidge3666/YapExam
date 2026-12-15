@@ -425,6 +425,20 @@ describe("two slot lanes with real Durable, SQLite and loopback Vision", () => {
     }
   });
 
+  it("rejects a mismatched paper type even when resuming directly through the runner", async () => {
+    const f = await openRun({});
+    const runner = new AnalysisRunner({ harness: f.harness });
+    const input = inputFor(f.conversationId, "run-paper-type", [1], []);
+    try {
+      await f.harness.commit(async tx => {
+        Object.assign(await tx.doc(AnalysisManifestDoc), { runId: input.runId, paperType: "subjective" });
+      }, ctx);
+      const before = await f.harness.snapshot(AnalysisManifestDoc, ctx);
+      await expect(runner.start({ ...input, paperType: "objective" }, f.deps)).rejects.toThrow(/paper type changed/);
+      expect(await f.harness.snapshot(AnalysisManifestDoc, ctx)).toEqual(before);
+    } finally { await f.close(); }
+  });
+
   it("rejects conflicting recovered task identities without dispatching or replacing the run", async () => {
     const calls: string[] = [];
     const f = await openRun({ onCall: page => calls.push(page) });

@@ -22,10 +22,15 @@ export type Assessment = {
 export type StoredAnswer = {
   runId: string; unitId: string; revision: number; submissionId: string;
   rawTranscript: string; segments: SpokenSegment[]; normalizedText: string | null;
-  finalText: string; formatId: string | null; language: Assessment;
-  inputBasis?: "handwriting";
+  finalText: string; formatId: string | null; language: Assessment | null;
+  inputBasis?: "handwriting" | "choice";
+  choiceRevision?: string;
   handwritingImage?: { pngBase64: string; sha256: string };
-  answered: true; committedAt: number;
+  answered: boolean; committedAt: number;
+};
+export type SaveChoice = AnswerAddress & {
+  submissionId: string; expectedRevision: number; structureRevision: string;
+  choice: import("./gradable-unit.js").Choice | null;
 };
 export type VoiceStartRequest = AnswerAddress & { captureId?: string };
 export type VoiceStart = { captureId: string; draftId: string; sampleRateHz: 16000; channels: 1 };

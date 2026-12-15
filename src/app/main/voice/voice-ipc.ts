@@ -2,7 +2,7 @@ import type { IpcRequest, IpcResponse } from "@shared/ipc.js";
 import type { VoiceFaultContext } from "@shared/voice.js";
 import type { Result } from "@shared/types.js";
 import { E, appError } from "@shared/errors.js";
-import { isUnitKey } from "@shared/gradable-unit.js";
+import { isChoice, isUnitKey } from "@shared/gradable-unit.js";
 import { assertId } from "../paths.js";
 import { log } from "../logger.js";
 import type { AnswerService, VoicePeer } from "./answer-service.js";
@@ -26,6 +26,7 @@ const shapes = {
   "voice:chunk": [...capture, "seq", "pcm"],
   "voice:stop": [...capture, "mode", "lastSeq", "reason"],
   "answer:get": unit,
+  "answer:choice": [...unit, "submissionId", "expectedRevision", "structureRevision", "choice"],
   "answer:draftGet": unit,
   "answer:draftSave": [...unit, "expectedRevision", "structureRevision", "text", "ink"],
   "answer:listDrafts": run,
@@ -76,6 +77,8 @@ export function validateVoiceRequest<K extends VoiceChannel>(channel: K, value: 
       (v.mode === "finish" ? v.reason !== "release" : !["leave", "mic_denied", "device_lost", "error", "release"].some(reason => v.reason === reason)))) throw invalid();
   if ((channel === "answer:review" || channel === "answer:normalize") && !shortText(v.text)) throw new VoiceFault(E.ANSWER_REVIEW);
   if (fields.includes("submittedDraftRevision") && !safeInt(v.submittedDraftRevision)) throw invalid();
+  if (channel === "answer:choice" && (!safeInt(v.expectedRevision) || typeof v.structureRevision !== "string" ||
+      !/^[a-f0-9]{64}$/.test(v.structureRevision) || (v.choice !== null && !isChoice(v.choice)))) throw invalid();
   if (channel === "answer:draftSave") {
     if (!safeInt(v.expectedRevision) || !shortText(v.text) || typeof v.structureRevision !== "string" ||
         !/^[a-f0-9]{64}$/.test(v.structureRevision) ||
@@ -100,6 +103,7 @@ const handlers: { [K in VoiceChannel]: (service: AnswerService, peer: VoicePeer,
   "voice:start": (s, p, r) => s.start(p, r),
   "voice:chunk": (s, p, r) => s.chunk(p, r),
   "voice:stop": (s, p, r) => s.stop(p, r),
+  "answer:choice": (s, p, r) => s.saveChoice(p, r),
   "answer:get": (s, p, r) => s.get(p, r),
   "answer:draftGet": (s, p, r) => s.draftGet(p, r),
   "answer:draftSave": (s, p, r) => s.draftSave(p, r),

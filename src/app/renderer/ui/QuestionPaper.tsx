@@ -267,6 +267,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   };
   const revealTopOffset = () => {
     const scroll = questionPaneRef.current?.querySelector(".pdf-scroll");
+    if (mobile && selected?.choice && !writingEnabled) return writingTopOffset();
     return questionRevealTopOffset(scroll?.clientHeight ?? 0, writingTopOffset());
   };
   // At the very beginning of the paper there is no earlier page to scroll
@@ -462,7 +463,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
         </div>
         <div className="pdf-bottom-right" aria-hidden="true" />
       </div>}
-      {mobile && audioOrb?.(navigateOrb)}
+      {mobile && !(selected?.choice && (writingEnabled || !navigationEnabled)) && audioOrb?.(navigateOrb)}
     </div>
     {narrowMobile && panelOpen && <div className="paper-panel-backdrop" aria-hidden="true" onClick={() => onPanelChange(null)} />}
     <aside id="paper-controls" className="paper-overlay controls-pane" data-open={panelOpen} inert={!panelOpen} aria-hidden={!panelOpen}>

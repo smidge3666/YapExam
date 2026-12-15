@@ -913,6 +913,7 @@ export class SessionAnalysisService {
       readonly subjectId: string;
       readonly sessionId: string;
       readonly status: PairingStatus;
+      readonly paperType?: import("@shared/types.js").PaperType;
       readonly note: string | null;
     }) => Promise<void>,
   ): void {
@@ -924,6 +925,7 @@ export class SessionAnalysisService {
         readonly subjectId: string;
         readonly sessionId: string;
         readonly status: PairingStatus;
+        readonly paperType?: import("@shared/types.js").PaperType;
         readonly note: string | null;
       }) => Promise<void>)
     | null = null;
@@ -1662,6 +1664,7 @@ export class SessionAnalysisService {
       readonly runId: string;
       readonly questionPages: readonly number[];
       readonly schemaSnapshot?: ParsedSchema | null;
+      readonly paperType?: import("@shared/types.js").PaperType;
       readonly schemePages: readonly number[];
       readonly questionSha256: string | null;
       readonly schemeSha256: string | null;
@@ -1869,6 +1872,7 @@ export class SessionAnalysisService {
     readonly runId: string;
     readonly questionPages: readonly number[];
       readonly schemaSnapshot?: ParsedSchema | null;
+      readonly paperType?: import("@shared/types.js").PaperType;
     readonly schemePages: readonly number[];
     readonly questionSha256: string | null;
     readonly schemeSha256: string | null;
@@ -1909,6 +1913,7 @@ export class SessionAnalysisService {
           runId: input.runId,
           questionPages: input.questionPages,
           schemaSnapshot: input.schemaSnapshot ?? null,
+          paperType: input.paperType,
           schemePages: input.schemePages,
           fingerprint: {
             questionSha256: input.questionSha256,
@@ -2453,7 +2458,7 @@ export class SessionAnalysisService {
       const effective = persisted && removal ? await projectCommittedUnits(next, pages, session.harness, context) : current;
       if (persisted) {
         this.#pairingByRun.set(this.#key(subjectId,sessionId), { runId, pairing: effective.pairing });
-        await this.#mirrorPairing?.({ subjectId, sessionId, status: effective.pairing.status,
+        await this.#mirrorPairing?.({ subjectId, sessionId, status: effective.pairing.status, ...(next.paperType ? { paperType: next.paperType } : {}),
           note: effective.pairing.status === "suspicious" ? effective.pairing.reasons.join(", ") : null }).catch(() => {});
       }
       return { units: effective.units, pairing: effective.pairing, persisted };
@@ -2637,6 +2642,7 @@ export class SessionAnalysisService {
   async manifest(subjectId: string, sessionId: string): Promise<{
     extractionVersion?: ExtractionVersion;
     runId: string | null;
+    paperType?: import("@shared/types.js").PaperType;
     schemaSnapshot: ParsedSchema | null;
     status: AnalysisStatus;
     questionSha256: string | null;
@@ -2649,6 +2655,7 @@ export class SessionAnalysisService {
     return {
       ...(manifest.extractionVersion !== undefined ? { extractionVersion: manifest.extractionVersion } : {}),
       runId: manifest.runId,
+      paperType: manifest.paperType,
       schemaSnapshot: manifest.schemaSnapshot,
       status: manifest.status,
       questionSha256: manifest.questionSha256,
@@ -2824,6 +2831,7 @@ export class SessionAnalysisService {
         ? "interrupted" as const : manifest.structure.state,
       code: recoveredIdle ? "interrupted" : manifest.structure.code,
       canRetry: !staleness.stale && !session.runner.isRunning && manifest.structure.canRetry,
+      paperType: manifest.paperType,
       unitCount: structureUnits.length,
       reviewRegions: !staleness.stale && (manifest.structure.state === "ready" || manifest.structure.state === "review")
         ? projectReviewRegions(manifest, structureUnits) : [],

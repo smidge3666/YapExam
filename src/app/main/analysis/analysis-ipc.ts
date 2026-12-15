@@ -1,3 +1,4 @@
+import { isPaperType } from "@shared/types.js";
 import { sameSchema } from "./schema-context.js";
 /**
  * The analysis IPC handlers (contract §9, §9.1).
@@ -448,6 +449,9 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     if (manifest?.runId && request.fresh !== true && !sameSchema(manifest.schemaSnapshot, schema.schema)) {
       throw appError(E.INVALID, "The schema context changed. Start a fresh analysis.");
     }
+    if (manifest?.runId && request.fresh !== true && request.paperType !== undefined && request.paperType !== manifest.paperType) {
+      throw appError(E.INVALID, "The paper type changed. Start a fresh analysis.");
+    }
     const sameInputs =
       request.fresh !== true &&
       manifest !== null &&
@@ -481,6 +485,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         runId,
         questionPages: questionRange.pages,
         schemaSnapshot: schema.schema,
+        paperType: sameInputs ? manifest?.paperType : request.paperType ?? "auto",
         schemePages: schemeRange.pages,
         questionSha256,
         schemeSha256,
@@ -816,6 +821,7 @@ export function validateStartRequest(request: {
   readonly questionPageCount?: unknown;
   readonly schemePageCount?: unknown;
   readonly fresh?: unknown;
+  readonly paperType?: unknown;
 }): string | null {
   if (!isId(request.subjectId)) return "subjectId must be 32 lowercase hex characters";
   if (!isId(request.sessionId)) return "sessionId must be 32 lowercase hex characters";
@@ -825,6 +831,7 @@ export function validateStartRequest(request: {
   // an out-of-range selection look valid.
   if (!isPageCount(request.questionPageCount)) return "questionPageCount must be 1..10000";
   if (!isPageCount(request.schemePageCount)) return "schemePageCount must be 1..10000";
+  if (request.paperType !== undefined && !isPaperType(request.paperType)) return "Invalid paper type";
   if (request.fresh !== undefined && typeof request.fresh !== "boolean") return "fresh must be a boolean";
   return null;
 }

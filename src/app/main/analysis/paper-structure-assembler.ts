@@ -1,3 +1,4 @@
+import { keyMatcher, printedLabel } from "./choice-evidence.js";
 import { createHash } from "node:crypto";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { Box, MaximumResolution } from "@shared/analysis.js";
@@ -31,6 +32,8 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
   const sourceToUnit: Record<string, string> = Object.create(null);
   const units: GradableUnit[] = [];
   const reviewRegions = verified.reviewRegions.slice();
+  const matchesKey = proposal.units.some(u => u.choice?.key) && keyMatcher(
+    proposal.units.map(u => u.label), [...sources.values()].filter(s => s.slot === "scheme").map(s => s.observation));
   for (const proposed of proposal.units) {
     const tasks = unique(proposed.question.map(get));
     const rubrics = unique(proposed.scheme.map(get));
@@ -61,7 +64,16 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
       schemeMaximum: rubrics.length ? maximum : null, childrenMaximum: null,
     };
     const schemeText = rubrics.map(s => s.observation.markdown).join("\n");
+    const key = proposed.choice?.key;
+    // The model's label alone cannot assign an otherwise valid table cell
+    // to a different question. Check the physical task, excluding shared stimuli.
+    const verifiedKey = key && matchesKey && matchesKey(proposed.label, key) && proposed.scheme.includes(key.source) &&
+      tasks.some(({ observation: f }) => {
+        const observed = f.printedLabel || f.markdown.trim().replace(/^#{1,6}\s+/, "").split(/\s+/, 1)[0]!;
+        return printedLabel(observed) === printedLabel(proposed.label);
+      });
     const unit: GradableUnit = {
+      ...(proposed.choice ? { choice: { options: proposed.choice.options, ...(verifiedKey ? { key } : {}) } } : {}),
       unitId, runId: snapshot.runId, printedUnitId: proposed.label, sectionTag: "unspecified",
       questionText: unique([...tasks, ...stimuli]).map(s => s.observation.markdown).join("\n"), box: exactBox(tasks[0]!),
       questionMarks: marks.questionMaximum, questionClosed: true,
@@ -81,7 +93,7 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
   units.sort((a, b) => byPhysicalOrder(get(a.fragments[0]!.fragmentId!), get(b.fragments[0]!.fragmentId!)));
   reviewRegions.sort((a, b) => a.slot.localeCompare(b.slot) || byPhysicalOrder(get(a.fragmentId), get(b.fragmentId)));
   const partial = snapshot.input.pages.some(p => p.state === "failed");
-  const incomplete = units.some(u => u.rubric?.completeness !== "complete" || u.marks?.status !== "resolved");
+  const incomplete = units.some(u => u.choice && !u.choice.key || u.rubric?.completeness !== "complete" || u.marks?.status !== "resolved");
   return { version: 4, inputDigest: proposal.inputDigest, units, groups: [], reviewRegions, sourceToUnit,
     pairing: partial || !units.length ? "unknown" : reviewRegions.length || incomplete ? "suspicious" : "paired" };
 }

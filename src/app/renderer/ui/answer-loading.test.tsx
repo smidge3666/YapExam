@@ -92,6 +92,15 @@ describe("answer composer loading", () => {
     const manual = renderToStaticMarkup(<ReadOnlyAnswerPanel unit={{ ...unit, structureReview: "manual_scheme_required" }} address={{ subjectId: "subject", sessionId: "session", runId: "run", unitId: unit.unitId }} close={() => {}} />);
     expect(manual).toContain("Link the marking scheme using scheme repair");
   });
+  it("counts unanswered unkeyed MCQs and counts an answered review only once", () => {
+    const units = ["a", "b"].map(id => ({ ...emptyUnit(id), choice: { options: [] } }));
+    const grading: GradingView = { enabled: true, state: { running: false, rows: [
+      { unitId: "a", revision: 1, state: "ungraded", grade: null, code: E.GRADE_REVIEW },
+    ] }, error: null, running: false, stopping: false, started: false, clearing: false,
+      refresh: vi.fn(), run: vi.fn(), runUnit: vi.fn(), stop: vi.fn(), clear: vi.fn() };
+    const html = renderToStaticMarkup(<GradingControls grading={grading} units={units} />);
+    expect(html).toContain("1 unanswered · 2 need review");
+  });
   it("disables the grading batch and removes per-unit retry when only a structure-blocked answer remains", () => {
     const unit = { ...emptyUnit("opaque-123"), printedUnitId: "問題 α", structureReview: "identity_conflict" };
     const grading: GradingView = { enabled: true, state: { running: false, rows: [{ unitId: unit.unitId, revision: 1, state: "failed", grade: null, code: null }] }, error: null, running: false,

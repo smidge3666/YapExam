@@ -8,6 +8,7 @@ export type StructureKey = string;
 export type QuantizedBox = Box;
 export type StructurePageState = "observed" | "proven_blank" | "failed" | "unselected";
 export type StructureInput = {
+  paperType?: import("@shared/types.js").PaperType;
   version: 4;
   inputDigest: string;
   schema: { id: string; digest: string; body: string } | null;
@@ -26,6 +27,7 @@ export type Allocation = {
   sources: FragmentId[];
 };
 export type StructureUnit = {
+  choice?: import("@shared/gradable-unit.js").ChoiceEvidence;
   label: string;
   question: Alias[];
   stimulus?: Alias[];

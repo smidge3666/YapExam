@@ -1,3 +1,4 @@
+import { keyMatcher } from "./choice-evidence.js";
 import { createHash } from "node:crypto";
 import type { Harness, Tx } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
@@ -255,9 +256,19 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
   // Durable transaction documents are mutable proxies, not structured-cloneable.
   // Detach the JSON-safe projection before editing or returning units.
   const automatic=projection.units.filter(u=>!removed.has(u.unitId)).map(u=>JSON.parse(JSON.stringify(u)) as GradableUnit);
+  const matchesKey = automatic.some(u => u.choice?.key) && keyMatcher(
+    projection.units.map(u => u.printedUnitId ?? ""),
+    [...pageMap.values()].flatMap(p => p.slot === "scheme" ? p.observation?.fragments ?? [] : []));
   const records=activeQuestionRepairs(manifest);
   const units:GradableUnit[]=[];
   for(const base of automatic){
+    if (base.choice?.key) {
+      const { key, options } = base.choice;
+      const ids = new Set([...base.fragments, ...base.stimulusSources ?? []].map(f => f.fragmentId));
+      if (!matchesKey || !matchesKey(base.printedUnitId ?? "", key) ||
+          !base.schemeRegions?.some(r => r.fragmentId === key.source) ||
+          !options.every(o => o.sources.every(id => ids.has(id)))) base.choice = { options };
+    }
     const original=base;
     const invalidAnswerSpace=base.answerSpaces?.some(f=>!checkAnswerSpace(f))===true;
     if(!base.structureReview && (base.runId!==runId||!base.fragments.length||
@@ -306,7 +317,10 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
     const value=await activeScheme(unit,manifest,harness,context,tx);
     // Bind all effective evidence, including manual overlays, in the existing
     // grading input digest. A reused answer ID never implies a reused grade.
-    return {...value,structureRevision:digest([projection.inputDigest,value.unitId,value.questionRepairRevision??null,
+    if (manifest.paperType === "objective" && !value.choice) value.choice = { options: [] };
+    if (value.choice && (value.manualScheme || value.manualQuestion || value.structureReview))
+      value.choice = { options: value.manualQuestion ? [] : value.choice.options };
+    return {...value,structureRevision:digest([projection.inputDigest,value.unitId,...(value.choice ? [value.choice] : []),value.questionRepairRevision??null,
       value.manualScheme?.revision??null,value.structureReview??null])};
   }));
   const missing=manifest.pageKeys.filter(k=>!pageMap.has(k));
