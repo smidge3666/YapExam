@@ -383,7 +383,7 @@ export class SessionAnalysisService {
         throw repairError("Finish the current operation first.");
       const content = {
         schemeText: unit.choice ? unit.choice.key?.id ?? "" : unit.rubric?.schemeText ?? "",
-        schemeMaxMarks: unit.marks?.schemeMaximum ?? (unit.marks?.source === "practice" ? null : unit.marks?.maximum ?? null),
+        schemeMaxMarks: unit.marks?.schemeMaximum ?? unit.marks?.questionMaximum ?? unit.marks?.childrenMaximum ?? null,
       };
       const previewId = randomUUID();
       this.#questionPreviews.delete(key);

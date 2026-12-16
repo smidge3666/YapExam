@@ -66,7 +66,7 @@ describe("manual scheme repair session boundary", () => {
   it("writes, validates and restores a local rubric on a question-only run", async () => {
     const f = await fixture(false, false);
     const preview = await f.service.prepareSchemeRepair(address, sender);
-    expect(preview.content.schemeText).toBe("");
+    expect(preview.content).toEqual({ schemeText: "", schemeMaxMarks: 2 });
     const apply = (content: SchemeContent) => f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content }, sender, false);
     await expect(apply({ ...edited, schemeMaxMarks: 1.5 })).rejects.toThrow();
     await expect(apply({ ...edited, schemeMaxMarks: 3 })).rejects.toThrow(/Confirm/);
