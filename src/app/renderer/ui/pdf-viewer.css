@@ -227,6 +227,11 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-overlay-box:i
 .scheme-edit-preview label{display:grid;gap:4px;min-width:0}
 .scheme-edit-preview input,.scheme-edit-preview select,.scheme-edit-preview textarea{width:100%;min-width:0;box-sizing:border-box;color:var(--text);background:var(--raised);border:1px solid var(--line);padding:4px}
 .scheme-edit-preview textarea{resize:vertical;min-height:36px}
+.scheme-repair[data-standalone]{max-height:100%;flex:1}
+.scheme-key-options{display:flex;gap:8px;flex-wrap:wrap}
+.scheme-key-options button{flex:1;min-width:42px;min-height:44px}
+.scheme-edit-preview .scheme-confirm{display:flex;align-items:center;gap:8px}
+.scheme-edit-preview .scheme-confirm input{width:auto}
 .scheme-criterion-edit{display:grid;grid-template-columns:minmax(0,1fr) 60px auto;gap:6px;align-items:end}
 
 .pdf-manual-question-label{position:absolute;left:0;top:0;padding:2px 5px;background:var(--panel);color:var(--text);font-size:10px;pointer-events:none}

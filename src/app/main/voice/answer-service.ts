@@ -973,7 +973,7 @@ export class AnswerService {
       if (this.#manualUnitBusy(req)) throw busy();
       const digest = createHash("sha256").update(JSON.stringify(["choice", req.choice, req.expectedRevision, req.structureRevision])).digest("hex");
       const receipt = await this.#commitAnswer(peer, req, digest, unit, "choice", async () => ({
-        inputBasis: "choice", choiceRevision: req.structureRevision, finalText: req.choice ?? "",
+        inputBasis: "choice", choiceRevision: unit.choiceAnswerRevision ?? req.structureRevision, finalText: req.choice ?? "",
         rawTranscript: "", segments: [], normalizedText: null, formatId: null, language: null,
       }));
       return { unitId: receipt.unitId, revision: receipt.revision, answered: req.choice !== null };

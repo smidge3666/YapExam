@@ -2462,7 +2462,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   }, [sessionMenuOpen]);
   const sidePanelHidden = paperPanel !== "controls";
   const schemeAvailable = !!session.schemePdf && removingSlot !== "scheme";
-  const schemeOpen = paperPanel === "scheme" && schemeAvailable;
+  const schemeOpen = paperPanel === "scheme" && removingSlot !== "scheme";
   useLayoutEffect(() => registerMobilePaper({
     closePanel: () => {
       if (document.querySelector(".app-shell[inert]")) return false;
@@ -2508,7 +2508,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const sideTab = sideChoice?.key === sideKey ? sideChoice.tab : grading.enabled ? "grading" : "analysis";
   const selectSideTab = (tab: "analysis" | "grading") => setSideChoice({ key: sideKey, tab });
   const tabs: ("analysis" | "grading" | "scheme")[] = ["analysis", "grading"];
-  if (narrowMobile && schemeAvailable) tabs.push("scheme");
+  if (narrowMobile && (schemeAvailable || schemeOpen)) tabs.push("scheme");
   const selectedTab = narrowMobile && schemeOpen ? "scheme" : sideTab;
   const chooseTab = (tab: typeof tabs[number]) => {
     if (tab !== "scheme") selectSideTab(tab);

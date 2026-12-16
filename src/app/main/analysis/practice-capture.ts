@@ -105,7 +105,7 @@ export function assertPracticeStructure(manifest: ManifestDoc, pages: readonly P
   try {
     digest = buildStructureSnapshot({manifest,pages,pageCounts:structure.pageCounts,promptHash:structure.promptHash}).input.inputDigest;
   } catch { throw repairError(incomplete); }
-  check(digest === structure.inputDigest && unit.structureRevision === sha(JSON.stringify([digest,unit.unitId,
+  check(digest === structure.inputDigest && unit.structureRevision === sha(JSON.stringify([digest,unit.unitId,...(unit.choice ? [unit.choice] : []),
     unit.questionRepairRevision ?? null,unit.manualScheme?.revision ?? null,unit.structureReview ?? null])),incomplete);
 }
 function canonicalTasks(unit: GradableUnit) {

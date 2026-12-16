@@ -1,3 +1,4 @@
+import { isDirectScheme } from "@shared/gradable-unit.js";
 import { createHash } from "node:crypto";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -186,7 +187,7 @@ export function createGrader(deps: RoleChatDeps) {
     const visual = visualGradeRequired(input.unit, input.answer, schema);
     check(links.length + (prepared.handwriting ? 1 : 0) <= C.maxImages, E.GRADE_IMAGE);
     if (visual) {
-      check(links.some(l => l.evidenceKind === "question") && links.some(l => l.evidenceKind === "scheme") &&
+      check(links.some(l => l.evidenceKind === "question") && (isDirectScheme(input.unit) || links.some(l => l.evidenceKind === "scheme")) &&
         links.every(l => (l.evidenceKind === "question" && l.pageKey.startsWith("q:") ||
           l.evidenceKind === "scheme" && l.pageKey.startsWith("s:")) && validBox(l.box)), E.GRADE_IMAGE);
     } else check(links.length === 0, E.GRADE_IMAGE);

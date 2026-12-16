@@ -1448,6 +1448,28 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(reads.mock.calls.map(([doc]) => doc)).not.toContain(PageAnalysisDoc);
     expect(f.requests).toHaveLength(0);
   });
+  it.each([true, false])("binds a direct key to the same saved answer, with existing options=%s", async keyed => {
+    const f = await durableSetup(false, null);
+    const unitId = await seedVerifiedUnit(f, "objective", { pinned: false, keyed });
+    const address = { ...ids, unitId };
+    await saveKeyedChoice(f, unitId);
+    f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
+    const preview = await f.service().prepareSchemeRepair(address, 9);
+    expect(preview.content).toEqual({ schemeText: keyed ? "B" : "", schemeMaxMarks: 1 });
+    const apply = (schemeText: string) => f.service().changeSchemeRepair({ ...address, previewId: preview.previewId,
+      content: { ...preview.content, schemeText } }, 9, false);
+    await expect(apply(keyed ? "C" : "A/B")).rejects.toThrow(/valid answer key/);
+    await apply("A");
+    const result = await f.grading().startUnit(ids.runId, unitId, 1, true);
+    expect(result.rows[0]?.grade).toMatchObject({ choiceResult: { selected: "B", correct: "A" }, finalMarks: 0 });
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows).toEqual(result.rows);
+    f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
+    await f.service().changeSchemeRepair(address, 9, true);
+    expect((await f.grading().state(ids.runId)).rows[0]?.grade).toBeNull();
+    if (keyed) expect((await f.grading().startUnit(ids.runId, unitId, 1)).rows[0]?.grade?.finalMarks).toBe(1);
+    expect(f.requests).toHaveLength(0);
+  });
   it("scores a verified choice instantly and reopens the grade without a subject schema", async () => {
     const f = await durableSetup(false, null);
     const unitId = await seedVerifiedUnit(f, "objective", { pinned: false, keyed: true });

@@ -4,7 +4,7 @@ import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import { E } from "@shared/errors.js";
 import type { Box, PageAnalysis, PaperSlot, StoredGrade, GradeAttemptState, GradeRow, GradingState } from "@shared/analysis.js";
 import type { StoredAnswer } from "@shared/voice.js";
-import { isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, isDirectScheme, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
 import { loadDefinitionHelpers } from "../durable.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc, type PageDoc } from "../analysis/analysis-docs.js";
 import { pageDocKey, pageKeyFor } from "../analysis/run-manifest.js";
@@ -409,7 +409,7 @@ export function questionVisualLinks(unit: GradableUnit, pages: readonly PageAnal
 export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
   const question = questionVisualLinks(unit, pages);
   if (isStructured(unit)) {
-    const scheme = structuredSchemeLinks(unit, pages);
+    const scheme = isDirectScheme(unit) ? [] : structuredSchemeLinks(unit, pages);
     const fullPages = (links: readonly DiagramLink[], evidenceKind: PaperSlot): DiagramLink[] =>
       [...new Set(links.map(l => l.pageKey))]
         .sort((a,b) => Number(a.slice(2)) - Number(b.slice(2)))
@@ -417,6 +417,7 @@ export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[
     return [...fullPages(question, "question"), ...fullPages(scheme, "scheme")];
   }
   const regions = unit.schemeRegions;
+  if (isDirectScheme(unit)) return question;
   requireGrade(question.length && regions?.length, E.GRADE_IMAGE);
   const scheme = regions.map((r, index) => {
     requireGrade(Number.isSafeInteger(r.pageNumber) && r.pageNumber > 0 && regionValid(r.box), E.GRADE_IMAGE);
@@ -542,14 +543,17 @@ export class GradeService {
     requireGrade(confirmedForGrading(paper, unit), E.GRADE_UNCONFIRMED);
     if (unit.choice || answer.inputBasis === "choice") {
       const choice = unit.choice;
-      if (!choice?.key || !isChoice(choice.key.id) || unit.manualScheme || unit.manualQuestion ||
-          !choice.options.some(o => o.id === choice.key!.id) ||
+      const manual = unit.manualScheme;
+      const direct = manual?.entry === "choice" && isDirectScheme(unit) &&
+        choice?.key?.source === manual.revision && choice.key.id === manual.content.schemeText;
+      if (!choice?.key || !isChoice(choice.key.id) || !availableChoices(choice).includes(choice.key.id) ||
           new Set(choice.options.map(o => o.id)).size !== choice.options.length ||
           !choice.options.every(o => isChoice(o.id) && o.sources.length) ||
-          !unit.schemeRegions?.some(r => r.fragmentId === choice.key!.source))
+          (!direct && (manual || unit.manualQuestion || !choice.options.length ||
+            !unit.schemeRegions?.some(r => r.fragmentId === choice.key!.source))))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "No unique, verified answer key for this question.");
-      if (answer.inputBasis !== "choice" || answer.choiceRevision !== unit.structureRevision ||
-          !isChoice(answer.finalText) || !choice.options.some(o => o.id === answer.finalText))
+      if (answer.inputBasis !== "choice" || answer.choiceRevision !== (unit.choiceAnswerRevision ?? unit.structureRevision) ||
+          !isChoice(answer.finalText) || !availableChoices(choice).includes(answer.finalText))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "Check your selection against the current question.");
       const { maximum } = prepareGradeEvidence(unit, answer);
       const verified = linksForVisual(unit, paper.pages);

@@ -13,6 +13,14 @@ export function availableChoices(choice: ChoiceEvidence): readonly Choice[] {
   return choice.options.length ? choice.options.map(option => option.id) : CHOICES;
 }
 
+/** Only an explicit local entry can replace PDF-backed scheme evidence. */
+export function isDirectScheme(unit: GradableUnit): boolean {
+  const manual = unit.manualScheme;
+  return !!manual && (manual.entry === "text" || manual.entry === "choice") &&
+    manual.requiresVisualGrading === false && manual.regions.length === 0 && unit.schemeRegions?.length === 0 &&
+    manual.content.schemeText === unit.rubric?.schemeText;
+}
+
 export type GradableUnit = {
   /** Only single-choice units. Empty evidence is permitted for a forced objective paper. */
   choice?: ChoiceEvidence;
@@ -20,6 +28,8 @@ export type GradableUnit = {
   /** v4 ambiguity retains the old answer address, but may not be graded or captured. */
   structureReview?: string;
   structureRevision?: string;
+  /** Stable answer identity across direct key edits. Writes still require structureRevision. */
+  choiceAnswerRevision?: string;
   sectionTag: string;
   questionText: string;
   box: Box | null;

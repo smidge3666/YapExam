@@ -107,7 +107,7 @@ try {
       const {evaluate,send,openPaper,dispatchKey}=pageHelpers(page);
       const value=async(channel,input)=>{const result=await evaluate(`window.harness[${JSON.stringify(channel)}](${JSON.stringify(input)??"undefined"})`);assert.ok(result?.ok,channel+": "+JSON.stringify(result?.error));return result.value;};
       const poll=(expr,label)=>eventually(()=>evaluate(`Boolean(${expr})`),label,15000);
-      const click=(label,root="body")=>eventually(()=>evaluate(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(root+" button")})].find(b=>!b.disabled&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)return false;b.click();return true})()`),label,15000);
+      const click=(label,root="body")=>eventually(()=>evaluate(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(root+" button")})].find(b=>!b.disabled&&b.getClientRects().length&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)return false;b.click();return true})()`),label,15000);
       await poll("window.harness && document.querySelector('.sidebar-footer')","shell ready");
       const provider=await value("provider:save",{id:null,label:"Maths fixture",baseUrl:`http://127.0.0.1:${server.address().port}/v1`,apiKey:"sk-offline-maths",thinkingLevelMap:{off:"off"}});
       const route={model:{providerId:provider.id,modelId:"fixture"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:8192};
@@ -183,6 +183,16 @@ try {
       const absent={...addr(other),structureRevision:other.structureRevision,submissionId:randomUUID(),choice:"D",expectedRevision:0};
       assert.equal(await evaluate("window.harness['answer:choice']("+JSON.stringify(absent)+").then(r=>r.ok)"),false);
       assert.ok(!(await answer(other))?.answered);
+      await click("Question 2 actions");
+      await click("View / fix answer scheme");
+      await click("Set answer key");
+      await poll("document.querySelectorAll('.scheme-key-options button').length===3","restricted manual keys");
+      await click("A",".scheme-key-options");
+      await click("Use for 2");
+      await click("Restore automatic match");
+      await poll("!document.querySelector('.scheme-repair')?.innerText.includes('Restore automatic match')","restored key");
+      await click("Cancel",".scheme-repair");
+      await poll("!document.querySelector('.scheme-repair')","scheme closed");
       console.log("PASS desktop hides D, ignores 4 and rejects an unavailable choice at save");
       console.log("PASS conflicting choice reload preserves the newer revision and accepts another selection");
       const toggle = async enabled => {

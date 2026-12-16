@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import type { Harness, Tx } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import type { Box, PageAnalysis, PaperSlot, StructureState } from "@shared/analysis.js";
-import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, isChoice, isDirectScheme, emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingResult } from "@shared/pairing.js";
 import type { ManifestDoc, PageDoc } from "./analysis-docs.js";
 import type { AssembledStructure, ReviewRegion } from "./paper-structure-types.js";
@@ -357,6 +357,24 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
     if (manifest.paperType === "objective" && !value.choice) value.choice = { options: [] };
     if (value.choice && (value.manualScheme || value.manualQuestion || value.structureReview))
       value.choice = { options: value.manualQuestion ? [] : value.choice.options };
+    // A direct key edits the rubric, not the learner's choice. Keep the original
+    // answer revision and bind the manual revision to the local grade via key.source.
+    const manual = value.manualScheme;
+    if (manual?.entry === "choice" && value.choice && !value.structureReview && isDirectScheme(value)) {
+      const id = manual.content.schemeText;
+      if (isChoice(id) && availableChoices(value.choice).includes(id)) {
+        value.choice = { options: value.choice.options, key: { id, source: manual.revision } };
+        if (objective) {
+          const refs = [...unit.fragments, ...unit.stimulusSources ?? [], ...unit.answerSpaces ?? [], ...unit.schemeRegions ?? []];
+          objectiveScore(value, refs.some(r => byId.get(r.fragmentId ?? "")?.marks !== null));
+        }
+      }
+    }
+    if (manual?.entry === "choice") {
+      const original = unit.manualQuestion ? { options: [] } : unit.choice ?? { options: [] };
+      value.choiceAnswerRevision = digest([projection.inputDigest, value.unitId, original,
+        value.questionRepairRevision ?? null, null, value.structureReview ?? null]);
+    }
     return {...value,structureRevision:digest([projection.inputDigest,value.unitId,...(value.choice ? [value.choice] : []),value.questionRepairRevision??null,
       value.manualScheme?.revision??null,value.structureReview??null])};
   }));

@@ -33,7 +33,7 @@ export function choiceEvidence(snapshot: StructureSnapshot, raw: unknown, prompt
 export function objectiveScore(unit: GradableUnit, hasMarkEvidence: boolean): void {
   const { marks, rubric } = unit;
   if (!marks || !rubric || (marks.source !== "practice" && (marks.status !== "unknown" || marks.maximum !== null))) return;
-  const eligible = !!unit.choice?.key && !unit.structureReview && !unit.manualScheme && !unit.manualQuestion &&
+  const eligible = !!unit.choice?.key && !unit.structureReview && (!unit.manualScheme || unit.manualScheme.entry === "choice") && !unit.manualQuestion &&
     rubric.completeness === "complete" && !hasMarkEvidence && !unit.schemeMaximumConflict &&
     marks.questionMaximum === null && marks.schemeMaximum === null && marks.childrenMaximum === null;
   if (eligible === (marks.source === "practice")) return;

@@ -56,7 +56,7 @@ import { BitmapBroker, BitmapRejected, type BitmapAcceptance, type PageBitmap } 
 import { computeStaleness, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey, usesObjectiveSchemePrompt } from "./run-manifest.js";
 import { deriveAnalysis } from "./pairing.js";
 import { projectCommittedUnits } from "./structure-projection.js";
-import { isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingCoverage, PairingReason, PairingResult, PairingStatus } from "@shared/pairing.js";
 import { sameSchema } from "./schema-context.js";
 import type { ParsedSchema } from "./schema-parser.js";
@@ -244,7 +244,7 @@ export class SessionAnalysisService {
   #logVisit?: { key: string; senderId: number; ready: boolean };
   #repairReads = new Map<string, AbortController>();
   #questionPreviews = new Map<string, { visit: object; address: QuestionRepairAddress; previewId: string; binding: string; evidence: Pick<ManualQuestion, "regions" | "stimulusRegions" | "answerSpaceRegions" | "requiresVisualGrading" | "contextComplete">; content: QuestionContent }>();
-  #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; regions: SchemeRegion[]; binding: string; content: SchemeContent; requiresVisualGrading: boolean }>();
+  #repairPreviews = new Map<string, { visit: object; address: AnswerAddress; previewId: string; entry?: "text" | "choice"; regions: SchemeRegion[]; binding: string; content: SchemeContent; requiresVisualGrading: boolean }>();
   #practiceRaster = new Map<string, {runId: string; pages: ReadonlySet<string>}>();
   #gradeRaster = new Map<string, {runId: string; pages: ReadonlySet<string>}>();
   #practiceGradeReads = new Set<string>();
@@ -361,7 +361,7 @@ export class SessionAnalysisService {
   async #repairTarget(address: AnswerAddress, senderId: number) {
     const current = this.#repairVisit(address, senderId);
     const manifest = await current.extras.harness.snapshot(AnalysisManifestDoc, this.#context);
-    if (!manifest || manifest.runId !== address.runId || !manifest.questionSha256 || !manifest.schemeSha256 || !isFinalAnalysis(manifest) || current.extras.runner.isRunning || (await this.#staleVerdict(address.subjectId, address.sessionId)).stale) throw repairError("Finish analysis of the current source PDFs before editing the marking scheme.");
+    if (!manifest || manifest.runId !== address.runId || !manifest.questionSha256 || !isFinalAnalysis(manifest) || current.extras.runner.isRunning || (await this.#staleVerdict(address.subjectId, address.sessionId)).stale) throw repairError("Finish analysis of the current source PDFs before editing the marking scheme.");
     if (await this.#schemaChanged(address.subjectId, manifest.schemaSnapshot)) throw repairError("The schema context changed. Start a fresh analysis.");
     const unit = await this.readUnit(address.subjectId, address.sessionId, address.unitId);
     if (!unit?.fragments.length || unit.runId !== address.runId || this.#repairVisit(address, senderId).visit !== current.visit) throw repairError("The selected question is no longer available.");
@@ -372,6 +372,25 @@ export class SessionAnalysisService {
       pageRanges: manifest.pageRanges, pageKeys: manifest.pageKeys, unit,
     })).digest("hex");
     return { ...current, manifest, unit, binding };
+  }
+  /** Issue the same single-use, source-bound preview as a crop, without a provider. */
+  async prepareSchemeRepair(address: AnswerAddress, senderId: number): Promise<SchemePreview> {
+    const initial = this.#repairVisit(address, senderId);
+    return this.withLifecycle(address.subjectId, address.sessionId, async () => {
+      const target = await this.#repairTarget(address, senderId);
+      const { extras, unit, visit, key, binding } = target;
+      if (visit !== initial.visit || extras.runner.isRunning || extras.admissions || extras.grading?.busy || extras.voice?.busy || this.#repairReads.has(key))
+        throw repairError("Finish the current operation first.");
+      const content = {
+        schemeText: unit.choice ? unit.choice.key?.id ?? "" : unit.rubric?.schemeText ?? "",
+        schemeMaxMarks: unit.marks?.schemeMaximum ?? (unit.marks?.source === "practice" ? null : unit.marks?.maximum ?? null),
+      };
+      const previewId = randomUUID();
+      this.#questionPreviews.delete(key);
+      this.#repairPreviews.set(key, { visit, address, binding, previewId, content, regions: [],
+        entry: unit.choice ? "choice" : "text", requiresVisualGrading: false });
+      return { previewId, content: { ...content } };
+    });
   }
   async readSchemeRepair(request: SchemeRead, senderId: number, invoke: (unit: GradableUnit, signal: AbortSignal, schema: ParsedSchema | null, version: ExtractionVersion) => Promise<string>): Promise<SchemePreview> {
     const initial = this.#repairVisit(request, senderId);
@@ -384,6 +403,7 @@ export class SessionAnalysisService {
       return await this.withLifecycle(request.subjectId, request.sessionId, async () => {
         const target = await this.#repairTarget(request, senderId);
         if (target.visit !== initial.visit || controller.signal.aborted || target.extras.runner.isRunning || target.extras.admissions || target.extras.grading?.busy || target.extras.voice?.busy) throw repairError("Finish the current analysis, answer or grading operation first.");
+        if (!target.manifest.schemeSha256) throw repairError("A marking-scheme PDF is required to read a selection.");
         const regions = validatePieces(request.pieces, target.manifest);
         target.extras.admissions += 1; target.extras.admissionRevision += 1;
         try {
@@ -411,6 +431,9 @@ export class SessionAnalysisService {
       if (!restore && apply.confirmMaximumConflict !== undefined && typeof apply.confirmMaximumConflict !== "boolean")
         throw repairError("Invalid maximum confirmation.");
       if (content) {
+        if (preview?.entry === "choice" && (!target.unit.choice || !isChoice(content.schemeText) ||
+            !availableChoices(target.unit.choice).includes(content.schemeText)))
+          throw repairError("Select a valid answer key for this question.");
         const evidence = target.unit.marks;
         const manualQuestionMaximum = target.manifest.extractionVersion === 4 && target.unit.manualQuestion?.contextComplete
           ? target.unit.manualQuestion.content.questionMarks : null;
@@ -426,7 +449,7 @@ export class SessionAnalysisService {
           const manifest = await tx.doc(AnalysisManifestDoc);
           if (this.#repairVisit(request, senderId).visit !== target.visit || !isFinalAnalysis(manifest) || target.extras.runner.isRunning || manifest.runId !== target.manifest.runId || manifest.questionSha256 !== target.manifest.questionSha256 || manifest.schemeSha256 !== target.manifest.schemeSha256 || JSON.stringify(manifest.selectedRanges) !== JSON.stringify(target.manifest.selectedRanges)) throw repairError("The source paper changed.");
           if (await this.#schemaChanged(request.subjectId, manifest.schemaSnapshot)) throw repairError("The schema context changed. Start a fresh analysis.");
-          await saveScheme(tx, manifest, request.unitId, content, restore ? [] : preview!.regions, !restore && apply.confirmMaximumConflict === true, restore ? undefined : preview!.requiresVisualGrading);
+          await saveScheme(tx, manifest, request.unitId, content, restore ? [] : preview!.regions, !restore && apply.confirmMaximumConflict === true, restore ? undefined : preview!.requiresVisualGrading, preview?.entry);
         }, this.#context);
         this.#repairPreviews.delete(target.key);
         this.#questionPreviews.delete(target.key);

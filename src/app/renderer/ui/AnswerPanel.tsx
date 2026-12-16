@@ -353,7 +353,7 @@ export type SavedAnswerView = { revision: number; text: string; inputBasis?: "ha
 
 /** A pending change or a stale revision must never borrow the previous mark. */
 export function savedChoiceGrade(rows: GradeRow[] | undefined, unit: GradableUnit, saved: SavedAnswerView | null, pending: boolean) {
-  if (pending || saved?.inputBasis !== "choice" || saved.choiceRevision !== unit.structureRevision) return;
+  if (pending || saved?.inputBasis !== "choice" || saved.choiceRevision !== (unit.choiceAnswerRevision ?? unit.structureRevision)) return;
   const grade = rows?.find(r => r.unitId === unit.unitId && r.state === "committed" && r.revision === saved.revision)?.grade;
   if (grade?.choiceResult?.selected !== saved.text) return;
   return grade;
@@ -695,11 +695,11 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const canChoose = () => !!unit.choice && !!unit.structureRevision && !!drafts && orbReady() &&
     !writing && !grading.running && !pendingChoice?.error && (!saved || saved.inputBasis === "choice");
   const choose = (choice: Choice | null) => {
-    if ((choice !== null && !choices.includes(choice)) || !canChoose() || !drafts || !unit.structureRevision || ((letter || null) === choice && (!saved || pendingChoice || saved.choiceRevision === unit.structureRevision))) return false;
+    if ((choice !== null && !choices.includes(choice)) || !canChoose() || !drafts || !unit.structureRevision || ((letter || null) === choice && (!saved || pendingChoice || saved.choiceRevision === (unit.choiceAnswerRevision ?? unit.structureRevision)))) return false;
     const visit = readRevision.current;
     return drafts.choose(address, unit.structureRevision, saved?.revision ?? 0, choice, async (text, revision) => {
       if (live.current && visit === readRevision.current && sameAnswer(currentAddress.current, address))
-        setSaved({ text, revision, inputBasis: "choice", choiceRevision: unit.structureRevision });
+        setSaved({ text, revision, inputBasis: "choice", choiceRevision: unit.choiceAnswerRevision ?? unit.structureRevision });
       if ((drafts.pendingChoice(address)?.latest ?? "") !== text) return;
       if (text && grading.instant && !structuredGradingNeedsReview(unit)) await grading.markChoice(address.unitId, revision);
       else grading.refresh();
@@ -938,7 +938,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     const ms = currentAppLanguage() === "ms";
     const grade = savedChoiceGrade(grading.state?.rows, unit, saved, !!pendingChoice);
     const result = grade?.choiceResult;
-    const changed = saved && saved.text && (saved.inputBasis !== "choice" || saved.choiceRevision !== unit.structureRevision);
+    const changed = saved && saved.text && (saved.inputBasis !== "choice" || saved.choiceRevision !== (unit.choiceAnswerRevision ?? unit.structureRevision));
     return <section ref={choiceHost} className="answer-panel answer-island-panel choice-composer" data-result={choiceFeedback(grade)} aria-label={t.panel}>
       <div className="choice-row">
         <span role="status">{compactAnswerPlaceholder(unit, address.unitId)} {letter && <strong>· {letter}</strong>}
