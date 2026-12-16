@@ -1,3 +1,4 @@
+import { defaultMarksFor } from "@shared/mark-policy.js";
 import { randomUUID } from "node:crypto";
 import type { Harness, Tx } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
@@ -69,7 +70,7 @@ export function validatePieces(pieces: SchemeRead["pieces"], manifest: ManifestD
   });
 }
 /** Reconcile only the explicit manual maximum against verified v4 evidence. */
-function resolveManualV4(unit: GradableUnit): GradableUnit {
+function resolveManualV4(unit: GradableUnit, fallback: number | null): GradableUnit {
   const evidence = unit.marks ?? unit.rubric?.marks;
   const questionMaximum = evidence?.questionMaximum ?? (unit.manualQuestion?.contextComplete ? unit.manualQuestion.content.questionMarks : null);
   const childrenMaximum = evidence?.childrenMaximum ?? null;
@@ -80,7 +81,6 @@ function resolveManualV4(unit: GradableUnit): GradableUnit {
     typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER);
   const conflict = evidence?.status === "conflict" || new Set(observations).size > 1;
   const override = unit.manualScheme!.confirmMaximumConflict === true && isMark(schemeMaximum);
-  const fallback = evidence?.source === "schema" ? evidence.maximum : null;
   const maximum = conflict && !override ? null : override ? schemeMaximum : observations[0] ?? fallback;
   const status = conflict && !override ? "conflict" : maximum === null ? "unknown" : "resolved";
   const marks: MaximumResolution = { status, maximum, questionMaximum, schemeMaximum, childrenMaximum,
@@ -115,7 +115,7 @@ export async function activeScheme(unit: GradableUnit, manifest: ManifestDoc, ha
   const visual = visualRequirement([unit.questionRequiresVisualGrading, manualScheme.requiresVisualGrading]);
   if (visual === undefined) delete active.requiresVisualGrading;
   else active.requiresVisualGrading = visual;
-  if (v4) return resolveManualV4(active);
+  if (v4) return resolveManualV4(active, defaultMarksFor(manifest.schemaSnapshot, !!unit.choice || manifest.paperType === "objective"));
   const resolved = resolveMarks(active);
   if (resolved.rubric?.completeness === "complete" && resolved.marks?.status === "resolved") {
     return { ...resolved, driftFlags: resolved.driftFlags.filter(f => f !== "scheme_incomplete" && f !== "mark_mismatch") };

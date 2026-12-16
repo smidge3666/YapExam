@@ -31,6 +31,7 @@ import { PiNativeSettings, nativeRoleAllowed, useNativeInventory } from "./PiNat
 import { ModelPicker } from "./ModelPicker.js";
 import { assignModel, commonAssignment } from "./model-selection.js";
 import { MarkdownNotebook } from "./SchemaEditor.js";
+import type { MarkPolicy } from "@shared/mark-policy.js";
 import { editMarkSetting, inspectSchemaDraft, editSchemaLanguage, editSchemaBody, editSchemaVisionGrading } from "./schema-draft.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
@@ -1457,6 +1458,15 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
   };
 
   const inlineSchema = isMobile() && !agents;
+  const creatingDraft = creating && inspectSchemaDraft(creating.text);
+  function changeMark(key: keyof MarkPolicy, value: number | boolean | null) {
+    try {
+      const text = editMarkSetting(creating?.text ?? draft, key, value);
+      if (creating) setCreating({ ...creating, text });
+      else setDraft(text);
+      setStatus(null);
+    } catch { setStatus(t.unsafeEdit); }
+  }
   const FileList = inlineSchema ? "div" : "nav";
   const detail = file && (agents || parsed) && <section className="schema-detail" aria-label={file.fileName} aria-busy={busy}>
           <div className="schema-detail-title"><div><h2>{file.fileName}</h2></div>
@@ -1468,7 +1478,7 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
               {!agents && parsed?.mode === "structured" && <>
                 <SchemaLanguageSetting key={file.id + ":" + parsed.language} value={parsed.language}
                   onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
-                <SchemaMarksSettings text={draft} onChange={setDraft} />
+                <SchemaMarksSettings parsed={parsed} onChange={changeMark} />
                 <SchemaVisionGradingSetting value={parsed.visionGrading === true} onChange={value => { try { setDraft(editSchemaVisionGrading(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
               </>}
               <div className="schema-notebook-head"><h3>{agents ? "" : t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={editing && !agents ? t.finishEdit : t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
@@ -1509,11 +1519,11 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
           <span className="schema-file-meta">.md</span>
         </div>
         <div className="schema-file-editor">
-          {inspectSchemaDraft(creating.text).language && <>
-            <SchemaLanguageSetting value={inspectSchemaDraft(creating.text).language!}
+          {creatingDraft?.mode === "structured" && <>
+            <SchemaLanguageSetting value={creatingDraft.language}
               onChange={value => setCreating({ ...creating, text: editSchemaLanguage(creating.text, value) })} />
-            <SchemaMarksSettings text={creating.text} onChange={text => setCreating({ ...creating, text })} />
-            <SchemaVisionGradingSetting value={inspectSchemaDraft(creating.text).visionGrading === true}
+            <SchemaMarksSettings parsed={creatingDraft} onChange={changeMark} />
+            <SchemaVisionGradingSetting value={creatingDraft.visionGrading === true}
               onChange={value => setCreating({ ...creating, text: editSchemaVisionGrading(creating.text, value) })} />
           </>}
           <textarea value={creating.text} spellCheck={false} aria-label="New schema contents" onChange={event => setCreating({ ...creating, text: event.target.value })} />
@@ -1533,27 +1543,28 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
   </div>;
 }
 
-function SchemaMarksSettings({ text, onChange }: { text: string; onChange: (text: string) => void }) {
-  const parsed = inspectSchemaDraft(text);
-  if (parsed.mode !== "structured") return null;
+function SchemaMarksSettings({ parsed, onChange }: {
+  parsed: MarkPolicy;
+  onChange: (key: keyof MarkPolicy, value: number | boolean | null) => void;
+}) {
   const ms = currentAppLanguage() === "ms";
   return <>
     <label className="schema-settings">
       <input type="checkbox" checked={parsed.requireMaximumMarks ?? false}
-        onChange={event => onChange(editMarkSetting(text, "requireMaximumMarks", event.target.checked))} />
-      {ms ? "Wajibkan markah maksimum untuk pemarkahan" : "Require maximum marks for grading"}
+        onChange={event => onChange("requireMaximumMarks", event.target.checked)} />
+      {ms ? "Wajibkan markah maksimum untuk semakan aneka pilihan" : "Require maximum marks for multiple-choice checks"}
     </label>
     <div className="schema-marks-defaults">
       {(["defaultMarks", "defaultMcqMarks"] as const).map(key => <label key={key}>
-        {key === "defaultMarks" ? ms ? "Markah lalai" : "Default marks" : ms ? "Markah lalai MCQ" : "MCQ default marks"}
+        {key === "defaultMarks" ? ms ? "Markah lalai" : "Default marks" : ms ? "Markah lalai aneka pilihan" : "Multiple-choice default marks"}
         <input type="number" min={1} max={1000} step={1} placeholder="—" value={parsed[key] ?? ""}
           onChange={event => {
-            if (event.target.validity.valid) onChange(editMarkSetting(text, key, event.target.value === "" ? null : event.target.valueAsNumber));
+            if (event.target.validity.valid) onChange(key, event.target.value === "" ? null : event.target.valueAsNumber);
           }} />
       </label>)}
     </div>
-    <p className="panel-note">{ms ? "Markah bercetak diutamakan. Kosongkan nilai untuk membiarkan markah tidak diketahui." :
-      "Printed marks take priority. The MCQ default overrides the general default. Leave both blank to keep missing marks unknown."}</p>
+    <p className="panel-note">{ms ? "Markah bercetak diutamakan. Markah lalai aneka pilihan mengatasi markah lalai umum. Kosongkan kedua-duanya untuk membiarkan markah tidak diketahui." :
+      "Printed marks take priority. The multiple-choice default overrides the general default. Leave both blank to keep missing marks unknown."}</p>
   </>;
 }
 

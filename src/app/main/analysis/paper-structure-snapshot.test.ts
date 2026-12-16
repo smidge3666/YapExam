@@ -61,6 +61,13 @@ describe("paper structure snapshots", () => {
     expect(configured.input.inputDigest).not.toBe(before.input.inputDigest);
     expect(configured.markPolicy?.defaultMcqMarks).toBe(1);
     expect(configured.input.schema).toEqual(before.input.schema);
+    const off = (defaults = {}) => buildStructureSnapshot({ ...args, manifest: { ...args.manifest,
+      schemaSnapshot: { ...args.manifest.schemaSnapshot!, ...defaults, requireMaximumMarks: false } } });
+    expect(off().input.inputDigest).toBe(before.input.inputDigest);
+    expect(off({ defaultMcqMarks: 1 }).input.inputDigest).toBe(configured.input.inputDigest);
+    const required = buildStructureSnapshot({ ...args, manifest: { ...args.manifest,
+      schemaSnapshot: { ...args.manifest.schemaSnapshot!, requireMaximumMarks: true } } });
+    expect(required.input.inputDigest).not.toBe(before.input.inputDigest);
   });
   it("keeps both physical inventories, explicit gaps, exact source boxes and a bijective wire alias map", () => {
     const args = fixture();

@@ -5,6 +5,10 @@ export type MarkPolicy = {
   defaultMcqMarks?: number;
 };
 
+export function defaultMarksFor(policy: MarkPolicy | null | undefined, isChoice: boolean): number | null {
+  return (isChoice ? policy?.defaultMcqMarks : undefined) ?? policy?.defaultMarks ?? null;
+}
+
 export function markSetting(name: unknown, value: unknown): MarkPolicy | null {
   if (name === "requireMaximumMarks" && typeof value === "boolean") return { requireMaximumMarks: value };
   if (name === "defaultMarks" || name === "defaultMcqMarks") {

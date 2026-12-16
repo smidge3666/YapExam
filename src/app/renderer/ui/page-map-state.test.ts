@@ -42,6 +42,8 @@ describe("physical page map", () => {
     expect(statuses(projectPageMap("question", 6, null, complete, null, [unit]))[1]).toBe("paired");
     const unscored = { ...unit, choice: { options: [], key: { id: "A" as const, source: "s" } },
       marks: { ...marks, status: "unknown" as const, maximum: null, questionMaximum: null, schemeMaximum: null } };
+    const written = { ...unit, marks: unscored.marks, maximumRequired: true };
+    expect(statuses(projectPageMap("question", 6, null, complete, null, [written]))[1]).toBe("paired");
     expect(statuses(projectPageMap("question", 6, null, complete, null, [unscored]))[1]).toBe("paired");
     expect(statuses(projectPageMap("question", 6, null, complete, null, [{ ...unscored, maximumRequired: true }]))[1]).toBe("committed");
     expect(statuses(projectPageMap("question", 6, null, complete, null, [unit, {...unit, unitId: "2", rubric: undefined}]))[1]).toBe("committed");

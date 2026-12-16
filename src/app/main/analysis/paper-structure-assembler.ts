@@ -1,3 +1,4 @@
+import { defaultMarksFor } from "@shared/mark-policy.js";
 import { keyMatcher, printedLabel } from "./choice-evidence.js";
 import { createHash } from "node:crypto";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -59,8 +60,7 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
     // Store it on the scheme side when a scheme is linked, otherwise on the question side.
     const policy = snapshot.markPolicy;
     const observed = [...questionContext, ...rubrics].some(s => s.observation.marks !== null);
-    const fallback = proposed.choice ? policy?.defaultMcqMarks ?? policy?.defaultMarks : policy?.defaultMarks;
-    const maximum = proposed.marks ?? (observed ? null : fallback ?? null);
+    const maximum = proposed.marks ?? (observed ? null : defaultMarksFor(policy, !!proposed.choice));
     const marks: MaximumResolution = {
       status: maximum === null ? "unknown" : "resolved", maximum,
       source: maximum === null ? "unknown" : proposed.marks === null ? "schema" : rubrics.length ? "scheme" : "question",

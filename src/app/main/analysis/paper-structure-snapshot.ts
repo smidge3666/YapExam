@@ -182,8 +182,8 @@ export function buildStructureSnapshot({ manifest, pages, pageCounts, promptHash
   const inputDigest = createHash("sha256").update(JSON.stringify([
     4, runId, manifest.questionSha256, manifest.schemeSha256, promptHash,
     schema === null ? null : [schema.schemaId, schema.digest, schema.body, schema.language, schema.source, schema.visionGrading ?? null],
-    ...(schema && (schema.requireMaximumMarks !== undefined || schema.defaultMarks !== undefined || schema.defaultMcqMarks !== undefined)
-      ? [[schema.requireMaximumMarks ?? null, schema.defaultMarks ?? null, schema.defaultMcqMarks ?? null]] : []),
+    ...(schema && (schema.requireMaximumMarks === true || schema.defaultMarks !== undefined || schema.defaultMcqMarks !== undefined)
+      ? [[schema.requireMaximumMarks || null, schema.defaultMarks ?? null, schema.defaultMcqMarks ?? null]] : []),
     ...(manifest.paperType ? [manifest.paperType] : []),
     revisions,
   ])).digest("hex");

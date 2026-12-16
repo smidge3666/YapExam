@@ -32,7 +32,12 @@ describe("schema draft", () => {
     expect(text).toBe(raw.replace("3 #", "1 #"));
     const required = editMarkSetting(text, "requireMaximumMarks", true);
     expect(inspectSchemaDraft(required)).toMatchObject({ mode: "structured", defaultMcqMarks: 1, requireMaximumMarks: true });
-    expect(inspectSchemaDraft(editMarkSetting(required, "defaultMcqMarks", null))).not.toHaveProperty("defaultMcqMarks");
+    expect(editMarkSetting(required, "requireMaximumMarks", false)).toBe(text);
+    const cleared = "---\r\nlanguage: ms\r\n---\r\nGuide";
+    expect(editMarkSetting(text, "defaultMcqMarks", null)).toBe(cleared);
+    expect(editMarkSetting(editMarkSetting(cleared, "defaultMarks", 3), "defaultMarks", null)).toBe(cleared);
+    expect(editMarkSetting(cleared, "requireMaximumMarks", false)).toBe(cleared);
+    expect(() => editMarkSetting("---\n{language: en, defaultMarks: 2}\n---", "defaultMarks", null)).toThrow();
     expect(() => editMarkSetting(text, "defaultMarks", 0.5)).toThrow();
   });
   it("preserves header when editing prose", () => {

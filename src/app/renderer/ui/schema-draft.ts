@@ -40,7 +40,7 @@ function header(text: string) {
   const language = new Intl.Locale(value.value).toString();
   const [start, end] = value.range;
   if (/[\r\n]/.test(match[2]!.slice(start, end))) return null;
-  return { policy, ranges, language, body: text.slice(match[0].length), bodyStart: match[0].length, vision,
+  return { policy, ranges, flow: doc.contents.flow, language, body: text.slice(match[0].length), bodyStart: match[0].length, vision,
     frontmatterEnd: match[1]!.length + match[2]!.length, eol: match[1]!.endsWith('\r\n') ? '\r\n' : '\n',
     start: match[1]!.length + start, end: match[1]!.length + end };
 }
@@ -72,8 +72,19 @@ export function editSchemaVisionGrading(text: string, enabled: boolean): string 
 export function editMarkSetting(text: string, key: keyof MarkPolicy, value: number | boolean | null): string {
   const h = header(text);
   if (!h || !markSetting(key, value)) throw new Error("Invalid mark setting.");
-  if (value === (h.policy[key] ?? null)) return text;
   const range = h.ranges.get(key);
+  if (value === null || value === false) {
+    if (!range) return text;
+    const start = text.lastIndexOf("\n", range.start - 1) + 1;
+    const end = text.indexOf("\n", range.end);
+    if (h.flow || end < 0) throw new Error("Cannot safely remove this setting.");
+    const next = text.slice(0, start) + text.slice(end + 1);
+    const updated = header(next);
+    if (!updated || updated.ranges.has(key)) throw new Error("Cannot safely remove this setting.");
+    return next;
+  }
+  if (value === h.policy[key]) return text;
+  if (h.flow && !range) throw new Error("Cannot safely add this setting.");
   if (range) return text.slice(0, range.start) + String(value) + text.slice(range.end);
   return text.slice(0, h.frontmatterEnd) + h.eol + key + ": " + String(value) + text.slice(h.frontmatterEnd);
 }

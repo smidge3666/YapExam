@@ -1,3 +1,4 @@
+import { defaultMarksFor } from "@shared/mark-policy.js";
 import { correctedPair, keyMatcher, objectiveScore, printedLabel } from "./choice-evidence.js";
 import { PaperStructureDoc, paperStructureKey } from "./paper-structure-task.js";
 import { createHash } from "node:crypto";
@@ -155,7 +156,8 @@ export function reconcileStructure(previous: AssembledStructure | null, next: As
  * added question starts with no automatic rubric. Never pair by printed
  * label, numeric prefix, or a nearby box. */
 function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof activeQuestionRepairs>[string],
-    runId:string, inputDigest:string, all:readonly GradableUnit[]):GradableUnit|undefined {
+    manifest: ManifestDoc, inputDigest:string, all:readonly GradableUnit[]):GradableUnit|undefined {
+  const runId = manifest.runId!;
   const correction=record.correction;
   if(!correction)return base?{...base,questionRepairRevision:record.revision}:undefined;
   const {content,regions,stimulusRegions}=correction;
@@ -201,7 +203,7 @@ function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof
     // scheme confirmation can resolve conflicts, not a guessed automatic value.
     const q=content.questionMarks,s=unit.rubric.marks.schemeMaximum;
     const conflict=q!==null&&s!==null&&q!==s;
-    const fallback = base?.marks?.source === "schema" ? base.marks.maximum : null;
+    const fallback = defaultMarksFor(manifest.schemaSnapshot, !!base?.choice || manifest.paperType === "objective");
     const maximum=conflict?null:s??q??fallback;
     const status=conflict?"conflict":maximum===null?"unknown":"resolved";
     const marks={status,maximum,source:status!=="resolved"?"unknown":q!==null&&s!==null?"agreement":s!==null?"scheme":q!==null?"question":"schema",
@@ -260,14 +262,15 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
   // Detach the JSON-safe projection before editing or returning units.
   const automatic=projection.units.filter(u=>!removed.has(u.unitId)).map(u=>JSON.parse(JSON.stringify(u)) as GradableUnit);
   const objective = manifest.paperType === "objective";
-  const observed = objective || automatic.some(u => u.choice) ? [...pageMap.values()].flatMap(p => p.observation?.fragments ?? []) : [];
-  const byId = new Map(observed.map(f => [f.fragmentId, f]));
   // Older projections discarded the key for a struck-out answer even when the
   // Formatter correctly identified its replacement. Recover only that original
   // proposal for the exact run, digest and question, then recheck it below.
   const corrections = objective ? automatic.filter(u => u.choice?.options.length && !u.choice.key &&
     !u.structureReview && u.rubric?.schemeText.split(/\r?\n/).some(line =>
       correctedPair(line)?.[1] === printedLabel(u.printedUnitId ?? ""))) : [];
+  const legacyScores = automatic.some(unit => unit.marks?.source === "practice");
+  const observed = corrections.length || legacyScores ? [...pageMap.values()].flatMap(p => p.observation?.fragments ?? []) : [];
+  const byId = new Map(observed.map(f => [f.fragmentId, f]));
   if (corrections.length) {
     const seed = { runId, inputDigest: projection.inputDigest };
     const key = paperStructureKey(seed);
@@ -304,7 +307,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
           !base.schemeRegions?.some(r => r.fragmentId === key.source) ||
           !options.every(o => o.sources.every(id => ids.has(id)))) base.choice = { options };
     }
-    if (base.choice) {
+    if (base.marks?.source === "practice") {
       const refs = [...base.fragments, ...base.stimulusSources ?? [], ...base.answerSpaces ?? [], ...base.schemeRegions ?? []];
       objectiveScore(base, refs.some(r => byId.get(r.fragmentId ?? "")?.marks !== null));
     }
@@ -325,12 +328,12 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
     }
     if(invalidAnswerSpace)delete base.answerSpaces;
     const record=records[base.unitId];
-    const effective=record?questionOverlay(base,record,runId,projection.inputDigest,automatic):original;
+    const effective=record?questionOverlay(base,record,manifest,projection.inputDigest,automatic):original;
     if(effective)units.push(effective);
   }
   for(const [unitId,record] of Object.entries(records)){
     if(removed.has(unitId)||automatic.some(u=>u.unitId===unitId)||!record.correction)continue;
-    const effective=questionOverlay(undefined,record,runId,projection.inputDigest,automatic);
+    const effective=questionOverlay(undefined,record,manifest,projection.inputDigest,automatic);
     if(effective)units.push(effective);
   }
   // A manual addition/fix must not double-own another manual question area.
