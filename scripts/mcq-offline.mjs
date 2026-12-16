@@ -94,6 +94,11 @@ const server = createServer(async (req,res) => {
 await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
 try {
   await withTestElectron("yapexam-mcq-",async(profile,launch)=>{
+    if (schemaId) {
+      const dir = join(profile, "schemas");
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, schemaId + ".md"), "---\nlanguage: en\nvisionGrading: true\ndefaultMcqMarks: 1\n---\nFixture");
+    }
     const dir=join(profile,"subjects",address.subjectId,"sessions",address.sessionId);
     await mkdir(dir,{recursive:true});
     const question=fixturePdf(2),scheme=fixturePdf(1);
@@ -368,22 +373,24 @@ try {
           const row=(await value("grading:state",target)).rows[0];
           assert.equal(row.grade,null);
           assert.match(row.reviewReason,/verified answer key/);
-          const first=current[0], practiceRun={...address,runId:state.runId};
-          assert.equal(first.marks.source,"practice");
+          const first=current[0], objectiveRun={...address,runId:state.runId};
+          assert.equal(first.marks.source,schemaId ? "schema" : "unknown");
           assert.equal(first.marks.schemeMaximum,null);
-          await poll("document.querySelector('.choice-composer')?.textContent.includes('Practice scoring')","practice scoring label");
-          await value("answer:choice",{...practiceRun,unitId:first.unitId,structureRevision:first.structureRevision,
+          const label=schemaId ? "Schema default" : "Correctness only";
+          await poll("document.querySelector('.choice-composer')?.textContent.includes("+JSON.stringify(label)+")","allocation label");
+          await value("answer:choice",{...objectiveRun,unitId:first.unitId,structureRevision:first.structureRevision,
             submissionId:randomUUID(),choice:"A",expectedRevision:0});
-          await value("grading:start",practiceRun);
+          await value("grading:start",objectiveRun);
           const score=await eventually(async()=>{
-            const grading=await value("grading:state",practiceRun);
+            const grading=await value("grading:state",objectiveRun);
             return !grading.running && grading.rows.find(r=>r.unitId===first.unitId)?.grade;
-          },"practice point");
-          assert.equal(score.maximumSource,"practice");
+          },"local comparison");
+          assert.equal(score.maximumSource,first.marks.source);
           assert.equal(score.schemeMaxMarks,null);
-          assert.equal(score.finalMarks,1);
-          assert.equal(score.effectiveMaximum,1);
-          console.log("PASS Objective local practice scoring with a missing allocation and an independent unresolved key");
+          assert.equal(score.finalMarks,schemaId ? 1 : null);
+          assert.equal(score.effectiveMaximum,schemaId ? 1 : null);
+          assert.deepEqual(score.choiceResult,{selected:"A",correct:"A"});
+          console.log("PASS Objective local correctness with a missing allocation and an independent unresolved key");
         }
       }
       assert.equal(calls.length,16); assert.deepEqual(errors,[]);

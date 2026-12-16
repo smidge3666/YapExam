@@ -53,6 +53,11 @@ describe("practice capture evidence",()=>{
     const pages = [q1,q2,q3,s1,s2,s3];
     const got = captureEvidence(u,pages,[q1.pageKey,q2.pageKey,q3.pageKey],true);
     expect(got.gradingBlock).toBeNull();
+    const unknown = { status: "unknown" as const, maximum: null, source: "unknown" as const,
+      questionMaximum: null, schemeMaximum: null, childrenMaximum: null };
+    const review = captureEvidence({ ...u, marks: { ...u.marks, ...unknown }, rubric: { ...u.rubric, marks: unknown } },
+      pages, [q1.pageKey,q2.pageKey,q3.pageKey], true);
+    expect(review.gradingBlock).toMatch(/maximum/);
     expect(got.locator).toBe('["5(c)(ii)",1,2]');
     expect(got.stimuli.map(s=>s.text).join("\n")).toBe(u.questionText);
     expect(got.assets.some(a=>a.figureId === q1.observation.figures[0]!.id && a.evidenceKind === undefined)).toBe(true);

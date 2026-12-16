@@ -28,18 +28,18 @@ export function choiceEvidence(snapshot: StructureSnapshot, raw: unknown, prompt
   return { options, key: { id: key.id, source: snapshot.sources.get(key.source)!.observation.fragmentId } };
 }
 
-/** A practice point is a scoring policy, never a printed allocation. Recompute
- * on read so existing scans work and a lost key cannot retain the fallback. */
+/** Validate previously committed practice scores without assigning new ones. */
 export function objectiveScore(unit: GradableUnit, hasMarkEvidence: boolean): void {
   const { marks, rubric } = unit;
-  if (!marks || !rubric || (marks.source !== "practice" && (marks.status !== "unknown" || marks.maximum !== null))) return;
+  if (marks?.source !== "practice" || !rubric) return;
   const eligible = !!unit.choice?.key && !unit.structureReview && !unit.manualScheme && !unit.manualQuestion &&
     rubric.completeness === "complete" && !hasMarkEvidence && !unit.schemeMaximumConflict &&
     marks.questionMaximum === null && marks.schemeMaximum === null && marks.childrenMaximum === null;
-  if (eligible === (marks.source === "practice")) return;
-  const resolution = eligible
-    ? { status: "resolved", source: "practice", maximum: 1 } as const
-    : { status: "unknown", source: "unknown", maximum: null } as const;
+  // Older projections did not distinguish an absent allocation from an
+  // unreadable one. Only the former may receive correctness-only feedback.
+  if (hasMarkEvidence) unit.maximumRequired = true;
+  if (eligible && marks.maximum === 1 && marks.status === "resolved") return;
+  const resolution = { status: "unknown", source: "unknown", maximum: null } as const;
   unit.marks = { ...marks, ...resolution };
   unit.rubric = { ...rubric, marks: { ...rubric.marks, ...resolution } };
 }

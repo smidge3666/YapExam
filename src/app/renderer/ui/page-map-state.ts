@@ -48,8 +48,8 @@ export function projectPageMap(slot: PaperSlot, pageCount: number, range: string
     for (const unit of units) {
       if (unit.runId !== current.runId) continue;
       const v4 = isVersion4Unit(unit, !!current.structure);
-      const ready = !unit.structureReview && (!unit.choice || !!unit.choice.key) && unit.rubric?.completeness === "complete" && unit.marks?.status === "resolved" &&
-        unit.marks.maximum !== null && Number.isSafeInteger(unit.marks.maximum);
+      const ready = !unit.structureReview && (!unit.choice || !!unit.choice.key) && unit.rubric?.completeness === "complete" &&
+        (unit.marks?.status === "unknown" || (unit.marks?.status === "resolved" && Number.isSafeInteger(unit.marks.maximum)));
       const pages = new Set([...unitQuestionRegions(unit, v4), ...unitAnswerSpaceRegions(unit, v4)].map(region => region.pageNumber));
       for (const page of pages) paired.set(page, (paired.get(page) ?? true) && ready);
     }

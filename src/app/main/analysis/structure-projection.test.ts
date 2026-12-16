@@ -74,7 +74,7 @@ describe("Objective answer tables", () => {
     const f = table();
     const result = await projectCommittedUnits(f.current, f.pages, f.harness, ctx);
     expect(result.units.map(u => [u.choice?.key?.id, u.marks?.maximum, u.marks?.source])).toEqual([
-      ["A",1,"practice"], [undefined,null,"unknown"], ["B",1,"practice"], ["C",2,"scheme"]]);
+      ["A",null,"unknown"], [undefined,null,"unknown"], ["B",null,"unknown"], ["C",2,"scheme"]]);
     expect(result.units[0]!.rubric?.marks.schemeMaximum).toBeNull();
     expect(result.units[0]!.rubric?.schemeText).toContain("16. C");
   });
@@ -91,17 +91,21 @@ describe("Objective answer tables", () => {
       return projectCommittedUnits(f.current, f.pages, harness, ctx);
     };
     const units = (await read(f.projection.inputDigest)).units;
-    expect(units[0]!.marks?.source).toBe("practice");
+    expect(units[0]!.marks?.source).toBe("unknown");
     expect(units[2]!.choice?.key?.id).toBe("B");
     expect(corrected.choice?.key).toBeUndefined();
     expect((await read("stale")).units[2]!.marks?.maximum).toBeNull();
   });
   it("withholds practice scoring for an observed allocation or a lost source key", async () => {
     const f = table();
+    const legacy = f.projection.units[0]!;
+    for (const marks of [legacy.marks!, legacy.rubric!.marks]) Object.assign(marks, { maximum: 1, status: "resolved", source: "practice" });
+    expect((await projectCommittedUnits(f.current, f.pages, f.harness, ctx)).units[0]!.marks?.source).toBe("practice");
     const question = f.pages[0]!.observation!.fragments[0]!;
     question.marks = { text: "[?]", amounts: [] };
     const first = (await projectCommittedUnits(f.current, f.pages, f.harness, ctx)).units[0]!;
     expect(first.marks?.maximum).toBeNull();
+    expect(first.maximumRequired).toBe(true);
     expect(first.choice?.key?.id).toBe("A");
     question.marks = null;
     f.pages[1]!.observation!.fragments[0]!.markdown += "\n8. C";
@@ -130,7 +134,7 @@ describe("committed v4 projection and answer identity",()=>{
     expect(first.structureReview).toBeUndefined();
     expect(first.unitId).toBe(f.projection.units[0]!.unitId);
     expect(first.questionClosed).toBe(true);
-    expect(result.pairing).toBe("suspicious");
+    expect(result.pairing).toBe(missing === "scheme" ? "suspicious" : "paired");
     expect(projectReviewRegions(manifest,before.units)).toEqual([]);
     if(missing==="scheme")expect(first.rubric?.completeness).toBe("incomplete");
     else expect(first.marks?.status).toBe("unknown");
@@ -142,6 +146,33 @@ describe("committed v4 projection and answer identity",()=>{
     expect(repaired.rubric?.completeness).toBe("complete");
     expect(repaired.marks?.maximum).toBe(1);
     expect(repaired.requiresVisualGrading).toBe(false);
+  });
+  it.each(["question", "scheme"] as const)("recovers schema defaults after clearing an incorrect %s allocation", async side => {
+    const f = fixture();
+    const unit = f.projection.units[0]!;
+    const { unitId } = unit;
+    const manifest = { ...f.current };
+    manifest.schemaSnapshot = { schemaId: "test", digest: "schema-hash", body: "Guide", language: "en",
+      source: "bundled", defaultMarks: 3, defaultMcqMarks: 2 };
+    if (side === "question") {
+      for (const marks of [unit.marks!, unit.rubric!.marks])
+        Object.assign(marks, { questionMaximum: 1, schemeMaximum: null, source: "question" });
+      manifest.questionRepairs = { [unitId]: { runId, questionSha256: "qhash", schemeSha256: "shash", revision: "fix",
+        structureInputDigest: f.projection.inputDigest, correction: { revision: "fix", unitId, originalUnitId: unitId,
+          contextComplete: true, content: { printedUnitId: unit.printedUnitId!, questionText: "Revised", questionMarks: null },
+          regions: [{ pageNumber: 1, box: unit.fragments[0]!.box }], stimulusRegions: [], requiresVisualGrading: false } } };
+    } else {
+      manifest.paperType = "objective";
+      f.manual.set(repairKey(runId, unitId), { questionSha256: "qhash", schemeSha256: "shash",
+        correction: { revision: "fix", content: { schemeText: "Revised", schemeMaxMarks: null },
+          regions: [{ pageNumber: 1, box: unit.schemeRegions![0]!.box }], requiresVisualGrading: false } });
+    }
+    const repaired = (await projectCommittedUnits(manifest, f.pages, f.harness, ctx)).units[0]!;
+    const expected = { status: "resolved", source: "schema", maximum: side === "question" ? 3 : 2,
+      schemeMaximum: null, questionMaximum: null };
+    expect(repaired.marks).toMatchObject(expected);
+    expect(repaired.rubric?.marks).toMatchObject(expected);
+    expect(repaired.structureReview).toBeUndefined();
   });
   it("keeps exact canonical source association despite new structure/rubric revision; no provider or scheduler needed",async()=>{
     const f=fixture(),before=await projectCommittedUnits(f.current,f.pages,f.harness,ctx);

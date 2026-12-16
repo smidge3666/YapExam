@@ -174,7 +174,7 @@ export type ManifestDoc = {
   readonly structure?: import("./structure-projection.js").StructureManifest;
   readonly runId: string | null;
   readonly paperType?: import("@shared/types.js").PaperType;
-  readonly schemaSnapshot: { schemaId: string; digest: string; body: string; language: string; visionGrading?: boolean; source: "bundled" | "user" } | null;
+  readonly schemaSnapshot: import("./schema-parser.js").ParsedSchema | null;
   readonly status: AnalysisStatus;
   readonly questionSha256: string | null;
   readonly schemeSha256: string | null;
