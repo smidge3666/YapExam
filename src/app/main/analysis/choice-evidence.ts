@@ -31,12 +31,13 @@ export function choiceEvidence(snapshot: StructureSnapshot, raw: unknown, prompt
 /** Validate previously committed practice scores without assigning new ones. */
 export function objectiveScore(unit: GradableUnit, hasMarkEvidence: boolean): void {
   const { marks, rubric } = unit;
-  if (marks?.source !== "practice" || !rubric) return;
+  if (!marks || !rubric || (marks.source !== "practice" && (marks.status !== "unknown" || marks.maximum !== null))) return;
   const eligible = !!unit.choice?.key && !unit.structureReview && !unit.manualScheme && !unit.manualQuestion &&
     rubric.completeness === "complete" && !hasMarkEvidence && !unit.schemeMaximumConflict &&
     marks.questionMaximum === null && marks.schemeMaximum === null && marks.childrenMaximum === null;
   // Older projections did not distinguish an absent allocation from an
   // unreadable one. Only the former may receive correctness-only feedback.
+  if (marks.source !== "practice") return;
   if (hasMarkEvidence) unit.maximumRequired = true;
   if (eligible && marks.maximum === 1 && marks.status === "resolved") return;
   const resolution = { status: "unknown", source: "unknown", maximum: null } as const;
