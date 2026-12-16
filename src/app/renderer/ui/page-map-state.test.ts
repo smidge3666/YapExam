@@ -1,5 +1,6 @@
 import { emptyUnit } from "@shared/gradable-unit.js";
 import { describe, expect, it } from "vitest";
+import { structuredGradingNeedsReview } from "./mark-display.js";
 import { applyPageSettlements, projectPageMap } from "./page-map-state.js";
 import type { AnalysisStateView, RunProgressView } from "./use-session-analysis.js";
 import { DEFAULT_PAGE_MAP_PALETTE, resolvePageMapPalette, readPageMapOverrides, themePageMapPalette } from "./page-map-palette.js";
@@ -37,7 +38,7 @@ describe("physical page map", () => {
   it("distinguishes Vision success from fully paired question pages without promoting failed, stale or unresolved pages", () => {
     const complete = { ...state, status: "complete" as const, activePageKeys: { question: null, scheme: null } };
     const marks = { status: "resolved" as const, maximum: 2, source: "agreement" as const, questionMaximum: 2, schemeMaximum: 2, childrenMaximum: null, children: [], shared: false };
-    const unit = { ...emptyUnit("1"), runId: "current", marks, fragments: [{ pageKey: "q:02", box: [0, 0, .5, .5] as [number, number, number, number] }],
+    const unit = { ...emptyUnit("1"), runId: "current", marks, fragments: [{ pageKey: "q:02", fragmentId: "Q2.1", box: [0, 0, .5, .5] as [number, number, number, number] }],
       rubric: { contractVersion: 3 as const, unitId: "1", schemeText: "Example", fragments: [{pageKey: "s:01", pageNumber: 1, partIndex: 0}], completeness: "complete" as const, marks } };
     expect(statuses(projectPageMap("question", 6, null, complete, null, [unit]))[1]).toBe("paired");
     const unscored = { ...unit, choice: { options: [], key: { id: "A" as const, source: "s" } },
@@ -45,7 +46,10 @@ describe("physical page map", () => {
     const written = { ...unit, marks: unscored.marks, maximumRequired: true };
     expect(statuses(projectPageMap("question", 6, null, complete, null, [written]))[1]).toBe("paired");
     expect(statuses(projectPageMap("question", 6, null, complete, null, [unscored]))[1]).toBe("paired");
-    expect(statuses(projectPageMap("question", 6, null, complete, null, [{ ...unscored, maximumRequired: true }]))[1]).toBe("committed");
+    const required = { ...unscored, maximumRequired: true,
+      rubric: { ...unit.rubric, contractVersion: 4 as const, marks: unscored.marks } };
+    expect(statuses(projectPageMap("question", 6, null, complete, null, [required]))[1]).toBe("paired");
+    expect(structuredGradingNeedsReview(required)).toBe(true);
     expect(statuses(projectPageMap("question", 6, null, complete, null, [unit, {...unit, unitId: "2", rubric: undefined}]))[1]).toBe("committed");
     expect(statuses(projectPageMap("question", 6, null, complete, null, [{...unit, runId: "old"}]))[1]).toBe("committed");
     expect(statuses(projectPageMap("question", 6, null, state, null, [unit]))[1]).toBe("committed");

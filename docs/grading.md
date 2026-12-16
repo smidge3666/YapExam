@@ -36,7 +36,7 @@ defaultMcqMarks: 1
 Apply the printed marking scheme to the student's answer.
 ```
 
-The schema editor exposes three optional settings. `requireMaximumMarks` defaults to false. Set it to true to require a resolved maximum for multiple-choice checks. Turning it off or clearing a default removes that setting from the schema file. Written AI grading always requires a maximum. Pairing depends on the question and scheme evidence regardless of this setting.
+The schema editor exposes three optional settings. `requireMaximumMarks` defaults to false. Set it to true to require a resolved maximum for multiple-choice checks. Turning it off or clearing a default removes that setting from the schema file. Written AI grading always requires a maximum. The page map keeps matched written and multiple-choice questions paired when marks are unknown. A question that requires a maximum still needs grading review.
 
 `defaultMarks` applies to any unit. `defaultMcqMarks` takes precedence on single-answer units. Each accepts a whole number from 1 to 1000 or a cleared value. Printed allocations take priority, including zero. The host leaves unclear printed evidence unresolved. Clearing a mistaken allocation during repair restores the saved schema default when no other allocation remains. Schema defaults carry source `schema` and leave printed fields null. Omitting both settings keeps absent maxima unknown. A Practice snapshot with an unknown maximum supports review only.
 
