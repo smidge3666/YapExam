@@ -3,6 +3,8 @@ import type { Box, GradeRow, ReviewRegion, StructureSummary } from "@shared/anal
 import type { DriftFlag } from "@shared/pairing.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { isValidUnitBox, isVersion4Unit, sameUnitBox, unitAnswerSpaceRegions, unitAutoStimulusRegions, unitManualStimulusRegions, unitQuestionRegions } from "@shared/ink-regions.js";
+import { correctnessOnly } from "@shared/gradable-unit.js";
+import { currentAppLanguage } from "../i18n.js";
 import { reviewCode, savedMaximum, savedScore } from "../ui/mark-display.js";
 
 /** Bind both activation paths to the same unit selection. */
@@ -49,6 +51,10 @@ function savedMark(row: GradeRow, labels: MarkLabels): OverlayMark | null {
   if (reviewCode(undefined, row)) return { kind: "review", label: labels.review };
   if (row.state !== "committed" || !row.grade) return null;
   const { finalMarks } = row.grade;
+  if (finalMarks === null && row.grade.choiceResult) {
+    const { selected, correct } = row.grade.choiceResult;
+    return { kind: selected === correct ? "full" : "zero", label: savedScore(row.grade, currentAppLanguage()) };
+  }
   const maximum = savedMaximum(row.grade);
   const kind = finalMarks === 0 ? "zero" : maximum === null ? "unknownMax"
     : finalMarks === maximum ? "full" : "partial";
@@ -178,7 +184,7 @@ export function boxesByPage(
         schemeMaxMarks: unit.marks?.schemeMaximum ?? null,
         sectionTag: unit.sectionTag,
         drift: unit.driftFlags,
-        mark: (unit.marks && unit.marks.status !== "resolved" || unit.rubric?.completeness === "incomplete") && grades ? { kind: "review", label: grades.labels.review } : marks.get(unit.unitId) ?? null,
+        mark: (unit.marks && unit.marks.status !== "resolved" && !correctnessOnly(unit) || unit.rubric?.completeness === "incomplete") && grades ? { kind: "review", label: grades.labels.review } : marks.get(unit.unitId) ?? null,
         ...(unit.marks ? { marks: unit.marks } : {}),
       });
       index.set(region.pageNumber, list);

@@ -53,6 +53,15 @@ function fixture(): StructureSnapshotArgs {
 }
 
 describe("paper structure snapshots", () => {
+  it("binds the schema defaults without putting them in the Formatter prompt", () => {
+    const args = fixture();
+    const before = buildStructureSnapshot(args);
+    const configured = buildStructureSnapshot({ ...args, manifest: { ...args.manifest,
+      schemaSnapshot: { ...args.manifest.schemaSnapshot!, defaultMcqMarks: 1 } } });
+    expect(configured.input.inputDigest).not.toBe(before.input.inputDigest);
+    expect(configured.markPolicy?.defaultMcqMarks).toBe(1);
+    expect(configured.input.schema).toEqual(before.input.schema);
+  });
   it("keeps both physical inventories, explicit gaps, exact source boxes and a bijective wire alias map", () => {
     const args = fixture();
     const snapshot = buildStructureSnapshot(args);

@@ -1340,7 +1340,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.requests[0]).toMatchObject({ model:"visual" });
   });
   async function seedVerifiedUnit(f: Awaited<ReturnType<typeof durableSetup>>, paperType: "subjective" | "objective" | "auto",
-      { pinned = true, keyed = false, extraWritten = 0 } = {}) {
+      { pinned = true, keyed = false, extraWritten = 0, unallocated = false } = {}) {
     let target = "";
     const labels = Array.from({ length: 1 + extraWritten }, (_, i) => String(i + 1));
     await f.harness.commit(async tx => {
@@ -1352,7 +1352,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
         Object.assign(p,{extractionVersion:4,attempts:1,committedAt:100,units:[],observation:bindPageObservation({version:4,fragments:labels.map((printedLabel, i) => ({
           printedLabel, markdown:keyed && i === 0 ? (slot === "question" ? "1. Choose. A Red B Blue" : "1. B")
             : slot === "question" ? "Explain." : "P1: light energy [1]",
-          box:[.1,.1 + .3 * i,.5,.2],kind:"text",marks:{text:"[1]",amounts:[1]},requiresVisualGrading:slot === "question",figureRefs:[],
+          box:[.1,.1 + .3 * i,.5,.2],kind:"text",marks:unallocated ? null : {text:"[1]",amounts:[1]},requiresVisualGrading:slot === "question",figureRefs:[],
         })),figures:[]},{runId:ids.runId,slot,pageNumber:1,attempt:1})});
         pages.push(JSON.parse(JSON.stringify(p)));
       }
@@ -1363,7 +1363,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
       const pageCounts = {question:1,scheme:1};
       const snapshot = buildStructureSnapshot({manifest,pages,pageCounts,promptHash});
       const choice = keyed ? { options: ["A", "B"].map(id => ({ id, sources: ["Q1.1"] })), key: { source: "S1.1", id: "B" } } : undefined;
-      const units = labels.map(label => ({ label, question: ["Q1." + label], scheme: ["S1." + label], marks: 1,
+      const units = labels.map(label => ({ label, question: ["Q1." + label], scheme: ["S1." + label], marks: unallocated ? null : 1,
         choice: label === "1" ? choice : undefined }));
       const verified = verifyStructure(snapshot,JSON.stringify({version:5,inputDigest:snapshot.input.inputDigest,units}));
       expect(verified.errors).toEqual([]);
@@ -1458,6 +1458,18 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect((await f.grading().state(ids.runId)).rows).toEqual(result.rows);
     expect(f.requests).toHaveLength(0);
   });
+  it.each(["auto", "objective"] as const)("persists local correctness without a numeric score for %s", async mode => {
+    const f = await durableSetup(false, null);
+    const unitId = await seedVerifiedUnit(f, mode, { pinned: false, keyed: true, unallocated: true });
+    await saveKeyedChoice(f, unitId);
+    const result = await f.grading().startUnit(ids.runId, unitId, 1, true);
+    expect(result.rows[0]).toMatchObject({ state: "committed", grade: { finalMarks: null, awardedMarks: null,
+      effectiveMaximum: null, items: [], choiceResult: { selected: "B", correct: "B" } } });
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows).toEqual(result.rows);
+    expect(f.requests).toHaveLength(0);
+  });
+
   it("rejects text and ink draft saves for an MCQ even with the current structure revision", async () => {
     const f = await durableSetup();
     const unitId = await seedVerifiedUnit(f, "objective");

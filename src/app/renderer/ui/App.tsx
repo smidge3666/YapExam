@@ -31,7 +31,7 @@ import { PiNativeSettings, nativeRoleAllowed, useNativeInventory } from "./PiNat
 import { ModelPicker } from "./ModelPicker.js";
 import { assignModel, commonAssignment } from "./model-selection.js";
 import { MarkdownNotebook } from "./SchemaEditor.js";
-import { inspectSchemaDraft, editSchemaLanguage, editSchemaBody, editSchemaVisionGrading } from "./schema-draft.js";
+import { editMarkSetting, inspectSchemaDraft, editSchemaLanguage, editSchemaBody, editSchemaVisionGrading } from "./schema-draft.js";
 import { useBootstrap, useNotifications } from "./hooks.js";
 import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../storage.js";
 import { AnalysisBridge } from "../analysis-bridge.js";
@@ -1468,6 +1468,7 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
               {!agents && parsed?.mode === "structured" && <>
                 <SchemaLanguageSetting key={file.id + ":" + parsed.language} value={parsed.language}
                   onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
+                <SchemaMarksSettings text={draft} onChange={setDraft} />
                 <SchemaVisionGradingSetting value={parsed.visionGrading === true} onChange={value => { try { setDraft(editSchemaVisionGrading(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
               </>}
               <div className="schema-notebook-head"><h3>{agents ? "" : t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={editing && !agents ? t.finishEdit : t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
@@ -1511,6 +1512,7 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
           {inspectSchemaDraft(creating.text).language && <>
             <SchemaLanguageSetting value={inspectSchemaDraft(creating.text).language!}
               onChange={value => setCreating({ ...creating, text: editSchemaLanguage(creating.text, value) })} />
+            <SchemaMarksSettings text={creating.text} onChange={text => setCreating({ ...creating, text })} />
             <SchemaVisionGradingSetting value={inspectSchemaDraft(creating.text).visionGrading === true}
               onChange={value => setCreating({ ...creating, text: editSchemaVisionGrading(creating.text, value) })} />
           </>}
@@ -1529,6 +1531,30 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
       <div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDiscard(null)}>{discard.deletion ? t.cancel : t.keepEditing}</button><button type="button" className="primary-button" onClick={() => { const { after, deletion } = discard; setDiscard(null); if (!deletion) { reset(); setCreating(null); } after(); }}>{discard.deletion ? schemaStrings.delete : t.discard}</button></div>
     </div></div>}
   </div>;
+}
+
+function SchemaMarksSettings({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+  const parsed = inspectSchemaDraft(text);
+  if (parsed.mode !== "structured") return null;
+  const ms = currentAppLanguage() === "ms";
+  return <>
+    <label className="schema-settings">
+      <input type="checkbox" checked={parsed.requireMaximumMarks ?? false}
+        onChange={event => onChange(editMarkSetting(text, "requireMaximumMarks", event.target.checked))} />
+      {ms ? "Wajibkan markah maksimum untuk pemarkahan" : "Require maximum marks for grading"}
+    </label>
+    <div className="schema-marks-defaults">
+      {(["defaultMarks", "defaultMcqMarks"] as const).map(key => <label key={key}>
+        {key === "defaultMarks" ? ms ? "Markah lalai" : "Default marks" : ms ? "Markah lalai MCQ" : "MCQ default marks"}
+        <input type="number" min={1} max={1000} step={1} placeholder="—" value={parsed[key] ?? ""}
+          onChange={event => {
+            if (event.target.validity.valid) onChange(editMarkSetting(text, key, event.target.value === "" ? null : event.target.valueAsNumber));
+          }} />
+      </label>)}
+    </div>
+    <p className="panel-note">{ms ? "Markah bercetak diutamakan. Kosongkan nilai untuk membiarkan markah tidak diketahui." :
+      "Printed marks take priority. The MCQ default overrides the general default. Leave both blank to keep missing marks unknown."}</p>
+  </>;
 }
 
 function SchemaVisionGradingSetting({value, onChange}: {value: boolean; onChange: (value: boolean) => void}) {

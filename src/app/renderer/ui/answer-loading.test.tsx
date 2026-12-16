@@ -92,6 +92,22 @@ describe("answer composer loading", () => {
     const manual = renderToStaticMarkup(<ReadOnlyAnswerPanel unit={{ ...unit, structureReview: "manual_scheme_required" }} address={{ subjectId: "subject", sessionId: "session", runId: "run", unitId: unit.unitId }} close={() => {}} />);
     expect(manual).toContain("Link the marking scheme using scheme repair");
   });
+  it("keeps unscored correctness separate from numeric MCQ marks", () => {
+    const units = ["a", "b"].map(id => ({ ...emptyUnit(id), choice: { options: [], key: { id: "A" as const, source: "s" } } }));
+    const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: true,
+      state: { running: false, rows: units.map(({ unitId }, index) => ({
+        unitId, revision: 1, state: "committed", code: null, grade: {
+          finalMarks: index ? 2 : null, awardedMarks: index ? 2 : null, effectiveMaximum: index ? 2 : null,
+          schemeMaxMarks: null, confidence: null, items: [], route: { providerId: null, model: null, thinking: null },
+          choiceResult: { selected: "A", correct: "A" }, gradingInputDigest: "fixture", committedAt: 1,
+        },
+      })) }, error: null, running: false, stopping: false, started: false, clearing: false,
+      refresh: vi.fn(), run: vi.fn(), runUnit: vi.fn(), stop: vi.fn(), clear: vi.fn() };
+    const html = renderToStaticMarkup(<GradingControls grading={grading} units={units} />);
+    expect(html).toContain("1 correct of 1 unscored");
+    expect(html).toContain("2/2 graded marks");
+    expect(html).not.toContain("null");
+  });
   it("counts unanswered unkeyed MCQs and counts an answered review only once", () => {
     const units = ["a", "b"].map(id => ({ ...emptyUnit(id), choice: { options: [] } }));
     const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: true, state: { running: false, rows: [

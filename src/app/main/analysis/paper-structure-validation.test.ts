@@ -117,6 +117,38 @@ describe("v5 whole-paper validation",()=>{
     const v=verify(s,{...p,units:[{...p.units[0],scheme:["S1.2"],marks:-1},p.units[1]]});
     expect(v.verified.reviewRegions.map(r=>r.fragmentId)).toEqual([id(s,"Q1.1")]);
   });
+  it("pairs mixed units without marks and only defaults absent allocations", () => {
+    const s = snapshot([
+      page("question", 1, [obs("1", "1. A B", box(0), null), obs("2", "Explain", box(1), null),
+        obs("3", "3. A B", box(2), 4), obs("4", "Show", box(3), null, { marks: { text: "[?]", amounts: [] } })]),
+      page("scheme", 1, [obs(null, "1. B\n3. A", box(0), null), obs("2", "Reason", box(1), null), obs("4", "Proof", box(2), null)]),
+    ]);
+    const mcq = (label: string, id: string) => {
+      const question = ["Q1." + label];
+      return { label, question, scheme: ["S1.1"], choice: {
+        options: ["A", "B"].map(id => ({ id, sources: question })), key: { id, source: "S1.1" },
+      } };
+    };
+    const proposal = { version: 5, inputDigest: s.input.inputDigest, units: [
+      mcq("1", "B"), { label: "2", question: ["Q1.2"], scheme: ["S1.2"], marks: null },
+      { ...mcq("3", "A"), marks: 4 }, { label: "4", question: ["Q1.4"], scheme: ["S1.3"], marks: null },
+    ] };
+    const v = verify(s, proposal);
+    expect(v.errors).toEqual([]);
+    const plain = assembleStructure(s, v.verified);
+    expect(plain.pairing).toBe("paired");
+    expect(plain.units.map(u => u.marks?.maximum)).toEqual([null, null, 4, null]);
+    const configured = assembleStructure({ ...s, markPolicy: { defaultMcqMarks: 1, defaultMarks: 2 } }, v.verified);
+    expect(configured.pairing).toBe("paired");
+    expect(configured.units.map(u => u.unitId)).toEqual(plain.units.map(u => u.unitId));
+    expect(configured.units.map(u => u.marks?.maximum)).toEqual([1, 2, 4, null]);
+    expect(configured.units[0]?.rubric?.marks).toMatchObject({ source: "schema", schemeMaximum: null });
+    const required = assembleStructure({ ...s, markPolicy: { requireMaximumMarks: true } }, v.verified);
+    expect(required.pairing).toBe("paired");
+    expect(required.units[0]?.maximumRequired).toBe(true);
+    proposal.units[0] = mcq("1", "A");
+    expect(assembleStructure(s, verify(s, proposal).verified).pairing).toBe("suspicious");
+  });
   it("emits incomplete grounded units without validation-triggered repair",()=>{
     const {s,p}=simple();
     const v=verify(s,{...p,units:[{...p.units[0],scheme:[],note:"Scheme missing"},{...p.units[1],marks:null}]});

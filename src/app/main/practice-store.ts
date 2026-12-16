@@ -86,11 +86,14 @@ function validRubric(s: Pick<PracticeSnapshot, "unit" | "gradingBlock" | "snapsh
   const v4 = s.snapshotVersion === 4;
   if (s.snapshotVersion !== undefined && !v4 || v4 !== (rubric?.contractVersion === 4) ||
       v4 !== (s.unit.structureRevision !== undefined) || s.unit.structureReview ||
-      v4 && (!SHA.test(s.unit.structureRevision!) || rubric?.completeness !== "complete" || marks?.status !== "resolved" ||
+      v4 && (!SHA.test(s.unit.structureRevision!) || rubric?.completeness !== "complete" ||
+        (marks?.status !== "resolved" && !(marks?.status === "unknown" && s.gradingBlock)) ||
         typeof s.unit.requiresVisualGrading !== "boolean")) return false;
   const mark = (v: unknown) => v === null || typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= 1000;
   if (!marks || !["resolved", "unknown", "conflict"].includes(marks.status) ||
-      !["scheme", "question", "children", "agreement", "manual", "unknown", "practice"].includes(marks.source) ||
+      !["scheme", "question", "children", "agreement", "manual", "unknown", "practice", "schema"].includes(marks.source) ||
+      (marks.source === "schema" && (!v4 || marks.maximum === null || marks.maximum <= 0 ||
+        marks.questionMaximum !== null || marks.schemeMaximum !== null || marks.childrenMaximum !== null)) ||
       (marks.source === "practice" && (!v4 || !s.unit.choice?.key || marks.maximum !== 1 ||
         marks.questionMaximum !== null || marks.schemeMaximum !== null || marks.childrenMaximum !== null)) ||
       ![marks.maximum, marks.questionMaximum, marks.schemeMaximum, marks.childrenMaximum].every(mark) ||
@@ -454,7 +457,7 @@ export class PracticeStore {
       if (kind === "grade") {
         const max = grade!.effectiveMaximum ?? grade!.schemeMaxMarks;
         const expected = card.unit.marks?.status === "resolved" ? card.unit.marks.maximum : null;
-        if (card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !await this.subjectExists(card.liveSubjectId) || max === null || expected !== max || !numericScore(grade!.finalMarks, max))
+        if (card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !await this.subjectExists(card.liveSubjectId) || max === null || grade!.finalMarks === null || expected !== max || !numericScore(grade!.finalMarks, max))
           return fail("Grade is incompatible with the saved question.", E.CONFLICT);
         card.status = grade!.finalMarks === max ? "correct" : "needs-practice";
         if (!card.best || card.best.policy !== policy || card.best.max !== max || grade!.finalMarks > card.best.score)

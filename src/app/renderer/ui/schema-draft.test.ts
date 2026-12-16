@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editSchemaBody, editSchemaLanguage, inspectSchemaDraft, editSchemaVisionGrading } from "./schema-draft.js";
+import { editMarkSetting, editSchemaBody, editSchemaLanguage, inspectSchemaDraft, editSchemaVisionGrading } from "./schema-draft.js";
 
 describe("schema draft", () => {
   it("preserves exact prose, comments and CRLF during language edit", () => {
@@ -25,6 +25,15 @@ describe("schema draft", () => {
     expect(disabled).toBe(enabled.replace('true','false'));
     expect(inspectSchemaDraft(disabled)).toMatchObject({mode:'structured',visionGrading:false});
     expect(inspectSchemaDraft(enabled.replace('true','"true"')).mode).toBe('raw');
+  });
+  it("sets and clears defaults while preserving comments, language and CRLF", () => {
+    const raw = "---\r\nlanguage: ms\r\ndefaultMcqMarks: 3 # key\r\n---\r\nGuide";
+    const text = editMarkSetting(raw, "defaultMcqMarks", 1);
+    expect(text).toBe(raw.replace("3 #", "1 #"));
+    const required = editMarkSetting(text, "requireMaximumMarks", true);
+    expect(inspectSchemaDraft(required)).toMatchObject({ mode: "structured", defaultMcqMarks: 1, requireMaximumMarks: true });
+    expect(inspectSchemaDraft(editMarkSetting(required, "defaultMcqMarks", null))).not.toHaveProperty("defaultMcqMarks");
+    expect(() => editMarkSetting(text, "defaultMarks", 0.5)).toThrow();
   });
   it("preserves header when editing prose", () => {
     expect(editSchemaBody("---\nlanguage: zh-Hant\n---", "# Guide")).toBe("---\nlanguage: zh-Hant\n---\n# Guide");

@@ -2,18 +2,19 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { markSetting, type MarkPolicy } from "@shared/mark-policy.js";
 import { isMap, isScalar, parseDocument } from "yaml";
 import type { AppPaths } from "../paths.js";
 
 export type SchemaSource = "bundled" | "user";
-export interface ParsedSchema {
+export type ParsedSchema = MarkPolicy & {
   readonly schemaId: string;
   readonly language: string;
   readonly visionGrading?: boolean;
   readonly body: string;
   readonly source: SchemaSource;
   readonly digest: string;
-}
+};
 
 export const SCHEMA_ID = /^[a-z0-9][a-z0-9._-]*$/i;
 export const MAX_SCHEMA_BYTES = 512 * 1024;
@@ -47,18 +48,27 @@ export function parseSchemaText(text: string, schemaId: string, source: SchemaSo
   if (!split) return fail("invalid_yaml", "Schema must begin with a closed YAML frontmatter block.");
   const doc = parseDocument(split.frontmatter, { prettyErrors: false, uniqueKeys: true });
   if (doc.errors.length || doc.warnings.length) return fail("invalid_yaml", "Invalid YAML frontmatter.");
-  if (!isMap(doc.contents) || doc.contents.items.length < 1 || doc.contents.items.length > 2) {
-    return fail("missing_field", "Schema frontmatter must contain language and optionally visionGrading.");
+  if (!isMap(doc.contents) || doc.contents.items.length < 1 || doc.contents.items.length > 5) {
+    return fail("missing_field", "Schema frontmatter must contain language and supported settings.");
   }
   const languageField = doc.contents.items.find(({key}) => isScalar(key) && key.value === "language");
   if (!languageField) return fail("missing_field", "Schema language is required.");
   const { key, value } = languageField;
+  const policy: MarkPolicy = {};
   let visionGrading: boolean | undefined;
   for (const field of doc.contents.items) {
     if (field === languageField) continue;
     const {key, value} = field;
-    if (!isScalar(key) || key.value !== "visionGrading" || key.tag || key.anchor)
+    if (!isScalar(key) || key.tag || key.anchor)
       return fail("missing_field", "Schema frontmatter contains an unsupported field.");
+    if (key.value !== "visionGrading") {
+      if (!["defaultMarks", "defaultMcqMarks", "requireMaximumMarks"].includes(String(key.value)))
+        return fail("missing_field", "Schema frontmatter contains an unsupported field.");
+      const setting = isScalar(value) && !value.anchor && !value.tag && markSetting(key.value, value.value);
+      if (!setting) return fail("invalid_policy", "Use a supported setting, a boolean for requireMaximumMarks and whole default marks from 1 to 1000.");
+      Object.assign(policy, setting);
+      continue;
+    }
     if (!isScalar(value) || typeof value.value !== "boolean" || value.tag || value.anchor)
       return fail("invalid_policy", "Schema visionGrading must be a boolean.");
     visionGrading = value.value;
@@ -72,7 +82,7 @@ export function parseSchemaText(text: string, schemaId: string, source: SchemaSo
   try { language = new Intl.Locale(value.value).toString(); }
   catch { return fail("invalid_policy", "Schema language must be a single valid BCP-47 language tag."); }
   return {
-    schemaId, language, body: split.body, source,
+    schemaId, language, body: split.body, source, ...policy,
     ...(visionGrading === undefined ? {} : { visionGrading }),
     digest: createHash("sha256").update(text, "utf8").digest("hex"),
   };

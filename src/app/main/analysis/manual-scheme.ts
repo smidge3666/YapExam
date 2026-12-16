@@ -80,11 +80,12 @@ function resolveManualV4(unit: GradableUnit): GradableUnit {
     typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER);
   const conflict = evidence?.status === "conflict" || new Set(observations).size > 1;
   const override = unit.manualScheme!.confirmMaximumConflict === true && isMark(schemeMaximum);
-  const maximum = conflict && !override ? null : override ? schemeMaximum : observations[0] ?? null;
+  const fallback = evidence?.source === "schema" ? evidence.maximum : null;
+  const maximum = conflict && !override ? null : override ? schemeMaximum : observations[0] ?? fallback;
   const status = conflict && !override ? "conflict" : maximum === null ? "unknown" : "resolved";
   const marks: MaximumResolution = { status, maximum, questionMaximum, schemeMaximum, childrenMaximum,
     source: status !== "resolved" ? "unknown" : override ? "manual" : observations.length > 1 ? "agreement" :
-      schemeMaximum !== null ? "manual" : questionMaximum !== null ? "question" : "children" };
+      schemeMaximum !== null ? "manual" : questionMaximum !== null ? "question" : childrenMaximum !== null ? "children" : "schema" };
   const active: GradableUnit = { ...unit, marks: { ...marks, children: unit.marks?.children ?? [], shared: unit.marks?.shared ?? false },
     rubric: { ...unit.rubric!, marks } };
   if (active.rubric?.completeness === "complete" && status === "resolved" && isMark(maximum)) {

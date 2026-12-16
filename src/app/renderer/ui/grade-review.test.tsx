@@ -54,6 +54,14 @@ describe("saved grade review", () => {
     expect(html).toContain("Carbon dioxide identified; chlorophyll missing.");
     expect(html).not.toContain("private-digest");
   });
+  it("renders correctness without an invented score or mark breakdown", () => {
+    const grade = { ...row.grade!, choiceResult: { selected: "A", correct: "C" }, finalMarks: null,
+      awardedMarks: null, effectiveMaximum: null, schemeMaxMarks: null, items: [] };
+    const html = render("en", 4, { ...row, grade });
+    expect(html).toContain("Incorrect");
+    expect(html).not.toMatch(/null|0\/|grade-items/);
+    expect(render("ms", 4, { ...row, grade })).toContain("Salah");
+  });
   it("omits the denominator when the printed maximum is unknown", () => {
     const html = render("en", 4, { ...row, grade: { ...row.grade!, schemeMaxMarks: null } });
     expect(html).toContain('data-testid="grade-score">2</strong>');

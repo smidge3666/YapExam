@@ -192,6 +192,7 @@ function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof
   if(!stimulusRegions.length && retainsRubric && base?.stimulusSources)
     unit.stimulusSources=structuredClone(base.stimulusSources);
   if(retainsRubric && correction.contextComplete){
+    if (base?.maximumRequired) unit.maximumRequired = true;
     unit.rubric=structuredClone(base!.rubric!);
     if(base!.schemeRegions)unit.schemeRegions=structuredClone(base!.schemeRegions);
     if(base!.schemePages)unit.schemePages=[...base!.schemePages];
@@ -200,9 +201,10 @@ function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof
     // scheme confirmation can resolve conflicts, not a guessed automatic value.
     const q=content.questionMarks,s=unit.rubric.marks.schemeMaximum;
     const conflict=q!==null&&s!==null&&q!==s;
-    const maximum=conflict?null:s??q;
+    const fallback = base?.marks?.source === "schema" ? base.marks.maximum : null;
+    const maximum=conflict?null:s??q??fallback;
     const status=conflict?"conflict":maximum===null?"unknown":"resolved";
-    const marks={status,maximum,source:status!=="resolved"?"unknown":q!==null&&s!==null?"agreement":s!==null?"scheme":"question",
+    const marks={status,maximum,source:status!=="resolved"?"unknown":q!==null&&s!==null?"agreement":s!==null?"scheme":q!==null?"question":"schema",
       questionMaximum:q,schemeMaximum:s,childrenMaximum:null} as const;
     unit.rubric={...unit.rubric,marks};
     unit.marks={...marks,children:[],shared:false};
@@ -258,7 +260,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
   // Detach the JSON-safe projection before editing or returning units.
   const automatic=projection.units.filter(u=>!removed.has(u.unitId)).map(u=>JSON.parse(JSON.stringify(u)) as GradableUnit);
   const objective = manifest.paperType === "objective";
-  const observed = objective ? [...pageMap.values()].flatMap(p => p.observation?.fragments ?? []) : [];
+  const observed = objective || automatic.some(u => u.choice) ? [...pageMap.values()].flatMap(p => p.observation?.fragments ?? []) : [];
   const byId = new Map(observed.map(f => [f.fragmentId, f]));
   // Older projections discarded the key for a struck-out answer even when the
   // Formatter correctly identified its replacement. Recover only that original
@@ -302,7 +304,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
           !base.schemeRegions?.some(r => r.fragmentId === key.source) ||
           !options.every(o => o.sources.every(id => ids.has(id)))) base.choice = { options };
     }
-    if (objective && base.choice) {
+    if (base.choice) {
       const refs = [...base.fragments, ...base.stimulusSources ?? [], ...base.answerSpaces ?? [], ...base.schemeRegions ?? []];
       objectiveScore(base, refs.some(r => byId.get(r.fragmentId ?? "")?.marks !== null));
     }
