@@ -94,7 +94,6 @@ type AnalysisChannels = Pick<
     | "questionRepair:read"
     | "questionRepair:apply"
     | "questionRepair:restore"
-    | "schemeRepair:prepare"
     | "schemeRepair:read"
     | "schemeRepair:apply"
     | "schemeRepair:restore"
@@ -293,10 +292,6 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   handle("questionRepair:restore", async (request,peer) => {
     if (!peer || !peer.isLive()) throw appError(E.INVALID,"Request denied.");
     await sessionService.changeQuestionRepair(request,peer.id,true);
-  });
-  handle("schemeRepair:prepare", async (request, peer) => {
-    if (!peer || !peer.isLive()) throw appError(E.INVALID, "Request denied.");
-    return sessionService.prepareSchemeRepair(request, peer.id);
   });
   handle("schemeRepair:read", async (request, peer) => {
     if (!peer || !peer.isLive()) throw appError(E.INVALID, "Request denied.");

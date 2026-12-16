@@ -148,6 +148,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   // removal bypasses this retention, so reader teardown barriers are unchanged.
   useLayoutEffect(() => {
     if (!hasSchemePane) {
+      if (activePanel === "scheme") onPanelChange(null);
       repairWasClosed.current = false;
       setSchemeRetained(false);
       setRepairTarget(null);
@@ -173,7 +174,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     }
     const timer = window.setTimeout(release, animationDuration(280, animationSpeed));
     return () => window.clearTimeout(timer);
-  }, [schemeOpen, hasSchemePane, schemeRetained, repairTarget, animationSpeed]);
+  }, [activePanel, onPanelChange, schemeOpen, hasSchemePane, schemeRetained, repairTarget, animationSpeed]);
   const questionRepairAllowed = !!overlay?.runId && (overlay.status === "complete" || overlay.status === "complete_with_failures" || !!overlay.structure && overlay.structure.state === "interrupted" && overlay.status === "stopped") && (!overlay.structure || structureAllowsUnits(overlay.structure) || overlay.structure.state === "interrupted") && !repairBlocked && !practiceSelection && !!onRepairChanged;
   const questionRepair = useQuestionRepair({ runId: overlay?.runId ?? null, subjectId, sessionId: session.id, sourceHash: session.questionPdf?.sha256, blocked: !questionRepairAllowed, onChanged: onRepairChanged });
   const reviewRepairAllowed = questionRepairAllowed && overlay?.structure?.reviewRegions.some(region => region.slot === "question" && reviewRegionRepairable(overlay.structure, region, overlay.units));

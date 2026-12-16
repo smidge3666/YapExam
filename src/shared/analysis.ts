@@ -109,7 +109,11 @@ export type SchemeContent = { schemeText: string; schemeMaxMarks: number | null 
 export type ManualScheme = { entry?: "text" | "choice"; revision: string; regions: SchemeRegion[]; content: SchemeContent; requiresVisualGrading?: boolean; confirmMaximumConflict?: boolean };
 export type SchemeRead = import("./voice.js").AnswerAddress & { pieces: (SchemeRegion & { bytes: ArrayBuffer; pixelWidth: number; pixelHeight: number })[] };
 export type SchemePreview = { previewId: string; content: SchemeContent; requiresVisualGrading?: boolean };
-export type SchemeApply = import("./voice.js").AnswerAddress & { previewId: string; content: SchemeContent; confirmMaximumConflict?: boolean };
+export type SchemeEdit = { content: SchemeContent } & (
+  | { previewId: string; entry?: never; structureRevision?: never }
+  | { entry: "text" | "choice"; structureRevision: string; previewId?: never }
+);
+export type SchemeApply = import("./voice.js").AnswerAddress & SchemeEdit & { confirmMaximumConflict?: boolean };
 export type QuestionRepairAddress = Omit<import("./voice.js").AnswerAddress, "unitId"> & { unitId: string | null };
 export type QuestionContent = { printedUnitId: string; questionText: string; questionMarks: number | null };
 export type QuestionRead = QuestionRepairAddress & { pieces: SchemeRead["pieces"]; stimulusPieces?: SchemeRead["pieces"]; answerSpaceRegions?: SchemeRegion[] };

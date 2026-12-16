@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import type { SchemeContent, SchemePreview, SchemeRead, SchemeRegion } from "@shared/analysis.js";
+import type { SchemeContent, SchemeEdit, SchemeRead, SchemeRegion } from "@shared/analysis.js";
 import { availableChoices, type GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress } from "@shared/voice.js";
 import { questionPdfUrl, schemePdfUrl } from "@shared/pdf-viewer.js";
@@ -310,9 +310,9 @@ export function useSchemeRepair({
   const [selecting, setSelecting] = useState(false);
   const [regions, setRegions] = useState<SchemeRegion[] | null>(null);
   const [pieces, setPieces] = useState<Piece[]>([]);
-  const [preview, setPreview] = useState<SchemePreview | null>(null);
+  const [preview, setPreview] = useState<SchemeEdit | null>(null);
   const [confirmed, setConfirmed] = useState(false);
-  const [busy, setBusy] = useState<"prepare" | "crop" | "read" | "save" | null>(null);
+  const [busy, setBusy] = useState<"crop" | "read" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
   const revision = useRef(0);
@@ -346,19 +346,30 @@ export function useSchemeRepair({
       if (isCurrent(id)) setBusy(null);
     }
   };
-  const read = async (direct = false) => {
-    if (blocked || busy || (!direct && (!pieces.length || pieces.length !== regions?.length))) return;
-    if (direct) reset();
+  const openEditor = () => {
+    if (blocked || busy) return;
+    reset();
+    const structureRevision = unit.structureRevision ?? unit.legacySchemeRevision;
+    if (!structureRevision) { setError(t.failed); return; }
+    setPreview({
+      entry: unit.choice ? "choice" : "text", structureRevision,
+      content: {
+        schemeText: unit.choice ? unit.choice.key?.id ?? "" : unit.rubric?.schemeText ?? "",
+        schemeMaxMarks: unit.marks?.schemeMaximum ?? unit.marks?.questionMaximum ?? unit.marks?.childrenMaximum ?? null,
+      },
+    });
+  };
+  const read = async () => {
+    if (blocked || busy || !pieces.length || pieces.length !== regions?.length) return;
     const id = ++revision.current;
-    setBusy(direct ? "prepare" : "read"); setError(null); setPreview(null); setConfirmed(false);
+    setBusy("read"); setError(null); setPreview(null); setConfirmed(false);
     try {
-      const result = direct ? await window.harness["schemeRepair:prepare"](address)
-        : await window.harness["schemeRepair:read"]({ ...address, pieces });
+      const result = await window.harness["schemeRepair:read"]({ ...address, pieces });
       if (!isCurrent(id)) return;
-      if (result.ok) setPreview(result.value);
-      else setError(direct ? result.error.message : `${t.readError} ${result.error.message}`);
+      if (result.ok) setPreview({ previewId: result.value.previewId, content: result.value.content });
+      else setError(`${t.readError} ${result.error.message}`);
     } catch {
-      if (isCurrent(id)) setError(direct ? t.failed : t.readError);
+      if (isCurrent(id)) setError(t.readError);
     } finally {
       if (isCurrent(id)) setBusy(null);
     }
@@ -376,7 +387,7 @@ export function useSchemeRepair({
     try {
       const result = restore
         ? await window.harness["schemeRepair:restore"](address)
-        : await window.harness["schemeRepair:apply"]({ ...address, previewId: preview!.previewId, content: preview!.content, confirmMaximumConflict: confirmed });
+        : await window.harness["schemeRepair:apply"]({ ...address, ...preview!, confirmMaximumConflict: confirmed });
       if (!result.ok) { if (isCurrent(id)) setError(result.error.message); return; }
       // The mutation was committed, so refresh the authoritative views even if this pane has closed.
       await onChanged();
@@ -394,11 +405,11 @@ export function useSchemeRepair({
     onSelect: selected => void onSelect(selected), onCancel: reset,
   };
   const displayLabel = unit.printedUnitId ?? unit.unitId;
-  const direct = !!preview && !regions;
+  const direct = !!preview?.entry;
   const controls = <section className="scheme-repair" data-standalone={!hasPdf || undefined} aria-label={t.title(displayLabel)}>
     <header><strong>{t.title(displayLabel)}</strong><span>{saved?.entry ? t.direct : saved ? t.manual(pageLabel(sourcePages)) : sourcePages.length ? t.automatic(pageLabel(sourcePages)) : t.unlinked}</span></header>
     <div className="scheme-repair-actions">
-      <button type="button" className="secondary-button" disabled={blocked || !!busy || direct} onClick={() => void read(true)}>{unit.choice ? t.pick : t.write}</button>
+      <button type="button" className="secondary-button" disabled={blocked || !!busy || direct} onClick={openEditor}>{unit.choice ? t.pick : t.write}</button>
       {hasPdf && <button type="button" className="secondary-button" disabled={blocked || busy === "save" || selecting} onClick={select}>{regions ? t.redraw : t.select}</button>}
       {hasPdf && <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length} onClick={() => void read()}>{t.read}</button>}
       {saved && <button type="button" className="secondary-button" disabled={blocked || !!busy} onClick={() => void save(true)}>{t.restore}</button>}
@@ -406,7 +417,7 @@ export function useSchemeRepair({
     </div>
     {blocked && <p role="status">{t.blocked}</p>}
     {selecting && !blocked && <p role="status">{t.guidance}</p>}
-    {busy && <p role="status">{busy === "prepare" ? t.preparing : busy === "crop" ? t.rendering : busy === "read" ? t.reading : t.saving}</p>}
+    {busy && <p role="status">{busy === "crop" ? t.rendering : busy === "read" ? t.reading : t.saving}</p>}
     {error && <p role="alert" className="scheme-repair-error">{error}</p>}
     {changed && <p role="status">{t.gradeAgain}</p>}
     <div className="scheme-repair-detail">

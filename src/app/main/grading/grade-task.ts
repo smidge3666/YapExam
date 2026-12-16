@@ -4,7 +4,7 @@ import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import { E } from "@shared/errors.js";
 import type { Box, PageAnalysis, PaperSlot, StoredGrade, GradeAttemptState, GradeRow, GradingState } from "@shared/analysis.js";
 import type { StoredAnswer } from "@shared/voice.js";
-import { availableChoices, isDirectScheme, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, choiceAnswerRevision, isDirectChoiceKey, isDirectScheme, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
 import { loadDefinitionHelpers } from "../durable.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc, type PageDoc } from "../analysis/analysis-docs.js";
 import { pageDocKey, pageKeyFor } from "../analysis/run-manifest.js";
@@ -543,16 +543,13 @@ export class GradeService {
     requireGrade(confirmedForGrading(paper, unit), E.GRADE_UNCONFIRMED);
     if (unit.choice || answer.inputBasis === "choice") {
       const choice = unit.choice;
-      const manual = unit.manualScheme;
-      const direct = manual?.entry === "choice" && isDirectScheme(unit) &&
-        choice?.key?.source === manual.revision && choice.key.id === manual.content.schemeText;
       if (!choice?.key || !isChoice(choice.key.id) || !availableChoices(choice).includes(choice.key.id) ||
           new Set(choice.options.map(o => o.id)).size !== choice.options.length ||
           !choice.options.every(o => isChoice(o.id) && o.sources.length) ||
-          (!direct && (manual || unit.manualQuestion || !choice.options.length ||
+          (!isDirectChoiceKey(unit) && (unit.manualScheme || unit.manualQuestion || !choice.options.length ||
             !unit.schemeRegions?.some(r => r.fragmentId === choice.key!.source))))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "No unique, verified answer key for this question.");
-      if (answer.inputBasis !== "choice" || answer.choiceRevision !== (unit.choiceAnswerRevision ?? unit.structureRevision) ||
+      if (answer.inputBasis !== "choice" || answer.choiceRevision !== choiceAnswerRevision(unit) ||
           !isChoice(answer.finalText) || !availableChoices(choice).includes(answer.finalText))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "Check your selection against the current question.");
       const { maximum } = prepareGradeEvidence(unit, answer);

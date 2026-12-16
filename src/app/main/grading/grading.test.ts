@@ -1454,12 +1454,14 @@ describe("5b pinned SQLite grading lifecycle", () => {
     const address = { ...ids, unitId };
     await saveKeyedChoice(f, unitId);
     f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
-    const preview = await f.service().prepareSchemeRepair(address, 9);
-    expect(preview.content).toEqual({ schemeText: keyed ? "B" : "", schemeMaxMarks: 1 });
-    const apply = (schemeText: string) => f.service().changeSchemeRepair({ ...address, previewId: preview.previewId,
-      content: { ...preview.content, schemeText } }, 9, false);
+    const unit = await f.service().readUnit(ids.subjectId, ids.sessionId, unitId);
+    const apply = (schemeText: string, entry: "choice" | "text" = "choice") => f.service().changeSchemeRepair({
+      ...address, entry, structureRevision: unit!.structureRevision!, content: { schemeText, schemeMaxMarks: 1 },
+    }, 9, false);
+    await expect(apply("A", "text")).rejects.toThrow(/changed/);
     await expect(apply(keyed ? "C" : "A/B")).rejects.toThrow(/valid answer key/);
     await apply("A");
+    await expect(apply("B")).rejects.toThrow(/changed/);
     const result = await f.grading().startUnit(ids.runId, unitId, 1, true);
     expect(result.rows[0]?.grade).toMatchObject({ choiceResult: { selected: "B", correct: "A" }, finalMarks: 0 });
     await f.reopen();

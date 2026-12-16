@@ -65,15 +65,15 @@ async function fixture(matched = false, withScheme = true) {
 describe("manual scheme repair session boundary", () => {
   it("writes, validates and restores a local rubric on a question-only run", async () => {
     const f = await fixture(false, false);
-    const preview = await f.service.prepareSchemeRepair(address, sender);
-    expect(preview.content).toEqual({ schemeText: "", schemeMaxMarks: 2 });
-    const apply = (content: SchemeContent) => f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content }, sender, false);
+    const structureRevision = (await f.read())!.legacySchemeRevision!;
+    const apply = (content: SchemeContent, entry: "text" | "choice" = "text") =>
+      f.service.changeSchemeRepair({ ...address, entry, structureRevision, content }, sender, false);
+    await expect(apply(edited, "choice")).rejects.toThrow(/changed/);
     await expect(apply({ ...edited, schemeMaxMarks: 1.5 })).rejects.toThrow();
     await expect(apply({ ...edited, schemeMaxMarks: 3 })).rejects.toThrow(/Confirm/);
     await apply(edited);
-    expect(await f.read()).toMatchObject({ manualScheme: { entry: "text", regions: [], content: edited }, marks: { maximum: 2 } });
-    await expect(apply(edited)).rejects.toThrow();
-    expect((await f.service.prepareSchemeRepair(address, sender)).content).toEqual(edited);
+    expect(await f.read()).toMatchObject({ manualScheme: { entry: "text", regions: [], requiresVisualGrading: false, content: edited }, marks: { maximum: 2 } });
+    await expect(apply(edited)).rejects.toThrow(/changed/);
     await f.service.changeSchemeRepair(address, sender, true);
     expect((await f.read())?.manualScheme).toBeUndefined();
     const invoke = vi.fn();

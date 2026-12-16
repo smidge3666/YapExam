@@ -21,6 +21,15 @@ export function isDirectScheme(unit: GradableUnit): boolean {
     manual.content.schemeText === unit.rubric?.schemeText;
 }
 
+export const choiceAnswerRevision = (unit: GradableUnit) => unit.choiceAnswerRevision ?? unit.structureRevision;
+
+export function isDirectChoiceKey(unit: GradableUnit): boolean {
+  const manual = unit.manualScheme;
+  const key = unit.choice?.key;
+  return manual?.entry === "choice" && isDirectScheme(unit) &&
+    key?.source === manual.revision && key.id === manual.content.schemeText;
+}
+
 export type GradableUnit = {
   /** Only single-choice units. Empty evidence is permitted for a forced objective paper. */
   choice?: ChoiceEvidence;
@@ -28,6 +37,8 @@ export type GradableUnit = {
   /** v4 ambiguity retains the old answer address, but may not be graded or captured. */
   structureReview?: string;
   structureRevision?: string;
+  /** Read-only edit guard for legacy runs without a v4 structure revision. */
+  legacySchemeRevision?: string;
   /** Stable answer identity across direct key edits. Writes still require structureRevision. */
   choiceAnswerRevision?: string;
   sectionTag: string;

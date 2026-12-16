@@ -37,9 +37,6 @@ export function validateSchemeContent(raw: unknown, version: ExtractionVersion =
   check(v.schemeMaxMarks === null || isMark(v.schemeMaxMarks), message);
   return { schemeText: v.schemeText, schemeMaxMarks: v.schemeMaxMarks };
 }
-export function validateEditedScheme(raw: unknown, _preview: SchemeContent, version: ExtractionVersion = 3): SchemeContent {
-  return validateSchemeContent(raw, version);
-}
 export function parseSchemeReply(text: string, unitId: string, version: ExtractionVersion = 3): SchemeContent & { requiresVisualGrading: boolean } {
   let raw: unknown;
   try { check(text.length <= 512_000, "Vision result is too large."); raw = JSON.parse(text); }

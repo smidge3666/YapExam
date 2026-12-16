@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, TaskId, Tx } from "@earendil-works/pi-durable";
 import { E } from "@shared/errors.js";
-import { availableChoices, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, choiceAnswerRevision, type GradableUnit } from "@shared/gradable-unit.js";
 import type { DeepgramProfile, SubjectSettings } from "@shared/types.js";
 import type * as V from "@shared/voice.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc } from "../analysis/analysis-docs.js";
@@ -973,7 +973,7 @@ export class AnswerService {
       if (this.#manualUnitBusy(req)) throw busy();
       const digest = createHash("sha256").update(JSON.stringify(["choice", req.choice, req.expectedRevision, req.structureRevision])).digest("hex");
       const receipt = await this.#commitAnswer(peer, req, digest, unit, "choice", async () => ({
-        inputBasis: "choice", choiceRevision: unit.choiceAnswerRevision ?? req.structureRevision, finalText: req.choice ?? "",
+        inputBasis: "choice", choiceRevision: choiceAnswerRevision(unit), finalText: req.choice ?? "",
         rawTranscript: "", segments: [], normalizedText: null, formatId: null, language: null,
       }));
       return { unitId: receipt.unitId, revision: receipt.revision, answered: req.choice !== null };

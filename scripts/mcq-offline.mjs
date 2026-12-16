@@ -189,6 +189,9 @@ try {
       await poll("document.querySelectorAll('.scheme-key-options button').length===3","restricted manual keys");
       await click("A",".scheme-key-options");
       await click("Use for 2");
+      await poll("document.querySelector('.scheme-repair')?.innerText.includes('Restore automatic match')","saved direct key");
+      const staleKey = { ...addr(other), entry:"choice", structureRevision:other.structureRevision, content:{schemeText:"B",schemeMaxMarks:null} };
+      assert.equal(await evaluate("window.harness['schemeRepair:apply']("+JSON.stringify(staleKey)+").then(r=>r.ok)"),false);
       await click("Restore automatic match");
       await poll("!document.querySelector('.scheme-repair')?.innerText.includes('Restore automatic match')","restored key");
       await click("Cancel",".scheme-repair");

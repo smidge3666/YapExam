@@ -634,6 +634,9 @@ async function main(profile, launch, stop, loop) {
     await poll("document.querySelector('.scheme-repair textarea')?.value === ''", "empty manual editor");
     await type(".scheme-repair textarea", "**Local rubric**");
     await apply(ids[2]);
+    const staleEdit = { ...address(ids[2]), entry: "text", structureRevision: original[2].structureRevision ?? original[2].legacySchemeRevision, content: repaired };
+    assert.ok(staleEdit.structureRevision);
+    assert.equal((await ev("window.harness['schemeRepair:apply'](" + JSON.stringify(staleEdit) + ")")).ok, false);
     await button("Write manually");
     await poll("document.querySelector('.scheme-repair textarea')?.value === '**Local rubric**'", "manual rubric prefilled");
     await restore(ids[2]);
