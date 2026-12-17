@@ -1325,8 +1325,8 @@ export class SessionAnalysisService {
         caller: input.deps.caller ?? createPageModelCaller(input.resolveApiKey),
         requestBitmap: (request: Parameters<PageTaskDeps["requestBitmap"]>[0], signal) => rasterQueue(request.slot, signal, () => {
           // Publish the request first so a renderer receiver can answer it, then wait for
-          // THAT renderer's reply. Automatic and explicit retries always fall back to lossless PNG.
-          const format: AnalysisImageFormat = request.isRetry ? "png" : (this.#sessions.get(key)?.analysisEncoding ?? "png");
+          // THAT renderer's reply. Transient retries may retain the session's scan format.
+          const format: AnalysisImageFormat = request.forcePng ? "png" : (this.#sessions.get(key)?.analysisEncoding ?? "png");
           const profile = resolveAnalysisEncodingProfile(format);
           const { imageBytesCap, ...encoding } = profile;
           const bound = { ...request, encoding, imageBytesCap };

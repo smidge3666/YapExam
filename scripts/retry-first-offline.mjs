@@ -42,14 +42,19 @@ const server=createServer(async(req,res)=>{
     }
     assert.equal(meta.version,4);
     const target=key(meta.slot,meta.pageNumber);
+    const imageFormats=[];
     const images=parts.filter(p=>p.type==="image_url").map(p=>{
       const uri=typeof p.image_url==="string"?p.image_url:p.image_url.url;
-      const match=/^data:image\/(?:png|webp);base64,(.+)$/.exec(uri);
+      const match=/^data:(image\/(?:png|webp));base64,(.+)$/.exec(uri);
       assert.ok(match,"image data URI");
-      return hash(Buffer.from(match[1],"base64"));
+      imageFormats.push(match[1]);
+      return hash(Buffer.from(match[2],"base64"));
     });
     const labels=texts.slice(1).map(p=>JSON.parse(p.text));
-    calls.push({mode,target,meta,labels,images});
+    calls.push({mode,target,meta,labels,images,imageFormats});
+    if(mode==="fresh"&&target==="q:02"&&calls.filter(c=>c.mode==="fresh"&&c.target===target).length===1){
+      res.writeHead(429,{"content-type":"application/json","retry-after":"1"}).end(JSON.stringify({error:{message:"synthetic transient limit"}}));return;
+    }
     if(mode==="initial"&&failed.includes(target)){
       res.writeHead(401,{"content-type":"application/json"}).end(JSON.stringify({error:{message:"synthetic terminal failure"}}));return;
     }
@@ -157,6 +162,7 @@ try {
       assert.ok(Object.values(await snapshot(failed)).every(p=>p?.status==="committed"&&p.runId===runId));
       assert.deepEqual(errors,[]);
       console.log("PASS Retry only failed targets with exactly one target image per request; same run and unchanged committed page records");
+      await value("settings:updateAnalysisPreferences",{analysisImageFormat:"webp"});
       mode="fresh";
       await click(action,"Analyze all again");
       await poll("Boolean(document.querySelector('.modal[role=dialog] .confirm-summary'))","full rerun confirmation");
@@ -164,7 +170,12 @@ try {
       await click(modal,"Start analysis");
       const fresh=await eventually(async()=>{const s=await state();return s.status==="complete"&&s.runId!==runId?s:null;},"fresh run settled",25000);
       assert.notEqual(fresh.runId,runId);
-      assert.deepEqual(calls.filter(c=>c.mode==="fresh").map(c=>c.target).sort(),[...selected].sort());
+      const freshCalls=calls.filter(c=>c.mode==="fresh");
+      assert.deepEqual(freshCalls.map(c=>c.target).sort(),[...selected,"q:02"].sort());
+      const transient=freshCalls.filter(c=>c.target==="q:02");
+      assert.deepEqual(transient.map(c=>c.imageFormats),[["image/webp"],["image/webp"]]);
+      assert.deepEqual(transient[0].images,transient[1].images,"rate-limit retry keeps the exact WebP bytes");
+      console.log("PASS real loopback 429 retries exactly once with the same WebP bytes");
       console.log("PASS confirmed Analyze all again creates a fresh run and dispatches all selected pages");
     }finally{page.close();}
   });
