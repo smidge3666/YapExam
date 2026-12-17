@@ -485,12 +485,25 @@ export class GradeService {
     this.deps.notify(code, uncertain, unitId);
   }
   #check() { requireGrade(!this.#closing && !this.#unsafe && this.deps.available()); }
-  async #paper(runId: string, tx?: Tx, knownKeys?: string[], allowSchemaMismatch = false): Promise<Paper> {
-    this.#check();
+  async #manifest(runId: string, tx?: Tx) {
     const manifest = tx ? await tx.doc(AnalysisManifestDoc) : await this.#h.snapshot(AnalysisManifestDoc, ctx);
     requireGrade(manifest?.runId === runId && (isFinalAnalysis(manifest) || manifest.status === "stopped"));
     if (manifest.extractionVersion === 4) requireGrade(isFinalAnalysis(manifest) &&
       (manifest.structure?.state === "ready" || manifest.structure?.state === "review"), E.GRADE_UNCONFIRMED);
+    return manifest;
+  }
+  async #paperUnits(manifest: ManifestDoc, runId: string, tx?: Tx, knownKeys?: string[]) {
+    const pages: PageAnalysis[] = [];
+    for (const key of knownKeys ? manifest.pageKeys.filter(key => knownKeys.includes(key)) : manifest.pageKeys) {
+      const page = tx ? await tx.doc(PageAnalysisDoc, pageDocKey(runId, key), key) : await this.#h.snapshot(PageAnalysisDoc, pageDocKey(runId, key), ctx);
+      if (page?.status === "committed" && page.runId === runId) pages.push(JSON.parse(JSON.stringify(page)) as PageAnalysis);
+    }
+    const { units } = await projectCommittedUnits(manifest, pages, this.#h, ctx, tx);
+    return { pages, units: manifest.extractionVersion === 4 ? units : units.filter(u => u.fragments.length > 0) };
+  }
+  async #paper(runId: string, tx?: Tx, knownKeys?: string[], allowSchemaMismatch = false): Promise<Paper> {
+    this.#check();
+    const manifest = await this.#manifest(runId, tx);
     if (manifest.status === "stopped" && !tx) {
       const inspection = await this.#h.inspect(ctx);
       requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
@@ -505,17 +518,10 @@ export class GradeService {
     // a previously committed grade for read-only display.
     const schemaId = pinned?.schemaId ?? null;
     const loaded = pinned ? { schema: pinned, schemaDigest: pinned.digest } : null;
-    const pages: PageAnalysis[] = [];
-    for (const key of manifest.pageKeys) {
-      if (tx && !knownKeys?.includes(key)) continue;
-      const page = tx ? await tx.doc(PageAnalysisDoc, pageDocKey(runId, key), key) : await this.#h.snapshot(PageAnalysisDoc, pageDocKey(runId, key), ctx);
-      if (page?.status === "committed" && page.runId === runId) pages.push(JSON.parse(JSON.stringify(page)) as PageAnalysis);
-    }
-    const { units } = await projectCommittedUnits(manifest, pages, this.#h, ctx, tx);
+    const { pages, units } = await this.#paperUnits(manifest, runId, tx, knownKeys);
     const schemaCurrent = schemaMatched || (mayRunWithoutSchema && units.some(unit => unit.choice));
     requireGrade(allowSchemaMismatch || schemaCurrent, E.GRADE_SCHEMA);
-    return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages,
-      units: manifest.extractionVersion === 4 ? units : units.filter(u => u.fragments.length > 0), schemaId, loaded, schemaCurrent };
+    return { manifest: JSON.parse(JSON.stringify(manifest)) as ManifestDoc, pages, units, schemaId, loaded, schemaCurrent };
   }
   #inputs(paper: Paper, unit: GradableUnit, answer: StoredAnswer) {
     requireGrade(paper.schemaId && paper.loaded, E.GRADE_SCHEMA);
@@ -680,17 +686,22 @@ export class GradeService {
     job.done = this.#run(runId, job, retryUnitId).catch(error => { this.#notice(failure(error)); throw error; }).finally(() => { this.#job = undefined; });
     return job.done;
   }
-  /** Freeze submitted revisions at the batch boundary, never capturing later edits. */
-  #captureTargets(first: Paper, job: Job) {
+  /** Queue a local writer snapshot before any asynchronous preflight, so
+   * saves accepted after Start cannot enter the batch. No schema I/O here. */
+  #captureTargets(job: Job) {
     return this.#h.commit(async tx => {
       const revisions = new Map<string, number>();
-      for (const { unitId } of first.units) {
+      if (job.stopped || job.controller.signal.aborted || this.#closing) return revisions;
+      const manifest = await this.#manifest(job.runId, tx);
+      const { units } = await this.#paperUnits(manifest, job.runId, tx);
+      for (const { unitId } of units) {
         if (job.stopped || job.controller.signal.aborted || this.#closing) break;
         if (job.retryUnitId && unitId !== job.retryUnitId) continue;
         const address = { runId: job.runId, unitId };
         const answer = (await tx.doc(AnswerDoc, answerKey(address), address)).current;
-        if (job.expectedAnswerRevision !== undefined) requireGrade(answer?.revision === job.expectedAnswerRevision);
-        if (answer?.answered) revisions.set(unitId, answer.revision);
+        // A targeted request still verifies its explicit revision even if
+        // that revision is a cleared answer, which itself cannot be graded.
+        if (answer && (answer.answered || job.expectedAnswerRevision !== undefined)) revisions.set(unitId, answer.revision);
       }
       return revisions;
     }, ctx);
@@ -740,6 +751,7 @@ export class GradeService {
     }, ctx);
   }
   async #run(runId: string, job: Job, retryUnitId?: string): Promise<GradingState> {
+    const revisions = await this.#captureTargets(job);
     requireGrade(!await this.deps.stale());
     const inspection = await this.#h.inspect(ctx);
     requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
@@ -749,7 +761,8 @@ export class GradeService {
     // The automatic path must never fall through to the provider-backed grader.
     if (job.choiceOnly) requireGrade(target?.choice);
     if (target && !target.choice) requireGrade(first.loaded, E.GRADE_SCHEMA);
-    const revisions = await this.#captureTargets(first, job);
+    if (target && !job.stopped && job.expectedAnswerRevision !== undefined)
+      requireGrade(revisions.get(target.unitId) === job.expectedAnswerRevision);
     await this.#compareChoices(first, job, revisions);
     if (job.choiceOnly || !first.loaded) {
       const rows = this.#closing ? [] : await this.#rows(runId);

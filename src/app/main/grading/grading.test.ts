@@ -814,6 +814,48 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect((await started).rows[0]).toEqual(row);
     expect(f.requests).toHaveLength(2);
   });
+  it.each([true, false])("excludes a save during grading preflight (already submitted: %s)", async alreadySubmitted => {
+    const f = await durableSetup();
+    const grading = f.grading();
+    const next = { ...ids, unitId: "1(b)" };
+    if (!alreadySubmitted) {
+      await f.harness.commit(async tx => {
+        (await tx.doc(AnswerDoc, answerKey(next), next)).current = null;
+      }, ctx);
+    }
+    const deps = (grading as unknown as { deps: { stale(): Promise<boolean> } }).deps;
+    const stale = deps.stale.bind(deps);
+    let entered!: () => void, release!: () => void;
+    const preflight = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const holdPreflight = vi.spyOn(deps, "stale").mockImplementationOnce(async () => {
+      entered();
+      await gate;
+      return stale();
+    });
+    const pending = grading.start(ids.runId);
+    const expectedRevision = alreadySubmitted ? 1 : 0;
+    const text = "Synthetic late revision after batch start";
+    try {
+      await preflight;
+      expect(grading.busy).toBe(true);
+      const peer = { identity: {}, live: () => true, send: vi.fn() };
+      const answers = f.service().voice(ids.subjectId, ids.sessionId);
+      const review = await answers.review(peer, { ...next, draftId: null, text });
+      await expect(answers.send(peer, { ...next, draftId: review.draftId, submissionId: "preflight-edit",
+        expectedRevision, reviewId: review.reviewId, finalText: text, formatId: null, proceedWrong: false }))
+        .resolves.toMatchObject({ revision: expectedRevision + 1 });
+    } finally {
+      release();
+      holdPreflight.mockRestore();
+    }
+    const outcome = await pending;
+    expect(f.requests).toHaveLength(1);
+    expect(JSON.stringify(f.requests[0])).not.toContain(text);
+    expect(outcome.rows[0]).toMatchObject({ unitId: "1(a)", state: "committed" });
+    expect(outcome.rows[1]).toMatchObject({ unitId: next.unitId, revision: expectedRevision + 1, state: "ungraded", grade: null });
+  });
+
   it("keeps queued text and ink saves separate from the active batch’s submitted revisions", async () => {
     const f = await durableSetup();
     const release = f.hold();
