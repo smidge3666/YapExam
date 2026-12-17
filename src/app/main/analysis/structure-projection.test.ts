@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import type { Harness, Tx } from "@earendil-works/pi-durable";
 import type { Observation, PaperSlot, ManualQuestion, ManualScheme } from "@shared/analysis.js";
-import { type GradableUnit } from "@shared/gradable-unit.js";
+import { correctnessOnly, type GradableUnit } from "@shared/gradable-unit.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, type ManifestDoc, type PageDoc } from "./analysis-docs.js";
 import { bindPageObservation } from "./page-validation.js";
 import { buildStructureSnapshot } from "./paper-structure-snapshot.js";
@@ -146,6 +146,39 @@ describe("committed v4 projection and answer identity",()=>{
     expect(repaired.rubric?.completeness).toBe("complete");
     expect(repaired.marks?.maximum).toBe(1);
     expect(repaired.requiresVisualGrading).toBe(false);
+  });
+  it("accepts a direct key on a manually added Objective question without inventing marks", async () => {
+    const f = fixture(), unitId = "added";
+    const question: ManualQuestion = { revision: "fix", unitId, originalUnitId: null, contextComplete: true,
+      content: { printedUnitId: "3", questionText: "Choose A or B", questionMarks: null },
+      regions: [{ pageNumber: 1, box: [.12, .65, .7, .1] }], stimulusRegions: [], requiresVisualGrading: false };
+    const sources = { questionSha256: "qhash", schemeSha256: "shash" };
+    const manifest: ManifestDoc = { ...f.current, paperType: "objective", questionRepairs: {
+      [unitId]: { runId, ...sources, revision: question.revision, correction: question, structureInputDigest: f.projection.inputDigest },
+    }};
+    const added = async (schemaSnapshot = manifest.schemaSnapshot) =>
+      (await projectCommittedUnits({ ...manifest, schemaSnapshot }, f.pages, f.harness, ctx)).units.find(u => u.unitId === unitId)!;
+    const before = await added();
+    expect(before.structureReview).toBe("manual_scheme_required");
+    f.manual.set(repairKey(runId, unitId), { ...sources, correction: { revision: "key", entry: "choice",
+      content: { schemeText: "B", schemeMaxMarks: null }, regions: [], requiresVisualGrading: false } });
+    const repaired = await added();
+    expect(repaired.structureReview).toBeUndefined();
+    expect(repaired.choice?.key?.id).toBe("B");
+    expect(repaired.choiceAnswerRevision).toBe(before.structureRevision);
+    expect(correctnessOnly(repaired)).toBe(true);
+    const strict = { schemaId: "test", digest: "schema-hash", body: "Guide", language: "en",
+      source: "bundled" as const, requireMaximumMarks: true };
+    const required = await added(strict);
+    expect(required.maximumRequired).toBe(true);
+    expect(correctnessOnly(required)).toBe(false);
+    expect(required.choice?.key).toBeUndefined();
+    const withDefault = await added({ ...strict, defaultMcqMarks: 3 });
+    expect(withDefault).toMatchObject({ choice: { key: { id: "B" } }, marks: { source: "schema", maximum: 3 } });
+    question.contextComplete = false;
+    const incomplete = await added();
+    expect(incomplete.structureReview).toBe("manual_context_incomplete");
+    expect(incomplete.choice?.key).toBeUndefined();
   });
   it.each(["question", "scheme"] as const)("recovers schema defaults after clearing an incorrect %s allocation", async side => {
     const f = fixture();

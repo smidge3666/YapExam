@@ -39,7 +39,7 @@ export type GradableUnit = {
   structureRevision?: string;
   /** Read-only edit guard for legacy runs without a v4 structure revision. */
   legacySchemeRevision?: string;
-  /** Stable answer identity across direct key edits. Writes still require structureRevision. */
+  /** Stable choice identity across scheme-only edits. Writes still require structureRevision. */
   choiceAnswerRevision?: string;
   sectionTag: string;
   questionText: string;

@@ -1472,6 +1472,34 @@ describe("5b pinned SQLite grading lifecycle", () => {
     if (keyed) expect((await f.grading().startUnit(ids.runId, unitId, 1)).rows[0]?.grade?.finalMarks).toBe(1);
     expect(f.requests).toHaveLength(0);
   });
+  it("keeps an unscored choice saved under a crop when a direct key replaces it", async () => {
+    const f = await durableSetup(false, null);
+    const unitId = await seedVerifiedUnit(f, "objective", { pinned: false, keyed: true, unallocated: true });
+    await f.harness.commit(async tx => {
+      await saveScheme(tx, await tx.doc(AnalysisManifestDoc), unitId, { schemeText: "B", schemeMaxMarks: null },
+        [{ pageNumber: 1, box: [0, 0, 1, 1] }], false, false);
+    }, ctx);
+    await saveKeyedChoice(f, unitId);
+    expect((await f.grading().state(ids.runId)).rows[0]?.grade).toBeNull();
+    f.service().beginAgentLogVisit(ids.subjectId, ids.sessionId, 9)();
+    const setKey = async (schemeText: string) => {
+      const current = await f.service().readUnit(ids.subjectId, ids.sessionId, unitId);
+      await f.service().changeSchemeRepair({ ...ids, unitId, entry: "choice",
+        structureRevision: current!.structureRevision!, content: { schemeText, schemeMaxMarks: null } }, 9, false);
+    };
+    await setKey("A");
+    const wrong = await f.grading().startUnit(ids.runId, unitId, 1);
+    expect(wrong.rows[0]).toMatchObject({ revision: 1, grade: { choiceResult: { selected: "B", correct: "A" },
+      finalMarks: null, effectiveMaximum: null, items: [] } });
+    await setKey("B");
+    expect((await f.grading().state(ids.runId)).rows[0]?.grade).toBeNull();
+    const correct = await f.grading().startUnit(ids.runId, unitId, 1, true);
+    expect(correct.rows[0]).toMatchObject({ revision: 1, grade: { choiceResult: { selected: "B", correct: "B" },
+      finalMarks: null, effectiveMaximum: null, items: [] } });
+    await f.reopen();
+    expect((await f.grading().state(ids.runId)).rows).toEqual(correct.rows);
+    expect(f.requests).toHaveLength(0);
+  });
   it("scores a verified choice instantly and reopens the grade without a subject schema", async () => {
     const f = await durableSetup(false, null);
     const unitId = await seedVerifiedUnit(f, "objective", { pinned: false, keyed: true });
