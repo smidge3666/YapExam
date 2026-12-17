@@ -21,6 +21,11 @@ const parse = (value: unknown) => parsePageObservation(JSON.stringify(value));
 const address = { runId: "run-v4", slot: "question" as const, pageNumber: 7, attempt: 1 };
 
 describe("v4 physical observations", () => {
+  it("normalizes omitted marks but still requires evidence for mark badges", () => {
+    const { marks: _, ...plain } = fragment();
+    expect(parse({ ...wire(), fragments: [plain] })).toEqual({ ok: true, value: wire() });
+    expect(parse({ ...wire(), fragments: [{ ...plain, kind: "mark_badge" }] }).ok).toBe(false);
+  });
   it("keeps one coarse question box for text, attached answer space and badge", () => {
     const f = fragment({ printedLabel: "(ii)", markdown: "(ii) State the colour.\n________\n[2 marks]",
       marks: { text: "[2 marks]", amounts: [2] }, box: [.13, .5, .8, .25] });

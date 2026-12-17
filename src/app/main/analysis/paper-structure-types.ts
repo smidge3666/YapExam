@@ -50,6 +50,8 @@ export type SourceFragment = {
   observation: StoredPageObservation["fragments"][number];
 };
 export type StructureSnapshot = {
+  /** Kept host-side. Formatter reports printed allocations only. */
+  markPolicy?: import("@shared/mark-policy.js").MarkPolicy;
   runId: string;
   promptHash: string;
   input: StructureInput;

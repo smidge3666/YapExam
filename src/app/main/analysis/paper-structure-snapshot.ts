@@ -182,6 +182,8 @@ export function buildStructureSnapshot({ manifest, pages, pageCounts, promptHash
   const inputDigest = createHash("sha256").update(JSON.stringify([
     4, runId, manifest.questionSha256, manifest.schemeSha256, promptHash,
     schema === null ? null : [schema.schemaId, schema.digest, schema.body, schema.language, schema.source, schema.visionGrading ?? null],
+    ...(schema && (schema.requireMaximumMarks === true || schema.defaultMarks !== undefined || schema.defaultMcqMarks !== undefined)
+      ? [[schema.requireMaximumMarks || null, schema.defaultMarks ?? null, schema.defaultMcqMarks ?? null]] : []),
     ...(manifest.paperType ? [manifest.paperType] : []),
     revisions,
   ])).digest("hex");
@@ -191,5 +193,7 @@ export function buildStructureSnapshot({ manifest, pages, pageCounts, promptHash
     schema: schema === null ? null : { id: schema.schemaId, digest: schema.digest, body: schema.body },
     pages: wirePages,
   };
-  return Object.freeze({ runId, promptHash, input: freezeTree(input), sources: freezeMap(sources), aliases: freezeMap(aliases) });
+  return Object.freeze({ runId, promptHash, ...(schema ? { markPolicy: Object.freeze({
+    requireMaximumMarks: schema.requireMaximumMarks, defaultMarks: schema.defaultMarks, defaultMcqMarks: schema.defaultMcqMarks,
+  }) } : {}), input: freezeTree(input), sources: freezeMap(sources), aliases: freezeMap(aliases) });
 }

@@ -69,7 +69,7 @@ export type QuestionScope = {
   requirement: "required" | "optional" | "unclear";
   instruction: string | null;
 };
-export type MaximumSource = "practice" | "scheme" | "question" | "children" | "agreement" | "manual" | "unknown";
+export type MaximumSource = "schema" | "practice" | "scheme" | "question" | "children" | "agreement" | "manual" | "unknown";
 export type MaximumResolution = {
   status: "resolved" | "unknown" | "conflict";
   maximum: number | null;
@@ -324,8 +324,9 @@ export interface AnalysisEstimate {
 export type MarkItem = { id: string; scope: string | null; availableMarks: number; awardedMarks: number; reason: string };
 export type GradeEvidence = {
   items: MarkItem[];
-  awardedMarks: number;
-  finalMarks: number;
+  /** Null for correctness-only local comparisons. */
+  awardedMarks: number | null;
+  finalMarks: number | null;
   schemeMaxMarks: number | null;
   confidence: { source: "grader_estimate"; value: number } | null;
   choiceResult?: { selected: string; correct: string };

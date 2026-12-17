@@ -1,7 +1,7 @@
 import { isDirectScheme } from "@shared/gradable-unit.js";
 import { createHash } from "node:crypto";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import type { GradableUnit } from "@shared/gradable-unit.js";
+import { correctnessOnly, type GradableUnit } from "@shared/gradable-unit.js";
 import type { StoredAnswer } from "@shared/voice.js";
 import type { Box, MarkItem, GradeEvidence, GradingRoute } from "@shared/analysis.js";
 import { E, type GradeCode } from "@shared/errors.js";
@@ -82,10 +82,12 @@ export function assertGradeReview(unit: GradableUnit): void {
     "The manually selected question may be missing required context. Fix the question before grading.");
 }
 export function prepareGrade(unit: GradableUnit, answer: StoredAnswer, schema: ParsedSchema): Prepared {
-  return { ...prepareGradeEvidence(unit, answer), schemaBody: schema.body };
+  const prepared = prepareGradeEvidence(unit, answer);
+  check(prepared.maximum !== null, E.GRADE_MAXIMUM);
+  return { ...prepared, maximum: prepared.maximum, schemaBody: schema.body };
 }
 
-export function prepareGradeEvidence(unit: GradableUnit, answer: StoredAnswer): Omit<Prepared, "schemaBody"> {
+export function prepareGradeEvidence(unit: GradableUnit, answer: StoredAnswer, allowUnscoredChoice = false) {
   check(answer.answered && answer.runId === unit.runId && answer.unitId === unit.unitId &&
     Number.isSafeInteger(answer.revision) && answer.revision > 0, E.GRADE_STALE);
   const handwriting = answerImage(answer);
@@ -95,6 +97,8 @@ export function prepareGradeEvidence(unit: GradableUnit, answer: StoredAnswer): 
   check(unit.questionText.trim() && (scheme?.contractVersion === 3 || scheme?.contractVersion === 4) && scheme.schemeText.trim() &&
     scheme.completeness === "complete", E.GRADE_RUBRIC);
   const marks = unit.marks;
+  if (allowUnscoredChoice && answer.inputBasis === "choice" && correctnessOnly(unit))
+    return { unit, text: answer.finalText, schemeText: scheme.schemeText, maximum: null, handwriting };
   if ((scheme.contractVersion === 4 || unit.structureRevision) && marks?.status === "resolved" &&
       typeof marks.maximum === "number" && !Number.isSafeInteger(marks.maximum))
     throw new GradeFault(E.GRADE_REVIEW, undefined, "Fractional maximum marks need review; the grading response currently supports whole marks only.");

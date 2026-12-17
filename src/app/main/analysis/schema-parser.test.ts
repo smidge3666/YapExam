@@ -34,6 +34,13 @@ describe("single-language schema parser", () => {
     }
     for (const value of ['null','1','"true"','[true]','&x true','!custom true']) expect(parseSchema(schema('en\nvisionGrading: '+value)).ok).toBe(false);
   });
+  it("accepts optional scoring settings and rejects malformed defaults", () => {
+    expect(parseSchemaText(schema("en\nrequireMaximumMarks: true\ndefaultMcqMarks: 1\ndefaultMarks: 3"), "demo", "user"))
+      .toMatchObject({ requireMaximumMarks: true, defaultMcqMarks: 1, defaultMarks: 3 });
+    for (const value of ["0", "-1", "1.5", "1001", "true", "'1'", "&x 1", "[1]"])
+      expect(parseSchema(schema("en\ndefaultMarks: " + value)).ok).toBe(false);
+    expect(parseSchema(schema("en\nrequireMaximumMarks: 1")).ok).toBe(false);
+  });
   it("allows a closing delimiter at EOF", () => {
     expect(parseSchema("---\nlanguage: ms\n---")).toMatchObject({ok:true,schema:{language:"ms",body:""}});
   });

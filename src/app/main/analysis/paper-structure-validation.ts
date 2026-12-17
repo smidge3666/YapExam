@@ -53,7 +53,7 @@ function normalize(snapshot: StructureSnapshot, raw: unknown, path: string): Str
   const answerSpace = unique([...q, ...a, ...s]).filter(isAnswer);
   const stimulus = s.filter(alias => !isAnswer(alias) && !question.includes(alias));
   if (!question.length) throw new UnitFault("missing_question", path + ".question", q);
-  const marks = raw.marks;
+  const marks = raw.marks ?? null;
   if (marks !== null && (typeof marks !== "number" || !Number.isFinite(marks) || marks < 0 || marks > 1000))
     throw new UnitFault("invalid_marks", path + ".marks");
   const note = raw.note;

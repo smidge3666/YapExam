@@ -552,10 +552,10 @@ export class GradeService {
       if (answer.inputBasis !== "choice" || answer.choiceRevision !== choiceAnswerRevision(unit) ||
           !isChoice(answer.finalText) || !availableChoices(choice).includes(answer.finalText))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "Check your selection against the current question.");
-      const { maximum } = prepareGradeEvidence(unit, answer);
+      const { maximum } = prepareGradeEvidence(unit, answer, true);
       const verified = linksForVisual(unit, paper.pages);
       const selected = answer.finalText, correct = choice.key.id;
-      const award = selected === correct ? maximum : 0;
+      const award = maximum === null ? null : selected === correct ? maximum : 0;
       const gradingInputDigest = hash(["choice-v1", paper.manifest.questionSha256, paper.manifest.schemeSha256,
         paper.manifest.pageRanges, paper.loaded?.schemaDigest ?? null, unit.structureRevision, choice, verified, maximum, selected]);
       return { pageKeys: paper.pages.map(p => p.pageKey), links: [],
@@ -564,7 +564,7 @@ export class GradeService {
           choiceResult: { selected, correct }, effectiveMaximum: maximum,
           maximumSource: unit.marks!.source, schemeMaxMarks: unit.marks!.schemeMaximum,
           finalMarks: award, awardedMarks: award,
-          items: [{ id: "choice", scope: null, availableMarks: maximum, awardedMarks: award,
+          items: maximum === null || award === null ? [] : [{ id: "choice", scope: null, availableMarks: maximum, awardedMarks: award,
             reason: selected === correct ? "Correct" : "Incorrect" }] } };
     }
     const inputs = this.#inputs(paper, unit, answer);

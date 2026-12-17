@@ -417,7 +417,7 @@ export function parsePageObservation(
     const figureIds = new Set(figures.map(f => f.id));
     const placed = new Set<string>();
     const fragments: Observation[] = p.fragments.map((raw, i) => located(`fragments[${i}]`, raw, () => {
-      const f = object(raw, "observation fragment");
+      const f: Record<string, unknown> = { marks: null, ...object(raw, "observation fragment") };
       exactFields(f, ["printedLabel", "markdown", "box", "kind", "marks", "requiresVisualGrading", "figureRefs"], "observation fragment fields");
       const printedLabel = f.printedLabel === null ? null : physicalText(f.printedLabel, "observation.printedLabel", 512);
       const markdown = physicalText(f.markdown, "observation.markdown", 256000, true);

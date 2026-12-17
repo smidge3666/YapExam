@@ -88,7 +88,7 @@ function v4Source(pages: readonly PageDoc[], unit: GradableUnit, ref: PhysicalRe
 function v4Ready(unit: GradableUnit) {
   check(!unit.structureReview && /^[a-f0-9]{64}$/.test(unit.structureRevision ?? "") &&
     unit.rubric?.contractVersion === 4 && unit.rubric.completeness === "complete" &&
-    unit.marks?.status === "resolved" && typeof unit.requiresVisualGrading === "boolean", incomplete);
+    (unit.marks?.status === "resolved" || unit.marks?.status === "unknown") && typeof unit.requiresVisualGrading === "boolean", incomplete);
 }
 /** Rebind the full selected extraction, including failed pages, before a
  * verified unit can become an independent saved snapshot. Pure local work. */
@@ -374,7 +374,7 @@ export async function captureAssets(regions: ReturnType<typeof captureEvidence>[
 export function originalGradeSeed(grade: StoredGrade | null | undefined): PracticeSnapshot["originalGrade"] {
   if (!grade) return null;
   const max = grade.effectiveMaximum === undefined ? grade.schemeMaxMarks : grade.effectiveMaximum;
-  return typeof max === "number" && Number.isFinite(max) && max > 0 && Number.isFinite(grade.finalMarks) && grade.finalMarks >= 0 && grade.finalMarks <= max ? {score:grade.finalMarks,max} : null;
+  return typeof max === "number" && Number.isFinite(max) && max > 0 && grade.finalMarks !== null && Number.isFinite(grade.finalMarks) && grade.finalMarks >= 0 && grade.finalMarks <= max ? {score:grade.finalMarks,max} : null;
 }
 
 export function practiceDigest(snapshot: Omit<PracticeSnapshot,"digest">): string {

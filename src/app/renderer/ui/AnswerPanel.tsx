@@ -4,7 +4,7 @@ import { createPortal, flushSync } from "react-dom";
 import { E } from "@shared/errors.js";
 import type { AppNotification } from "@shared/types.js";
 import { drawingShortcutBlocked, voiceUsesDrawingKey } from "./drawing-shortcuts.js";
-import { availableChoices, choiceAnswerRevision, CHOICES, type Choice, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, choiceAnswerRevision, CHOICES, correctnessOnly, type Choice, type GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer, VoicePipelineEvent } from "@shared/voice.js";
 import type { GradeRow, GradingState } from "@shared/analysis.js";
 import { currentAppLanguage, DRAFT_STRINGS, GRADING_STRINGS, HANDWRITING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
@@ -258,7 +258,9 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
   const answers = rows.filter(r => mcqs.has(r.unitId));
   const scores = answers.flatMap(r => r.grade?.choiceResult ? [r.grade] : []);
   const practiceScores = scores.filter(g => g.maximumSource === "practice");
-  const printedScores = scores.filter(g => g.maximumSource !== "practice");
+  const unscored = scores.filter(g => g.finalMarks === null);
+  const numeric = scores.flatMap(g => g.finalMarks !== null && g.maximumSource !== "practice" && g.effectiveMaximum != null
+    ? [{ award: g.finalMarks, maximum: g.effectiveMaximum }] : []);
   const review = new Set(units.filter(u => u.choice && structuredGradingNeedsReview(u)).map(u => u.unitId));
   for (const row of answers) if (reviewCode(undefined, row)) review.add(row.unitId);
   const ms = currentAppLanguage() === "ms";
@@ -279,11 +281,12 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
     </label>}
     {grading.state && mcqs.size > 0 && <p className="field-note" role="status">
       MCQ · {mcqs.size - answers.length} {ms ? "belum dijawab" : "unanswered"} · {review.size} {ms ? "perlu disemak" : "need review"}
-      {practiceScores.length > 0 && <> · {ms ? "Pemarkahan latihan" : "Practice score"} {practiceScores.reduce((sum, g) => sum + g.finalMarks, 0)}/{practiceScores.length}</>}
-      {printedScores.length > 0 && <> · {printedScores.reduce((sum, g) => sum + g.finalMarks, 0)}/{printedScores.reduce((sum, g) => sum + (g.effectiveMaximum ?? 0), 0)} {ms ? "markah dinilai" : "graded marks"}</>}
+      {unscored.length > 0 && <> · {unscored.filter(g => g.choiceResult!.selected === g.choiceResult!.correct).length} {ms ? "betul daripada" : "correct of"} {unscored.length} {ms ? "tanpa markah" : "unscored"}</>}
+      {practiceScores.length > 0 && <> · {ms ? "Pemarkahan latihan" : "Practice score"} {practiceScores.reduce((sum, g) => sum + g.finalMarks!, 0)}/{practiceScores.length}</>}
+      {numeric.length > 0 && <> · {numeric.reduce((sum, g) => sum + g.award, 0)}/{numeric.reduce((sum, g) => sum + g.maximum, 0)} {ms ? "markah dinilai" : "graded marks"}</>}
     </p>}
     {selected && <div className="grading-clear" data-testid="grade-clear-selected">
-      <span><strong>{t.unit(displayId(selected.unitId))}</strong> · {savedScore(selected.grade!)}</span>
+      <span><strong>{t.unit(displayId(selected.unitId))}</strong> · {savedScore(selected.grade!, currentAppLanguage())}</span>
       <button type="button" className="secondary-button" disabled={busy || grading.running} onClick={() => setConfirmation({ row: selected, runId })}>{t.clear}</button>
     </div>}
     {confirmCurrent && confirmation && createPortal(<div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="grade-clear-title" aria-describedby="grade-clear-message" aria-label={t.clearTitle}
@@ -333,9 +336,9 @@ export function GradeReview({ row, revision, language }: { row: GradeRow | undef
   if (!grade) return null;
   return <div className="grade-review" data-testid="grade-review">
     <p className="answer-grade"><strong>{t.score}: </strong><strong data-testid="grade-score">
-      {savedScore(grade)}
+      {savedScore(grade, language)}
     </strong></p>
-    <GradeItems items={grade.items} language={language} />
+    {grade.items.length > 0 && <GradeItems items={grade.items} language={language} />}
   </div>;
 }
 
@@ -924,7 +927,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         { ...normalized, proceeded: true } : normalized);
     }
   };
-  const reviewReason = reviewCode(unit.marks, grading.state?.rows.find(row => row.unitId === unit.unitId)) ?? (unit.rubric?.completeness === "incomplete" ? E.GRADE_RUBRIC : null);
+  const reviewReason = reviewCode(correctnessOnly(unit) ? undefined : unit.marks, grading.state?.rows.find(row => row.unitId === unit.unitId)) ?? (unit.rubric?.completeness === "incomplete" ? E.GRADE_RUBRIC : null);
   const handwritingGrade = saved?.inputBasis === "handwriting" ? grading.state?.rows.find(row =>
     row.unitId === address.unitId && row.revision === saved.revision && row.state === "committed")?.grade : null;
   // Grow only when the draft wraps; the empty composer remains a single row.
@@ -975,9 +978,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       {pendingChoice?.error === "retry" && <button type="button" onClick={() => void drafts?.flush(address)}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
       {(answerReadFailed || draftReadFailed) && <button type="button" onClick={() => { load(); hydrateDraft(); }}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
       {changed && <span role="alert">{ms ? "Soalan berubah. Semak jawapan." : "Question changed. Check the saved answer."} {saved?.text}</span>}
-      {unit.marks?.source === "practice" && <small>{allocationLine(unit.marks, currentAppLanguage())}</small>}
+      {(unit.marks?.source === "practice" || unit.marks?.source === "schema") && <small>{allocationLine(unit.marks, currentAppLanguage())}</small>}
+      {correctnessOnly(unit) && !grade && <small>{ms ? "Semak jawapan tanpa markah" : "Correctness only · no marks"}</small>}
       {(!unit.choice.key || reviewReason) && <small>{GRADING_STRINGS[currentAppLanguage()].needsReview} · {ms ? "Semak skema dan markah" : "Check the key and marks"}</small>}
-      {grade && result && <small role="status" className="choice-feedback">{result.selected === result.correct ? ms ? "Betul" : "Correct" : ms ? "Salah" : "Incorrect"} · {savedScore(grade)} · {ms ? "Skema" : "Key"} {result.correct}</small>}
+      {grade && result && <small role="status" className="choice-feedback">{result.selected === result.correct ? ms ? "Betul" : "Correct" : ms ? "Salah" : "Incorrect"}{grade.finalMarks !== null && " · " + savedScore(grade)} · {ms ? "Skema" : "Key"} {result.correct}</small>}
     </section>;
   }
   return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(unit.printedUnitId ?? address.unitId)}`}>

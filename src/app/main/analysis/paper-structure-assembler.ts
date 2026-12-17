@@ -1,4 +1,5 @@
-import { keyMatcher, objectiveScore, printedLabel } from "./choice-evidence.js";
+import { defaultMarksFor } from "@shared/mark-policy.js";
+import { keyMatcher, printedLabel } from "./choice-evidence.js";
 import { createHash } from "node:crypto";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { Box, MaximumResolution } from "@shared/analysis.js";
@@ -57,12 +58,14 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
     const schemeVisual = visual([...rubrics, ...schemeFigures]);
     // The proposal supplies one total, not independent maxima from both lanes.
     // Store it on the scheme side when a scheme is linked, otherwise on the question side.
-    const maximum = proposed.marks;
+    const policy = snapshot.markPolicy;
+    const observed = [...questionContext, ...rubrics].some(s => s.observation.marks !== null);
+    const maximum = proposed.marks ?? (observed ? null : defaultMarksFor(policy, !!proposed.choice));
     const marks: MaximumResolution = {
       status: maximum === null ? "unknown" : "resolved", maximum,
-      source: maximum === null ? "unknown" : rubrics.length ? "scheme" : "question",
-      questionMaximum: rubrics.length ? null : maximum,
-      schemeMaximum: rubrics.length ? maximum : null, childrenMaximum: null,
+      source: maximum === null ? "unknown" : proposed.marks === null ? "schema" : rubrics.length ? "scheme" : "question",
+      questionMaximum: rubrics.length ? null : proposed.marks,
+      schemeMaximum: rubrics.length ? proposed.marks : null, childrenMaximum: null,
     };
     const schemeText = rubrics.map(s => s.observation.markdown).join("\n");
     const key = proposed.choice?.key;
@@ -77,6 +80,7 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
       ...(proposed.choice ? { choice: { options: proposed.choice.options, ...(verifiedKey ? { key } : {}) } } : {}),
       unitId, runId: snapshot.runId, printedUnitId: proposed.label, sectionTag: "unspecified",
       questionText: unique([...tasks, ...stimuli]).map(s => s.observation.markdown).join("\n"), box: exactBox(tasks[0]!),
+      ...(policy?.requireMaximumMarks || (observed && proposed.marks === null) ? { maximumRequired: true } : {}),
       questionMarks: marks.questionMaximum, questionClosed: true,
       marks: { ...marks, children: [], shared: false }, driftFlags: [],
       fragments: tasks.map(region),
@@ -89,13 +93,12 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
       ...(questionVisual !== undefined ? { questionRequiresVisualGrading: questionVisual } : {}),
       ...(questionVisual !== undefined && schemeVisual !== undefined ? { requiresVisualGrading: questionVisual || schemeVisual } : {}),
     };
-    if (objective) objectiveScore(unit, [...questionContext, ...rubrics].some(s => s.observation.marks !== null));
     units.push(unit);
   }
   units.sort((a, b) => byPhysicalOrder(get(a.fragments[0]!.fragmentId!), get(b.fragments[0]!.fragmentId!)));
   reviewRegions.sort((a, b) => a.slot.localeCompare(b.slot) || byPhysicalOrder(get(a.fragmentId), get(b.fragmentId)));
   const partial = snapshot.input.pages.some(p => p.state === "failed");
-  const incomplete = units.some(u => u.choice && !u.choice.key || u.rubric?.completeness !== "complete" || u.marks?.status !== "resolved");
+  const incomplete = units.some(u => u.choice && !u.choice.key || u.rubric?.completeness !== "complete");
   return { version: 4, inputDigest: proposal.inputDigest, units, groups: [], reviewRegions, sourceToUnit,
     pairing: partial || !units.length ? "unknown" : reviewRegions.length || incomplete ? "suspicious" : "paired" };
 }

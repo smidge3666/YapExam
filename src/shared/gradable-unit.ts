@@ -51,6 +51,8 @@ export type GradableUnit = {
   /** Conflicting explicit maxima on automatic scheme fragments; a manual replacement supersedes them. */
   schemeMaximumConflict?: boolean;
   marks?: ResolvedMarks;
+  /** A missing allocation needs review if required or if printed evidence is unresolved. */
+  maximumRequired?: boolean;
   rubric?: StitchedRubric;
   driftFlags: DriftFlag[];
   runId: string;
@@ -82,6 +84,13 @@ export type GradableUnit = {
   questionRepairRevision?: string;
   manualQuestion?: import("./analysis.js").ManualQuestion;
 };
+/** A verified key can be checked without claiming a numeric allocation. */
+export function correctnessOnly(unit: GradableUnit): boolean {
+  return !!unit.choice?.key && !unit.maximumRequired && !unit.schemeMaximumConflict &&
+    unit.marks?.status === "unknown" && unit.marks.maximum === null &&
+    unit.marks.questionMaximum === null && unit.marks.schemeMaximum === null && unit.marks.childrenMaximum === null;
+}
+
 /** Opaque host-issued keys; membership is checked against the current committed run. */
 export function isUnitKey(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9()._:@-]{0,127}$/.test(value);
