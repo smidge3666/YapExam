@@ -31,6 +31,9 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
       if (channel === "subject:create" || channel === "session:create") {
         while ((await readFile(${JSON.stringify(gate)}, "utf8").catch(() => "")) !== channel) await sleep(25);
       }
+      if (channel === "analysis:state") {
+        while ((await readFile(${JSON.stringify(gate)}, "utf8").catch(() => "")) === "hold-analysis-state") await sleep(25);
+      }
       return handle(...args);
     });
     ${await readFile(entry, "utf8")}
@@ -78,6 +81,15 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
   try {
     await click(tile);
     await poll(isFocused(modal + " input"), "subject name is focused");
+    const drag = await ev(`(() => {
+      const input = ${selector(modal + " input")}.getBoundingClientRect();
+      const frame = ${selector(modal)}.getBoundingClientRect();
+      return { from:{x:input.left+12,y:input.top+12}, to:{x:frame.left-12,y:frame.top+12} };
+    })()`);
+    await send("Input.dispatchMouseEvent", {type:"mousePressed",button:"left",buttons:1,clickCount:1,...drag.from});
+    await send("Input.dispatchMouseEvent", {type:"mouseMoved",button:"left",buttons:1,...drag.to});
+    await send("Input.dispatchMouseEvent", {type:"mouseReleased",button:"left",buttons:0,clickCount:1,...drag.to});
+    assert.equal(await ev(`!!${selector(modal)}`),true,"a drag starting inside the input cannot dismiss the dialog");
     await wrap(modal + " .secondary-button"); // Create disabled with a blank name
     await key("Escape");
     await poll(isFocused(tile), "subject dialog Escape returns focus");
@@ -110,8 +122,12 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
       await openPaper(session.name);
       await poll("!!document.querySelector('.question-pane .pdf-page canvas')", label);
     };
+    await writeFile(gate,"hold-analysis-state");
     await enterPaper("question loaded");
     await click('#session-tab-grading');
+    assert.equal(await ev("document.querySelector('#session-panel-grading').innerText.includes('Run paper analysis first.')"),
+      false,"an unresolved analysis state does not flash the initial empty-paper message");
+    await writeFile(gate,"analysis-state-ready");
     await poll("document.querySelector('#session-panel-grading').innerText.includes('Run paper analysis first.')", "idle grading copy");
     await click(".page-bar-actions > .secondary-button");
     await click(".subject-settings-toggle");

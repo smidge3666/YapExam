@@ -2031,24 +2031,36 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const [actionError, setActionError] = useState<string | null>(null);
   const [removingSlot, setRemovingSlot] = useState<PdfSlot | null>(null);
   const removal = useRef(false);
+  const [checkingSlot, setCheckingSlot] = useState<PdfSlot | null>(null);
+  const slotVisit = useRef<object | null>(null);
   const coverInk = getCoverInkController(session);
   const coverText = COVER_PREVIEW_STRINGS[currentAppLanguage()];
   const [coverLoss, setCoverLoss] = useState<{ selectionId?: string } | null>(null);
   useSyncExternalStore(coverInk?.subscribe ?? emptyCoverSubscribe, coverInk?.getSnapshot ?? emptyCoverSnapshot, coverInk?.getSnapshot ?? emptyCoverSnapshot);
 
+  useLayoutEffect(() => {
+    slotVisit.current = leaving ? null : {};
+    setCoverLoss(null);
+    return () => { slotVisit.current = null; };
+  }, [session.subjectId, session.id, session.questionPdf?.sha256, leaving]);
+
   const mutateSlot = async (slot: PdfSlot, selectionId?: string, allowCoverLoss = false) => {
-    if (removal.current) return;
+    const visit = slotVisit.current;
+    if (removal.current || !visit) return;
     removal.current = true;
+    setCheckingSlot(slot);
     setActionError(null);
     try {
       coverInk?.finishGesture();
-      if (slot === "question" && coverInk && !await coverInk.load()) {
-        setActionError(coverText.checkFailed);
-        return;
+      if (slot === "question" && coverInk) {
+        const loaded = await coverInk.load();
+        if (slotVisit.current !== visit) return;
+        if (!loaded) { setActionError(coverText.checkFailed); return; }
       }
-      if (coverInk && !await coverInk.flush()) {
-        setActionError(coverText.saveFailed);
-        return;
+      if (coverInk) {
+        const saved = await coverInk.flush();
+        if (slotVisit.current !== visit) return;
+        if (!saved) { setActionError(coverText.saveFailed); return; }
       }
       if (slot === "question" && coverInk?.ink?.strokes.length && !allowCoverLoss) {
         setCoverLoss({ selectionId });
@@ -2079,6 +2091,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       reportPdfError("worker_failure", message);
     } finally {
       removal.current = false;
+      setCheckingSlot(null);
       setRemovingSlot(null);
     }
   };
@@ -2723,7 +2736,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           overlay={overlay}
           audioOrb={isMobile() && selected?.choice && answerAddress ? navigate =>
             <ChoiceOrb key={runId} choice={selected.choice!} disabled={!!selected.structureReview || leaving || !!removingSlot || settingsOpen ||
-              !!contextReview || !!draftDeparture || !!draftInvalidate || handwriting.enabled || !!removeTarget ||
+              !!contextReview || !!coverLoss || !!checkingSlot || !!draftDeparture || !!draftInvalidate || handwriting.enabled || !!removeTarget ||
               (narrowMobile && !!paperPanel) || sessionMenuOpen || grading.running}
               feedback={choiceFeedback(savedChoiceGrade(grading.state?.rows, selected, selectedSavedAnswer, !!pendingChoice))}
               value={pendingChoice ? pendingChoice.latest :
@@ -2731,7 +2744,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
               ready={() => !!answerPanel.current?.canChoose()}
               choose={id => !!answerPanel.current?.choose(id)} navigate={navigate} />
             : isMobile() && deepgramConfigured && sessionVoice ? navigate =>
-            <FloatingAudioOrb key={`${runId}/${session.questionPdf?.sha256}`} controller={sessionVoice} disabled={!answerAddress || !!selected?.structureReview || leaving || !!removingSlot || settingsOpen || !!contextReview}
+            <FloatingAudioOrb key={`${runId}/${session.questionPdf?.sha256}`} controller={sessionVoice} disabled={!answerAddress || !!selected?.structureReview || leaving || !!removingSlot || settingsOpen || !!contextReview || !!coverLoss || !!checkingSlot}
               start={startOrb} navigate={navigate}
               canReset={() => !!answerPanel.current?.canResetOrb()}
               reset={async () => {
@@ -2794,7 +2807,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
               formatterBlockReason={formatterBlockReason}
               onConfigureModel={onConfigureModel}
               hasProvider={true}
-              removingSlot={removingSlot}
+              removingSlot={removingSlot ?? checkingSlot}
               onRemoveSlot={async slot => guardInvalidate(() => void mutateSlot(slot))}
               onSetSlot={async (slot, selectionId) => guardInvalidate(() => void mutateSlot(slot, selectionId))}
               beforeInvalidate={guardInvalidate}
@@ -2809,7 +2822,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             />
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
-              <GradingControls grading={grading} busy={!!answerAddress && answerBusy || practiceBusy || removingQuestion} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} analysisPending={visionActive ? "active" : !runId && (status === null || status === "not_started") ? "notStarted" : undefined} />
+              <GradingControls grading={grading} busy={!!answerAddress && answerBusy || practiceBusy || removingQuestion} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} analysisPending={visionActive || pendingStage === "extracting" || pendingStage === "structuring" ||
+                structure?.state === "extracting" || structure?.state === "structuring" ? "active"
+                : !analysis.loading && !runId && status === "not_started" ? "notStarted" : undefined} />
               {!grading.enabled && !visionActive && !removingSlot && <div className="inspector-recovery">
                 <button type="button" className="secondary-button" onClick={() => { selectSideTab("analysis"); document.getElementById("session-tab-analysis")?.focus(); }}>{t["analysis.open"]}</button>
                 {!modelLabel && <button type="button" className="secondary-button" onClick={onConfigureModel}>{t["analysis.configureModel"]}</button>}
