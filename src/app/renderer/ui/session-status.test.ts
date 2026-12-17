@@ -173,6 +173,7 @@ describe("background sidebar progress", () => {
     const first = advanceSidebarProgress(undefined, extracting)!;
     expect(first.revision).toBe(0);
     expect(presentLiveAnalysis(first.progress, strings)).toMatchObject({ tone: "busy", label: expect.stringContaining(strings["analysis.progress"](4, 12)) });
+    expect(presentLiveAnalysis({ ...extracting, pagesDone: 12, pagesFailed: 2 }, strings).label).not.toBe(strings["analysis.status.structuring"]);
     const structuring = advanceSidebarProgress(first, { ...extracting, seq: 2, status: "complete", structureState: "structuring", pagesDone: 12 })!;
     expect(isLiveAnalysis(structuring.progress)).toBe(true);
     expect(presentLiveAnalysis(structuring.progress, strings)).toMatchObject({ tone: "busy", label: strings["analysis.status.structuring"] });

@@ -42,6 +42,31 @@ describe("durable voice answers", () => {
       } finally {spy.mockRestore();}
     } finally {await f.service.closeAll();}
   });
+  it("requires an explicit current clear before an older repaired written answer can become a choice", async () => {
+    const f = await voiceFixture();
+    await f.seed();
+    const peer = f.peer(), service = f.service.voice(subjectId, sessionId);
+    try {
+      const review = await service.review(peer, {...IDS,draftId:null,text:FINAL});
+      await service.send(peer,{...IDS,draftId:review.draftId,submissionId:"older-written-answer",expectedRevision:0,
+        reviewId:review.reviewId,finalText:FINAL,formatId:null,proceedWrong:false});
+      const readUnits = f.service.readUnits.bind(f.service), revision = "a".repeat(64);
+      const spy = vi.spyOn(f.service,"readUnits").mockImplementation(async (...args) =>
+        (await readUnits(...args)).map(u=>({...u,choice:{options:[]},structureRevision:revision})));
+      try {
+        const clear = {...IDS,choice:null,submissionId:"clear-older-answer",expectedRevision:1,structureRevision:revision};
+        await expect(service.saveChoice(peer,{...clear,choice:"A"})).rejects.toMatchObject({code:E.ANSWER_CONFLICT});
+        await expect(service.saveChoice(peer,{...clear,expectedRevision:0})).rejects.toMatchObject({code:E.ANSWER_CONFLICT});
+        await expect(service.saveChoice(peer,{...clear,structureRevision:"b".repeat(64)})).rejects.toMatchObject({code:E.ANSWER_STALE});
+        expect(await service.get(peer,IDS)).toMatchObject({answer:{finalText:FINAL,revision:1}});
+        expect(await service.saveChoice(peer,clear)).toMatchObject({answered:false,revision:2});
+        expect(await service.saveChoice(peer,clear)).toMatchObject({answered:false,revision:2});
+        expect(await service.saveChoice(peer,{...clear,choice:"B",submissionId:"current-choice",expectedRevision:2}))
+          .toMatchObject({answered:true,revision:3});
+        expect(await service.get(peer,IDS)).toMatchObject({answer:{inputBasis:"choice",finalText:"B",revision:3}});
+      } finally { spy.mockRestore(); }
+    } finally { await f.service.closeAll(); }
+  });
   it("admits review, Normalize and Send while passive answer reads are pending, but excludes a second fresh draft", async () => {
     const f = await voiceFixture();
     await f.seed();

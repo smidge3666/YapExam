@@ -26,7 +26,7 @@ import type { StructureSummary } from "@shared/analysis.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 import { isMobile } from "../mobile-lifecycle.js";
 import type { SessionAnalysisView } from "./use-session-analysis.js";
-import { presentStatus } from "./session-status.js";
+import { isStructuringPaper, presentStatus } from "./session-status.js";
 import { AnalysisPageMap } from "./AnalysisPageMap.js";
 
 export interface SessionAnalysisPanelProps {
@@ -136,14 +136,17 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const status = analysis.state?.stale ? "stale" : analysis.state?.status ?? "not_started";
   const structure = status !== "stale" ? analysis.state?.structure : undefined;
   const ms = currentAppLanguage() === "ms";
-  const pushedStage = analysis.progress?.structureState;
-  const activeStage = pushedStage === "structuring" || pushedStage === "extracting" ? pushedStage : analysis.structureAction;
-  const presentedStructure = activeStage && structure?.state !== "structuring" ? { state: activeStage, code: null, canRetry: false, reviewRegions: [] } : structure;
+  const progress = analysis.progress;
+  const pushedStage = progress?.structureState;
+  const activeStage = progress && isStructuringPaper(progress) ? "structuring"
+    : pushedStage === "extracting" ? pushedStage : analysis.structureAction;
+  const presentedStructure = activeStage && structure?.state !== activeStage
+    ? { state: activeStage, code: null, canRetry: false, reviewRegions: [] } : structure;
   const structurePresentation = presentedStructure ? structureMessage(presentedStructure, ms) : null;
   const hasRun = !!analysis.state?.runId;
-  const progress = analysis.progress;
+  const stopping = status === "stopping" || progress?.status === "stopping" || stoppingRetry;
   const presented = presentStatus({
-    status: retrying ? (stoppingRetry ? "stopping" : "running") : status,
+    status: stopping ? "stopping" : retrying || activeStage ? "running" : status,
     pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
     pagesDone: progress?.pagesDone ?? analysis.state?.pagesDone ?? 0,
     structure,
@@ -356,7 +359,6 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const displayedReason = canRetry && !canResume && !running ? retryReason ?? formatterReason : disabledReason;
   const structureRetry = !running && !!structure?.canRetry && !analysis.state?.schemaContextChanged && !scopeDirty && !missingPdf;
   const retryButton = (primary: boolean) => <button type="button" className={`${primary ? "primary-button" : "secondary-button"} analysis-retry-failed`} onClick={() => void retryFailed()} disabled={retryReason !== null} title={retryReason ?? undefined}>{t["analysis.retryFailed"](failedCount)}</button>;
-  const stopping = status === "stopping" || progress?.status === "stopping" || stoppingRetry;
   const actions = running ? null : canResume ? (
     // Resume continues the SAME run and does not re-confirm: it is the same purchase, continuing.
     <><button type="button" className="primary-button" onClick={() => void start()} disabled={resumeReason !== null} title={resumeReason ?? undefined}>

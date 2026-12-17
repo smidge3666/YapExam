@@ -597,7 +597,7 @@ describe("durable exact-white blank results", () => {
           const attempt = await fixture.harness.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey(runId, pageKey), 1), ctx);
           expect(attempt).toMatchObject({ producer: "local_blank", modelCalled: false, inputTokens: null, outputTokens: null, modelId: null, latencyMs: null });
           expect(fixture.logEvents.filter(e => e.pageKey === pageKey)).toEqual([
-            { event: "analysis.task.commit", pageKey, runId, attempt: 1, status: "committed", imageCount: 0 },
+            { event: "analysis.task.commit", pageKey, runId, attempt: 1, status: "committed", imageCount: 0, rasterMs: expect.any(Number) },
           ]);
         }
         const last = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, keys[3]!), ctx);

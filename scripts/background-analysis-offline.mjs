@@ -26,7 +26,7 @@ function fixturePdf() {
   return Buffer.from(pdf + `trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
 }
 
-let holdVision = false;
+let holdVision = false, holdStructure = false, heldStructure;
 const held = [], errors = [], calls = [];
 let cancelledVision = 0;
 const server = createServer(async (req, res) => {
@@ -64,6 +64,9 @@ const server = createServer(async (req, res) => {
     if (holdVision && meta.version === 4 && meta.slot) {
       held.push(respond);
       res.on("close", () => { if (!res.writableEnded) cancelledVision++; });
+    } else if (holdStructure && meta.input) {
+      assert.equal(heldStructure, undefined);
+      heldStructure = respond;
     } else respond();
   } catch (error) { errors.push(String(error)); if (!res.headersSent) res.writeHead(500); res.end(); }
 });
@@ -125,8 +128,30 @@ try {
       const route = {model:{providerId:provider.id,modelId:"fixture"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:8192};
       await value("settings:updateRoleRouting",{routing:{vision:route,formatter:route,grader:route}});
       await page.send("Page.reload");
-      await openPaper(names[1]); await start();
+      await openPaper(names[1]); holdStructure = true;
+      await click("Start analysis",".analysis-actions");
+      await poll("document.querySelector('.confirm-summary')?.textContent.includes('Estimated page scan time')", "scan-only estimate");
+      await click("Start analysis",".modal[role=dialog]");
+      await eventually(()=>heldStructure !== undefined,"Formatter request after all scans",30000);
+      const waiting = await state(b);
+      assert.equal(waiting.pagesDone, waiting.pagesTotal);
+      assert.equal(waiting.structure.state, "structuring");
+      await poll("document.querySelector('.analysis-status-head strong')?.textContent==='Structuring paper'", "finalization shown, not Ready");
+      assert.deepEqual(await value("analysis:units",b), []);
+      holdStructure = false; heldStructure(); heldStructure = undefined;
       const readyB = await eventually(async()=>{const s=await state(b);return s.structure?.state==="ready"?s:null;},"B ready",30000);
+      let timingScopes = [];
+      const timingRows = await eventually(async () => {
+        const data = await readFile(join(profile, "subjects", subjectId, "sessions", b.sessionId, "agent-log.jsonl"), "utf8");
+        const rows = data.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+        timingScopes = rows.map(({ scope, context }) => [scope,Object.keys(context)]);
+        const find = (scope, field) => rows.find(row => row.scope === scope && Number.isFinite(row.context[field]) && row.context[field] >= 0);
+        return find("analysis.task.start", "firstDispatchMs") && find("analysis.task.commit", "rasterMs") &&
+          find("analysis.structure.dispatch", "scanToFormatterMs") && find("analysis.structure.response", "ms") &&
+          find("analysis.structure.settle", "verifyMs") && find("analysis.structure.settle", "commitMs") ? rows : null;
+      }, "safe stage timings written to session log", 10000).catch(error => { console.error(timingScopes); throw error; });
+      assert.ok(!JSON.stringify(timingRows).includes("State one"));
+      console.log("PASS scan-only estimate, held Formatter keeps readiness locked, verified stage timings logged");
       const [unit] = await value("analysis:units",b);
       assert.ok(unit);
       await openPaper(names[0]); holdVision = true; await start();
