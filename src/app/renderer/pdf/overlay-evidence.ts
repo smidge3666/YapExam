@@ -80,6 +80,8 @@ export interface OverlayBox {
   readonly reviewRegion?: ReviewRegion;
   /** Explicit source identity for v4 ink admission. */
   readonly sourceId?: string;
+  /** Committed position within this PDF page, used only by question navigation. */
+  readonly sourceOrder?: number;
   readonly isAnswerSpace?: boolean;
   readonly isChoiceOption?: boolean;
   readonly requiresVisualGrading?: boolean;
@@ -177,6 +179,7 @@ export function boxesByPage(
       list.push({
         id: region.id,
         ...(region.sourceId ? { sourceId: region.sourceId } : {}),
+        ...(v4 && !unit.manualQuestion && region.partIndex !== undefined ? { sourceOrder: region.partIndex } : {}),
         box: region.box,
         ...(region.sourceId && optionSourceIds?.has(region.sourceId) ? { isChoiceOption: true } : {}),
         unitId: unit.unitId,

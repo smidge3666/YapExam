@@ -1,3 +1,4 @@
+import type { PracticeLocator } from "../practice-store.js";
 /**
  * Per-session analysis service (contract §9, §16b; owner §4).
  *
@@ -252,7 +253,7 @@ export class SessionAnalysisService {
   #practiceGradeReads = new Set<string>();
 
   /** Resolve the exact same saved-card identity without asking for page rasters. */
-  async withPracticeLocator<T>(request: AnswerAddress, senderId: number, read: (identity: {practiceSubjectKey:string; questionSha256:string; locator:string}) => Promise<T>|T): Promise<T> {
+  async withPracticeLocator<T>(request: AnswerAddress, senderId: number, read: (identity: PracticeLocator) => Promise<T>|T): Promise<T> {
     const initial = this.#repairVisit(request,senderId);
     return this.withLifecycle(request.subjectId,request.sessionId,async () => {
       const {subjectId,sessionId,runId,unitId} = request;
@@ -271,7 +272,8 @@ export class SessionAnalysisService {
       }
       assertPracticeStructure(manifest,pages,unit);
       if (this.#repairVisit(request,senderId).visit !== visit || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The selected question changed.");
-      return await read({practiceSubjectKey:subjectId,questionSha256:manifest.questionSha256,locator:stableQuestionLocator(unit,pages)});
+      return await read({practiceSubjectKey:subjectId,questionSha256:manifest.questionSha256,locator:stableQuestionLocator(unit,pages),
+        source:manifest.extractionVersion === 4 ? {sessionId,runId,unitId} : undefined});
     });
   }
 
@@ -1093,7 +1095,7 @@ export class SessionAnalysisService {
         const registry = AnalysisRunner.registry(() => {
           const current = session();
           if (!current) throw new Error("No active analysis host");
-          return current.deps;
+          return { ...current.deps, logEvent: event => current.deps.logEvent(current.runner.recordPageEvent(event)) };
         }, () => session()?.structureLive);
         registry.install({ name: "spm.voice", tasks: [createFormatterTask((input, signal) => {
           const voice = session()?.voice;
@@ -1363,7 +1365,7 @@ export class SessionAnalysisService {
               currentRunId: this.#liveRun.get(key) ?? "",
             });
           },
-          onSettled: (progress, signal) => this.#derivePairingAfterRun(input.subjectId, input.sessionId, progress, signal),
+          onSettled: (progress, signal, scansSettledAt) => this.#derivePairingAfterRun(input.subjectId, input.sessionId, progress, signal, scansSettledAt),
         }),
         broker,
         analysisEncoding: this.#resolveAnalysisEncoding(),
@@ -1413,6 +1415,7 @@ export class SessionAnalysisService {
       }
       if (this.voiceHost) {
         const extras = this.#sessions.get(key)!;
+        const localSaveBusy = () => extras.closing || extras.runner.isRunning || extras.admissions > 0 || this.#pdfMutations.has(key);
         extras.voice = new AnswerService({
           ids: { subjectId: input.subjectId, sessionId: input.sessionId }, harness, conversationId: root.id, host: this.voiceHost,
           units: async runId => {
@@ -1428,7 +1431,9 @@ export class SessionAnalysisService {
           // new work or bypassing the durable run/structure admission.
           sourcesCurrent: async runId => await this.#currentRunId(extras, context) === runId &&
             !(await this.#staleVerdict(input.subjectId, input.sessionId)).stale,
-          visionBusy: () => extras.closing || extras.runner.isRunning || extras.admissions > 0 || !!extras.grading?.busy || this.#pdfMutations.has(key),
+          localSaveBusy,
+          gradingCapture: () => extras.grading?.capturingTargets,
+          visionBusy: () => localSaveBusy() || !!extras.grading?.busy,
         });
         if (this.#departures.has(key)) extras.voice.latchDeparture();
         if (!input.background) await this.#recoverVoice(extras);
@@ -1723,7 +1728,7 @@ export class SessionAnalysisService {
   }
 
   /** Finalize while the runner still owns its claim and shutdown still waits. */
-  async #derivePairingAfterRun(subjectId: string, sessionId: string, progress: RunProgress, signal: AbortSignal): Promise<RunProgress | void> {
+  async #derivePairingAfterRun(subjectId: string, sessionId: string, progress: RunProgress, signal: AbortSignal, scansSettledAt?: number): Promise<RunProgress | void> {
     const sessionKey = this.#key(subjectId, sessionId);
     const { runId } = progress;
     try {
@@ -1732,7 +1737,7 @@ export class SessionAnalysisService {
       if (!session) return;
       const manifest = await session.harness.snapshot(AnalysisManifestDoc, this.#context);
       if (manifest?.runId === runId && extractionVersionOf(manifest) === 4) {
-        progress = await this.#finalizeStructure(session, progress, signal);
+        progress = await this.#finalizeStructure(session, progress, signal, subjectId, sessionId, scansSettledAt);
       }
       await this.deriveUnitsAndPairing(subjectId, sessionId, { expectedRunId: runId });
       return progress;
@@ -1781,7 +1786,8 @@ export class SessionAnalysisService {
   }
 
   /** The page claim remains held until the verified proposal and manifest commit together. */
-  async #finalizeStructure(session: SessionExtras, progress: RunProgress, signal: AbortSignal): Promise<RunProgress> {
+  async #finalizeStructure(session: SessionExtras, progress: RunProgress, signal: AbortSignal,
+    subjectId: string, sessionId: string, scansSettledAt?: number): Promise<RunProgress> {
     const { harness, conversationId } = session;
     const context = BACKGROUND_CONTEXT;
     const manifest = await harness.snapshot(AnalysisManifestDoc, context);
@@ -1861,7 +1867,11 @@ export class SessionAnalysisService {
       } else if (signal.aborted || !caller || !snapshot) {
         await harness.commit(tx => publish(tx, undefined, signal.aborted ? "interrupted" : prior.code ?? "snapshot"), context);
       } else {
-        session.structureLive = { snapshot, caller, signal, isCurrent, publish: (tx, record) => publish(tx, record) };
+        session.structureLive = { snapshot, caller, signal, isCurrent, publish: (tx, record) => publish(tx, record),
+          report: (phase, metadata) => log.info("analysis.structure." + phase, "Paper structure " + phase, {
+            subjectId, sessionId, runId: progress.runId, ...metadata,
+            ...(phase === "dispatch" && metadata.attempt === 1 && scansSettledAt !== undefined ? { scanToFormatterMs: performance.now() - scansSettledAt } : {}),
+          }) };
         const id = await harness.commit(tx => tx.createTask(PaperStructureTask,
           { ...identity, attemptId: randomUUID(), retryNotDispatched: retry },
           { ownership: { kind: "conversation" }, conversationId }), context);

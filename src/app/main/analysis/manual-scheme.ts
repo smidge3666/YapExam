@@ -92,7 +92,7 @@ function resolveManualV4(unit: GradableUnit, fallback: number | null): GradableU
   }
   return active;
 }
-export async function activeScheme(unit: GradableUnit, manifest: ManifestDoc, harness: Harness, context: Context, tx?: Tx): Promise<GradableUnit> {
+export async function activeScheme(unit: GradableUnit, manifest: ManifestDoc, harness: Harness, context: Context, tx?: Tx, unresolvedPrintedMaximum = false): Promise<GradableUnit> {
   const v4 = manifest.extractionVersion === 4;
   const unchanged = () => v4 ? unit : resolveMarks(unit);
   if (!unit.fragments.length) return unchanged();
@@ -112,7 +112,12 @@ export async function activeScheme(unit: GradableUnit, manifest: ManifestDoc, ha
   const visual = visualRequirement([unit.questionRequiresVisualGrading, manualScheme.requiresVisualGrading]);
   if (visual === undefined) delete active.requiresVisualGrading;
   else active.requiresVisualGrading = visual;
-  if (v4) return resolveManualV4(active, defaultMarksFor(manifest.schemaSnapshot, !!unit.choice || manifest.paperType === "objective"));
+  if (v4) {
+    // A letter-only edit has not resolved an unreadable or disputed allocation.
+    const fallback = manualScheme.entry === "choice" && unresolvedPrintedMaximum ? null :
+      defaultMarksFor(manifest.schemaSnapshot, !!unit.choice || manifest.paperType === "objective");
+    return resolveManualV4(active, fallback);
+  }
   const resolved = resolveMarks(active);
   if (resolved.rubric?.completeness === "complete" && resolved.marks?.status === "resolved") {
     return { ...resolved, driftFlags: resolved.driftFlags.filter(f => f !== "scheme_incomplete" && f !== "mark_mismatch") };

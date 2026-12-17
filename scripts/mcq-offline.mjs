@@ -12,7 +12,7 @@ const name = "MCQ fixture";
 const schemaId = process.argv.includes("--with-schema") ? "spm-maths-en" : null;
 const calls = [], errors = [];
 let paperType = "auto";
-let mixed = false;
+let mixed = false, holdWrittenGrade = false, heldWrittenGrade;
 const firstOptions = () => paperType === "objective" ? "A" : mixed ? "AB" : "ABCD";
 const vision = (await readFile("resources/agents/vision.md", "utf8")).split("\n<!-- yapexam:vision-contract-v4 -->\n")[1];
 const mcq = await readFile("resources/agents/vision-mcq.md", "utf8");
@@ -80,15 +80,25 @@ const server = createServer(async (req,res) => {
         const options = firstOptions() === "A" ? "A blue" : "A red B blue";
         result={version:4,fragments:[{...fragments[0],marks:paperType==="objective"?null:fragments[0].marks,markdown:"1 Choose blue."},{...fragments[1],markdown:options}],figures:[]};
       } else result={version:4,fragments,figures:[]};
+    }else if (mixed && schemaId && meta.studentAnswer === "South.") {
+      calls.push("mixed-grade");
+      result={status:"graded",items:[{id:"direction",scope:null,availableMarks:2,awardedMarks:2,reason:"Correct"}],totalAward:2,confidence:.9};
     }else{
       calls.push("unexpected");
       throw Error("MCQs should never reach the grader");
     }
-    const base={id:"fixture",object:"chat.completion.chunk",created:1,model:"fixture"};
-    res.writeHead(200,{"content-type":"text/event-stream"});
-    res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:JSON.stringify(result)},finish_reason:null}]})+"\n\n");
-    res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}],usage:{prompt_tokens:20,completion_tokens:20}})+"\n\n");
-    res.end("data: [DONE]\n\n");
+    const respond=()=>{
+      if(res.destroyed)return;
+      const base={id:"fixture",object:"chat.completion.chunk",created:1,model:"fixture"};
+      res.writeHead(200,{"content-type":"text/event-stream"});
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{role:"assistant",content:JSON.stringify(result)},finish_reason:null}]})+"\n\n");
+      res.write("data: "+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:"stop"}],usage:{prompt_tokens:20,completion_tokens:20}})+"\n\n");
+      res.end("data: [DONE]\n\n");
+    };
+    if(holdWrittenGrade && result.status==="graded"){
+      assert.equal(heldWrittenGrade,undefined);
+      heldWrittenGrade=respond;
+    }else respond();
   }catch(e){errors.push(String(e));if(!res.headersSent)res.writeHead(500);res.end();}
 });
 await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
@@ -375,6 +385,50 @@ try {
           assert.equal(await evaluate("document.querySelector('.question-pane').hasAttribute('data-choice-orb')"),false);
           await touch("touchEnd");
           assert.equal(await evaluate("document.querySelectorAll('.audio-orb-button').length"),0);
+          if (schemaId) {
+            const mixedRun={...address,runId:state.runId};
+            const [choice, written]=current;
+            const writtenAddress={...mixedRun,unitId:written.unitId};
+            const choiceAddress={...mixedRun,unitId:choice.unitId};
+            const review=await value("answer:review",{...writtenAddress,draftId:null,text:"South."});
+            await value("answer:send",{...writtenAddress,draftId:review.draftId,reviewId:review.reviewId,
+              submissionId:randomUUID(),expectedRevision:0,finalText:"South.",formatId:null,proceedWrong:false});
+            await send("Page.reload");
+            await openPaper(name);
+            await evaluate("document.querySelector('#session-tab-grading').click()");
+            await toggle(true);
+            holdWrittenGrade = true;
+            await click("Grade saved answers",".grading-controls");
+            await eventually(()=>heldWrittenGrade!==undefined,"held written grader",12000);
+            await poll("document.querySelector('.instant-mcq input:disabled')","instant toggle locked during grading");
+            await evaluate("document.querySelector('.paper-panel-close')?.click()");
+            await select(choice);
+            const chooseLetter = async letter => {
+              const point=await evaluate("(()=>{const r=document.querySelector('.choice-orb .audio-orb-button:enabled').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+              await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point]});
+              await send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+              await click(letter,".choice-fan");
+            };
+            await chooseLetter("A");
+            await eventually(async()=> (await value("answer:get",choiceAddress)).answer?.finalText==="A","MCQ saved while written grade is held");
+            const during=await value("grading:state",mixedRun);
+            assert.equal(during.running,true);
+            assert.equal(during.rows.find(row=>row.unitId===choice.unitId).grade,null);
+            assert.equal(calls.filter(c=>c==="mixed-grade").length,1);
+            holdWrittenGrade=false; heldWrittenGrade(); heldWrittenGrade=undefined;
+            const settled=await eventually(async()=>{const s=await value("grading:state",mixedRun);return s.running?null:s;},"written batch settled");
+            assert.equal(settled.rows.find(row=>row.unitId===written.unitId).grade?.finalMarks,2);
+            assert.equal(settled.rows.find(row=>row.unitId===choice.unitId).grade,null);
+            await poll("document.querySelector('.instant-mcq input:enabled') || !document.querySelector('.grading-controls')", "instant grading is no longer blocked");
+            const alreadyOpen=await evaluate("!!document.querySelector('.choice-fan button[data-choice=B]')");
+            if(alreadyOpen) await click("B",".choice-fan");
+            else await chooseLetter("B");
+            const scored=await eventually(async()=> (await value("grading:state",mixedRun)).rows
+              .find(row=>row.unitId===choice.unitId)?.grade,"instant comparison resumes");
+            assert.equal(scored.choiceResult.selected,"B");
+            assert.equal(calls.filter(c=>c==="mixed-grade").length,1);
+            console.log("PASS mobile choice saves locally during written grading and instant comparison resumes after the batch");
+          }
         } else assert.ok(current.every(u=>!!u.choice===(paperType==="objective")));
         if(paperType==="objective"){
           assert.equal(current[0].choice.key.id,"A");
@@ -406,7 +460,7 @@ try {
           console.log("PASS Objective local correctness with a missing allocation and an independent unresolved key");
         }
       }
-      assert.equal(calls.length,16); assert.deepEqual(errors,[]);
+      assert.equal(calls.length,schemaId ? 17 : 16); assert.deepEqual(errors,[]);
       console.log("PASS one and two choices on original diagonals, forced paper types, duplicate save, review for ungrounded key and held MCQ to written transition");
     }catch(e){console.error({errors,calls,ui:await pageHelpers(page).evaluate("document.body.innerText.slice(-700)")});throw e;}
     finally{page.close();}

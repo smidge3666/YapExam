@@ -156,7 +156,7 @@ export function reconcileStructure(previous: AssembledStructure | null, next: As
  * added question starts with no automatic rubric. Never pair by printed
  * label, numeric prefix, or a nearby box. */
 function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof activeQuestionRepairs>[string],
-    manifest: ManifestDoc, inputDigest:string, all:readonly GradableUnit[]):GradableUnit|undefined {
+    manifest: ManifestDoc, inputDigest:string, all:readonly GradableUnit[], unresolvedPrintedMaximum = false):GradableUnit|undefined {
   const runId = manifest.runId!;
   const correction=record.correction;
   if(!correction)return base?{...base,questionRepairRevision:record.revision}:undefined;
@@ -181,6 +181,9 @@ function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof
   const unresolvedIdentity = base?.structureReview === "identity_conflict" && record.structureInputDigest !== inputDigest;
   const unit:GradableUnit={
     ...emptyUnit(correction.unitId),runId,printedUnitId:content.printedUnitId,questionText:content.questionText,
+    // Fix keeps the current answer modality, but the crop does not re-verify
+    // original choice sources or a comparison key.
+    ...(base?.choice ? { choice: { options: [] } } : {}),
     questionClosed:correction.contextComplete,questionMarks:content.questionMarks,
     box:regions[0]?.box??null,fragments:regions.map(r=>({pageKey:pageKeyFor("question",r.pageNumber),box:[...r.box]})),
     manualQuestion:correction,questionRepairRevision:record.revision,
@@ -203,7 +206,7 @@ function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof
     // scheme confirmation can resolve conflicts, not a guessed automatic value.
     const q=content.questionMarks,s=unit.rubric.marks.schemeMaximum;
     const conflict=q!==null&&s!==null&&q!==s;
-    const fallback = defaultMarksFor(manifest.schemaSnapshot, !!base?.choice || manifest.paperType === "objective");
+    const fallback = unresolvedPrintedMaximum ? null : defaultMarksFor(manifest.schemaSnapshot, !!base?.choice || manifest.paperType === "objective");
     const maximum=conflict?null:s??q??fallback;
     const status=conflict?"conflict":maximum===null?"unknown":"resolved";
     const marks={status,maximum,source:status!=="resolved"?"unknown":q!==null&&s!==null?"agreement":s!==null?"scheme":q!==null?"question":"schema",
@@ -299,6 +302,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
     [...pageMap.values()].flatMap(p => p.slot === "scheme" ? p.observation?.fragments ?? [] : []), objective);
   const records=activeQuestionRepairs(manifest);
   const units:GradableUnit[]=[];
+  const unresolvedMaxima = new Set<string>();
   for(const base of automatic){
     if (base.choice?.key) {
       const { key, options } = base.choice;
@@ -327,8 +331,17 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
       delete base.rubric;delete base.marks;delete base.schemeRegions;
     }
     if(invalidAnswerSpace)delete base.answerSpaces;
+    if (base.marks?.status === "unknown" &&
+        [...base.fragments, ...base.stimulusSources ?? [], ...base.answerSpaces ?? [], ...base.schemeRegions ?? []]
+          .some(ref => {
+            const observed = pageMap.get(ref.pageKey ?? "")?.observation?.fragments[ref.partIndex ?? -1];
+            return observed?.fragmentId === ref.fragmentId && observed?.marks != null;
+          })) {
+      unresolvedMaxima.add(base.unitId);
+      base.maximumRequired = true;
+    }
     const record=records[base.unitId];
-    const effective=record?questionOverlay(base,record,manifest,projection.inputDigest,automatic):original;
+    const effective=record?questionOverlay(base,record,manifest,projection.inputDigest,automatic,unresolvedMaxima.has(base.unitId)):original;
     if(effective)units.push(effective);
   }
   for(const [unitId,record] of Object.entries(records)){
@@ -356,7 +369,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
     }
   }
   const active=await Promise.all(units.map(async unit=>{
-    const value=await activeScheme(unit,manifest,harness,context,tx);
+    const value=await activeScheme(unit,manifest,harness,context,tx,unresolvedMaxima.has(unit.unitId));
     // Bind all effective evidence, including manual overlays, in the existing
     // grading input digest. A reused answer ID never implies a reused grade.
     if (manifest.paperType === "objective" && !value.choice) value.choice = { options: [] };

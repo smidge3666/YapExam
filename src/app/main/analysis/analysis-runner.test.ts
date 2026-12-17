@@ -1034,12 +1034,13 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
     const endpoint = await heldV4Endpoint();
     const f = await openRun({ baseUrl: endpoint.baseUrl });
     const progress: RunProgress[] = [];
+    const pageEvents: Parameters<PageTaskDeps["logEvent"]>[0][] = [];
     const runner = new AnalysisRunner({ harness: f.harness, onProgress: p => progress.push(p) });
     let pending: Promise<RunProgress> | undefined;
     try {
       pending = runner.start(
         v4InputFor(f.conversationId, "v4-pool-4", [1, 2, 3, 4, 5, 6], [1, 2], 4),
-        { ...f.deps, requestBitmap: fastBitmap },
+        { ...f.deps, requestBitmap: fastBitmap, logEvent: event => pageEvents.push(event) },
       );
       // Interleaved queue starts q:01, s:01, q:02, s:02 concurrently.
       await Promise.all(["q:01", "s:01", "q:02", "s:02"].map(key => endpoint.wait(key)));
@@ -1072,6 +1073,17 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
         activePageKeysBySlot: { question: [], scheme: [] },
       });
       expect(progress.map(p => p.pagesDone)).toEqual(progress.map(p => p.pagesDone).sort((a, b) => a - b));
+      const dispatches = pageEvents.filter(event => event.event === "analysis.task.start");
+      expect(dispatches).toHaveLength(8);
+      expect(dispatches.filter(event => event.firstDispatchMs !== undefined)).toEqual([
+        expect.objectContaining({ pageKey: dispatches[0]!.pageKey, firstDispatchMs: expect.any(Number) }),
+      ]);
+      const commits = pageEvents.filter(event => event.event === "analysis.task.commit");
+      expect(commits).toHaveLength(8);
+      for (const event of commits) {
+        expect(event.rasterMs).toBeGreaterThanOrEqual(0);
+        expect(event.ms).toBeGreaterThanOrEqual(0);
+      }
     } finally {
       runner.stop();
       await endpoint.close();

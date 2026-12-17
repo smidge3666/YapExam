@@ -1,3 +1,4 @@
+import type { AgentLogMetadata, AgentLogStatus } from "@shared/analysis.js";
 import type { Tx } from "@earendil-works/pi-durable";
 import { loadDefinitionHelpers } from "../durable.js";
 import type { FormatterLog } from "../voice/formatter-caller.js";
@@ -28,6 +29,7 @@ export type PaperStructureLive = {
   snapshot: StructureSnapshot;
   caller: PaperStructureCaller;
   signal?: AbortSignal;
+  report?(phase: "dispatch" | "response" | "settle", metadata: Pick<AgentLogMetadata, "attempt" | "inputBytes" | "ms" | "verifyMs" | "commitMs" | "model" | "thinking" | "usage"> & { status?: AgentLogStatus }): void;
   /** Check authoritative run/digest and owner inside the same transaction as admission/commit. */
   isCurrent(tx: Tx, input: PaperStructureTaskInput): Promise<boolean>;
   publish?(tx: Tx, record: PaperStructureRecord): Promise<void>;
@@ -90,27 +92,47 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
         let verified: VerifiedStructure | null = null, errors: StructureError[] = [], code: string | null = null;
         let kind: Receipt["kind"] = "initial";
         let usage: Receipt["usage"] = null;
+        let verifyMs = 0;
+        const verify = (raw: string) => {
+          const startedAt = performance.now();
+          try { return verifyStructure(snapshot, raw); }
+          finally { verifyMs += performance.now() - startedAt; }
+        };
         const invoke = async (content: string) => {
           signal.throwIfAborted();
-          active.caller.preflight(content, snapshot.sources.size);
+          const { inputBytes } = active.caller.preflight(content, snapshot.sources.size);
+          const attempt = kind === "initial" ? 1 : 2;
+          let dispatchedAt: number | undefined;
+          let status: AgentLogStatus = "failed";
           usage = null;
-          return active.caller.call(content, signal, async () => {
-            signal.throwIfAborted();
-            await runtime.commit(async tx => {
-              const record = await tx.doc(PaperStructureDoc, key, seed);
-              if (!owned(record, input) || signal.aborted || !await active.isCurrent(tx, input) ||
-                  record.status !== (kind === "initial" ? "admitted" : "repair_admitted")) throw new StructureCallFault("interrupted");
-              record.status = kind === "initial" ? "initial_dispatched" : "repair_dispatched";
-              record.receipts.push({ kind, dispatched: true, usage: null, errors: [] });
-              return undefined;
-            }, context);
-            signal.throwIfAborted();
-          }, (phase, metadata) => { if (phase === "response") usage = metadata.usage ?? null; });
+          const route = { model: active.caller.provenance.modelId, thinking: active.caller.thinking };
+          try {
+            const result = await active.caller.call(content, signal, async () => {
+              signal.throwIfAborted();
+              await runtime.commit(async tx => {
+                const record = await tx.doc(PaperStructureDoc, key, seed);
+                if (!owned(record, input) || signal.aborted || !await active.isCurrent(tx, input) ||
+                    record.status !== (kind === "initial" ? "admitted" : "repair_admitted")) throw new StructureCallFault("interrupted");
+                record.status = kind === "initial" ? "initial_dispatched" : "repair_dispatched";
+                record.receipts.push({ kind, dispatched: true, usage: null, errors: [] });
+                return undefined;
+              }, context);
+              signal.throwIfAborted();
+              dispatchedAt = performance.now();
+              active.report?.("dispatch", { attempt, inputBytes, ...route });
+            }, (phase, metadata) => { if (phase === "response") usage = metadata.usage ?? null; });
+            status = "responded";
+            return result;
+          } finally {
+            if (dispatchedAt !== undefined) active.report?.("response", {
+              attempt, ...route, ...(usage ? { usage } : {}), ms: performance.now() - dispatchedAt, status: signal.aborted ? "aborted" : status,
+            });
+          }
         };
         try {
           const raw = await invoke(JSON.stringify({ input: snapshot.input, repair: null }));
           signal.throwIfAborted();
-          const first = verifyStructure(snapshot, raw);
+          const first = verify(raw);
           verified = first.verified;
           errors = first.errors;
           if (errors.length) {
@@ -131,7 +153,7 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
             kind = "repair";
             const repaired = await invoke(repair);
             signal.throwIfAborted();
-            const second = verifyStructure(snapshot, repaired);
+            const second = verify(repaired);
             verified = second.errors.some(e => e.global) ? first.verified : second.verified;
             errors = second.errors;
           }
@@ -143,8 +165,12 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
         }
         if (runtime.signal.aborted) return;
         if (signal.aborted) { verified = null; code = "interrupted"; }
+        const assembleAt = performance.now();
         const final = verified ?? quarantineStructure(snapshot, code ?? "unverified");
         const projection = assembleStructure(snapshot, final);
+        verifyMs += performance.now() - assembleAt;
+        const commitAt = performance.now();
+        let status: AgentLogStatus | undefined;
         await runtime.commit(async tx => {
           const record = await tx.doc(PaperStructureDoc, key, seed);
           if (!owned(record, input) || !pending(record.status)) return terminal({ status: "already_admitted", code: record.code });
@@ -167,8 +193,10 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
           const transportUncertain = (code === "response" || code === "interrupted" || code === "timeout") && uncertain(record.status);
           record.status = transportUncertain ? "uncertain" : code || errors.length || projection.reviewRegions.length || projection.pairing !== "paired" ? "review" : "ready";
           await active.publish?.(tx, record);
+          status = signal.aborted ? "aborted" : record.status === "uncertain" ? "uncertain" : record.status === "ready" ? "committed" : "warning";
           return terminal({ status: record.status, code });
         }, context);
+        if (status) active.report?.("settle", { verifyMs, commitMs: performance.now() - commitAt, status });
       },
     },
     abort: ({ input }, runtime, context) => runtime.commit(async tx => {

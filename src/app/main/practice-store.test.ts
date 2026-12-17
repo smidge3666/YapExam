@@ -79,6 +79,110 @@ describe("PracticeStore", () => {
     return s;
   }
 
+  function manualCard(id: string, locator: string, originalUnitId: string | null = null) {
+    const s = fullPages(locator);
+    s.source.unitId = s.unit.unitId = id;
+    s.unit.printedUnitId = unitId;
+    s.unit.rubric!.unitId = id;
+    s.unit.questionText = s.stimuli[0]!.text = "Explain the second occurrence.";
+    s.unit.manualQuestion = { revision: "repair", unitId: id, originalUnitId, contextComplete:true,
+      content: { printedUnitId:unitId, questionText:s.unit.questionText, questionMarks:2 },
+      regions:[{pageNumber:1,box:[.12,.6,.7,.1]}], stimulusRegions:[], requiresVisualGrading:false };
+    s.digest = practiceContentDigest(s);
+    return s;
+  }
+  function identity(s: PracticeSnapshot) {
+    return { practiceSubjectKey:subjectId, questionSha256:s.source.questionSha256,
+      locator:s.source.locator, source:s.source };
+  }
+
+  it("allows distinct automatic and added questions with the same printed label and page", async () => {
+    const automatic = fullPages(JSON.stringify([unitId, 1, 1]));
+    const first = (await store.save(automatic, request)).card;
+    const added = manualCard("added", "manual-v4:" + JSON.stringify([runId,"added"]));
+    const req = { ...request, unitId:"added" };
+    expect(await store.lookup(identity(added))).toBeNull();
+    expect(await store.save(added, req)).toMatchObject({ kind:"conflict", candidates:[{id:first.id}] });
+    const result = await store.save(added, { ...req, distinct:true });
+    expect(result.kind).toBe("saved");
+    expect(result.card.id).not.toBe(first.id);
+    expect(await store.save(added, { ...req, distinct:true })).toMatchObject({ kind:"unchanged", card:{id:result.card.id} });
+    expect(await store.lookup(identity(automatic))).toMatchObject({id:first.id});
+    expect(await store.lookup(identity(added))).toMatchObject({id:result.card.id});
+  });
+
+  it("doesn't mistake an older saved manual question for the automatic question at its old locator", async () => {
+    const automatic = fullPages(JSON.stringify([unitId, 1, 1]));
+    const legacy = manualCard("added", automatic.source.locator);
+    const legacyReq = { ...request, unitId:"added" };
+    const old = (await store.save(legacy, legacyReq)).card;
+    await review(old.id,old.assessmentRevision,"early-review","again");
+    await store.draft(old.id,old.assessmentRevision,"Keep my draft");
+    const before = await store.get(old.id);
+    const reCapture = manualCard("added", "manual-v4:" + JSON.stringify([runId,"added"]));
+    expect(await store.lookup(identity(reCapture))).toEqual(before);
+    expect(await store.save(reCapture, legacyReq)).toMatchObject({kind:"unchanged",card:{id:old.id}});
+    expect(await store.lookup(identity(automatic))).toBeNull();
+    expect(await store.save(automatic,request)).toMatchObject({kind:"conflict",card:{id:old.id}});
+    const result = await store.save(automatic,{...request,distinct:true});
+    expect(result.kind).toBe("saved");
+    expect(result.card.id).not.toBe(old.id);
+    expect(await store.get(old.id)).toEqual(before);
+    await store.close();
+    store = await PracticeStore.open(paths);
+    expect(await store.lookup(identity(automatic))).toMatchObject({id:result.card.id});
+    expect(await store.lookup(identity(reCapture))).toEqual(before);
+    expect(await store.save(automatic,request)).toMatchObject({kind:"unchanged",card:{id:result.card.id}});
+    await store.remove(old.id,old.revision);
+    expect(await store.lookup(identity(automatic))).toMatchObject({id:result.card.id});
+    expect(await store.save(automatic,request)).toMatchObject({kind:"unchanged",card:{id:result.card.id}});
+  });
+
+  it("captures a corrected existing v4 question as an update to its original card", async () => {
+    const first = (await store.save(fullPages(JSON.stringify([unitId,1,1])),request)).card;
+    const fixed = manualCard(unitId,"manual-v4:"+JSON.stringify([runId,unitId]),unitId);
+    expect(await store.lookup(identity(fixed))).toMatchObject({id:first.id});
+    expect(await store.save(fixed,request)).toMatchObject({kind:"update",card:{id:first.id}});
+    const saved = await store.save(fixed,{...request,expected:{id:first.id,revision:first.revision}});
+    expect(saved.card.id).toBe(first.id);
+    expect(await store.save(fixed,request)).toMatchObject({kind:"unchanged",card:{id:first.id}});
+    expect(await store.list()).toHaveLength(1);
+  });
+
+  it.each([false,true])("updates a fix-first card when the automatic locator is occupied: %s", async occupied => {
+    const automatic = fullPages(JSON.stringify([unitId,1,1]));
+    const fixed = manualCard(unitId,"manual-v4:"+JSON.stringify([runId,unitId]),unitId);
+    const first = (await store.save(fixed,request)).card;
+    const legacy = manualCard("legacy",automatic.source.locator);
+    const old = occupied ? (await store.save(legacy,{...request,unitId:"legacy",distinct:true})).card : null;
+    expect(await store.lookup(identity(automatic))).toMatchObject({id:first.id});
+    expect(await store.save(automatic,request)).toMatchObject({kind:"update",card:{id:first.id}});
+    const result = await store.save(automatic,{...request,expected:{id:first.id,revision:first.revision}});
+    expect(result.card.source.locator).toBe(occupied ? fixed.source.locator : automatic.source.locator);
+    if (old) expect(await store.get(old.id)).toEqual(old);
+    else {
+      const recapture = structuredClone(automatic);
+      recapture.source.runId = recapture.unit.runId = "new-run";
+      expect(await store.lookup(identity(recapture))).toMatchObject({id:first.id});
+    }
+  });
+  it("uses a separate locator when explicitly updating a different conflict candidate", async () => {
+    const next = fullPages(JSON.stringify([unitId,1,1]));
+    const old = (await store.save(manualCard("legacy",next.source.locator),{...request,unitId:"legacy"})).card;
+    const candidate = (await store.save(fullPages("other"),{...request,distinct:true})).card;
+    const result = await store.save(next,{...request,expected:{id:candidate.id,revision:candidate.revision}});
+    expect(result.card.id).toBe(candidate.id);
+    expect(result.card.source.locator).not.toBe(next.source.locator);
+    expect(await store.get(old.id)).toEqual(old);
+  });
+  it("rejects malformed source addresses on Practice lookup", async () => {
+    const s = fullPages("test");
+    for (const patch of [{sessionId:" "},{runId:"x".repeat(257)},{unitId:""}]) {
+      await expect(store.lookup({...identity(s),source:{...s.source,...patch}}))
+        .rejects.toThrow("Invalid practice identity.");
+    }
+  });
+
   it.each(["update", "conflict"] as const)("sends only visible images on %s and keeps grading evidence", async kind => {
     function illustrated(locator: string, id: string) {
       const s = fullPages(locator);

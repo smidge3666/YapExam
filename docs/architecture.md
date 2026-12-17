@@ -88,6 +88,8 @@ The Practice SQLite schema upgrades from version 4 to 5 in one transaction. This
 
 Review and the saved side of a comparison check page references and sizes, retain evidence metadata and transfer only display images. For both update and ambiguous matches, the proposed version crosses IPC with the unit, stimuli, schema digest and language, grading block, inline illustrations and historical crops. Revision-checked confirmation uses a complete validated capture. A full read, including every grade, loads the original evidence and validates every checksum. The renderer reuses a diagram’s data URL while its immutable asset is live.
 
+For v4 manual questions, Practice keys capture to the durable source unit, not its printed number or first page. Historical manual cards are found by their exact source address; a conflicting older locator must be resolved by comparing cards or explicitly saving a separate card. Bookmarks never collapse two current units solely because they share a printed label.
+
 Each Practice assessment has its own persisted attempt identity; uncertain/interrupted dispatches are not automatically replayed. Source session answers and grades are never modified.
 
 ## Runtime resources
