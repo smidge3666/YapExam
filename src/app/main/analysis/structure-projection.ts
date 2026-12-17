@@ -336,7 +336,10 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
           .some(ref => {
             const observed = pageMap.get(ref.pageKey ?? "")?.observation?.fragments[ref.partIndex ?? -1];
             return observed?.fragmentId === ref.fragmentId && observed?.marks != null;
-          })) unresolvedMaxima.add(base.unitId);
+          })) {
+      unresolvedMaxima.add(base.unitId);
+      base.maximumRequired = true;
+    }
     const record=records[base.unitId];
     const effective=record?questionOverlay(base,record,manifest,projection.inputDigest,automatic,unresolvedMaxima.has(base.unitId)):original;
     if(effective)units.push(effective);

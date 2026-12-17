@@ -944,12 +944,12 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     const ms = currentAppLanguage() === "ms";
     const grade = savedChoiceGrade(grading.state?.rows, unit, saved, !!pendingChoice);
     const result = grade?.choiceResult;
-    const changed = priorWritten || (saved?.text && saved.choiceRevision !== choiceAnswerRevision(unit));
+    const changed = saved?.text && saved.choiceRevision !== choiceAnswerRevision(unit);
     return <section ref={choiceHost} className="answer-panel answer-island-panel choice-composer" data-result={choiceFeedback(grade)} aria-label={t.panel}>
       <div className="choice-row">
         <span role="status">{compactAnswerPlaceholder(unit, address.unitId)} {letter && <strong>· {letter}</strong>}
           <small>{!loaded || !draftLoaded ? loadStatus : pendingChoice?.error ? DRAFT_STRINGS[currentAppLanguage()].saveFailed :
-            pendingChoice ? h.saving : letter ? (ms ? "✓ Disimpan" : "✓ Saved") : ms ? "Belum dijawab" : "Unanswered"}</small>
+            pendingChoice ? h.saving : priorWritten ? (ms ? "Jawapan terdahulu disimpan" : "Previous answer saved") : letter ? (ms ? "✓ Disimpan" : "✓ Saved") : ms ? "Belum dijawab" : "Unanswered"}</small>
         </span>
         <div className="choice-buttons">{choices.map(id => {
           const key = String(CHOICES.indexOf(id) + 1);
@@ -982,7 +982,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       </div>}
       {pendingChoice?.error === "retry" && <button type="button" onClick={() => void drafts?.flush(address)}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
       {(answerReadFailed || draftReadFailed) && <button type="button" onClick={() => { load(); hydrateDraft(); }}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
-      {changed && <span role="alert">{ms ? "Soalan berubah. Semak jawapan." : "Question changed. Check the saved answer."} {saved?.text}</span>}
+      {priorWritten ? <span role="alert">{ms ? "Kosongkan jawapan terdahulu sebelum memilih jawapan." : "Clear the previous answer before selecting a choice."}{saved?.text && ` ${saved.text}`}</span>
+        : changed && <span role="alert">{ms ? "Soalan berubah. Semak jawapan." : "Question changed. Check the saved answer."} {saved?.text}</span>}
       {(unit.marks?.source === "practice" || unit.marks?.source === "schema") && <small>{allocationLine(unit.marks, currentAppLanguage())}</small>}
       {correctnessOnly(unit) && !grade && <small>{ms ? "Semak jawapan tanpa markah" : "Correctness only · no marks"}</small>}
       {(!unit.choice.key || reviewReason) && <small>{GRADING_STRINGS[currentAppLanguage()].needsReview} · {ms ? "Semak skema dan markah" : "Check the key and marks"}</small>}

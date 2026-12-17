@@ -150,6 +150,16 @@ describe("Objective answer tables", () => {
     content.schemeMaxMarks = 3;
     expect((await read()).marks?.maximum).toBe(3);
   });
+  it.each([false,true])("withholds correctness-only grading for printed uncertainty (old projection: %s)", async legacy => {
+    const f = table("auto",{ questionMarks:{text:"[? marks]",amounts:[]}, defaultMcqMarks:2 });
+    const unit = f.projection.units[0]!;
+    if (legacy) delete unit.maximumRequired;
+    f.manual.set(repairKey(runId,unit.unitId),{questionSha256:"qhash",schemeSha256:"shash",
+      correction:{revision:"key",entry:"choice",content:{schemeText:"B",schemeMaxMarks:null},regions:[],requiresVisualGrading:false}});
+    const repaired = (await projectCommittedUnits(f.current,f.pages,f.harness,ctx)).units[0]!;
+    expect(repaired.marks?.maximum).toBeNull();
+    expect(correctnessOnly(repaired)).toBe(false);
+  });
   it("keeps the Auto composer on a fixed reported MCQ but requires a new key", async () => {
     const f = table("auto", { defaultMcqMarks: 1 });
     const { unitId, fragments } = f.projection.units[0]!;

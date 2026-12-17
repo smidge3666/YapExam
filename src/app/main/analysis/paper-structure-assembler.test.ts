@@ -78,6 +78,11 @@ describe("MCQ grounding", () => {
       check(project(dispute + "\n1 B\n2 C", mode));
     }
   });
+  it.each(["| Q | 1 | 2 |\n|---|---|---|\n| Notes | | |", "| 1 | 2 |\n|---|---|\n| | |", "|1||2||"])
+  ("ignores empty answer rows instead of disputing an otherwise verified key: %s", blank => {
+    for (const mode of ["auto", "objective"] as const)
+      expect(project("1 B\n2 C", mode, blank).map(c=>c?.key?.id)).toEqual(["B","C",undefined]);
+  });
   it("recognizes other clear columns without selecting a slash alternative", () => {
     expect(project("| 1 | A/B | 2 | C |").map(c => c?.key?.id)).toEqual([undefined, "C", undefined]);
     expect(project("1 B\n2 C\n1. ~~B~~ A", "auto").map(c => c?.key?.id)).toEqual([undefined, "C", undefined]);

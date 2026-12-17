@@ -60,6 +60,7 @@ const answerCell = (cell: string) => !cell || isChoice(cell) || slashAlternative
 function observedKeys(markdown: string, printed: string | null, objective: boolean): KeyEntry[] {
   const entries: KeyEntry[] = [];
   const addRow = (labels: string[], answers: string[]) => {
+    if (!answers.some(Boolean)) return;
     const incomplete = answers.includes("");
     for (const [i, label] of labels.entries()) {
       const answer = answers[i];
