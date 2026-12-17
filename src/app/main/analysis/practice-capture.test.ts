@@ -22,6 +22,24 @@ const keys = pages.map(p=>p.pageKey);
 const unit = deriveAnalysis(runId,{question:keys,scheme:[]},pages,true).units.find(u=>u.unitId==="3(c)")!;
 
 describe("practice capture evidence",()=>{
+  it("namespaces newly drawn v4 questions by verified answer identity, not the first label occurrence", () => {
+    const make = (unitId: string) => {
+      const marks = { status:"unknown" as const, source:"unknown" as const, maximum:null,
+        questionMaximum:null, schemeMaximum:null, childrenMaximum:null };
+      return { ...emptyUnit(unitId), runId:"manual-run", structureRevision:"a".repeat(64),
+        rubric:{ contractVersion:4 as const, unitId, schemeText:"A", completeness:"complete" as const, fragments:[], marks },
+        marks:{ ...marks, children:[], shared:false }, requiresVisualGrading:false,
+        manualQuestion:{ revision:"repair", unitId, originalUnitId:null, contextComplete:true,
+          content:{printedUnitId:"1",questionText:"Second question",questionMarks:null},
+          regions:[{pageNumber:1,box:[.1,.6,.6,.1] as Box}],stimulusRegions:[],requiresVisualGrading:false } };
+    };
+    const a = make("added-a"), b = make("added-b");
+    const original = stableQuestionLocator(a,[]);
+    expect(original).not.toBe(JSON.stringify(["1",1,1]));
+    expect(original).not.toBe(stableQuestionLocator(b,[]));
+    expect(stableQuestionLocator({...a,manualQuestion:{...a.manualQuestion,revision:"new"}},[])).toBe(original);
+  });
+
   it("captures v4 canonical text, linked figures and only matched full pages for visual grading",()=>{
     const rect: Box = [.1,.1,.6,.2];
     const observation = (markdown:string, patch:Partial<Observation> = {}):Observation =>

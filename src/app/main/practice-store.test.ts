@@ -79,6 +79,76 @@ describe("PracticeStore", () => {
     return s;
   }
 
+  function manualCard(id: string, locator: string, originalUnitId: string | null = null) {
+    const s = fullPages(locator);
+    s.source.unitId = s.unit.unitId = id;
+    s.unit.printedUnitId = unitId;
+    s.unit.rubric!.unitId = id;
+    s.unit.questionText = s.stimuli[0]!.text = "Explain the second occurrence.";
+    s.unit.manualQuestion = { revision: "repair", unitId: id, originalUnitId, contextComplete:true,
+      content: { printedUnitId:unitId, questionText:s.unit.questionText, questionMarks:2 },
+      regions:[{pageNumber:1,box:[.12,.6,.7,.1]}], stimulusRegions:[], requiresVisualGrading:false };
+    s.digest = practiceContentDigest(s);
+    return s;
+  }
+  function identity(s: PracticeSnapshot) {
+    return { practiceSubjectKey:subjectId, questionSha256:s.source.questionSha256,
+      locator:s.source.locator, source:s.source };
+  }
+
+  it("allows distinct automatic and added questions with the same printed label and page", async () => {
+    const automatic = fullPages(JSON.stringify([unitId, 1, 1]));
+    const first = (await store.save(automatic, request)).card;
+    const added = manualCard("added", "manual-v4:" + JSON.stringify([runId,"added"]));
+    const req = { ...request, unitId:"added" };
+    expect(await store.lookup(identity(added))).toBeNull();
+    expect(await store.save(added, req)).toMatchObject({ kind:"conflict", candidates:[{id:first.id}] });
+    const result = await store.save(added, { ...req, distinct:true });
+    expect(result.kind).toBe("saved");
+    expect(result.card.id).not.toBe(first.id);
+    expect(await store.save(added, { ...req, distinct:true })).toMatchObject({ kind:"unchanged", card:{id:result.card.id} });
+    expect(await store.lookup(identity(automatic))).toMatchObject({id:first.id});
+    expect(await store.lookup(identity(added))).toMatchObject({id:result.card.id});
+  });
+
+  it("doesn't mistake an older saved manual question for the automatic question at its old locator", async () => {
+    const automatic = fullPages(JSON.stringify([unitId, 1, 1]));
+    const legacy = manualCard("added", automatic.source.locator);
+    const legacyReq = { ...request, unitId:"added" };
+    const old = (await store.save(legacy, legacyReq)).card;
+    await review(old.id,old.assessmentRevision,"early-review","again");
+    await store.draft(old.id,old.assessmentRevision,"Keep my draft");
+    const before = await store.get(old.id);
+    const reCapture = manualCard("added", "manual-v4:" + JSON.stringify([runId,"added"]));
+    expect(await store.lookup(identity(reCapture))).toEqual(before);
+    expect(await store.save(reCapture, legacyReq)).toMatchObject({kind:"unchanged",card:{id:old.id}});
+    expect(await store.lookup(identity(automatic))).toBeNull();
+    expect(await store.save(automatic,request)).toMatchObject({kind:"conflict",card:{id:old.id}});
+    const result = await store.save(automatic,{...request,distinct:true});
+    expect(result.kind).toBe("saved");
+    expect(result.card.id).not.toBe(old.id);
+    expect(await store.get(old.id)).toEqual(before);
+    await store.close();
+    store = await PracticeStore.open(paths);
+    expect(await store.lookup(identity(automatic))).toMatchObject({id:result.card.id});
+    expect(await store.lookup(identity(reCapture))).toEqual(before);
+    expect(await store.save(automatic,request)).toMatchObject({kind:"unchanged",card:{id:result.card.id}});
+    await store.remove(old.id,old.revision);
+    expect(await store.lookup(identity(automatic))).toMatchObject({id:result.card.id});
+    expect(await store.save(automatic,request)).toMatchObject({kind:"unchanged",card:{id:result.card.id}});
+  });
+
+  it("captures a corrected existing v4 question as an update to its original card", async () => {
+    const first = (await store.save(fullPages(JSON.stringify([unitId,1,1])),request)).card;
+    const fixed = manualCard(unitId,"manual-v4:"+JSON.stringify([runId,unitId]),unitId);
+    expect(await store.lookup(identity(fixed))).toMatchObject({id:first.id});
+    expect(await store.save(fixed,request)).toMatchObject({kind:"update",card:{id:first.id}});
+    const saved = await store.save(fixed,{...request,expected:{id:first.id,revision:first.revision}});
+    expect(saved.card.id).toBe(first.id);
+    expect(await store.save(fixed,request)).toMatchObject({kind:"unchanged",card:{id:first.id}});
+    expect(await store.list()).toHaveLength(1);
+  });
+
   it.each(["update", "conflict"] as const)("sends only visible images on %s and keeps grading evidence", async kind => {
     function illustrated(locator: string, id: string) {
       const s = fullPages(locator);

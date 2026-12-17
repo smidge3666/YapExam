@@ -1,3 +1,4 @@
+import type { PracticeLocator } from "../practice-store.js";
 /**
  * Per-session analysis service (contract §9, §16b; owner §4).
  *
@@ -252,7 +253,7 @@ export class SessionAnalysisService {
   #practiceGradeReads = new Set<string>();
 
   /** Resolve the exact same saved-card identity without asking for page rasters. */
-  async withPracticeLocator<T>(request: AnswerAddress, senderId: number, read: (identity: {practiceSubjectKey:string; questionSha256:string; locator:string}) => Promise<T>|T): Promise<T> {
+  async withPracticeLocator<T>(request: AnswerAddress, senderId: number, read: (identity: PracticeLocator) => Promise<T>|T): Promise<T> {
     const initial = this.#repairVisit(request,senderId);
     return this.withLifecycle(request.subjectId,request.sessionId,async () => {
       const {subjectId,sessionId,runId,unitId} = request;
@@ -271,7 +272,8 @@ export class SessionAnalysisService {
       }
       assertPracticeStructure(manifest,pages,unit);
       if (this.#repairVisit(request,senderId).visit !== visit || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The selected question changed.");
-      return await read({practiceSubjectKey:subjectId,questionSha256:manifest.questionSha256,locator:stableQuestionLocator(unit,pages)});
+      return await read({practiceSubjectKey:subjectId,questionSha256:manifest.questionSha256,locator:stableQuestionLocator(unit,pages),
+        source:manifest.extractionVersion === 4 ? {sessionId,runId,unitId} : undefined});
     });
   }
 
