@@ -92,6 +92,18 @@ describe("answer composer loading", () => {
     const manual = renderToStaticMarkup(<ReadOnlyAnswerPanel unit={{ ...unit, structureReview: "manual_scheme_required" }} address={{ subjectId: "subject", sessionId: "session", runId: "run", unitId: unit.unitId }} close={() => {}} />);
     expect(manual).toContain("Link the marking scheme using scheme repair");
   });
+  it.each([
+    ["notStarted", "Run paper analysis first."],
+    ["active", "Stop or finish paper analysis before grading."],
+    [undefined, "Grading is not available for the current analysis."],
+  ] as const)("explains disabled grading (%s) without offering grading actions", (analysisPending, expected) => {
+    const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: false,
+      state: null, error: null, running: false, stopping: false, started: false, clearing: false,
+      refresh: vi.fn(), run: vi.fn(), runUnit: vi.fn(), stop: vi.fn(), clear: vi.fn() };
+    const html = renderToStaticMarkup(<GradingControls grading={grading} analysisPending={analysisPending} />);
+    expect(html).toContain(expected);
+    expect(html).not.toContain("<button");
+  });
   it("keeps unscored correctness separate from numeric MCQ marks", () => {
     const units = ["a", "b"].map(id => ({ ...emptyUnit(id), choice: { options: [], key: { id: "A" as const, source: "s" } } }));
     const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: true,

@@ -242,7 +242,7 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
   return code && Object.hasOwn(t.faults, code) ? t.faults[code as keyof typeof t.faults] : t.unavailable;
 }
 
-export function GradingControls({ grading, busy = false, units = [], selectedUnitId = null, runId = null }: { grading: GradingView; busy?: boolean; units?: readonly GradableUnit[]; selectedUnitId?: string | null; runId?: string | null }) {
+export function GradingControls({ grading, busy = false, units = [], selectedUnitId = null, runId = null, analysisPending }: { analysisPending?: "notStarted" | "active"; grading: GradingView; busy?: boolean; units?: readonly GradableUnit[]; selectedUnitId?: string | null; runId?: string | null }) {
   const t = GRADING_STRINGS[currentAppLanguage()];
   const [confirmation, setConfirmation] = useState<{ row: GradeRow; runId: string | null } | null>(null);
   const blocked = (id: string) => units.some(unit => unit.unitId === id && structuredGradingNeedsReview(unit));
@@ -251,7 +251,7 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
     selected.revision === confirmation.row.revision && selected.grade?.gradingInputDigest === confirmation.row.grade?.gradingInputDigest &&
     selected.grade?.committedAt === confirmation.row.grade?.committedAt;
   useEffect(() => { if (!confirmCurrent || !grading.enabled) setConfirmation(null); }, [confirmCurrent, grading.enabled]);
-  if (!grading.enabled) return <p className="field-note">{t.blocked}</p>;
+  if (!grading.enabled) return <p className="field-note">{analysisPending === "active" ? t.analysisActive : analysisPending === "notStarted" ? t.notStarted : t.blocked}</p>;
   const rows = grading.state?.rows ?? [];
   const displayId = (id: string) => units.find(unit => unit.unitId === id)?.printedUnitId ?? id;
   const marked = rows.filter(row => row.state === "committed" && row.grade !== null).length;

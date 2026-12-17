@@ -4,6 +4,7 @@ import { APP_STRINGS, PAGE_MAP_STRINGS, currentAppLanguage } from "../i18n.js";
 import { overlayBadgeInk } from "./overlay-palette.js";
 import { PAGE_MAP_STATES, usePageMapColors } from "./page-map-palette.js";
 import { projectPageMap } from "./page-map-state.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import type { SessionAnalysisView } from "./use-session-analysis.js";
 import "./analysis-page-map.css";
 
@@ -31,6 +32,7 @@ function colorStyle(color: string): CSSProperties {
 
 export function AnalysisPageMap({ session, analysis, pageCounts, onNavigate }: AnalysisPageMapProps) {
   const { colors } = usePageMapColors();
+  const mobile = isMobile();
   const language = currentAppLanguage();
   const t = PAGE_MAP_STRINGS[language];
   const labels = APP_STRINGS[language];
@@ -51,7 +53,7 @@ export function AnalysisPageMap({ session, analysis, pageCounts, onNavigate }: A
             const props = { className: "page-map-cell", "data-status": cell.status,
               "data-page": cell.pageNumber, title: name, "aria-label": name, style: colorStyle(colors[cell.status]) };
             return onNavigate ? <button type="button" key={cell.pageNumber} {...props}
-              onClick={() => onNavigate(slot, cell.pageNumber)} />
+              onClick={() => onNavigate(slot, cell.pageNumber)}>{mobile && <span aria-hidden="true">{cell.pageNumber}</span>}</button>
               : <span key={cell.pageNumber} {...props} />;
           })}
         </div> : <p className="page-map-empty">{t.unavailable}</p>}

@@ -422,7 +422,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   padding-bottom: 20px;
   display: flex; flex-direction: column; gap: 14px;
 }
-.modal > * { flex-shrink: 0; min-width: 0; }
+.modal > *, .paper-operation-form > * { flex-shrink: 0; min-width: 0; }
+.paper-operation-modal { margin: auto; color: var(--text); }
+.paper-operation-modal:not([open]) { display: none; }
+.paper-operation-modal::backdrop { background: #0a0a0acc; backdrop-filter: blur(2px); }
+.paper-operation-form { display: flex; flex-direction: column; gap: inherit; }
 .modal input { min-width: 0; max-width: 100%; }
 .small-modal { width: 420px; }
 .provider-modal { width: 620px; margin: auto; max-height: calc(100vh - 48px); overflow-y: auto; color: var(--text); background: var(--panel); border-color: var(--line); padding: 0; }

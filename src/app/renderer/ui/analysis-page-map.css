@@ -28,6 +28,10 @@
   font-variant-numeric: tabular-nums;
 }
 button.page-map-cell { cursor: pointer; }
+:root[data-mobile="true"] .page-map-grid:has(button.page-map-cell) {
+  grid-template-columns: repeat(auto-fill, 36px);
+}
+:root[data-mobile="true"] button.page-map-cell { width: 36px; height: 36px; }
 button.page-map-cell:hover { border-color: currentColor; }
 button.page-map-cell:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 .page-map-cell[data-status="active"], .page-map-swatch[data-status="active"] { border: 2px solid currentColor; font-weight: 700; }
