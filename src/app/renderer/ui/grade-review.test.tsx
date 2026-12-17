@@ -153,6 +153,9 @@ describe("allocation and repair evidence", () => {
   it("requires explicit confirmation and a bounded integer for conflicting printed maxima", () => {
     const content = { schemeText: "M1 [1]", schemeMaxMarks: 5 };
     expect(maximumConfirmationRequired(marks, 5)).toBe(true);
+    expect(maximumConfirmationRequired(undefined, 3, 2)).toBe(true);
+    expect(maximumConfirmationRequired(undefined, 2, 2)).toBe(false);
+    expect(maximumConfirmationRequired(undefined, null, 2)).toBe(false);
     expect(maximumConfirmationRequired(marks, 4)).toBe(false);
     expect(maximumConfirmationRequired({ ...marks, status: "conflict" }, 4)).toBe(true);
     expect(validSchemeEdit(content, true, false)).toBe(false);

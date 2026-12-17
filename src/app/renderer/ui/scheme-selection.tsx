@@ -13,9 +13,10 @@ import { SchemeMarkdown, UnitScheme } from "./SchemeMarkdown.js";
 export const schemeStrings = (language: AppLanguage) => SCHEME_REPAIR_STRINGS[language];
 
 /** Match the main process's confirmation guard; an edit of the scheme's own transcription is allowed. */
-export function maximumConfirmationRequired(marks: GradableUnit["marks"], maximum: number | null | undefined): boolean {
+export function maximumConfirmationRequired(marks: GradableUnit["marks"], maximum: number | null | undefined,
+  manualQuestionMaximum: number | null = null): boolean {
   return marks?.status === "conflict" || (maximum != null &&
-    [marks?.questionMaximum, marks?.childrenMaximum].some(value => value != null && value !== maximum));
+    [marks?.questionMaximum ?? manualQuestionMaximum, marks?.childrenMaximum].some(value => value != null && value !== maximum));
 }
 
 export function validSchemeEdit(content: SchemeContent, conflict: boolean, confirmed: boolean): boolean {
@@ -346,6 +347,9 @@ export function useSchemeRepair({
       if (isCurrent(id)) setBusy(null);
     }
   };
+  // A manually added question may have a printed allocation before its first rubric.
+  const manualQuestionMaximum = unit.structureRevision && unit.manualQuestion?.contextComplete
+    ? unit.manualQuestion.content.questionMarks : null;
   const openEditor = () => {
     if (blocked || busy) return;
     reset();
@@ -355,7 +359,7 @@ export function useSchemeRepair({
       entry: unit.choice ? "choice" : "text", structureRevision,
       content: {
         schemeText: unit.choice ? unit.choice.key?.id ?? "" : unit.rubric?.schemeText ?? "",
-        schemeMaxMarks: unit.marks?.schemeMaximum ?? unit.marks?.questionMaximum ?? unit.marks?.childrenMaximum ?? null,
+        schemeMaxMarks: unit.marks?.schemeMaximum ?? unit.marks?.questionMaximum ?? manualQuestionMaximum ?? unit.marks?.childrenMaximum ?? null,
       },
     });
   };
@@ -378,7 +382,7 @@ export function useSchemeRepair({
     setConfirmed(false);
     setPreview(old => old ? { ...old, content: { ...old.content, ...update } } : null);
   };
-  const conflict = maximumConfirmationRequired(unit.marks, preview?.content.schemeMaxMarks);
+  const conflict = maximumConfirmationRequired(unit.marks, preview?.content.schemeMaxMarks, manualQuestionMaximum);
   const valid = !!preview && validSchemeEdit(preview.content, conflict, confirmed);
   const save = async (restore: boolean) => {
     if (blocked || busy || (!restore && (!preview || !valid))) return;
