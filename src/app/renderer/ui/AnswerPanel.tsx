@@ -695,10 +695,13 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const pendingChoice = drafts?.pendingChoice(address);
   const letter = pendingChoice ? pendingChoice.latest : saved?.inputBasis === "choice" ? saved.text : "";
   const choices = unit.choice ? availableChoices(unit.choice) : [];
-  const canChoose = () => !!unit.choice && !!unit.structureRevision && !!drafts && orbReady() &&
-    !writing && !grading.running && !pendingChoice?.error && (!saved || saved.inputBasis === "choice");
+  const priorWritten = !!saved && saved.inputBasis !== "choice";
+  const canSaveChoice = () => !!unit.choice && !!unit.structureRevision && !!drafts && orbReady() &&
+    !writing && !grading.running && !pendingChoice?.error;
+  const canChoose = () => canSaveChoice() && !priorWritten;
   const choose = (choice: Choice | null) => {
-    if ((choice !== null && !choices.includes(choice)) || !canChoose() || !drafts || !unit.structureRevision || ((letter || null) === choice && (!saved || pendingChoice || saved.choiceRevision === choiceAnswerRevision(unit)))) return false;
+    if (!canSaveChoice() || !drafts || !unit.structureRevision || (choice !== null && (priorWritten || !choices.includes(choice))) ||
+        (!priorWritten && (letter || null) === choice && (!saved || pendingChoice || saved.choiceRevision === choiceAnswerRevision(unit)))) return false;
     const visit = readRevision.current;
     return drafts.choose(address, unit.structureRevision, saved?.revision ?? 0, choice, async (text, revision) => {
       if (live.current && visit === readRevision.current && sameAnswer(currentAddress.current, address))
@@ -941,7 +944,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     const ms = currentAppLanguage() === "ms";
     const grade = savedChoiceGrade(grading.state?.rows, unit, saved, !!pendingChoice);
     const result = grade?.choiceResult;
-    const changed = saved && saved.text && (saved.inputBasis !== "choice" || saved.choiceRevision !== choiceAnswerRevision(unit));
+    const changed = priorWritten || (saved?.text && saved.choiceRevision !== choiceAnswerRevision(unit));
     return <section ref={choiceHost} className="answer-panel answer-island-panel choice-composer" data-result={choiceFeedback(grade)} aria-label={t.panel}>
       <div className="choice-row">
         <span role="status">{compactAnswerPlaceholder(unit, address.unitId)} {letter && <strong>· {letter}</strong>}
@@ -955,7 +958,9 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
             aria-pressed={letter === id} disabled={!canChoose()} onClick={() => choose(id)}>
             {id}{hint && <kbd>{key}</kbd>}</button>;
         })}</div>
-        <button type="button" disabled={!canChoose() || !letter} onClick={() => choose(null)}>{ms ? "Kosongkan" : "Clear"}</button>
+        <button type="button" disabled={!canSaveChoice() || (priorWritten ? !!pendingChoice : !letter)} onClick={() => choose(null)}>
+          {priorWritten ? (ms ? "Kosongkan jawapan lama" : "Clear previous answer") : (ms ? "Kosongkan" : "Clear")}
+        </button>
         <button type="button" className="composer-icon answer-close" aria-label={t.close} onClick={close}>×</button>
       </div>
       {pendingChoice?.error === "reload" && <div role="alert">

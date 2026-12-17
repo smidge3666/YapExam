@@ -49,43 +49,57 @@ export const printedLabel = (s: string) => clean(s).toLowerCase();
 
 export const correctedPair = (line: string) => line.trim().match(/^(\d+)[.:)]?\s+~~[A-D]~~\s+([A-D])$/);
 
-/** Accept complete alternating pairs or aligned number/letter rows, never a free letter search.
- * Preserve empty cells so a blank cannot shift the next answer into the wrong column. */
-export function keyEntries(markdown: string, printed: string | null, objective = false): { label: string; id: Choice }[] {
-  const entries: { label: string; id: Choice }[] = [];
+type KeyEntry = { label: string; id: Choice | null };
+const slashAlternatives = (cell: string) => /^[A-D](?:\s*\/\s*[A-D])+$/.test(cell);
+const labelCell = (cell: string) => /^[a-zA-Z]*\d+[a-zA-Z]*(?:\([a-zA-Z0-9]+\))*$/.test(cell);
+const answerCell = (cell: string) => !cell || isChoice(cell) || slashAlternatives(cell);
+
+/** Recognize positions in complete alternating pairs or aligned rows only.
+ * Null is evidence of a disputed cell, never a key. Keep blanks in place
+ * and withhold incomplete rows rather than shifting the following answers. */
+function observedKeys(markdown: string, printed: string | null, objective: boolean): KeyEntry[] {
+  const entries: KeyEntry[] = [];
+  const addRow = (labels: string[], answers: string[]) => {
+    const incomplete = answers.includes("");
+    for (const [i, label] of labels.entries()) {
+      const answer = answers[i];
+      entries.push({ label: printedLabel(label), id: !incomplete && isChoice(answer) ? answer : null });
+    }
+  };
   let previous: string[] | undefined;
   const text = markdown.trim();
-  if (printed && isChoice(clean(text))) return [{ label: printedLabel(printed), id: clean(text) as Choice }];
+  const cell = clean(text);
+  if (printed && (isChoice(cell) || slashAlternatives(cell)))
+    return [{ label: printedLabel(printed), id: isChoice(cell) ? cell : null }];
   for (const line of text.split(/\r?\n/)) {
-    // A single explicitly struck-out letter followed by one replacement.
-    // Never choose between alternatives such as B/A.
-    const correction = objective && correctedPair(line);
+    const correction = correctedPair(line);
     if (correction && isChoice(correction[2])) {
-      entries.push({ label: correction[1]!, id: correction[2] });
+      entries.push({ label: correction[1]!, id: objective ? correction[2] : null });
       previous = undefined;
       continue;
     }
     const cells = line.includes("|") ? line.trim().replace(/^\||\x7c$/g, "").split("|").map(clean)
       : line.trim()
+        .replace(/\s*\/\s*/g, "/")
         .replace(/([A-D])\s*[,;]\s*(?=\d)/g, "$1 ")
         .replace(/(\d)\s*[-–]\s*(?=[A-D]\b)/g, "$1 ")
         .split(/\s+|(?<=\d)[.:)](?=[A-D]\b)/).map(clean);
     if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
-    const label = (c: string) => /^[a-zA-Z]*\d+[a-zA-Z]*(?:\([a-zA-Z0-9]+\))*$/.test(c);
-    if (cells.length >= 2 && cells.length % 2 === 0 && cells.every((c,i) => i % 2 ? isChoice(c) : label(c))) {
-      for (let i = 0; i < cells.length; i += 2)
-        entries.push({ label: printedLabel(cells[i]!), id: cells[i+1] as Choice });
+    if (cells.length >= 2 && cells.length % 2 === 0 && cells.every((c,i) => i % 2 ? answerCell(c) : labelCell(c))) {
+      addRow(cells.filter((_,i) => i % 2 === 0), cells.filter((_,i) => i % 2 === 1));
     } else if (previous && previous.length === cells.length && cells.length >= 2) {
-      const offset = label(previous[0]!) ? 0 : 1;
-      if ((!offset || (!isChoice(cells[0]) && !label(cells[0]!))) &&
-          previous.slice(offset).every(label) && cells.slice(offset).every(isChoice)) {
-        for (let i = offset; i < cells.length; i++)
-          entries.push({ label: printedLabel(previous[i]!), id: cells[i] as Choice });
-      }
+      const offset = labelCell(previous[0]!) ? 0 : 1;
+      if ((!offset || (!isChoice(cells[0]) && !labelCell(cells[0]!))) &&
+          previous.slice(offset).every(labelCell) && cells.slice(offset).every(answerCell))
+        addRow(previous.slice(offset), cells.slice(offset));
     }
     previous = cells;
   }
   return entries;
+}
+
+export function keyEntries(markdown: string, printed: string | null, objective = false): { label: string; id: Choice }[] {
+  return observedKeys(markdown, printed, objective).filter((entry): entry is { label: string; id: Choice } => entry.id !== null);
 }
 
 /** Check the whole selected scheme, including unclaimed tables, once per projection.
@@ -99,15 +113,9 @@ export function keyMatcher(labels: string[], fragments: StoredPageObservation["f
   }
   const matches = new Map<string, ChoiceEvidence["key"]>();
   for (const f of fragments) {
-    if (objective) {
-      for (const line of f.markdown.split(/\r?\n/)) {
-        const alternatives = line.trim().match(/^(\d+)[.:)]?\s+[A-D](?:\s*\/\s*[A-D])+$/);
-        if (alternatives) duplicate.add(alternatives[1]!);
-      }
-    }
-    for (const entry of keyEntries(f.markdown, f.printedLabel, objective)) {
-      if (matches.has(entry.label)) duplicate.add(entry.label);
-      matches.set(entry.label, { source: f.fragmentId, id: entry.id });
+    for (const entry of observedKeys(f.markdown, f.printedLabel, objective)) {
+      if (entry.id === null || matches.has(entry.label)) duplicate.add(entry.label);
+      if (entry.id !== null) matches.set(entry.label, { source: f.fragmentId, id: entry.id });
     }
   }
   return (label: string, key: NonNullable<ChoiceEvidence["key"]>) => {

@@ -62,6 +62,26 @@ describe("MCQ grounding", () => {
   it.each(["1. B or C", "1. B, 2.", "1. B,, 2. C", "|1|2|\n||B|", "|1||2|C|"])("rejects incomplete or ambiguous cells in %s", table => {
     expect(keyEntries(table, null)).toEqual([]);
   });
+  it.each([
+    "1. A/B",
+    "1) A / B",
+    "| 1 | **A / B** |",
+    "| Q | 1 | 3 |\n|---|---|---|\n| Answer | A/B | C |",
+    "| 1 | A | 3 | |",
+  ])("withholds a clear key when another row disputes it: %s", dispute => {
+    for (const mode of ["auto", "objective"] as const) {
+      const check = (choices: ReturnType<typeof project>) => {
+        expect(choices.map(c => c?.key?.id)).toEqual([undefined, "C", undefined]);
+        expect(choices[0]?.options.map(o => o.id)).toEqual(["A", "B", "C", "D"]);
+      };
+      check(project("1 B\n2 C", mode, dispute));
+      check(project(dispute + "\n1 B\n2 C", mode));
+    }
+  });
+  it("recognizes other clear columns without selecting a slash alternative", () => {
+    expect(project("| 1 | A/B | 2 | C |").map(c => c?.key?.id)).toEqual([undefined, "C", undefined]);
+    expect(project("1 B\n2 C\n1. ~~B~~ A", "auto").map(c => c?.key?.id)).toEqual([undefined, "C", undefined]);
+  });
   function shortQuestion(printed: string, proposed: string, key: string, mode: "objective" | "subjective" | "auto") {
     const q = source("question", 1, 0, "1. Select one.");
     const options = source("question", 2, 0, [...printed].join(" | "));

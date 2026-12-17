@@ -51,13 +51,21 @@ function fixture(withAnswerSpace=false){
 const revised=(p:AssembledStructure,digest="b".repeat(64)):AssembledStructure=>({...structuredClone(p),inputDigest:digest});
 const markConflict=(u:GradableUnit)=>({...u,unitId:"merge",fragments:[...u.fragments]});
 describe("Objective answer tables", () => {
-  function table(paperType: "auto" | "objective" | "subjective" = "objective") {
-    const { current: original, harness } = fixture();
+  function table(paperType: "auto" | "objective" | "subjective" = "objective", {
+    questionMarks = null as Observation["marks"], schemeMarks = null as Observation["marks"],
+    defaultMcqMarks = null as number | null, required = false, extra = "",
+  } = {}) {
+    const { current: original, harness, manual } = fixture();
     const observation = (printedLabel: string | null, markdown: string): Observation =>
       ({ printedLabel, markdown, box: [.1,.1,.7,.1], kind: "text", marks: null, requiresVisualGrading: false, figureRefs: [] });
-    const pages = [page("question", [], [], ["8.", "10.", "15.", "16."].map(l => observation(l, l + " Select A B C"))),
-      page("scheme", [], [], [observation(null, "8. A\n10. B/A\n15. ~~A~~ B\n16. C")])];
-    const manifest = { ...original, paperType };
+    const pages = [page("question", [], [], ["8.", "10.", "15.", "16."].map((l, i) =>
+      ({ ...observation(l, l + " Select A B C"), box: [.1,.1+i*.2,.7,.1] as Observation["box"],
+        marks: i === 0 ? questionMarks : null }))),
+      page("scheme", [], [], [{ ...observation(null, "8. A\n10. B/A\n15. ~~A~~ B\n16. C" + extra), marks: schemeMarks }])];
+    const manifest: ManifestDoc = { ...original, paperType, ...(defaultMcqMarks === null ? {} : {
+      schemaSnapshot: { schemaId: "test", digest: "schema-hash", body: "Guide", language: "en",
+        source: "bundled", defaultMcqMarks, requireMaximumMarks: required },
+    }) };
     const snapshot = buildStructureSnapshot({ manifest, pages, pageCounts: {question:1,scheme:1}, promptHash });
     const units = ["8.", "10.", "15.", "16."].map((label,i) => {
       const question = ["Q1."+(i+1)];
@@ -68,7 +76,7 @@ describe("Objective answer tables", () => {
     const projection = assembleStructure(snapshot, verified);
     const current: ManifestDoc = { ...manifest, structure: {
       ...manifest.structure!, inputDigest: projection.inputDigest, projection, state: "review" } };
-    return { current, harness, pages, verified, projection };
+    return { current, harness, pages, verified, projection, manual };
   }
   it("keeps explicit marks, isolates alternatives, and scores an explicit correction", async () => {
     const f = table();
@@ -112,6 +120,57 @@ describe("Objective answer tables", () => {
     const duplicate = (await projectCommittedUnits(f.current, f.pages, f.harness, ctx)).units[0]!;
     expect(duplicate.marks?.maximum).toBeNull();
     expect(duplicate.choice?.key).toBeUndefined();
+  });
+  it.each(["auto","objective"] as const)("rechecks a now-disputed automatic key on %s reopen", async mode => {
+    const f = table(mode, { extra: "\n| 8 | A/C |" });
+    const first = f.projection.units[0]!;
+    first.choice!.key = { id: "A", source: first.schemeRegions![0]!.fragmentId! }; // persisted by an older version
+    const reopened = (await projectCommittedUnits(f.current, f.pages, f.harness, ctx)).units;
+    expect(reopened[0]!.choice?.key).toBeUndefined();
+    expect(reopened[3]!.choice?.key?.id).toBe("C");
+  });
+  it.each([
+    { mode: "auto", questionMarks: { text: "[? marks]", amounts: [] }, schemeMarks: null, expected: null },
+    { mode: "objective", questionMarks: null, schemeMarks: { text: "[1 or 3 marks]", amounts: [1, 3] }, expected: null },
+    { mode: "auto", questionMarks: null, schemeMarks: null, expected: 2 },
+    { mode: "objective", questionMarks: null, schemeMarks: null, expected: 2 },
+  ] as const)("keeps %o mark evidence separate when applying a key-only edit", async ({ mode, questionMarks, schemeMarks, expected }) => {
+    const f = table(mode, { questionMarks: questionMarks ? structuredClone({ ...questionMarks, amounts: [...questionMarks.amounts] }) : null,
+      schemeMarks: schemeMarks ? structuredClone({ ...schemeMarks, amounts: [...schemeMarks.amounts] }) : null, defaultMcqMarks: 2, required: true });
+    const read = async () => (await projectCommittedUnits(f.current, f.pages, f.harness, ctx)).units[0]!;
+    const first = await read();
+    expect(first.marks?.maximum).toBe(expected);
+    const content = { schemeText: "B", schemeMaxMarks: null as number | null };
+    f.manual.set(repairKey(runId, first.unitId), { questionSha256: "qhash", schemeSha256: "shash",
+      correction: { revision: "key-edit", entry: "choice", content, regions: [], requiresVisualGrading: false } });
+    const repaired = await read();
+    expect(repaired.choice?.key?.id).toBe("B");
+    expect(repaired.marks?.maximum).toBe(expected);
+    expect(correctnessOnly(repaired)).toBe(false);
+    content.schemeMaxMarks = 3;
+    expect((await read()).marks?.maximum).toBe(3);
+  });
+  it("keeps the Auto composer on a fixed reported MCQ but requires a new key", async () => {
+    const f = table("auto", { defaultMcqMarks: 1 });
+    const { unitId, fragments } = f.projection.units[0]!;
+    const inputDigest = f.projection.inputDigest;
+    const record = { runId, questionSha256: "qhash", schemeSha256: "shash", revision: "fix",
+      structureInputDigest: inputDigest,
+      correction: { revision: "fix", unitId, originalUnitId: unitId, contextComplete: true,
+        content: { printedUnitId: "8.", questionText: "Re-read: select A, B or C.", questionMarks: null },
+        regions: [{ pageNumber: 1, box: fragments[0]!.box }], stimulusRegions: [], requiresVisualGrading: false } };
+    const current = { ...f.current, questionRepairs: { [unitId]: record } };
+    const read = async (manifest: ManifestDoc = current) => (await projectCommittedUnits(manifest, f.pages, f.harness, ctx)).units[0]!;
+    const fixed = await read();
+    expect(fixed.structureReview).toBeUndefined();
+    expect(fixed.choice).toEqual({ options: [] });
+    f.manual.set(repairKey(runId, unitId), { questionSha256: "qhash", schemeSha256: "shash",
+      correction: { revision: "key", entry: "choice", content: { schemeText: "C", schemeMaxMarks: null },
+        regions: [], requiresVisualGrading: false } });
+    expect((await read()).choice?.key?.id).toBe("C");
+    f.manual.clear();
+    const restored = await read({ ...current, questionRepairs: { [unitId]: { ...record, revision: "restore", correction: null } } });
+    expect(restored.choice?.key?.id).toBe("A");
   });
   it.each(["auto","subjective"] as const)("leaves unallocated %s questions unresolved", async mode => {
     const f = table(mode);
