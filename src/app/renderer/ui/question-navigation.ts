@@ -5,7 +5,7 @@ import { shortcutFromKey, type HoldShortcut } from "../voice/shortcut.js";
 import { DRAWING_KEYS, voiceUsesDrawingKey, type DrawingShortcuts } from "./drawing-shortcuts.js";
 import { isValidUnitBox } from "@shared/ink-regions.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
-import type { GradableUnit } from "@shared/gradable-unit.js";
+import type { Box } from "@shared/analysis.js";
 
 export type QuestionShortcuts = { previous: string; next: string };
 export const DEFAULT_QUESTION_SHORTCUTS: QuestionShortcuts = { previous: "w", next: "s" };
@@ -64,27 +64,31 @@ export type QuestionTarget = {
   optionRegion?: { page: number; top: number; bottom: number; continuesNextPage?: boolean };
 };
 
+function sameColumn(a: Box, b: Box): boolean {
+  const overlap = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
+  return overlap > 0 && overlap >= Math.min(a[2], b[2]) * .25;
+}
+
 /** Match the drawable prompt boxes, not detached answer areas or review-only regions. */
-export function questionTargets(pages: ReadonlyMap<number, readonly OverlayBox[]>, units: readonly GradableUnit[] = []): QuestionTarget[] {
-  const sourceOrder = new Map<string, number>();
-  for (const unit of units) {
-    if (unit.manualQuestion) continue;
-    for (const {fragmentId, partIndex} of unit.fragments) {
-      if (fragmentId && partIndex !== undefined) sourceOrder.set(fragmentId, partIndex);
-    }
-  }
-  const rank = (box: OverlayBox) => box.sourceId === undefined ? undefined : sourceOrder.get(box.sourceId);
+export function questionTargets(pages: ReadonlyMap<number, readonly OverlayBox[]>): QuestionTarget[] {
   const targets = new Map<string, QuestionTarget>();
   const options = new Map<string, { page: number; boxes: OverlayBox[]; continues: boolean }>();
   for (const [page, boxes] of [...pages].sort(([a], [b]) => a - b)) {
     // Sort a navigation-only list. Paint and pointer/ink hit order remain geometric.
-    // Manual and legacy regions without a committed index keep their geometric slots.
     const prompts = boxes.filter(item => item.unitId && !item.isAnswerSpace && !item.reviewRegion &&
       !item.stimulusUnitIds && isValidUnitBox(item.box));
-    const ordered = prompts.filter(box => rank(box) !== undefined).sort((a, b) => rank(a)! - rank(b)!);
-    let next = 0;
-    for (const box of prompts) {
-      const item = rank(box) === undefined ? box : ordered[next++]!;
+    const ordered = prompts.filter(box => box.sourceOrder !== undefined).sort((a, b) => a.sourceOrder! - b.sourceOrder!);
+    if (ordered.length && ordered.length < prompts.length) {
+      for (const box of prompts) {
+        if (box.sourceOrder !== undefined) continue;
+        const below = (item: OverlayBox) => item.box[1] > box.box[1];
+        const next = ordered.findIndex(item => sameColumn(item.box, box.box) && below(item));
+        const last = ordered.findLastIndex(item => sameColumn(item.box, box.box));
+        const fallback = ordered.findIndex(below);
+        ordered.splice(next >= 0 ? next : last >= 0 ? last + 1 : fallback >= 0 ? fallback : ordered.length, 0, box);
+      }
+    }
+    for (const item of ordered.length ? ordered : prompts) {
       if (!targets.has(item.unitId)) targets.set(item.unitId, { unitId: item.unitId, page, top: item.box[1] });
       if (!item.isChoiceOption) continue;
       const region = options.get(item.unitId);

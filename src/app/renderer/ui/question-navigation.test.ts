@@ -15,6 +15,29 @@ const box = (unitId: string, top: number, extra: Partial<OverlayBox> = {}): Over
   id: unitId, unitId, box: [0.1, top, 0.5, 0.1], questionMarks: 1, schemeMaxMarks: 1,
   sectionTag: "", mark: null, drift: [], ...extra,
 });
+const fragment = (id: string, box: OverlayBox["box"], partIndex?: number) => ({
+  pageKey: "q:02", fragmentId: id, box, partIndex,
+});
+const unit = (unitId: string, box: OverlayBox["box"], partIndex?: number): GradableUnit => ({
+  ...emptyUnit(unitId), runId: "current", fragments: [fragment(unitId + ":source", box, partIndex)],
+});
+const structured = (units: readonly GradableUnit[]) => boxesByPage(units, {
+  runId: "current", hidden: null, structure: {state:"ready", code:null, canRetry:false, reviewRegions:[]},
+});
+const manual = (box: OverlayBox["box"], fixed: boolean): GradableUnit => ({
+  ...unit("manual", [.12,.85,.35,.06], 0), ...(fixed ? {} : {fragments:[]}),
+  manualQuestion: {
+    revision: "manual-revision", unitId: "manual", originalUnitId: fixed ? "manual" : null,
+    content: {printedUnitId: "3", questionText: "Manual task", questionMarks: null},
+    regions: [{pageNumber: 2, box}], stimulusRegions: [], contextComplete: true, requiresVisualGrading: false,
+  },
+});
+const spread = (rtl = false) => [
+  unit("right-top", [.50,.10,.45,.26], rtl ? 0 : 2),
+  unit("left-top", [.10,.20,.41,.22], rtl ? 2 : 0),
+  unit("right-bottom", [.55,.40,.39,.12], rtl ? 1 : 3),
+  unit("left-bottom", [.10,.50,.39,.12], rtl ? 3 : 1),
+];
 afterEach(() => vi.unstubAllGlobals());
 
 describe("question navigation", () => {
@@ -35,39 +58,91 @@ describe("question navigation", () => {
     expect(adjacentQuestion(targets, "2(a)", "next")).toBeUndefined();
     expect(adjacentQuestion([], null, "next")).toBeUndefined();
   });
-  it("keeps source-ordered navigation separate from overlapping paint and ink targets", () => {
-    const unit = (unitId: string, region: OverlayBox["box"], partIndex?: number): GradableUnit => ({
-      ...emptyUnit(unitId), runId: "current",
-      fragments: [{ pageKey: "q:02", fragmentId: unitId + ":source", box: region, ...(partIndex !== undefined ? {partIndex} : {}) }],
-    });
-    const left = unit("left", [.10,.20,.41,.22], 0), right = unit("right", [.50,.10,.45,.26], 1);
-    const manual: GradableUnit = {
-      ...unit("manual", [.2,.15,.20,.01]), manualQuestion: {
-        revision: "manual-revision", unitId: "manual", originalUnitId: null,
-        content: {printedUnitId: "3", questionText: "Manual task", questionMarks: null},
-        regions: [{pageNumber: 2, box: [.2,.15,.20,.01]}], stimulusRegions: [],
-        contextComplete: true, requiresVisualGrading: false,
-      },
-    };
-    const units = [right, left, manual];
-    const pages = boxesByPage(units, {
-      runId: "current", hidden: null, structure: {state:"ready", code:null, canRetry:false, reviewRegions:[]},
-    });
-    const targets = questionTargets(pages, units);
-    expect(targets.map(t => t.unitId)).toEqual(["left", "manual", "right"]);
-    expect(adjacentQuestion(targets, "left", "next")?.unitId).toBe("manual");
-    expect(adjacentQuestion(targets, "right", "previous")?.unitId).toBe("manual");
+  it("navigates both halves in committed order without changing overlapping paint and ink targets", () => {
+    const pages = structured(spread());
     const overlays = pages.get(2)!;
-    expect(overlays.map(box => box.unitId)).toEqual(["right", "manual", "left"]);
-    const overlap = { x: .505, y: .25 };
-    const topmost = overlays.findLast(box => insideBox(overlap, box.box))!;
-    expect(topmost.unitId).toBe("left");
-    expect(admitsInk(topmost, "left")).toBe(true);
-    expect(admitsInk(topmost, "right")).toBe(false);
-    const legacy = units.map(u => ({
-      ...u, fragments: u.fragments.map(({partIndex: _, ...fragment}) => fragment),
-    }));
-    expect(questionTargets(pages, legacy).map(t => t.unitId)).toEqual(["right", "manual", "left"]);
+    const targets = questionTargets(pages);
+    expect(targets.map(t => t.unitId)).toEqual(["left-top", "left-bottom", "right-top", "right-bottom"]);
+    expect(adjacentQuestion(targets, "left-bottom", "next")?.unitId).toBe("right-top");
+    expect(adjacentQuestion(targets, "right-top", "previous")?.unitId).toBe("left-bottom");
+    expect(overlays.map(box => box.unitId)).toEqual(["right-top", "left-top", "right-bottom", "left-bottom"]);
+    const topmost = overlays.findLast(box => insideBox({x:.505,y:.25}, box.box))!;
+    expect(topmost.unitId).toBe("left-top");
+    expect(admitsInk(topmost, "left-top")).toBe(true);
+    expect(admitsInk(topmost, "right-top")).toBe(false);
+  });
+
+  it("anchors a question wrapping into the right column on its bottom-left stem", () => {
+    const stem = unit("wrap", [.10,.65,.37,.15], 1);
+    const pages = structured([
+      unit("after", [.56,.30,.37,.13], 3),
+      {...stem, fragments:[...stem.fragments, fragment("continuation", [.55,.06,.40,.18], 2)]},
+      unit("before", [.12,.25,.36,.15], 0),
+    ]);
+    expect(pages.get(2)?.[0]?.id).toBe("continuation");
+    expect(questionTargets(pages)).toEqual([
+      {unitId:"before", page:2, top:.25},
+      {unitId:"wrap", page:2, top:.65},
+      {unitId:"after", page:2, top:.30},
+    ]);
+  });
+
+  it.each<{
+    name: string; box: OverlayBox["box"]; fixed?: boolean; rtl?: boolean; expected: string[];
+  }>([
+    { name:"at the top of the right column", box:[.54,.06,.37,.04], fixed:true,
+      expected:["left-top", "left-bottom", "manual", "right-top", "right-bottom"] },
+    { name:"between left-column questions", box:[.20,.41,.20,.05],
+      expected:["left-top", "manual", "left-bottom", "right-top", "right-bottom"] },
+    { name:"above the first left-column question", box:[.20,.15,.20,.05],
+      expected:["manual", "left-top", "left-bottom", "right-top", "right-bottom"] },
+    { name:"after the last left-column question", box:[.20,.71,.20,.05],
+      expected:["left-top", "left-bottom", "manual", "right-top", "right-bottom"] },
+    { name:"in the left column of an RTL spread", box:[.13,.12,.35,.04], rtl:true, fixed:true,
+      expected:["right-top", "right-bottom", "manual", "left-top", "left-bottom"] },
+    { name:"with only a grazing overlap", box:[.494,.27,.19,.06],
+      expected:["left-top", "left-bottom", "right-top", "manual", "right-bottom"] },
+  ])("places a manual region $name without changing committed order", ({box, fixed, rtl, expected}) => {
+    const pages = structured([...spread(rtl), manual(box, !!fixed)]);
+    expect(pages.get(2)?.find(box => box.unitId === "manual")?.sourceOrder).toBeUndefined();
+    expect(questionTargets(pages).map(t => t.unitId)).toEqual(expected);
+  });
+
+  it("inserts unranked boxes in geometric order, using y when there is no same-column box", () => {
+    const sources = [unit("left", [.10,.20,.32,.08], 0), unit("right", [.62,.10,.32,.08], 1)];
+    const pages = structured([
+      ...sources, unit("gutter-late", [.47,.35,.10,.06]), unit("gutter-early", [.47,.15,.10,.03]),
+      unit("isolated", [.585,.48,.025,.05]),
+    ]);
+    expect(questionTargets(pages).map(t => t.unitId)).toEqual(["gutter-early", "gutter-late", "left", "right", "isolated"]);
+  });
+
+  it("leaves legacy v3 overlays geometric even when their partIndex could collide", () => {
+    const [right, ...rest] = spread();
+    const original = right!.fragments[0]!;
+    // Legacy positions distinguish two observations sharing the same page and geometry.
+    const collision = {...right!, fragments:[original, {...original, partIndex:0}]};
+    const pages = boxesByPage([collision, ...rest], {runId:"current", hidden:null});
+    const overlays = pages.get(2)!;
+    expect(new Set(overlays.filter(box => box.unitId === "right-top").map(box => box.id)).size).toBe(2);
+    expect(overlays.every(box => box.sourceOrder === undefined)).toBe(true);
+    expect(questionTargets(pages).map(t => t.unitId)).toEqual(["right-top", "left-top", "right-bottom", "left-bottom"]);
+  });
+
+  it("ignores invalid ranks and excludes stale or unreviewable question regions", () => {
+    const nothing = unit("stale", [.56,.03,.38,.08], 0);
+    const reviewed = unit("review", [.56,.06,.38,.08], 0);
+    const pages = structured([
+      unit("left", [.10,.22,.37,.12], 0),
+      unit("right", [.56,.27,.38,.10], 0), // Equal valid ranks keep geometric order.
+      unit("nan", [.55,.13,.38,.09], NaN),
+      unit("negative", [.10,.45,.37,.10], -1),
+      {...nothing, runId:"old"}, {...reviewed, structureReview:"stale_source"},
+    ]);
+    expect(pages.get(2)?.map(({unitId, sourceOrder}) => [unitId, sourceOrder])).toEqual([
+      ["nan", undefined], ["left", 0], ["right", 0], ["negative", undefined],
+    ]);
+    expect(questionTargets(pages).map(t => t.unitId)).toEqual(["left", "negative", "nan", "right"]);
   });
 
   it("keeps canonical prompt order while revealing options on later pages", () => {
