@@ -51,6 +51,7 @@ export type UnitRegionSpec = {
   readonly box: Box;
   readonly id: string;
   readonly sourceId?: string;
+  readonly partIndex?: number;
 };
 
 export type UnitAnswerSpaceSpec = UnitRegionSpec & {
@@ -94,7 +95,10 @@ export function unitQuestionRegions(unit: GradableUnit, v4: boolean): UnitRegion
     const occurrence = occurrences.get(key) ?? 0;
     occurrences.set(key, occurrence + 1);
     const id = v4 && !unit.manualQuestion ? fragment.fragmentId! : `${key}:${occurrence}`;
-    result.push({ pageNumber, box: fragment.box, id, ...(v4 ? { sourceId: id } : {}) });
+    const partIndex = fragment.partIndex;
+    result.push({ pageNumber, box: fragment.box, id, ...(v4 ? { sourceId: id } : {}),
+      ...(v4 && !unit.manualQuestion && partIndex !== undefined && Number.isSafeInteger(partIndex) && partIndex >= 0 ? { partIndex } : {}),
+    });
   }
   return result;
 }
