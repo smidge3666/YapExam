@@ -108,18 +108,21 @@ describe("v4 structure controls", () => {
   it("shows structuring over an older Ready projection until the verified result commits", () => {
     const progress: RunProgressView = {
       runId: state.runId!, seq: 1, status: "running", structureState: "extracting",
-      pagesDone: 40, pagesTotal: 40, pagesFailed: 0, modelCalls: 40, currentPageKey: null,
+      pagesDone: 40, pagesTotal: 40, pagesFailed: 1, modelCalls: 40, currentPageKey: null,
       currentPageKeys: { question: null, scheme: null }, remainingPages: { question: 0, scheme: 0 },
       eta: null, settledPage: null, slowPages: { question: null, scheme: null },
       pairing: "unknown", pairingCoverage: "partial", pairingReasons: [],
     };
     const prior = { status: "complete" as const, structure: { ...structure("ready"), unitCount: 1 } };
     for (const phase of ["extracting", "structuring"] as const) {
-      const html = render(prior, null, true, [], null, { ...progress, structureState: phase });
-      expect(html).toContain("Structuring paper");
+      const html = render(prior, null, true, [], null, { ...progress, structureState: phase,
+        remainingPages: { question: phase === "extracting" ? 1 : 0, scheme: 0 } });
+      expect(html.includes("Structuring paper")).toBe(phase === "structuring");
       expect(html).not.toContain(">Ready<");
       expect(html).toContain("analysis-stop");
     }
+    const stopping = render(prior, null, true, [], null, { ...progress, status: "stopping", structureState: "structuring" });
+    expect(stopping).toContain("Stopping");
     const stopped = render({ status: "stopped", structure: structure("interrupted") },
       null, true, [], null, { ...progress, status: "stopped", structureState: "interrupted" });
     expect(stopped).not.toContain(">Ready<");

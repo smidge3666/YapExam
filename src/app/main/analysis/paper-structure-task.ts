@@ -29,7 +29,7 @@ export type PaperStructureLive = {
   snapshot: StructureSnapshot;
   caller: PaperStructureCaller;
   signal?: AbortSignal;
-  report?(phase: "dispatch" | "response" | "settle", metadata: Pick<AgentLogMetadata, "attempt" | "inputBytes" | "ms" | "verifyMs" | "commitMs"> & { status?: AgentLogStatus }): void;
+  report?(phase: "dispatch" | "response" | "settle", metadata: Pick<AgentLogMetadata, "attempt" | "inputBytes" | "ms" | "verifyMs" | "commitMs" | "model" | "thinking" | "usage"> & { status?: AgentLogStatus }): void;
   /** Check authoritative run/digest and owner inside the same transaction as admission/commit. */
   isCurrent(tx: Tx, input: PaperStructureTaskInput): Promise<boolean>;
   publish?(tx: Tx, record: PaperStructureRecord): Promise<void>;
@@ -105,6 +105,7 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
           let dispatchedAt: number | undefined;
           let status: AgentLogStatus = "failed";
           usage = null;
+          const route = { model: active.caller.provenance.modelId, thinking: active.caller.thinking };
           try {
             const result = await active.caller.call(content, signal, async () => {
               signal.throwIfAborted();
@@ -118,13 +119,13 @@ export function createPaperStructureTask(live?: (input: PaperStructureTaskInput)
               }, context);
               signal.throwIfAborted();
               dispatchedAt = performance.now();
-              active.report?.("dispatch", { attempt, inputBytes });
+              active.report?.("dispatch", { attempt, inputBytes, ...route });
             }, (phase, metadata) => { if (phase === "response") usage = metadata.usage ?? null; });
             status = "responded";
             return result;
           } finally {
             if (dispatchedAt !== undefined) active.report?.("response", {
-              attempt, ms: performance.now() - dispatchedAt, status: signal.aborted ? "aborted" : status,
+              attempt, ...route, ...(usage ? { usage } : {}), ms: performance.now() - dispatchedAt, status: signal.aborted ? "aborted" : status,
             });
           }
         };

@@ -106,8 +106,7 @@ export function advanceSidebarProgress(previous: SidebarAnalysisRow | undefined,
 
 /** All selected scans are settled, but Formatter and verification still gate readiness. */
 export function isStructuringPaper(progress: Pick<SidebarProgress, "status" | "structureState" | "pagesDone" | "pagesTotal">): boolean {
-  return progress.structureState === "structuring" || (progress.status === "running" &&
-    progress.structureState === "extracting" && progress.pagesTotal > 0 && progress.pagesDone === progress.pagesTotal);
+  return progress.structureState === "structuring";
 }
 
 export function presentLiveAnalysis(progress: SidebarProgress, strings: AppStrings): StatusPresentation {

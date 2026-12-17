@@ -144,8 +144,9 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     ? { state: activeStage, code: null, canRetry: false, reviewRegions: [] } : structure;
   const structurePresentation = presentedStructure ? structureMessage(presentedStructure, ms) : null;
   const hasRun = !!analysis.state?.runId;
+  const stopping = status === "stopping" || progress?.status === "stopping" || stoppingRetry;
   const presented = presentStatus({
-    status: retrying ? (stoppingRetry ? "stopping" : "running") : activeStage ? "running" : status,
+    status: stopping ? "stopping" : retrying || activeStage ? "running" : status,
     pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
     pagesDone: progress?.pagesDone ?? analysis.state?.pagesDone ?? 0,
     structure,
@@ -358,7 +359,6 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const displayedReason = canRetry && !canResume && !running ? retryReason ?? formatterReason : disabledReason;
   const structureRetry = !running && !!structure?.canRetry && !analysis.state?.schemaContextChanged && !scopeDirty && !missingPdf;
   const retryButton = (primary: boolean) => <button type="button" className={`${primary ? "primary-button" : "secondary-button"} analysis-retry-failed`} onClick={() => void retryFailed()} disabled={retryReason !== null} title={retryReason ?? undefined}>{t["analysis.retryFailed"](failedCount)}</button>;
-  const stopping = status === "stopping" || progress?.status === "stopping" || stoppingRetry;
   const actions = running ? null : canResume ? (
     // Resume continues the SAME run and does not re-confirm: it is the same purchase, continuing.
     <><button type="button" className="primary-button" onClick={() => void start()} disabled={resumeReason !== null} title={resumeReason ?? undefined}>

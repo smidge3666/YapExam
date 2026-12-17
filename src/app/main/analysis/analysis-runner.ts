@@ -110,7 +110,7 @@ export interface AnalysisRunnerOptions {
   readonly harness: Harness;
   /** Pushed to the renderer as `analysis:progress` (Gate 3c owns the channel). */
   readonly onProgress?: (progress: RunProgress) => void;
-  readonly onSettled?: (progress: RunProgress, signal: AbortSignal, scansSettledAt: number) => Promise<RunProgress | void>;
+  readonly onSettled?: (progress: RunProgress, signal: AbortSignal, scansSettledAt?: number) => Promise<RunProgress | void>;
 }
 
 type RunPage = { pageKey: string; slot: PaperSlot; pageNumber: number };
@@ -151,7 +151,7 @@ export class AnalysisRunner {
     if (!this.#active) return;
     this.#active.interruptOnStop = true;
     if (this.#active.stop) this.depart();
-    this.#publish({ ...progress, status: "running", structureState: "structuring" });
+    this.#publish({ ...progress, status: this.#active.stop ? "stopping" : "running", structureState: "structuring" });
   }
 
   /**
@@ -302,7 +302,7 @@ export class AnalysisRunner {
     await this.#active?.done;
   }
 
-  async #run(active: ActiveRun, input: StartRunInput, deps: PageTaskDeps): Promise<{ progress: RunProgress; failure?: { error: unknown }; scansSettledAt: number }> {
+  async #run(active: ActiveRun, input: StartRunInput, deps: PageTaskDeps): Promise<{ progress: RunProgress; failure?: { error: unknown }; scansSettledAt?: number }> {
     const scanStartedAt = active.scanStartedAt = performance.now();
     const { harness, context } = { harness: this.options.harness, context: input.context };
 
@@ -578,7 +578,7 @@ export class AnalysisRunner {
     await projection;
     const rejected = outcomes.find(result => result.status === "rejected");
     const final = await this.#finish(harness, input, active.stop, pages.length);
-    log.info(active.stop ? "analysis.run.stop" : "analysis.scan.settled", active.stop ? "Analysis run stopped" : "Page scans settled", {
+    if (active.stop || !input.retryStructure) log.info(active.stop ? "analysis.run.stop" : "analysis.scan.settled", active.stop ? "Analysis run stopped" : "Page scans settled", {
       subjectId: input.subjectId,
       sessionId: input.sessionId,
       runId: input.runId,
@@ -587,7 +587,7 @@ export class AnalysisRunner {
       status: active.stop ? "stopped" : final.status === "complete" ? "committed" : "failed",
       ms: scansSettledAt - scanStartedAt,
     });
-    return { progress: final, scansSettledAt, failure: projectionError ?? (rejected?.status === "rejected" ? { error: rejected.reason } : undefined) };
+    return { progress: final, scansSettledAt: input.retryStructure ? undefined : scansSettledAt, failure: projectionError ?? (rejected?.status === "rejected" ? { error: rejected.reason } : undefined) };
   }
 
   /** Require a durable page outcome from both fresh and recovered task IDs. */
