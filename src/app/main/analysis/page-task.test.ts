@@ -317,6 +317,36 @@ describe("v4 physical extraction, durable evidence and historical compatibility"
     } finally { await f.close(); }
   });
 
+  it.each([400,422])("keeps WebP for a rate limit, then switches to PNG after %s", async status => {
+    const sent: string[] = [];
+    const f = await openFixture({ replies:[JSON.stringify(question)], failures:[rateLimit,{status}],
+      onCall: call => sent.push(call.image.mimeType), bitmapOverride:retryBitmap, configOverrides:{retryCap:2} });
+    try {
+      await manifest(f,["q:02"]);
+      await runPage(f,{ runId,extractionVersion:4,pageKey:"q:02",slot:"question",pageNumber:2 });
+      expect(sent).toEqual([webp,webp,png]);
+      expect(await f.harness.snapshot(PageAnalysisDoc,pageDocKey(runId,"q:02"),ctx))
+        .toMatchObject({status:"committed",attempts:3,modelCalls:3});
+    } finally { await f.close(); }
+  });
+
+  it.each([false,true])("keeps PNG after a rate limit on a legacy retry or an explicit manual repair (%s)", async failedPageRepair => {
+    const sent: string[] = [];
+    const f = await openFixture({ replies:[JSON.stringify(question)], failures:[rateLimit],
+      onCall: call => sent.push(call.image.mimeType), bitmapOverride:retryBitmap, configOverrides:{retryCap:2} });
+    try {
+      await manifest(f,["q:02"]);
+      // priorAttempts=1 starts the real task with the old checkpoint shape:
+      // { phase:"call", attempt:2 } and no encoding flag.
+      await runPage(f,{ runId,extractionVersion:4,pageKey:"q:02",slot:"question",pageNumber:2,
+        priorAttempts:failedPageRepair ? 0 : 1, failedPageRepair });
+      expect(sent).toEqual([png,png]);
+      expect(f.bitmapRequests.map(request => request.forcePng)).toEqual([true,true]);
+      expect(await f.harness.snapshot(PageAnalysisDoc,pageDocKey(runId,"q:02"),ctx))
+        .toMatchObject({status:"committed"});
+    } finally { await f.close(); }
+  });
+
   it("can switch a transient WebP retry to PNG when WebP encoding then fails", async () => {
     const sent: string[] = [];
     let requested = 0;
