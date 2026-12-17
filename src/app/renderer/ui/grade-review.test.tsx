@@ -1,10 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { GradeRow } from "@shared/analysis.js";
 import { E } from "@shared/errors.js";
 import type { AppLanguage } from "../i18n.js";
-import { GradeReview, resetDraftOverride } from "./AnswerPanel.js";
+import { GradeReview, GradingControls, useGrading, resetDraftOverride, type GradingView } from "./AnswerPanel.js";
 import { maximumConfirmationRequired, validSchemeEdit } from "./scheme-selection.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
 import { UnitScheme } from "./SchemeMarkdown.js";
@@ -115,6 +115,22 @@ describe("saved grade review", () => {
     expect(render("en", saved.revision)).toBe(before);
     expect(render("en", saved.revision + 1)).toBe("");
   });
+  it("leaves Stop available but locks other grading actions during a batch", () => {
+    const unit = emptyUnit(row.unitId);
+    unit.choice = { options: [{ id: "A", sources: ["q"] }], key: { id: "A", source: "s" } };
+    const nothing = async () => {};
+    const grading: GradingView = {
+      enabled: true, state: { running: true, rows: [row, { ...row, unitId: "other", state: "failed", grade: null }] },
+      instant: true, setInstant() {}, markChoice: nothing, error: null,
+      running: true, stopping: false, started: true, clearing: false, refresh() {}, run: nothing,
+      runUnit: async () => null, stop: nothing, clear: nothing,
+    };
+    const html = renderToStaticMarkup(createElement(GradingControls, { grading, units: [unit], selectedUnitId: row.unitId }));
+    expect(html).toContain('<button type="button" class="secondary-button">Stop</button>');
+    expect(html).toMatch(/<input[^>]+role="switch"[^>]+disabled=""/);
+    expect(html).toMatch(/<button[^>]+disabled="">Clear grade<\/button>/);
+    expect(html).toMatch(/<button[^>]+disabled="">Retry<\/button>/);
+  });
   it("hides missing, failed, pending or incomplete grades", () => {
     expect(renderToStaticMarkup(createElement(GradeReview, { row: undefined, revision: 4, language: "en" }))).toBe("");
     for (const state of ["failed", "uncertain", "admitted", "dispatched", "ungraded"] as const)
@@ -167,4 +183,51 @@ describe("allocation and repair evidence", () => {
     expect(validSchemeEdit({ ...content, schemeText: " " }, false, true)).toBe(false);
   });
 
+});
+
+const hooks = vi.hoisted(() => ({ current: null as null | {
+  layout: Array<() => unknown>; effects: Array<() => unknown>; writes: unknown[];
+} }));
+vi.mock("react", async importOriginal => {
+  const actual = await importOriginal<typeof import("react")>();
+  return { ...actual,
+    useRef: (initial: unknown) => hooks.current ? { current: initial } : actual.useRef(initial),
+    useState: (initial: unknown) => hooks.current ?
+      [initial, (value: unknown) => hooks.current!.writes.push(value)] : actual.useState(initial),
+    useCallback: (callback: () => void, deps: readonly unknown[]) =>
+      hooks.current ? callback : actual.useCallback(callback, deps),
+    useLayoutEffect: (effect: () => void, deps: readonly unknown[]) =>
+      hooks.current ? hooks.current.layout.push(effect) : actual.useLayoutEffect(effect, deps),
+    useEffect: (effect: () => void, deps: readonly unknown[]) =>
+      hooks.current ? hooks.current.effects.push(effect) : actual.useEffect(effect, deps),
+  };
+});
+
+it.each(["rejected reply","exception","busy comparison"])("recovers grading from %s", async scenario => {
+  vi.useFakeTimers();
+  const capture: NonNullable<typeof hooks.current> = { layout: [], effects: [], writes: [] };
+  hooks.current = capture;
+  const state = vi.fn().mockResolvedValueOnce({ ok:true, value:{ running:true, rows:[] } });
+  if (scenario === "exception") state.mockRejectedValueOnce(Error("test failure"));
+  else state.mockResolvedValueOnce({ ok:false, error:{ code:E.GRADE_RESPONSE } });
+  const startUnit = vi.fn().mockResolvedValue({ ok:false,error:{ code:E.GRADE_BUSY } });
+  vi.stubGlobal("window",{ harness:{ "grading:state":state, "grading:startUnit":startUnit } });
+  try {
+    const address = { subjectId:"subject", sessionId:"session", runId:"run" };
+    const grading = useGrading(address);
+    capture.layout.forEach(effect => effect());
+    capture.effects.forEach(effect => effect());
+    await vi.advanceTimersByTimeAsync(750);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(state).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+    // This reaches main only if the failed read released the running latch.
+    await grading.markChoice("1",1);
+    expect(startUnit).toHaveBeenCalledWith({...address,unitId:"1",expectedAnswerRevision:1,choiceOnly:true});
+    expect(capture.writes).not.toContainEqual({ address, code:E.GRADE_BUSY });
+  } finally {
+    hooks.current = null;
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });

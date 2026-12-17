@@ -1415,6 +1415,7 @@ export class SessionAnalysisService {
       }
       if (this.voiceHost) {
         const extras = this.#sessions.get(key)!;
+        const localSaveBusy = () => extras.closing || extras.runner.isRunning || extras.admissions > 0 || this.#pdfMutations.has(key);
         extras.voice = new AnswerService({
           ids: { subjectId: input.subjectId, sessionId: input.sessionId }, harness, conversationId: root.id, host: this.voiceHost,
           units: async runId => {
@@ -1430,7 +1431,9 @@ export class SessionAnalysisService {
           // new work or bypassing the durable run/structure admission.
           sourcesCurrent: async runId => await this.#currentRunId(extras, context) === runId &&
             !(await this.#staleVerdict(input.subjectId, input.sessionId)).stale,
-          visionBusy: () => extras.closing || extras.runner.isRunning || extras.admissions > 0 || !!extras.grading?.busy || this.#pdfMutations.has(key),
+          localSaveBusy,
+          gradingCapture: () => extras.grading?.capturingTargets,
+          visionBusy: () => localSaveBusy() || !!extras.grading?.busy,
         });
         if (this.#departures.has(key)) extras.voice.latchDeparture();
         if (!input.background) await this.#recoverVoice(extras);

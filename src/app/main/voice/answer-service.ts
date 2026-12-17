@@ -149,6 +149,8 @@ export class AnswerService {
     ids: Session; harness: Harness; conversationId: ConversationId; host: VoiceHost;
     units(runId: string): Promise<readonly GradableUnit[]>;
     sourcesCurrent(runId: string): Promise<boolean>;
+    localSaveBusy(): boolean;
+    gradingCapture?(): Promise<unknown> | undefined;
     visionBusy(): boolean;
   }) {}
 
@@ -983,6 +985,10 @@ export class AnswerService {
   async #commitAnswer(peer: VoicePeer, req: Submission, digest: string, unit: GradableUnit, modality: "text" | "ink" | "choice" | "clear-choice", content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis" | "handwritingImage" | "choiceRevision">>, strictDraft?: { job: QueuedVoiceUnit; check: () => void }): Promise<V.AnswerReceipt> {
     let clearedVoice: string | undefined;
     const choice = modality === "choice" || modality === "clear-choice";
+    // Wait only for the read-only startup snapshot. Check again after every
+    // await so a new batch cannot slip between capture and queuing this commit.
+    for (let capture = this.deps.gradingCapture?.(); capture; capture = this.deps.gradingCapture?.())
+      await capture.catch(() => {});
     const receipt = await this.harness.commit(async tx => {
       const manifest = await tx.doc(AnalysisManifestDoc);
       const target = await this.#writableInTx(tx, manifest, req, unit);
@@ -1039,10 +1045,10 @@ export class AnswerService {
       const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, answerKey(req), ctx), req, digest);
       this.#available(peer);
       if (duplicate) return duplicate;
-      if (this.#manualUnitBusy(req) || this.deps.visionBusy()) throw busy();
+      if (this.#manualUnitBusy(req) || this.deps.localSaveBusy()) throw busy();
       return this.#commitAnswer(peer, req, digest, unit, "ink", async () => {
         const policy = await this.host.policy(req.subjectId);
-        if (this.#manualUnitBusy(req) || this.deps.visionBusy()) throw busy();
+        if (this.#manualUnitBusy(req) || this.deps.localSaveBusy()) throw busy();
         return { inputBasis: "handwriting", handwritingImage, rawTranscript: "", segments: [], normalizedText: null, finalText: "", formatId: null,
           language: { status: "unassessed", basis: "typed_only", policyDigest: policy.digest, language: policy.language,
             totalWords: 0, taggedWords: 0, foreignWords: 0, proceeded: false } };

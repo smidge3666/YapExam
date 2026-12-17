@@ -86,7 +86,7 @@ export function VoicePipelineNotice({ pipeline, hasText, busy, normalizeReason, 
 
 // Only an explicit grading action can invoke the AI grader. The optional
 // comparison after a choice save is restricted to that local MCQ revision.
-type GradingVisit = { address: AnswerRun; pending: boolean; clearing: boolean; stopping: boolean; started: boolean; generation: number };
+type GradingVisit = { address: AnswerRun; pending: boolean; running: boolean; clearing: boolean; stopping: boolean; started: boolean; generation: number };
 export function useGrading(address: AnswerRun | null) {
   const visit = useRef<GradingVisit | null>(null);
   const [instantRun, setInstantRun] = useState<string | null>(null);
@@ -96,7 +96,7 @@ export function useGrading(address: AnswerRun | null) {
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => { if (visit.current) visit.current.generation++; setView(null); setFailure(null); setReadFailure(null); setTick(n => n + 1); }, []);
   useLayoutEffect(() => {
-    visit.current = address ? { address, pending: false, clearing: false, stopping: false, started: false, generation: 0 } : null;
+    visit.current = address ? { address, pending: false, running: false, clearing: false, stopping: false, started: false, generation: 0 } : null;
     setView(null); setFailure(null); setReadFailure(null);
     return () => { visit.current = null; };
   }, [address]);
@@ -108,23 +108,24 @@ export function useGrading(address: AnswerRun | null) {
     const read = async () => {
       if (target.clearing) return;
       const generation = target.generation;
-      let running = false;
       try {
         const result = await window.harness["grading:state"](address);
         if (!alive || visit.current !== target || target.generation !== generation) return;
         if (result.ok) {
-          running = result.value.running;
+          target.running = result.value.running;
           setView({ address, state: result.value });
           setReadFailure(null);
         } else {
+          target.running = false;
           setView(null);
           setReadFailure({ address, code: result.error.code });
         }
       } catch {
         if (!alive || visit.current !== target || target.generation !== generation) return;
+        target.running = false;
         setView(null); setReadFailure({ address, code: E.GRADE_RESPONSE });
       }
-      if (alive && visit.current === target && (target.pending || running))
+      if (alive && visit.current === target && (target.pending || target.running))
         timer = setTimeout(() => void read(), 750);
     };
     void read();
@@ -132,7 +133,7 @@ export function useGrading(address: AnswerRun | null) {
   }, [address, tick]);
   const run = async (unitId?: string) => {
     const target = visit.current;
-    if (!target || target.address !== address || target.pending || view?.state.running) return;
+    if (!target || target.address !== address || target.pending || target.running) return;
     target.pending = true; target.started = true; target.stopping = false;
     setFailure(null); setTick(n => n + 1);
     try {
@@ -151,7 +152,7 @@ export function useGrading(address: AnswerRun | null) {
   };
   const stop = async () => {
     const target = visit.current;
-    if (!target || target.address !== address || target.clearing || target.stopping || !(target.pending || view?.state.running)) return;
+    if (!target || target.address !== address || target.clearing || target.stopping || !(target.pending || target.running)) return;
     target.stopping = true; setTick(n => n + 1);
     try {
       const result = await window.harness["grading:stop"](target.address);
@@ -166,7 +167,7 @@ export function useGrading(address: AnswerRun | null) {
   };
   const runUnit = async (unitId: string, expectedAnswerRevision: number, explicitRetry = false): Promise<string | null> => {
     const target = visit.current;
-    if (!target || target.address !== address || target.pending || view?.state.running) return E.GRADE_BUSY;
+    if (!target || target.address !== address || target.pending || target.running) return E.GRADE_BUSY;
     target.pending = true; target.started = true; target.stopping = false;
     setFailure(null); setTick(n => n + 1);
     try {
@@ -184,7 +185,8 @@ export function useGrading(address: AnswerRun | null) {
   };
   const markChoice = async (unitId: string, expectedAnswerRevision: number) => {
     const target = visit.current;
-    if (!target || target.address !== address || target.pending) return;
+    if (!target || target.address !== address) return;
+    if (target.pending || target.running) { refresh(); return; }
     // The draft queue serializes saves and comparisons without locking the orb.
     const generation = ++target.generation;
     setFailure(null);
@@ -196,6 +198,7 @@ export function useGrading(address: AnswerRun | null) {
         setView({ address: target.address, state: result.value });
         return;
       }
+      if (result.error.code === E.GRADE_BUSY) { refresh(); return; }
       setFailure({ address: target.address, code: result.error.code });
     } catch {
       if (visit.current !== target || target.generation !== generation) return;
@@ -207,7 +210,7 @@ export function useGrading(address: AnswerRun | null) {
   };
   const clear = async (row: GradeRow): Promise<void> => {
     const target = visit.current;
-    if (!target || target.address !== address || target.pending || view?.state.running || row.state !== "committed" || !row.grade) return;
+    if (!target || target.address !== address || target.pending || target.running || row.state !== "committed" || !row.grade) return;
     target.pending = true; target.clearing = true; target.generation++;
     setFailure(null); setReadFailure(null); setTick(n => n + 1);
     try {
@@ -230,7 +233,7 @@ export function useGrading(address: AnswerRun | null) {
     instant: !!address && address.runId === instantRun,
     setInstant: (enabled: boolean) => setInstantRun(enabled && address ? address.runId : null), markChoice,
     error: failure?.address === address ? failure.code : readFailure?.address === address ? readFailure.code : null,
-    running: !!current?.pending || !!state?.running, stopping: !!current?.stopping,
+    running: !!current?.pending || !!current?.running, stopping: !!current?.stopping,
     started: !!current?.started, clearing: !!current?.clearing, refresh, run, runUnit, stop, clear };
 }
 export type GradingView = ReturnType<typeof useGrading>;
@@ -695,19 +698,24 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const pendingChoice = drafts?.pendingChoice(address);
   const letter = pendingChoice ? pendingChoice.latest : saved?.inputBasis === "choice" ? saved.text : "";
   const choices = unit.choice ? availableChoices(unit.choice) : [];
+  const gradingRunning = useRef(grading.running);
+  useLayoutEffect(() => { gradingRunning.current = grading.running; }, [grading.running]);
   const priorWritten = !!saved && saved.inputBasis !== "choice";
   const canSaveChoice = () => !!unit.choice && !!unit.structureRevision && !!drafts && orbReady() &&
-    !writing && !grading.running && !pendingChoice?.error;
+    !writing && !pendingChoice?.error;
   const canChoose = () => canSaveChoice() && !priorWritten;
   const choose = (choice: Choice | null) => {
     if (!canSaveChoice() || !drafts || !unit.structureRevision || (choice !== null && (priorWritten || !choices.includes(choice))) ||
         (!priorWritten && (letter || null) === choice && (!saved || pendingChoice || saved.choiceRevision === choiceAnswerRevision(unit)))) return false;
     const visit = readRevision.current;
+    const chosenWhileGrading = grading.running;
     return drafts.choose(address, unit.structureRevision, saved?.revision ?? 0, choice, async (text, revision) => {
       if (live.current && visit === readRevision.current && sameAnswer(currentAddress.current, address))
         setSaved({ text, revision, inputBasis: "choice", choiceRevision: choiceAnswerRevision(unit) });
       if ((drafts.pendingChoice(address)?.latest ?? "") !== text) return;
-      if (text && grading.instant && !structuredGradingNeedsReview(unit)) await grading.markChoice(address.unitId, revision);
+      if (text && grading.instant && !chosenWhileGrading && !gradingRunning.current && !structuredGradingNeedsReview(unit)) {
+        await grading.markChoice(address.unitId, revision);
+      }
       else grading.refresh();
     });
   };

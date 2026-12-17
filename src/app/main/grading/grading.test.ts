@@ -18,7 +18,7 @@ import { verifyStructure } from "../analysis/paper-structure-validation.js";
 import { assembleStructure } from "../analysis/paper-structure-assembler.js";
 import { reconcileStructure } from "../analysis/structure-projection.js";
 import type { PageDoc } from "../analysis/analysis-docs.js";
-import { saveScheme } from "../analysis/manual-scheme.js";
+import { ManualSchemeDoc, repairKey, saveScheme } from "../analysis/manual-scheme.js";
 import { visionPage } from "../test-support/vision-page.js";
 import { GradeDoc, gradeKey, linksFor, linksForVisual } from "./grade-task.js";
 import type { VoiceHost } from "../voice/answer-service.js";
@@ -814,6 +814,134 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect((await started).rows[0]).toEqual(row);
     expect(f.requests).toHaveLength(2);
   });
+  it("does not admit an answer write between read-only startup snapshots", async () => {
+    const f = await durableSetup();
+    const next = { ...ids, unitId:"1(b)" };
+    const answers = f.service().voice(ids.subjectId,ids.sessionId);
+    const peer = { identity:{}, live:() => true, send:vi.fn() };
+    const text = "Late answer during target capture";
+    const review = await answers.review(peer,{ ...next, draftId:null, text });
+    const harness = f.harness as unknown as { snapshot(...args: unknown[]): Promise<unknown> };
+    const snapshot = harness.snapshot.bind(harness);
+    let entered!: () => void, release!: () => void;
+    const captureEntered = new Promise<void>(r => { entered = r; });
+    const gate = new Promise<void>(r => { release = r; });
+    let held = false;
+    const spy = vi.spyOn(harness,"snapshot").mockImplementation(async (...args) => {
+      if (!held && args[0] === AnswerDoc && args[1] === answerKey(next)) {
+        held = true;
+        entered();
+        await gate;
+      }
+      return snapshot(...args);
+    });
+    const wiring = (answers as unknown as {deps:{gradingCapture(): Promise<unknown> | undefined}}).deps;
+    const writeGate = vi.spyOn(wiring,"gradingCapture");
+    const grading = f.grading().start(ids.runId);
+    let write: ReturnType<typeof answers.send> | undefined;
+    try {
+      await Promise.race([captureEntered,grading.then(() => { throw Error("capture skipped"); })]);
+      write = answers.send(peer,{ ...next, draftId:review.draftId, submissionId:"capture-edit",
+        expectedRevision:1, reviewId:review.reviewId, finalText:text, formatId:null, proceedWrong:false });
+      await vi.waitFor(() => expect(writeGate).toHaveReturnedWith(expect.any(Promise)));
+      expect((await f.harness.snapshot(AnswerDoc,answerKey(next),ctx))?.current?.revision).toBe(1);
+    } finally {
+      release();
+      spy.mockRestore();
+      writeGate.mockRestore();
+    }
+    await expect(write).resolves.toMatchObject({revision:2});
+    const outcome = await grading;
+    expect(outcome.rows.find(row => row.unitId === next.unitId)).toMatchObject({revision:2,state:"ungraded",grade:null});
+    expect(f.requests.every(request => !JSON.stringify(request).includes(text))).toBe(true);
+  });
+  it.each([true, false])("excludes a save during grading preflight (already submitted: %s)", async alreadySubmitted => {
+    const f = await durableSetup();
+    const grading = f.grading();
+    const next = { ...ids, unitId: "1(b)" };
+    if (!alreadySubmitted) {
+      await f.harness.commit(async tx => {
+        (await tx.doc(AnswerDoc, answerKey(next), next)).current = null;
+      }, ctx);
+    }
+    const deps = (grading as unknown as { deps: { stale(): Promise<boolean> } }).deps;
+    const stale = deps.stale.bind(deps);
+    let entered!: () => void, release!: () => void;
+    const preflight = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const holdPreflight = vi.spyOn(deps, "stale").mockImplementationOnce(async () => {
+      entered();
+      await gate;
+      return stale();
+    });
+    const pending = grading.start(ids.runId);
+    const expectedRevision = alreadySubmitted ? 1 : 0;
+    const text = "Synthetic late revision after batch start";
+    try {
+      await preflight;
+      expect(grading.busy).toBe(true);
+      const peer = { identity: {}, live: () => true, send: vi.fn() };
+      const answers = f.service().voice(ids.subjectId, ids.sessionId);
+      const review = await answers.review(peer, { ...next, draftId: null, text });
+      await expect(answers.send(peer, { ...next, draftId: review.draftId, submissionId: "preflight-edit",
+        expectedRevision, reviewId: review.reviewId, finalText: text, formatId: null, proceedWrong: false }))
+        .resolves.toMatchObject({ revision: expectedRevision + 1 });
+    } finally {
+      release();
+      holdPreflight.mockRestore();
+    }
+    const outcome = await pending;
+    expect(f.requests).toHaveLength(1);
+    expect(JSON.stringify(f.requests[0])).not.toContain(text);
+    expect(outcome.rows[0]).toMatchObject({ unitId: "1(a)", state: "committed" });
+    expect(outcome.rows[1]).toMatchObject({ unitId: next.unitId, revision: expectedRevision + 1, state: "ungraded", grade: null });
+  });
+
+  it("keeps queued text and ink saves separate from the active batch’s submitted revisions", async () => {
+    const f = await durableSetup();
+    const release = f.hold();
+    const pending = f.grading().start(ids.runId);
+    const current = f.service();
+    const answers = current.voice(ids.subjectId, ids.sessionId);
+    const peer = { identity: {}, live: () => true, send: vi.fn() };
+    const next = { ...ids, unitId: "1(b)" };
+    try {
+      await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+      expect(() => f.grading().start(ids.runId, next.unitId)).toThrow(E.GRADE_BUSY);
+      await expect(current.withIdlePdfMutation(ids.subjectId, ids.sessionId, async () => {})).rejects.toThrow(/PDF cannot be removed/);
+      const reviewed = await answers.review(peer, { ...next, draftId: null, text: "Synthetic local edit" });
+      await expect(answers.send(peer, { ...next, draftId: reviewed.draftId, submissionId: "edit-during-grade",
+        expectedRevision: 1, reviewId: reviewed.reviewId, finalText: "Synthetic local edit", formatId: null, proceedWrong: false }))
+        .resolves.toMatchObject({ revision: 2 });
+      await expect(answers.saveHandwriting(peer, { ...next, submissionId: "ink-during-grade", expectedRevision: 2,
+        pngBytes: Uint8Array.from(png).buffer })).resolves.toMatchObject({ revision: 3 });
+      expect((await answers.get(peer, next)).answer).toMatchObject({ revision: 3, inputBasis: "handwriting" });
+    } finally { release(); }
+    const outcome = await pending;
+    expect(outcome.rows[0]).toMatchObject({ unitId: "1(a)", revision: 1, state: "committed" });
+    expect(outcome.rows[1]).toMatchObject({ unitId: "1(b)", revision: 3, state: "ungraded", grade: null });
+    expect(f.requests).toHaveLength(1);
+  });
+
+  it("does not commit a grader response for a replaced in-flight revision and continues the batch", async () => {
+    const f = await durableSetup();
+    const release = f.hold();
+    const pending = f.grading().start(ids.runId);
+    const peer = { identity: {}, live: () => true, send: vi.fn() };
+    const first = { ...ids, unitId: "1(a)" };
+    try {
+      await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+      await expect(f.service().voice(ids.subjectId, ids.sessionId).saveHandwriting(peer, { ...first,
+        submissionId: "replace-in-flight", expectedRevision: 1, pngBytes: Uint8Array.from(png).buffer }))
+        .resolves.toMatchObject({ revision: 2 });
+    } finally { release(); }
+    const outcome = await pending;
+    expect(outcome.rows[0]).toMatchObject({ unitId: "1(a)", revision: 2, state: "ungraded", grade: null });
+    expect(outcome.rows[1]).toMatchObject({ unitId: "1(b)", revision: 1, state: "committed" });
+    expect(f.requests).toHaveLength(2);
+    expect(f.notify).not.toHaveBeenCalled();
+  });
+
   it("refuses an instant MCQ grade on a written answer before provider work", async () => {
     const f = await durableSetup();
     await expect(f.grading().startUnit(ids.runId, "1(a)", 1, true)).rejects.toMatchObject({ code: E.GRADE_STALE });
@@ -1118,6 +1246,24 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.requests).toHaveLength(0);
     expect((await f.harness.inspect(ctx)).scheduling).toBe("paused");
   });
+  it.each([false, true])("keeps paused-task and stale error precedence for a stopped v4 run (stale: %s)", async stale => {
+    const f = await durableSetup();
+    const conversationId = await f.service().conversationIdForTest(ids.subjectId,ids.sessionId);
+    await f.harness.commit(async tx => {
+      const m = await tx.doc(AnalysisManifestDoc);
+      m.status = "stopped";
+      m.extractionVersion = 4;
+      m.pageKeys = ["q:01","q:02","s:01"];
+      await tx.createTask(AnalyzePageTask, { runId:ids.runId,pageKey:"q:02",slot:"question",pageNumber:2 },
+        { ownership:{kind:"conversation"}, conversationId });
+    }, ctx);
+    const grading = f.grading();
+    const deps = (grading as unknown as { deps: { stale(): Promise<boolean> } }).deps;
+    vi.spyOn(deps,"stale").mockResolvedValueOnce(stale);
+    await expect(grading.start(ids.runId)).rejects.toMatchObject({code:stale ? E.GRADE_STALE : E.GRADE_BUSY});
+    expect(await f.harness.snapshot(PageAnalysisDoc,pageDocKey(ids.runId,"q:02"),ctx)).toBeUndefined();
+    expect(f.requests).toHaveLength(0);
+  });
   it("joins duplicate Grade, commits each unit once, reopens paused and skips committed grades", async () => {
     const f = await durableSetup();
     const release = f.hold();
@@ -1379,6 +1525,25 @@ describe("5b pinned SQLite grading lifecycle", () => {
     },ctx);
     return target;
   }
+  it("captures a partial paper without persisting missing pages, schemes or answers", async () => {
+    const f = await durableSetup();
+    const unitId = await seedVerifiedUnit(f,"auto",{keyed:true});
+    const address = { runId:ids.runId, unitId };
+    const page = pageDocKey(ids.runId,"q:02");
+    await f.harness.commit(async tx => {
+      const m = await tx.doc(AnalysisManifestDoc);
+      m.pageKeys = [...m.pageKeys,"q:02"];
+    },ctx);
+    const grading = f.grading();
+    const deps = (grading as unknown as { deps: { stale(): Promise<boolean> } }).deps;
+    vi.spyOn(deps,"stale").mockResolvedValueOnce(true);
+    await expect(grading.start(ids.runId)).rejects.toMatchObject({code:E.GRADE_STALE});
+    expect(await f.harness.snapshot(PageAnalysisDoc,page,ctx)).toBeUndefined();
+    expect(await f.harness.snapshot(ManualSchemeDoc,repairKey(ids.runId,unitId),ctx)).toBeUndefined();
+    expect(await f.harness.snapshot(AnswerDoc,answerKey(address),ctx)).toBeUndefined();
+    expect(f.requests).toHaveLength(0);
+  });
+
   it.each([
     { paperType: "subjective", pinned: false, schemaId: null },
     { paperType: "objective", pinned: true, schemaId: null },
@@ -1431,7 +1596,7 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.notify).not.toHaveBeenCalled();
     expect(f.requests).toHaveLength(0);
   });
-  it("keeps a local grade readable and clearable after adding a schema but blocks new grades before reading pages", async () => {
+  it("keeps a local grade readable and clearable after adding a schema but blocks new grades without touching saved evidence", async () => {
     const f = await durableSetup(false, null);
     const unitId = await seedVerifiedUnit(f, "objective", { pinned: false, keyed: true });
     await saveKeyedChoice(f, unitId);
@@ -1442,10 +1607,11 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect((await f.grading().state(ids.runId)).rows).toEqual(result.rows);
     const cleared = await f.grading().clear(ids.runId, unitId, row.revision, row.grade!.gradingInputDigest, row.grade!.committedAt);
     expect(cleared.rows).toMatchObject([{ unitId, state: "ungraded", grade: null, code: E.GRADE_SCHEMA }]);
-    const reads = vi.spyOn(f.harness, "snapshot");
+    const address = {runId:ids.runId,unitId};
+    const answerBefore = await f.harness.snapshot(AnswerDoc,answerKey(address),ctx);
     await expect(f.grading().startUnit(ids.runId, unitId, 1, true)).rejects.toMatchObject({ code: E.GRADE_SCHEMA });
     await expect(f.grading().start(ids.runId)).rejects.toMatchObject({ code: E.GRADE_SCHEMA });
-    expect(reads.mock.calls.map(([doc]) => doc)).not.toContain(PageAnalysisDoc);
+    expect(await f.harness.snapshot(AnswerDoc,answerKey(address),ctx)).toEqual(answerBefore);
     expect(f.requests).toHaveLength(0);
   });
   it.each([true, false])("binds a direct key to the same saved answer, with existing options=%s", async keyed => {
