@@ -140,7 +140,6 @@ export function boxesByPage(
   grades?: { readonly rows: readonly GradeRow[]; readonly labels: MarkLabels },
 ): ReadonlyMap<number, readonly OverlayBox[]> {
   const index = new Map<number, OverlayBox[]>();
-  const sourceOrder = new Map<string, number>();
   if (options.hidden !== null || options.runId === null) return index;
 
   // grading:state is already scoped to this visit, saved revision and input digest.
@@ -173,11 +172,6 @@ export function boxesByPage(
     }
     const optionSourceIds = !unit.manualQuestion && unit.choice?.options.length
       ? new Set(unit.choice.options.flatMap(option => option.sources)) : undefined;
-    if (v4 && !unit.manualQuestion) {
-      for (const {fragmentId, partIndex} of unit.fragments) {
-        if (fragmentId && partIndex !== undefined) sourceOrder.set(fragmentId, partIndex);
-      }
-    }
     for (const region of unitQuestionRegions(unit, v4)) {
       const list = index.get(region.pageNumber) ?? [];
       list.push({
@@ -217,17 +211,9 @@ export function boxesByPage(
     index.set(pageNumber, list);
   }
 
-  // Preserve committed reading order for automatic questions on each physical
-  // PDF page. Geometry alone interleaves both halves of a two-up spread.
-  // Keep the geometric positions of manual, legacy and non-question overlays.
+  // Stable order so a re-render cannot reshuffle a keyboard user's tab sequence.
   for (const list of index.values()) {
     list.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0] || a.unitId.localeCompare(b.unitId));
-    const ordered = list.filter(box => sourceOrder.has(box.id))
-      .sort((a, b) => sourceOrder.get(a.id)! - sourceOrder.get(b.id)!);
-    let next = 0;
-    for (const [i, box] of list.entries()) {
-      if (sourceOrder.has(box.id)) list[i] = ordered[next++]!;
-    }
   }
   return index;
 }

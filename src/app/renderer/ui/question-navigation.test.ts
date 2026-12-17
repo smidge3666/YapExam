@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_HOLD_SHORTCUT } from "../voice/shortcut.js";
 import { DEFAULT_DRAWING_SHORTCUTS } from "./drawing-shortcuts.js";
 import { regionRevealOffset } from "../pdf/region-framing.js";
-import type { OverlayBox } from "../pdf/overlay-evidence.js";
+import { admitsInk, boxesByPage, type OverlayBox } from "../pdf/overlay-evidence.js";
+import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
+import { insideBox } from "./handwriting.js";
 import { adjacentQuestion, consumeQuestionShortcut, DEFAULT_QUESTION_SHORTCUTS, questionAction, questionKeyAvailable, questionKeyLabel, questionRevealTopOffset, questionTargets, readQuestionShortcuts, resolveQuestionShortcuts, writeQuestionShortcuts } from "./question-navigation.js";
 
 const key = (name: string, extra: Partial<KeyboardEvent> = {}) => ({
@@ -33,6 +35,41 @@ describe("question navigation", () => {
     expect(adjacentQuestion(targets, "2(a)", "next")).toBeUndefined();
     expect(adjacentQuestion([], null, "next")).toBeUndefined();
   });
+  it("keeps source-ordered navigation separate from overlapping paint and ink targets", () => {
+    const unit = (unitId: string, region: OverlayBox["box"], partIndex?: number): GradableUnit => ({
+      ...emptyUnit(unitId), runId: "current",
+      fragments: [{ pageKey: "q:02", fragmentId: unitId + ":source", box: region, ...(partIndex !== undefined ? {partIndex} : {}) }],
+    });
+    const left = unit("left", [.10,.20,.41,.22], 0), right = unit("right", [.50,.10,.45,.26], 1);
+    const manual: GradableUnit = {
+      ...unit("manual", [.2,.15,.20,.01]), manualQuestion: {
+        revision: "manual-revision", unitId: "manual", originalUnitId: null,
+        content: {printedUnitId: "3", questionText: "Manual task", questionMarks: null},
+        regions: [{pageNumber: 2, box: [.2,.15,.20,.01]}], stimulusRegions: [],
+        contextComplete: true, requiresVisualGrading: false,
+      },
+    };
+    const units = [right, left, manual];
+    const pages = boxesByPage(units, {
+      runId: "current", hidden: null, structure: {state:"ready", code:null, canRetry:false, reviewRegions:[]},
+    });
+    const targets = questionTargets(pages, units);
+    expect(targets.map(t => t.unitId)).toEqual(["left", "manual", "right"]);
+    expect(adjacentQuestion(targets, "left", "next")?.unitId).toBe("manual");
+    expect(adjacentQuestion(targets, "right", "previous")?.unitId).toBe("manual");
+    const overlays = pages.get(2)!;
+    expect(overlays.map(box => box.unitId)).toEqual(["right", "manual", "left"]);
+    const overlap = { x: .505, y: .25 };
+    const topmost = overlays.findLast(box => insideBox(overlap, box.box))!;
+    expect(topmost.unitId).toBe("left");
+    expect(admitsInk(topmost, "left")).toBe(true);
+    expect(admitsInk(topmost, "right")).toBe(false);
+    const legacy = units.map(u => ({
+      ...u, fragments: u.fragments.map(({partIndex: _, ...fragment}) => fragment),
+    }));
+    expect(questionTargets(pages, legacy).map(t => t.unitId)).toEqual(["right", "manual", "left"]);
+  });
+
   it("keeps canonical prompt order while revealing options on later pages", () => {
     const targets = questionTargets(new Map([
       [1, [box("one", .1), box("two", .4)]],

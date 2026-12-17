@@ -229,7 +229,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const targets = useMemo(() => overlay ? questionTargets(boxesByPage(overlay.units, {
     runId: overlay.runId, structure: overlay.structure,
     hidden: overlayHiddenReason({ slot: "question", status: overlay.status, hasRun: !!overlay.runId }),
-  })) : [], [overlay?.units, overlay?.runId, overlay?.structure, overlay?.status]);
+  }), overlay.units) : [], [overlay?.units, overlay?.runId, overlay?.structure, overlay?.status]);
   const navigationEnabled = hasQuestion && !!overlay?.onSelect && !practiceSelection && !questionRepair.active && !repairTarget;
   const writingEnabled = !!(coverDrawing?.enabled ?? handwriting?.enabled) && hasQuestion && !practiceSelection && !questionRepair.active;
   useLayoutEffect(() => { if (writingUnit) setDrawTarget("question"); }, [writingUnit]);

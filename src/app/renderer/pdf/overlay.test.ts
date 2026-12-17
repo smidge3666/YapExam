@@ -112,22 +112,6 @@ describe("verified v4 question structure", () => {
     expect(admitsStoredInk(source,{unitId:"opaque-unit",box:top,sourceId:"task:old"})).toBe(false);
     expect(admitsStoredInk(source,{unitId:"opaque-unit",box:top})).toBe(false);
   });
-  it("keeps two-up task overlays in committed reading order, not top-to-bottom across columns", () => {
-    const left: GradableUnit = {...structured, unitId:"left", fragments:[
-      {pageKey:"q:02",box:[.1,.24,.33,.16],fragmentId:"left-stem",partIndex:0},
-      {pageKey:"q:02",box:[.1,.48,.33,.18],fragmentId:"left-options",partIndex:1},
-    ], stimulusSources:[]};
-    const right: GradableUnit = {...structured, unitId:"right", fragments:[
-      {pageKey:"q:02",box:[.55,.08,.37,.12],fragmentId:"right-stem",partIndex:2},
-      {pageKey:"q:02",box:[.55,.22,.37,.12],fragmentId:"right-options",partIndex:3},
-    ], stimulusSources:[]};
-    const index = boxesByPage([right,left], options);
-    expect(index.get(2)?.map(box => box.id)).toEqual(["left-stem","left-options","right-stem","right-options"]);
-    const legacy = boxesByPage([right,left].map(unit => ({
-      ...unit, fragments:unit.fragments.map(({partIndex:_, ...region}) => region),
-    })),options);
-    expect(legacy.get(2)?.map(box => box.id)).toEqual(["right-stem","right-options","left-stem","left-options"]);
-  });
   it("admits detached answer spaces only for the owning unit without duplicating grade chrome", () => {
     const withSpaces: GradableUnit = {...structured, answerSpaces:[{pageKey:"q:06",box:bottom,fragmentId:"space:6",requiresVisualGrading:true}]};
     const index = boxesByPage([withSpaces],options,{rows:[{...row(2,2),unitId:structured.unitId}],labels:APP_STRINGS.en["overlay.mark"]});
