@@ -10,10 +10,12 @@ This file is the primary product reference. The subsystem documents define the i
 2. Create a session with separate question and marking-scheme PDFs. The editable session name defaults to the question filename without the extension.
 3. Open the session, review the page selection and models, and explicitly start Analysis. Page-range edits are validated only when saved (including Enter); page selection and analysis confirmation open in viewport-level dialogs that scroll on short windows. The session status reports Needs review when structuring is unresolved or produces no units. Once page extraction and whole-paper structuring are verified, detected question boxes become selectable and answerable (unresolved regions are marked for review).
 4. Select a question. Choose a letter for a single-answer MCQ. For a written question, type an answer, dictate with the microphone or draw in Write Mode. Unsent wording and editable ink are automatically saved per answer unit and restored when returning to that unit or reopening the session. For typed answers, Normalize is optional and does not submit or grade; Save/Send stores an answer. Paper dictation automatically formats and saves finalized speech in the background; explicit Grade grades the applicable saved revision.
-5. Review the mark and feedback next to the question. Open the original marking scheme beside the Analysis/Grading tabs when desired. Clear grade removes the current assessment without deleting the answer.
+5. Review the mark and feedback next to the question. Open the original marking scheme beside the Analysis/Grading tabs when desired. Clear grade removes the current assessment without deleting the answer. While grading runs, answer drafts, handwriting Save only and MCQ selection remain available; a batch never grades an answer revision submitted after it began.
 6. Save an interesting question to Practice. Review it independently, reveal the saved scheme, mark Known/Try again locally, or explicitly request AI grading.
 
 No provider is necessary to create subjects, import or read PDFs. AI operations require appropriate configured roles, usable evidence and explicit user action. Never silently widen the selected page range, substitute a different provider or infer missing marks.
+
+The analysis estimate covers page scans only. After scanning, **Structuring paper** stays visible through verification; questions are not ready until the result is saved.
 
 ## Paper type and multiple choice
 

@@ -126,6 +126,12 @@ export function stableQuestionLocator(unit: GradableUnit, pages: readonly PageDo
   if (unit.manualQuestion) {
     const first = unit.manualQuestion.regions[0];
     check(first && Number.isSafeInteger(first.pageNumber) && first.pageNumber > 0, incomplete);
+    // A drawing names a specific durable question. Its label and physical page
+    // do not identify its occurrence, even when it happens to be called "1".
+    if (unit.rubric?.contractVersion === 4) {
+      check(unit.runId.trim() && unit.unitId.trim(), incomplete);
+      return "manual-v4:" + JSON.stringify([unit.runId,unit.unitId]);
+    }
     return JSON.stringify([unit.manualQuestion.content.printedUnitId,first.pageNumber,1]);
   }
   if (unit.rubric?.contractVersion === 4) {

@@ -355,6 +355,10 @@ export type AgentLogScope =
   | "analysis.page.zero_anchor"
   | "analysis.page.low_confidence"
   | "analysis.model.slow"
+  | "analysis.scan.settled"
+  | "analysis.structure.dispatch"
+  | "analysis.structure.response"
+  | "analysis.structure.settle"
   | "analysis.run.start"
   | "analysis.run.finished"
   | "analysis.run.failed"
@@ -384,6 +388,13 @@ export type AgentLogMetadata = {
   attempt?: number;
   pagesDone?: number;
   pagesTotal?: number;
+  rasterMs?: number;
+  firstDispatchMs?: number;
+  backoffMs?: number;
+  scanToFormatterMs?: number;
+  verifyMs?: number;
+  commitMs?: number;
+  inputBytes?: number;
   imageCount?: number;
   imageBytes?: number;
   markCount?: number;

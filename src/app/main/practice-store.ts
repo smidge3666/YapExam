@@ -147,6 +147,9 @@ function validatedSnapshot(s: PracticeSnapshot, r: PracticeSaveRequest): Practic
   return snapshot;
 }
 
+export type PracticeLocator = { practiceSubjectKey: string; questionSha256: string; locator: string;
+  source?: Pick<PracticeSnapshot["source"], "sessionId" | "runId" | "unitId"> };
+const displacedLocator = (locator: string) => "anchor-v4:" + hash(locator);
 type CardRow = { id: string; data: string };
 type AssetRow = { assetId: string; bytes: Uint8Array | null; size?: number; checksum?: string | null };
 type AttemptRequest = { id: string; revision: number; attemptId: string; answer: string };
@@ -276,14 +279,37 @@ export class PracticeStore {
       return card && !await this.deleting(card.practiceSubjectKey) ? card : null;
     });
   }
-  async lookup(identity: {practiceSubjectKey: string; questionSha256: string; locator: string}): Promise<PracticeCard | null> {
+  private async paperCards(identity: PracticeLocator): Promise<PracticeCard[]> {
+    return ((await this.db.all("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=?",
+      [identity.practiceSubjectKey, identity.questionSha256])) as CardRow[]).map(r => this.decode(r));
+  }
+  private async exactCapture(identity: PracticeLocator) {
+    const row = (await this.db.get("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=? AND locator=?",
+      [identity.practiceSubjectKey, identity.questionSha256, identity.locator])) as CardRow | undefined;
+    const occupied = row ? this.decode(row) : null;
+    const source = identity.source;
+    const sameSource = (card: PracticeCard) => card.source.sessionId === source?.sessionId &&
+      card.source.runId === source?.runId && card.source.unitId === source?.unitId;
+    // Pre-fix manual captures could claim the automatic locator. Never
+    // consider that an exact match to another unit. Keep the old row intact.
+    const legacyCollision = !!source && occupied?.snapshotVersion === 4 && !!occupied.unit.manualQuestion && !sameSource(occupied);
+    if (!source || (occupied && !legacyCollision)) return { exact:occupied, occupied, cards:undefined };
+
+    const cards = await this.paperCards(identity);
+    const manual = identity.locator.startsWith("manual-v4:");
+    const exact = cards.find(c => c.snapshotVersion === 4 && (manual || !!c.unit.manualQuestion) && sameSource(c)) ??
+      cards.find(c => c.source.locator === displacedLocator(identity.locator)) ?? null;
+    return { exact, occupied, cards };
+  }
+  async lookup(identity: PracticeLocator): Promise<PracticeCard | null> {
     return this.db.transaction(async () => {
       assertId(identity.practiceSubjectKey, "subjectId");
-      if (!SHA.test(identity.questionSha256) || !bounded(identity.locator, 4096) || !identity.locator.trim())
+      if (!SHA.test(identity.questionSha256) || !bounded(identity.locator, 4096) || !identity.locator.trim() ||
+          (identity.source !== undefined && ![identity.source?.sessionId, identity.source?.runId, identity.source?.unitId]
+            .every(value => bounded(value,256) && value.trim())))
         return fail("Invalid practice identity.");
       if (await this.deleting(identity.practiceSubjectKey)) return null;
-      const row = (await this.db.get("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=? AND locator=?", [identity.practiceSubjectKey, identity.questionSha256, identity.locator])) as CardRow | undefined;
-      return row ? this.decode(row) : null;
+      return (await this.exactCapture(identity)).exact;
     });
   }
   async list(): Promise<PracticeCard[]> {
@@ -330,16 +356,17 @@ export class PracticeStore {
     });
   }
   async save(snapshot: PracticeSnapshot, request: PracticeSaveRequest): Promise<PracticeSaveResult> {
-    const s = validatedSnapshot(snapshot, request);
+    let s = validatedSnapshot(snapshot, request);
     return this.db.transaction(async () => {
       await this.checkDeletion(s.practiceSubjectKey);
       if (!await this.subjectExists(s.practiceSubjectKey)) return fail("Source subject no longer exists.", E.CONFLICT);
-      const exactRow = (await this.db.get("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=? AND locator=?", [s.practiceSubjectKey, s.source.questionSha256, s.source.locator])) as CardRow | undefined;
-      const exact = exactRow ? this.decode(exactRow) : null;
+      const identity = { practiceSubjectKey:s.practiceSubjectKey, questionSha256:s.source.questionSha256,
+        locator:s.source.locator, source:s.snapshotVersion === 4 ? s.source : undefined };
+      const { exact, occupied, cards } = await this.exactCapture(identity);
       // Same paper and printed identity but different locator requires an
       // explicit match or distinct confirmation. Never reconcile by name.
-      const candidates = exact ? [] : ((await this.db.all("SELECT id,data FROM cards WHERE subjectKey=? AND questionSha=?", [s.practiceSubjectKey, s.source.questionSha256])) as CardRow[]).map(r => this.decode(r))
-        .filter(c => (c.unit.printedUnitId ?? c.unit.unitId) === (s.unit.printedUnitId ?? s.unit.unitId));
+      const candidates = exact ? [] : (cards ?? await this.paperCards(identity))
+        .filter(c => c.id === occupied?.id || (c.unit.printedUnitId ?? c.unit.unitId) === (s.unit.printedUnitId ?? s.unit.unitId));
       let old = exact;
       if (request.expected) {
         old = await this.required(request.expected.id);
@@ -349,6 +376,17 @@ export class PracticeStore {
           return fail("Saved question changed; reopen the card before updating.", E.CONFLICT);
       } else if (!exact && candidates.length && !request.distinct) {
         return { kind: "conflict", card: candidates[0]!, candidates, preview: comparisonPreview(s) };
+      }
+      // Keep the storage locator of a proven recapture. If a historical
+      // manual card occupies the natural locator, a distinct card uses a
+      // separate stable anchor without rewriting the legacy snapshot.
+      const reclaim = request.expected && !occupied && !identity.locator.startsWith("manual-v4:") &&
+        exact?.source.locator.startsWith("manual-v4:");
+      const locator = reclaim ? identity.locator : exact?.source.locator ?? (occupied && occupied.id !== old?.id ?
+        displacedLocator(identity.locator) : identity.locator);
+      if (locator !== s.source.locator) {
+        s = { ...s, source:{ ...s.source, locator } };
+        s.digest = practiceContentDigest(s);
       }
       if (old) {
         if (old.digest === s.digest && old.source.locator === s.source.locator)

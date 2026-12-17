@@ -1,4 +1,7 @@
 import { expect, it } from "vitest";
+import type { GradeRow } from "@shared/analysis.js";
+import { choiceAnswerRevision, emptyUnit } from "@shared/gradable-unit.js";
+import { savedChoiceGrade } from "./AnswerPanel.js";
 import { ChoiceGesture } from "./choice-gesture.js";
 
 it("requires a neutral return before and after navigation in one hold", () => {
@@ -27,6 +30,23 @@ it("slides directly between letters without navigating across the arrows or repe
   expect(g.move(1, 0, 0)).toBeUndefined();
   expect(g.move(1, 0, 55)).toBe("next");
   expect(g.move(1, 50, 50)).toBeUndefined();
+});
+it("does not reuse the old score after a fresh letter is saved without immediate grading", () => {
+  const unit = emptyUnit("choice-item");
+  unit.choice = { options: [{ id: "A", sources: ["q"] }, { id: "B", sources: ["q"] }], key: { id: "A", source: "s" } };
+  const row: GradeRow = {
+    unitId: unit.unitId, revision: 1, state: "committed", code: null, grade: {
+      choiceResult: { selected: "A", correct: "A" }, finalMarks: 1, schemeMaxMarks: 1, awardedMarks: 1,
+      items: [], confidence: null, gradingInputDigest: "fixture", committedAt: 1,
+      route: { providerId: null, model: null, thinking: null },
+    },
+  };
+  const g = new ChoiceGesture(1, 0, 0);
+  expect(g.move(1, 50, -50)).toBe("B");
+  const saved = { inputBasis: "choice" as const, choiceRevision: choiceAnswerRevision(unit), revision: 1, text: "A" };
+  expect(savedChoiceGrade([row], unit, saved, false)).toBe(row.grade);
+  expect(savedChoiceGrade([row], unit, saved, true)).toBeUndefined();
+  expect(savedChoiceGrade([row], unit, { ...saved, revision: 2, text: "B" }, false)).toBeUndefined();
 });
 it("ignores jitter, ambiguous diagonals and horizontal swipes", () => {
   const g = new ChoiceGesture(1, 0, 0);
