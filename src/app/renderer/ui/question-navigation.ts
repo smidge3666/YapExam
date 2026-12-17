@@ -77,13 +77,28 @@ export function questionTargets(pages: ReadonlyMap<number, readonly OverlayBox[]
     // Sort a navigation-only list. Paint and pointer/ink hit order remain geometric.
     const prompts = boxes.filter(item => item.unitId && !item.isAnswerSpace && !item.reviewRegion &&
       !item.stimulusUnitIds && isValidUnitBox(item.box));
-    const ordered = prompts.filter(box => box.sourceOrder !== undefined).sort((a, b) => a.sourceOrder! - b.sourceOrder!);
+    const ranked = (item: OverlayBox) => typeof item.sourceOrder === "number" &&
+      Number.isSafeInteger(item.sourceOrder) && item.sourceOrder >= 0;
+    const ordered = prompts.filter(ranked).sort((a, b) => a.sourceOrder! - b.sourceOrder!);
     if (ordered.length && ordered.length < prompts.length) {
+      // A full-width header/footer is not a column peer. Detect its overlap
+      // with two disjoint ranked boxes without assuming which column reads first.
+      const spans = new Set(ordered.filter(item => {
+        let latestLeft = 0, earliestRight = 1;
+        for (const peer of ordered) if (peer !== item && sameColumn(item.box, peer.box)) {
+          latestLeft = Math.max(latestLeft,peer.box[0]);
+          earliestRight = Math.min(earliestRight,peer.box[0] + peer.box[2]);
+        }
+        return latestLeft >= earliestRight;
+      }));
       for (const box of prompts) {
-        if (box.sourceOrder !== undefined) continue;
+        if (ranked(box)) continue;
         const below = (item: OverlayBox) => item.box[1] > box.box[1];
-        const next = ordered.findIndex(item => sameColumn(item.box, box.box) && below(item));
-        const last = ordered.findLastIndex(item => sameColumn(item.box, box.box));
+        const matching = ordered.filter(item => sameColumn(item.box, box.box));
+        const preferColumn = matching.some(item => !spans.has(item));
+        const peer = (item: OverlayBox) => (!preferColumn || !spans.has(item)) && sameColumn(item.box,box.box);
+        const next = ordered.findIndex(item => peer(item) && below(item));
+        const last = ordered.findLastIndex(peer);
         const fallback = ordered.findIndex(below);
         ordered.splice(next >= 0 ? next : last >= 0 ? last + 1 : fallback >= 0 ? fallback : ordered.length, 0, box);
       }

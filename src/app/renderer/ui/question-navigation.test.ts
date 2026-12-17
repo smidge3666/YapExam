@@ -108,6 +108,38 @@ describe("question navigation", () => {
     expect(questionTargets(pages).map(t => t.unitId)).toEqual(expected);
   });
 
+  it.each([false,true])("keeps manual stems and continuations inside their column with full-width spans (RTL: %s)", rtl => {
+    const left = [.10,.72,.36,.06] as OverlayBox["box"];
+    const right = [.55,.14,.37,.05] as OverlayBox["box"];
+    const units = [
+      unit("header",[.1,.02,.82,.08],0), unit("footer",[.1,.85,.82,.08],5),
+      ...spread(rtl).map(source => ({...source,fragments:source.fragments.map(f=>({...f,partIndex:f.partIndex!+1}))})),
+    ];
+    expect(questionTargets(structured([...units,manual(left,false)])).map(t=>t.unitId)).toEqual(rtl ?
+      ["header","right-top","right-bottom","left-top","left-bottom","manual","footer"] :
+      ["header","left-top","left-bottom","manual","right-top","right-bottom","footer"]);
+    const beforeRight = [.55,.105,.37,.03] as OverlayBox["box"];
+    const rightTop = units.find(u=>u.unitId==="right-top")!;
+    rightTop.fragments[0]!.box = [.55,.20,.37,.12];
+    expect(questionTargets(structured([...units,manual(beforeRight,false)])).map(t=>t.unitId)).toEqual(rtl ?
+      ["header","manual","right-top","right-bottom","left-top","left-bottom","footer"] :
+      ["header","left-top","left-bottom","manual","right-top","right-bottom","footer"]);
+    const split = manual(left,false);
+    split.manualQuestion!.regions.push({pageNumber:2,box:right});
+    const targets = questionTargets(structured([...units,split]));
+    expect(targets.filter(t=>t.unitId==="manual")).toMatchObject([{ top:rtl ? right[1] : left[1] }]);
+    expect(targets.map(t=>t.unitId)).toEqual(rtl ?
+      ["header","manual","right-top","right-bottom","left-top","left-bottom","footer"] :
+      ["header","left-top","left-bottom","manual","right-top","right-bottom","footer"]);
+  });
+
+  it.each([NaN,Infinity,-1,.5])("does not rank invalid direct producer values (%s)", sourceOrder => {
+    const input = new Map([[1,[
+      box("last", .53, {sourceOrder:1}), box("manual", .31, {sourceOrder}), box("first", .21,{sourceOrder:0}),
+    ]]]);
+    expect(questionTargets(input).map(t=>t.unitId)).toEqual(["first","manual","last"]);
+  });
+
   it("inserts unranked boxes in geometric order, using y when there is no same-column box", () => {
     const sources = [unit("left", [.10,.20,.32,.08], 0), unit("right", [.62,.10,.32,.08], 1)];
     const pages = structured([
