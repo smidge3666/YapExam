@@ -304,7 +304,9 @@ export class PracticeStore {
   async lookup(identity: PracticeLocator): Promise<PracticeCard | null> {
     return this.db.transaction(async () => {
       assertId(identity.practiceSubjectKey, "subjectId");
-      if (!SHA.test(identity.questionSha256) || !bounded(identity.locator, 4096) || !identity.locator.trim())
+      if (!SHA.test(identity.questionSha256) || !bounded(identity.locator, 4096) || !identity.locator.trim() ||
+          (identity.source !== undefined && ![identity.source?.sessionId, identity.source?.runId, identity.source?.unitId]
+            .every(value => bounded(value,256) && value.trim())))
         return fail("Invalid practice identity.");
       if (await this.deleting(identity.practiceSubjectKey)) return null;
       return (await this.exactCapture(identity)).exact;
@@ -378,7 +380,9 @@ export class PracticeStore {
       // Keep the storage locator of a proven recapture. If a historical
       // manual card occupies the natural locator, a distinct card uses a
       // separate stable anchor without rewriting the legacy snapshot.
-      const locator = exact?.source.locator ?? (occupied && occupied.id !== old?.id ?
+      const reclaim = request.expected && !occupied && !identity.locator.startsWith("manual-v4:") &&
+        exact?.source.locator.startsWith("manual-v4:");
+      const locator = reclaim ? identity.locator : exact?.source.locator ?? (occupied && occupied.id !== old?.id ?
         displacedLocator(identity.locator) : identity.locator);
       if (locator !== s.source.locator) {
         s = { ...s, source:{ ...s.source, locator } };

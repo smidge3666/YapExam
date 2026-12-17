@@ -37,6 +37,8 @@ describe("practice capture evidence",()=>{
     const original = stableQuestionLocator(a,[]);
     expect(original).not.toBe(JSON.stringify(["1",1,1]));
     expect(original).not.toBe(stableQuestionLocator(b,[]));
+    expect(() => stableQuestionLocator({...a,runId:" "},[])).toThrow();
+    expect(() => stableQuestionLocator({...a,unitId:""},[])).toThrow();
     expect(stableQuestionLocator({...a,manualQuestion:{...a.manualQuestion,revision:"new"}},[])).toBe(original);
   });
 

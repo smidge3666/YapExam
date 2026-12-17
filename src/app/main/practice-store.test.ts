@@ -149,6 +149,40 @@ describe("PracticeStore", () => {
     expect(await store.list()).toHaveLength(1);
   });
 
+  it.each([false,true])("updates a fix-first card when the automatic locator is occupied: %s", async occupied => {
+    const automatic = fullPages(JSON.stringify([unitId,1,1]));
+    const fixed = manualCard(unitId,"manual-v4:"+JSON.stringify([runId,unitId]),unitId);
+    const first = (await store.save(fixed,request)).card;
+    const legacy = manualCard("legacy",automatic.source.locator);
+    const old = occupied ? (await store.save(legacy,{...request,unitId:"legacy",distinct:true})).card : null;
+    expect(await store.lookup(identity(automatic))).toMatchObject({id:first.id});
+    expect(await store.save(automatic,request)).toMatchObject({kind:"update",card:{id:first.id}});
+    const result = await store.save(automatic,{...request,expected:{id:first.id,revision:first.revision}});
+    expect(result.card.source.locator).toBe(occupied ? fixed.source.locator : automatic.source.locator);
+    if (old) expect(await store.get(old.id)).toEqual(old);
+    else {
+      const recapture = structuredClone(automatic);
+      recapture.source.runId = recapture.unit.runId = "new-run";
+      expect(await store.lookup(identity(recapture))).toMatchObject({id:first.id});
+    }
+  });
+  it("uses a separate locator when explicitly updating a different conflict candidate", async () => {
+    const next = fullPages(JSON.stringify([unitId,1,1]));
+    const old = (await store.save(manualCard("legacy",next.source.locator),{...request,unitId:"legacy"})).card;
+    const candidate = (await store.save(fullPages("other"),{...request,distinct:true})).card;
+    const result = await store.save(next,{...request,expected:{id:candidate.id,revision:candidate.revision}});
+    expect(result.card.id).toBe(candidate.id);
+    expect(result.card.source.locator).not.toBe(next.source.locator);
+    expect(await store.get(old.id)).toEqual(old);
+  });
+  it("rejects malformed source addresses on Practice lookup", async () => {
+    const s = fullPages("test");
+    for (const patch of [{sessionId:" "},{runId:"x".repeat(257)},{unitId:""}]) {
+      await expect(store.lookup({...identity(s),source:{...s.source,...patch}}))
+        .rejects.toThrow("Invalid practice identity.");
+    }
+  });
+
   it.each(["update", "conflict"] as const)("sends only visible images on %s and keeps grading evidence", async kind => {
     function illustrated(locator: string, id: string) {
       const s = fullPages(locator);
