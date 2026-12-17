@@ -139,12 +139,16 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const schemePosition = useMemo(() => createRef<PdfReadingPosition>(),
     [subjectId, session.id, session.schemePdf?.sha256, hasScheme]);
   const hasComposer = !!composer;
-  const schemeOpen = activePanel === "scheme" && hasScheme;
+  const repairUnit = suspendedSlot !== "scheme" && repairTarget?.runId === overlay?.runId
+    ? overlay?.units.find(unit => unit.unitId === repairTarget?.unitId && unit.runId === repairTarget?.runId) : undefined;
+  const hasSchemePane = hasScheme || !!repairUnit;
+  const schemeOpen = activePanel === "scheme" && hasSchemePane;
   const schemeClose = !narrowMobile && <button type="button" className="secondary-button paper-scheme-close" aria-label={S.closeScheme} title={S.closeScheme} onClick={() => onPanelChange("controls")}>×</button>;
   // Keep the outgoing reader for one short compositor transition only. Slot
   // removal bypasses this retention, so reader teardown barriers are unchanged.
   useLayoutEffect(() => {
-    if (!hasScheme) {
+    if (!hasSchemePane) {
+      if (activePanel === "scheme") onPanelChange(null);
       repairWasClosed.current = false;
       setSchemeRetained(false);
       setRepairTarget(null);
@@ -170,9 +174,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     }
     const timer = window.setTimeout(release, animationDuration(280, animationSpeed));
     return () => window.clearTimeout(timer);
-  }, [schemeOpen, hasScheme, schemeRetained, repairTarget, animationSpeed]);
-  const repairUnit = hasScheme && repairTarget?.runId === overlay?.runId
-    ? overlay?.units.find(unit => unit.unitId === repairTarget?.unitId && unit.runId === repairTarget?.runId) : undefined;
+  }, [activePanel, onPanelChange, schemeOpen, hasSchemePane, schemeRetained, repairTarget, animationSpeed]);
   const questionRepairAllowed = !!overlay?.runId && (overlay.status === "complete" || overlay.status === "complete_with_failures" || !!overlay.structure && overlay.structure.state === "interrupted" && overlay.status === "stopped") && (!overlay.structure || structureAllowsUnits(overlay.structure) || overlay.structure.state === "interrupted") && !repairBlocked && !practiceSelection && !!onRepairChanged;
   const questionRepair = useQuestionRepair({ runId: overlay?.runId ?? null, subjectId, sessionId: session.id, sourceHash: session.questionPdf?.sha256, blocked: !questionRepairAllowed, onChanged: onRepairChanged });
   const reviewRepairAllowed = questionRepairAllowed && overlay?.structure?.reviewRegions.some(region => region.slot === "question" && reviewRegionRepairable(overlay.structure, region, overlay.units));
@@ -186,7 +188,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     } : undefined,
     onQuestionRepair: questionRepairAllowed ? unitId => { setRepairTarget(null); onPanelChange(null); questionRepair.start(unitId); } : undefined,
     onQuestionRestore: questionRepairAllowed ? unitId => void questionRepair.restore(unitId) : undefined,
-    onSchemeRepair: hasScheme && onRepairChanged && (questionRepairAllowed || !overlay.structure) ? unitId => {
+    onSchemeRepair: suspendedSlot !== "scheme" && onRepairChanged && (questionRepairAllowed || !overlay.structure) ? unitId => {
       if (!overlay.runId || !overlay.units.some(unit => unit.unitId === unitId && unit.runId === overlay.runId)) return;
       questionRepair.cancel();
       repairWasClosed.current = false;
@@ -422,8 +424,8 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const showBottomBar = !questionRepair.active && (!mobile && showSelectQuestion || drawAllowed || hasComposer);
   const address = { subjectId, sessionId: session.id };
   // Keep the outgoing page visible as the pane slides away. Tab changes are immediate.
-  const showScheme = narrowMobile && hasScheme && (schemeOpen || (activePanel === null && schemeRetained));
-  const scheme = hasScheme && (narrowMobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className={narrowMobile ? "pdf-pane scheme-pane" : "pdf-pane scheme-pane paper-overlay"} role={narrowMobile ? "tabpanel" : undefined}
+  const showScheme = narrowMobile && hasSchemePane && (schemeOpen || (activePanel === null && schemeRetained));
+  const scheme = hasSchemePane && (narrowMobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className={narrowMobile ? "pdf-pane scheme-pane" : "pdf-pane scheme-pane paper-overlay"} role={narrowMobile ? "tabpanel" : undefined}
       aria-labelledby={narrowMobile ? "session-tab-scheme" : undefined} hidden={narrowMobile && !showScheme} data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
       {!narrowMobile && <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />}
       {(schemeOpen || (schemeRetained && (!narrowMobile || showScheme))) && (repairUnit && repairTarget && onRepairChanged
@@ -527,11 +529,11 @@ function SchemeRepairViewer({ subjectId, session, unit, onError, onChanged, onCl
   onChanged: () => Promise<void>; onClose: () => void; blocked: boolean; onPageCount?: (count: number) => void; endActions: React.ReactNode; mobileStartActions?: React.ReactNode;
 }) {
   const address = { subjectId, sessionId: session.id, runId: unit.runId, unitId: unit.unitId };
-  const repair = useSchemeRepair({ address, unit, onChanged, onClose, blocked, onError: message => onError("page_render_failure", message) });
+  const repair = useSchemeRepair({ address, unit, hasPdf: !!session.schemePdf, onChanged, onClose, blocked, onError: message => onError("page_render_failure", message) });
   const S = PDF_VIEWER_STRINGS[currentPdfViewerLanguage()];
   return <>
-    <PdfViewer documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme}
-      session={session} onError={onError} backgroundPaused onPageCount={onPageCount} schemeSelection={repair.selection} targetPage={repair.targetPage} endActions={endActions} mobileStartActions={mobileStartActions} />
+    {session.schemePdf && <PdfViewer documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme}
+      session={session} onError={onError} backgroundPaused onPageCount={onPageCount} schemeSelection={repair.selection} targetPage={repair.targetPage} endActions={endActions} mobileStartActions={mobileStartActions} />}
     {repair.controls}
   </>;
 }

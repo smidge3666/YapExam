@@ -3,7 +3,7 @@ import type { Box, PageAnalysis, PageUnit, StoredGrade } from "@shared/analysis.
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { PracticeAsset, PracticeRegion, PracticeSnapshot } from "@shared/practice.js";
 import { practiceVisualEvidenceReady } from "@shared/practice.js";
-import { assertGradeReview, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
+import { assertGradeReview, hasVisualGradeSources, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
 import { linksFor, linksForVisual, questionVisualLinks } from "../grading/grade-task.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { repairError } from "./manual-scheme.js";
@@ -337,7 +337,7 @@ export function captureEvidence(unit: GradableUnit, pages: readonly PageDoc[], q
     // Snapshot the same clean source regions that a paper grade would resolve.
     // Keep figure-only assets for the existing inline question display.
     const visual = linksForVisual(unit,pages);
-    check(visual.some(l => l.evidenceKind === "question") && visual.some(l => l.evidenceKind === "scheme"), incomplete);
+    check(hasVisualGradeSources(unit, visual), incomplete);
     for (const l of visual) {
       check(l.box && l.evidenceKind, incomplete);
       cropPixels(l.box,1600,1600,l.evidenceKind === "scheme");

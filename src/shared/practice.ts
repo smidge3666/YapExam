@@ -1,3 +1,4 @@
+import { isDirectScheme } from "./gradable-unit.js";
 import type { Box, StoredGrade } from './analysis.js';
 import type { GradableUnit } from './gradable-unit.js';
 import type { SubjectSettings } from './types.js';
@@ -32,9 +33,10 @@ export function practiceVisualEvidenceReady(card: {
   if (typeof card.unit.requiresVisualGrading !== "boolean" || typeof card.schemaVisionGrading !== "boolean") return false;
   const visualAnswerSpaces = (card.unit.answerSpaces ?? []).filter(s => s.requiresVisualGrading === true);
   if (!card.unit.requiresVisualGrading && !card.schemaVisionGrading && !visualAnswerSpaces.length) return true;
+  const direct = isDirectScheme(card.unit);
   const regions = card.unit.schemeRegions;
   if (v4 && card.assets.some(a => a.evidenceKind && a.figureId?.startsWith("source-page-"))) {
-    if (!regions?.length || !regions.every(r => !!r && Number.isSafeInteger(r.pageNumber) && r.pageNumber > 0)) return false;
+    if (!regions || (!regions.length && !direct) || !regions.every(r => !!r && Number.isSafeInteger(r.pageNumber) && r.pageNumber > 0)) return false;
     const unit = card.unit;
     const pageKey = (slot: "q" | "s", n: number) => `${slot}:${String(n).padStart(2,"0")}`;
     const manual = unit.manualQuestion;
@@ -50,7 +52,7 @@ export function practiceVisualEvidenceReady(card: {
     ]);
     const matchesPages = (kind: "question" | "scheme", expected: Set<string>) => {
       const assets = card.assets.filter(a => a.evidenceKind === kind);
-      return expected.size > 0 && assets.length === expected.size && new Set(assets.map(a => a.pageKey)).size === assets.length &&
+      return (expected.size > 0 || (kind === "scheme" && direct)) && assets.length === expected.size && new Set(assets.map(a => a.pageKey)).size === assets.length &&
         assets.every(a => expected.has(a.pageKey) && a.figureId === `source-page-${a.pageKey}` &&
           JSON.stringify(a.box) === "[0,0,1,1]");
     };
@@ -58,7 +60,7 @@ export function practiceVisualEvidenceReady(card: {
   }
   const schemes = card.assets.filter(a => a.evidenceKind === "scheme" &&
     (!v4 || /^source-scheme-\d+$/.test(a.figureId ?? "")));
-  return Array.isArray(regions) && regions.length > 0 && card.assets.some(a => a.evidenceKind === "question") &&
+  return Array.isArray(regions) && (regions.length > 0 || direct) && card.assets.some(a => a.evidenceKind === "question") &&
     visualAnswerSpaces.every(s => card.assets.some(a => a.evidenceKind === "question" && a.pageKey === s.pageKey &&
       a.box[0] <= s.box[0] && a.box[1] <= s.box[1] &&
       a.box[0] + a.box[2] >= s.box[0] + s.box[2] && a.box[1] + a.box[3] >= s.box[1] + s.box[3])) &&

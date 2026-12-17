@@ -29,7 +29,7 @@ function check(ok: unknown, message: string): asserts ok { if (!ok) throw repair
 const isMark = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= 1000;
 const validText = (s: unknown, cap: number): s is string => typeof s === "string" && !!s.trim() && s.length <= cap;
 export function validateSchemeContent(raw: unknown, version: ExtractionVersion = 3): SchemeContent {
-  const message = "The selected area has no usable marking scheme. Check the Markdown and printed marks.";
+  const message = "The marking scheme is invalid. Check the Markdown and printed marks.";
   check(raw && typeof raw === "object", message);
   const v = raw as SchemeContent;
   check(validText(v.schemeText, 128000) && Buffer.byteLength(v.schemeText) <= 512000, message);
@@ -37,9 +37,6 @@ export function validateSchemeContent(raw: unknown, version: ExtractionVersion =
     throw repairError("Manual grading currently supports whole-number maxima from 0 to 1000 marks only.");
   check(v.schemeMaxMarks === null || isMark(v.schemeMaxMarks), message);
   return { schemeText: v.schemeText, schemeMaxMarks: v.schemeMaxMarks };
-}
-export function validateEditedScheme(raw: unknown, _preview: SchemeContent, version: ExtractionVersion = 3): SchemeContent {
-  return validateSchemeContent(raw, version);
 }
 export function parseSchemeReply(text: string, unitId: string, version: ExtractionVersion = 3): SchemeContent & { requiresVisualGrading: boolean } {
   let raw: unknown;
@@ -122,10 +119,10 @@ export async function activeScheme(unit: GradableUnit, manifest: ManifestDoc, ha
   }
   return resolved;
 }
-export async function saveScheme(tx: Tx, manifest: ManifestDoc, unitId: string, content: SchemeContent | null, regions: SchemeRegion[], confirmMaximumConflict = false, requiresVisualGrading?: boolean) {
+export async function saveScheme(tx: Tx, manifest: ManifestDoc, unitId: string, content: SchemeContent | null, regions: SchemeRegion[], confirmMaximumConflict = false, requiresVisualGrading?: boolean, entry?: ManualScheme["entry"]) {
   const key = repairKey(manifest.runId!, unitId);
   const doc = await tx.doc(ManualSchemeDoc, key, key);
   doc.questionSha256 = manifest.questionSha256;
   doc.schemeSha256 = manifest.schemeSha256;
-  doc.correction = content ? { revision: randomUUID(), content, regions, ...(requiresVisualGrading === undefined ? {} : {requiresVisualGrading}), ...(confirmMaximumConflict ? { confirmMaximumConflict: true } : {}) } : null;
+  doc.correction = content ? { revision: randomUUID(), content, regions, ...(entry ? { entry } : {}), ...(requiresVisualGrading === undefined ? {} : {requiresVisualGrading}), ...(confirmMaximumConflict ? { confirmMaximumConflict: true } : {}) } : null;
 }

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { Harness, Tx } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import type { Box, PageAnalysis, PaperSlot, StructureState } from "@shared/analysis.js";
-import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, correctnessOnly, isChoice, isDirectScheme, emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingResult } from "@shared/pairing.js";
 import type { ManifestDoc, PageDoc } from "./analysis-docs.js";
 import type { AssembledStructure, ReviewRegion } from "./paper-structure-types.js";
@@ -193,8 +193,8 @@ function questionOverlay(base: GradableUnit|undefined, record: ReturnType<typeof
   // its own physical regions and the corrected Markdown is authoritative.
   if(!stimulusRegions.length && retainsRubric && base?.stimulusSources)
     unit.stimulusSources=structuredClone(base.stimulusSources);
+  if (base?.maximumRequired || manifest.schemaSnapshot?.requireMaximumMarks) unit.maximumRequired = true;
   if(retainsRubric && correction.contextComplete){
-    if (base?.maximumRequired) unit.maximumRequired = true;
     unit.rubric=structuredClone(base!.rubric!);
     if(base!.schemeRegions)unit.schemeRegions=structuredClone(base!.schemeRegions);
     if(base!.schemePages)unit.schemePages=[...base!.schemePages];
@@ -362,6 +362,23 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
     if (manifest.paperType === "objective" && !value.choice) value.choice = { options: [] };
     if (value.choice && (value.manualScheme || value.manualQuestion || value.structureReview))
       value.choice = { options: value.manualQuestion ? [] : value.choice.options };
+    const manual = value.manualScheme;
+    if (manual?.entry === "choice" && value.choice && isDirectScheme(value)) {
+      const id = manual.content.schemeText;
+      if (isChoice(id) && availableChoices(value.choice).includes(id)) {
+        const choice = { options: value.choice.options, key: { id, source: manual.revision } };
+        if (value.structureReview === "manual_scheme_required" && value.manualQuestion?.contextComplete &&
+            correctnessOnly({ ...value, choice })) delete value.structureReview;
+        if (!value.structureReview) value.choice = choice;
+      }
+    }
+    // Any scheme-only edit leaves the learner's choice intact, including a
+    // selection saved after a crop. Writes and grades still bind the full revision.
+    if (manual && value.choice) {
+      const original = unit.manualQuestion ? { options: [] } : unit.choice ?? { options: [] };
+      value.choiceAnswerRevision = digest([projection.inputDigest, value.unitId, original,
+        unit.questionRepairRevision ?? null, null, unit.structureReview ?? null]);
+    }
     return {...value,structureRevision:digest([projection.inputDigest,value.unitId,...(value.choice ? [value.choice] : []),value.questionRepairRevision??null,
       value.manualScheme?.revision??null,value.structureReview??null])};
   }));
@@ -380,7 +397,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
  * completed, unambiguous repairs count; partial overlap does not. */
 export function projectReviewRegions(manifest:ManifestDoc,units:readonly GradableUnit[]):ReviewRegion[]{
   if(!terminal(manifest))return [];
-  const ready=units.filter(u=>!u.structureReview && u.marks?.status==="resolved");
+  const ready=units.filter(u=>!u.structureReview && (u.marks?.status==="resolved" || correctnessOnly(u)));
   const review=new Map((manifest.structure?.projection?.reviewRegions??[]).map(r=>[r.fragmentId,structuredClone(r)]));
   // Effective manual conflicts can add blocked automatic source regions
   // without modifying the immutable automatic proposal.

@@ -1,3 +1,4 @@
+import { isDirectScheme } from "@shared/gradable-unit.js";
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import type { SqlDatabase } from "./sql-database.js";
@@ -106,7 +107,7 @@ function validRubric(s: Pick<PracticeSnapshot, "unit" | "gradingBlock" | "snapsh
       !Array.isArray(rubric.fragments) || json(rubric.marks) !== json(resolution))) return false;
   if (v4) {
     const regions = s.unit.schemeRegions;
-    if (!regions?.length || !s.unit.fragments.length || !rubric?.schemeText.trim()) return false;
+    if (!regions || (!regions.length && !isDirectScheme(s.unit)) || !s.unit.fragments.length || !rubric?.schemeText.trim()) return false;
     if (s.unit.manualScheme) {
       if (json(regions) !== json(s.unit.manualScheme.regions) || rubric.schemeText !== s.unit.manualScheme.content.schemeText) return false;
     } else if (rubric.fragments.length !== regions.length || !regions.every((r,i) => {

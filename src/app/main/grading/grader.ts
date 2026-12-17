@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import { correctnessOnly, type GradableUnit } from "@shared/gradable-unit.js";
+import { correctnessOnly, isDirectScheme, type GradableUnit } from "@shared/gradable-unit.js";
 import type { StoredAnswer } from "@shared/voice.js";
 import type { Box, MarkItem, GradeEvidence, GradingRoute } from "@shared/analysis.js";
 import { E, type GradeCode } from "@shared/errors.js";
@@ -169,6 +169,12 @@ function sourceContent(diagrams: readonly LinkedDiagram[]): ImageContent[] {
 export type DiagramLink = { figureId: string; pageKey: string; box?: Box; evidenceKind?: SourceEvidenceKind };
 const validBox = (box: Box | undefined): box is Box => !!box && box.length === 4 && box.every(x => Number.isFinite(x) && x >= 0 && x <= 1) && box[2] > 0 && box[3] > 0 && box[0] + box[2] <= 1 && box[1] + box[3] <= 1;
 
+/** A typed rubric substitutes for scheme images only, never for question evidence. */
+export function hasVisualGradeSources(unit: GradableUnit, links: readonly Pick<DiagramLink, "evidenceKind">[]): boolean {
+  return links.some(l => l.evidenceKind === "question") &&
+    (isDirectScheme(unit) || links.some(l => l.evidenceKind === "scheme"));
+}
+
 export function createGrader(deps: RoleChatDeps) {
   const textCall = createRoleChatCaller(deps, "grader");
   const visualCall = createRoleChatCaller(deps, "vision");
@@ -190,7 +196,7 @@ export function createGrader(deps: RoleChatDeps) {
     const visual = visualGradeRequired(input.unit, input.answer, schema);
     check(links.length + (prepared.handwriting ? 1 : 0) <= C.maxImages, E.GRADE_IMAGE);
     if (visual) {
-      check(links.some(l => l.evidenceKind === "question") && links.some(l => l.evidenceKind === "scheme") &&
+      check(hasVisualGradeSources(input.unit, links) &&
         links.every(l => (l.evidenceKind === "question" && l.pageKey.startsWith("q:") ||
           l.evidenceKind === "scheme" && l.pageKey.startsWith("s:")) && validBox(l.box)), E.GRADE_IMAGE);
     } else check(links.length === 0, E.GRADE_IMAGE);

@@ -123,8 +123,8 @@ async function withProvider(test) {
         const images = user.filter(part => part.type === "image_url").map(part => part.image_url.url);
         const text = user.filter(part => part.type === "text").map(part => part.text).join("\n");
         assert.ok(images.length > 0);
-        assert.ok(images.every(url => url.startsWith("data:image/png;base64,")));
-        assert.ok(text.includes("\n<exam_schema_context>"));
+        assert.ok(images.every(url => url.startsWith("data:image/png;base64,") || loop.rerun && url.startsWith("data:image/webp;base64,")));
+        if (!loop.rerun) assert.ok(text.includes("\n<exam_schema_context>"));
         const metadata = JSON.parse(text.split("\n<exam_schema_context>")[0]);
         if (metadata.mode === "manual_question_repair") {
           manual = true;
@@ -140,9 +140,13 @@ async function withProvider(test) {
           assert.equal(images.length, 1);
           assert.ok(["question", "scheme"].includes(metadata.slot));
           loop.pages.push([metadata.slot, metadata.pageNumber]);
-          reply = metadata.slot === "question" ? visionPage("question", questionUnits())
+          const page = metadata.slot === "question" ? visionPage("question", questionUnits())
             : metadata.pageNumber === 1 ? visionPage("scheme", ids.slice(0, 2).map((id, i) => ({ ...base(id), ...automatic[i] })))
             : visionPage("scheme", [{ ...base(ids[2]), ...fallbackRepair }]);
+          reply = { version: 4, figures: [], fragments: page.units.map(part => ({
+            printedLabel: part.unitId, markdown: part.questionText ?? part.schemeText, box: part.box,
+            kind: "text", marks: null, requiresVisualGrading: false, figureRefs: [],
+          })) };
         } else {
         manual = true;
         loop.reads.push({ images, text });
@@ -159,6 +163,11 @@ async function withProvider(test) {
         reply = loop.next;
         loop.next = null;
         }
+      } else if (loop.rerun) {
+        const { input } = JSON.parse(user);
+        reply = { version: 5, inputDigest: input.inputDigest, units: ids.map((label, i) => ({
+          label, question: ["Q1." + (i+1)], scheme: [i === 2 ? "S2.1" : "S1." + (i+1)], marks: i === 2 ? 2 : 1,
+        })) };
       } else {
         assert.equal(request.model, "offline-grader");
         assert.ok(user.includes("\n<exam_schema_context>"));
@@ -279,8 +288,15 @@ async function main(profile, launch, stop, loop) {
   };
   const enter = async id => {
     await select(id);
-    await button("Question " + id + " actions");
-    await button("View / fix answer scheme");
+    await eventually(() => ev(`(() => {
+      const menu = [...document.querySelectorAll('.pdf-scheme-menu')].find(b => b.getAttribute('aria-label') === ${JSON.stringify("Question " + id + " actions")});
+      if (!menu) return false;
+      if (menu.getAttribute('aria-expanded') !== 'true') menu.click();
+      const edit = [...document.querySelectorAll('.pdf-scheme-menu-action button')].find(b => b.getClientRects().length && b.textContent === 'View / fix answer scheme');
+      if (!edit) return false;
+      edit.click();
+      return true;
+    })()`), "open scheme for " + id);
     await poll("document.querySelectorAll('.pdf-scroll').length === 2 && document.querySelector('#paper-scheme[data-open=true]') && !document.querySelector('#paper-scheme').getAnimations().some(a=>a.playState==='running') && document.querySelector('#paper-scheme').getBoundingClientRect().right <= innerWidth+1", "scheme pane open");
   };
   const schemeScroll = "document.querySelectorAll('.pdf-scroll')[1]";
@@ -546,7 +562,7 @@ async function main(profile, launch, stop, loop) {
     const provider = await value("provider:save", { id: null, label: "Offline repair", baseUrl: "http://127.0.0.1:" + loop.port + "/v1",
       apiKey: "offline-scheme-fixture", thinkingLevelMap: { off: "off", low: "low", medium: "medium", high: "high" } });
     const role = modelId => ({ model: { providerId: provider.id, modelId }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: 2048 });
-    await value("settings:updateRoleRouting", { routing: { vision: role("offline-vision"), grader: role("offline-grader") } });
+    await value("settings:updateRoleRouting", { routing: { vision: role("offline-vision"), grader: role("offline-grader"), formatter: role("offline-grader") } });
     // The fixture writes settings directly over IPC. Restart so the actual UI bootstrap
     // reads them as it would after configuring roles through Settings.
     page.close();
@@ -614,6 +630,17 @@ async function main(profile, launch, stop, loop) {
     await poll("document.body.innerText.includes('No linked page')", "unmatched scheme notice");
     await poll("document.querySelector('.answer-editor textarea')?.value === 'Unsent fixture draft'", "opening repair preserves draft");
     await quiet(before, "opening unmatched scheme sends no calls");
+    await button("Write manually");
+    await poll("document.querySelector('.scheme-repair textarea')?.value === ''", "empty manual editor");
+    await type(".scheme-repair textarea", "**Local rubric**");
+    await apply(ids[2]);
+    const staleEdit = { ...address(ids[2]), entry: "text", structureRevision: original[2].structureRevision ?? original[2].legacySchemeRevision, content: repaired };
+    assert.ok(staleEdit.structureRevision);
+    assert.equal((await ev("window.harness['schemeRepair:apply'](" + JSON.stringify(staleEdit) + ")")).ok, false);
+    await button("Write manually");
+    await poll("document.querySelector('.scheme-repair textarea')?.value === '**Local rubric**'", "manual rubric prefilled");
+    await restore(ids[2]);
+    await quiet(before, "manual entry and restore send no calls");
     await read(ids[2], across, true);
     await poll("document.querySelector('.scheme-repair textarea')?.value.includes('(i)') && document.querySelector('.scheme-repair textarea')?.value.includes('(ii)')", "extracted part labels in Markdown");
     await poll("[...document.querySelectorAll('input')].some(e=>/Printed maximum/.test(e.getAttribute('aria-label')||'') && e.value==='2')", "last-page total displayed before apply");
@@ -747,7 +774,9 @@ async function main(profile, launch, stop, loop) {
     }, "fresh run completes", 30000);
     assert.deepEqual([...loop.pages].sort((a,b) => a[0].localeCompare(b[0]) || a[1]-b[1]), [["question", 1], ["scheme", 1], ["scheme", 2]]);
     assert.deepEqual((await value("grading:state", { ...run, runId: freshRun })).rows, []);
-    assert.equal((await unit(ids[2])).manualScheme, undefined);
+    const freshUnits = await value("analysis:units", source);
+    assert.equal(freshUnits.length, 3);
+    assert.ok(freshUnits.every(u => !u.manualScheme));
     check("confirmed fresh analysis uses exactly three ordinary page calls with no copied repairs or grades");
     assert.deepEqual(loop.errors, []);
     assert.deepEqual(loop.other, []);

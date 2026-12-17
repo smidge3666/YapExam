@@ -27,6 +27,8 @@ The import picker starts on **Auto** for each session. Confirm or change it in t
 
 **Fill** fits the widest page to the available reading width in both PDF panes. It uses the existing 100% width setting and keeps vertical scrolling.
 
+In the question actions menu, open **View / fix answer scheme**. Use **Set answer key** for an MCQ or **Write manually** for a written rubric. Review the maximum and apply the edit. **Restore automatic match** brings back the original evidence. Both actions work offline on a finalized question, including when the run has no scheme PDF.
+
 ## Interface
 
 - Home: a centered cover preview of the most recent session beside a New session tile, a Manage subjects button below them and a configurable session-creation heatmap underneath on desktop and Android. Automatic is the default on fresh installs and Reset: it shows 90 days below 719 CSS px of available heatmap content width and 365 days at or above 719. Fixed 30-, 60- and 90-day choices remain available. Counts reflect existing session timestamps, not completed papers.

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import type { SchemeContent, SchemePreview, SchemeRead, SchemeRegion } from "@shared/analysis.js";
-import type { GradableUnit } from "@shared/gradable-unit.js";
+import type { SchemeContent, SchemeEdit, SchemeRead, SchemeRegion } from "@shared/analysis.js";
+import { availableChoices, type GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress } from "@shared/voice.js";
 import { questionPdfUrl, schemePdfUrl } from "@shared/pdf-viewer.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
@@ -13,9 +13,10 @@ import { SchemeMarkdown, UnitScheme } from "./SchemeMarkdown.js";
 export const schemeStrings = (language: AppLanguage) => SCHEME_REPAIR_STRINGS[language];
 
 /** Match the main process's confirmation guard; an edit of the scheme's own transcription is allowed. */
-export function maximumConfirmationRequired(marks: GradableUnit["marks"], maximum: number | null | undefined): boolean {
+export function maximumConfirmationRequired(marks: GradableUnit["marks"], maximum: number | null | undefined,
+  manualQuestionMaximum: number | null = null): boolean {
   return marks?.status === "conflict" || (maximum != null &&
-    [marks?.questionMaximum, marks?.childrenMaximum].some(value => value != null && value !== maximum));
+    [marks?.questionMaximum ?? manualQuestionMaximum, marks?.childrenMaximum].some(value => value != null && value !== maximum));
 }
 
 export function validSchemeEdit(content: SchemeContent, conflict: boolean, confirmed: boolean): boolean {
@@ -300,9 +301,9 @@ export function PiecePreviews({ pieces, label }: { pieces: readonly Piece[]; lab
 }
 
 export function useSchemeRepair({
-  address, unit, onChanged, onClose, blocked, onError,
+  address, unit, hasPdf, onChanged, onClose, blocked, onError,
 }: {
-  address: AnswerAddress; unit: GradableUnit;
+  address: AnswerAddress; unit: GradableUnit; hasPdf: boolean;
   onChanged: () => Promise<void>; onClose: () => void;
   blocked: boolean; onError: (message: string) => void;
 }) {
@@ -310,7 +311,7 @@ export function useSchemeRepair({
   const [selecting, setSelecting] = useState(false);
   const [regions, setRegions] = useState<SchemeRegion[] | null>(null);
   const [pieces, setPieces] = useState<Piece[]>([]);
-  const [preview, setPreview] = useState<SchemePreview | null>(null);
+  const [preview, setPreview] = useState<SchemeEdit | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState<"crop" | "read" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -346,6 +347,22 @@ export function useSchemeRepair({
       if (isCurrent(id)) setBusy(null);
     }
   };
+  // A manually added question may have a printed allocation before its first rubric.
+  const manualQuestionMaximum = unit.structureRevision && unit.manualQuestion?.contextComplete
+    ? unit.manualQuestion.content.questionMarks : null;
+  const openEditor = () => {
+    if (blocked || busy) return;
+    reset();
+    const structureRevision = unit.structureRevision ?? unit.legacySchemeRevision;
+    if (!structureRevision) { setError(t.failed); return; }
+    setPreview({
+      entry: unit.choice ? "choice" : "text", structureRevision,
+      content: {
+        schemeText: unit.choice ? unit.choice.key?.id ?? "" : unit.rubric?.schemeText ?? "",
+        schemeMaxMarks: unit.marks?.schemeMaximum ?? unit.marks?.questionMaximum ?? manualQuestionMaximum ?? unit.marks?.childrenMaximum ?? null,
+      },
+    });
+  };
   const read = async () => {
     if (blocked || busy || !pieces.length || pieces.length !== regions?.length) return;
     const id = ++revision.current;
@@ -353,7 +370,7 @@ export function useSchemeRepair({
     try {
       const result = await window.harness["schemeRepair:read"]({ ...address, pieces });
       if (!isCurrent(id)) return;
-      if (result.ok) setPreview(result.value);
+      if (result.ok) setPreview({ previewId: result.value.previewId, content: result.value.content });
       else setError(`${t.readError} ${result.error.message}`);
     } catch {
       if (isCurrent(id)) setError(t.readError);
@@ -365,7 +382,7 @@ export function useSchemeRepair({
     setConfirmed(false);
     setPreview(old => old ? { ...old, content: { ...old.content, ...update } } : null);
   };
-  const conflict = maximumConfirmationRequired(unit.marks, preview?.content.schemeMaxMarks);
+  const conflict = maximumConfirmationRequired(unit.marks, preview?.content.schemeMaxMarks, manualQuestionMaximum);
   const valid = !!preview && validSchemeEdit(preview.content, conflict, confirmed);
   const save = async (restore: boolean) => {
     if (blocked || busy || (!restore && (!preview || !valid))) return;
@@ -374,7 +391,7 @@ export function useSchemeRepair({
     try {
       const result = restore
         ? await window.harness["schemeRepair:restore"](address)
-        : await window.harness["schemeRepair:apply"]({ ...address, previewId: preview!.previewId, content: preview!.content, confirmMaximumConflict: confirmed });
+        : await window.harness["schemeRepair:apply"]({ ...address, ...preview!, confirmMaximumConflict: confirmed });
       if (!result.ok) { if (isCurrent(id)) setError(result.error.message); return; }
       // The mutation was committed, so refresh the authoritative views even if this pane has closed.
       await onChanged();
@@ -392,11 +409,13 @@ export function useSchemeRepair({
     onSelect: selected => void onSelect(selected), onCancel: reset,
   };
   const displayLabel = unit.printedUnitId ?? unit.unitId;
-  const controls = <section className="scheme-repair" aria-label={t.title(displayLabel)}>
-    <header><strong>{t.title(displayLabel)}</strong><span>{saved ? t.manual(pageLabel(sourcePages)) : sourcePages.length ? t.automatic(pageLabel(sourcePages)) : t.unlinked}</span></header>
+  const direct = !!preview?.entry;
+  const controls = <section className="scheme-repair" data-standalone={!hasPdf || undefined} aria-label={t.title(displayLabel)}>
+    <header><strong>{t.title(displayLabel)}</strong><span>{saved?.entry ? t.direct : saved ? t.manual(pageLabel(sourcePages)) : sourcePages.length ? t.automatic(pageLabel(sourcePages)) : t.unlinked}</span></header>
     <div className="scheme-repair-actions">
-      <button type="button" className="secondary-button" disabled={blocked || busy === "save" || selecting} onClick={select}>{regions ? t.redraw : t.select}</button>
-      <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length} onClick={() => void read()}>{t.read}</button>
+      <button type="button" className="secondary-button" disabled={blocked || !!busy || direct} onClick={openEditor}>{unit.choice ? t.pick : t.write}</button>
+      {hasPdf && <button type="button" className="secondary-button" disabled={blocked || busy === "save" || selecting} onClick={select}>{regions ? t.redraw : t.select}</button>}
+      {hasPdf && <button type="button" className="secondary-button" disabled={blocked || !!busy || !pieces.length} onClick={() => void read()}>{t.read}</button>}
       {saved && <button type="button" className="secondary-button" disabled={blocked || !!busy} onClick={() => void save(true)}>{t.restore}</button>}
       <button type="button" className="secondary-button" data-mobile-back disabled={busy === "save"} onClick={() => { reset(); onClose(); }}>{t.cancel}</button>
     </div>
@@ -408,12 +427,19 @@ export function useSchemeRepair({
     <div className="scheme-repair-detail">
       {!!pieces.length && <PiecePreviews pieces={pieces} label={t.selectionPage} />}
       {preview ? <fieldset className="scheme-edit-preview" disabled={!!busy || blocked}>
-        <legend>{t.preview}</legend>
+        <legend>{direct ? unit.choice ? t.pick : t.write : t.preview}</legend>
+        {direct && unit.choice ? <div className="scheme-key-options">
+          {availableChoices(unit.choice).map(id => <button key={id} type="button"
+            aria-pressed={preview.content.schemeText === id}
+            className={preview.content.schemeText === id ? "primary-button" : "secondary-button"}
+            onClick={() => edit({ schemeText: id })}>{id}</button>)}
+        </div> : <>
         <label>{t.markdown}<textarea aria-label={t.markdown} rows={10} value={preview.content.schemeText} onChange={e => edit({ schemeText: e.target.value })} /></label>
         <SchemeMarkdown source={preview.content.schemeText} />
+        </>}
         <label>{t.maximum}<input aria-label={t.maximum} type="number" min="0" max="1000" step="1" value={preview.content.schemeMaxMarks ?? ""} onChange={e => edit({ schemeMaxMarks: e.target.value === "" ? null : Number(e.target.value) })} /></label>
         {unit.marks && <p>{allocationLine(unit.marks, currentAppLanguage())}</p>}
-        {conflict && <label><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />{t.confirmConflict}</label>}
+        {conflict && <label className="scheme-confirm"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />{t.confirmConflict}</label>}
         <button type="button" className="primary-button" disabled={!valid} onClick={() => void save(false)}>{t.apply(displayLabel)}</button>
         {!valid && <p role="status">{t.invalid}</p>}
       </fieldset> : !regions && <details open><summary>{t.current}</summary>

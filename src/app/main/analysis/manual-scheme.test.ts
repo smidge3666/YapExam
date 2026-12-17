@@ -26,12 +26,12 @@ const request: SchemeRead = { ...address, pieces };
 const services: SessionAnalysisService[] = [];
 afterEach(async () => { for (const s of services.splice(0)) await s.closeAll(); });
 
-async function fixture(matched = false) {
+async function fixture(matched = false, withScheme = true) {
   const paths = appPaths(await trackTempDir("manual-scheme-"));
   const dir = sessionDir(paths, ids.subjectId, ids.sessionId);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "question.pdf"), "%PDF-1.4 question fixture");
-  await writeFile(join(dir, "scheme.pdf"), "%PDF-1.4 scheme fixture");
+  if (withScheme) await writeFile(join(dir, "scheme.pdf"), "%PDF-1.4 scheme fixture");
   const service = new SessionAnalysisService(paths);
   services.push(service);
   const open = async () => {
@@ -41,11 +41,11 @@ async function fixture(matched = false) {
   };
   await open();
   const harness = await service.harnessForTest(ids.subjectId, ids.sessionId);
-  const [questionSha256, schemeSha256] = await Promise.all([sha256File(join(dir,"question.pdf")), sha256File(join(dir,"scheme.pdf"))]);
+  const [questionSha256, schemeSha256] = await Promise.all([sha256File(join(dir,"question.pdf")), withScheme ? sha256File(join(dir,"scheme.pdf")) : null]);
   const part = (unitId: string): PageUnit => ({ unitId, isContinuation: false, questionText: null, box: null, questionMarks: null,
     schemeMaxMarks: null, figureRefs: [], requiresVisualGrading: false });
   await harness.commit(async tx => {
-    Object.assign(await tx.doc(AnalysisManifestDoc), { runId: ids.runId, status: "complete_with_failures", questionSha256, schemeSha256, pageKeys: ["q:01", "s:01", "s:02"] });
+    Object.assign(await tx.doc(AnalysisManifestDoc), { runId: ids.runId, status: "complete_with_failures", questionSha256, schemeSha256, pageKeys: withScheme ? ["q:01", "s:01", "s:02"] : ["q:01"] });
     Object.assign(await tx.doc(PageAnalysisDoc,pageDocKey(ids.runId,"q:01"),"q:01"), {
       runId: ids.runId, status: "committed", slot: "question", pageKind: "question", pageNumber: 1,
       units: ["1(a)","1(b)"].map((unitId,i) => ({ ...part(unitId), questionText: `Question ${unitId}`, questionMarks: 2, box: [0, i * 0.5, 1, 0.25] })),
@@ -63,6 +63,24 @@ async function fixture(matched = false) {
 }
 
 describe("manual scheme repair session boundary", () => {
+  it("writes, validates and restores a local rubric on a question-only run", async () => {
+    const f = await fixture(false, false);
+    const structureRevision = (await f.read())!.legacySchemeRevision!;
+    const apply = (content: SchemeContent, entry: "text" | "choice" = "text") =>
+      f.service.changeSchemeRepair({ ...address, entry, structureRevision, content }, sender, false);
+    await expect(apply(edited, "choice")).rejects.toThrow(/changed/);
+    await expect(apply({ ...edited, schemeMaxMarks: 1.5 })).rejects.toThrow();
+    await expect(apply({ ...edited, schemeMaxMarks: 3 })).rejects.toThrow(/Confirm/);
+    await apply(edited);
+    expect(await f.read()).toMatchObject({ manualScheme: { entry: "text", regions: [], requiresVisualGrading: false, content: edited }, marks: { maximum: 2 } });
+    await expect(apply(edited)).rejects.toThrow(/changed/);
+    await f.service.changeSchemeRepair(address, sender, true);
+    expect((await f.read())?.manualScheme).toBeUndefined();
+    const invoke = vi.fn();
+    await expect(f.service.readSchemeRepair(request, sender, invoke)).rejects.toThrow();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("withholds automatic marks and drift even after the last page commits, until finalization", async () => {
     const f = await fixture(true);
     const h = await f.service.harnessForTest(ids.subjectId, ids.sessionId);
