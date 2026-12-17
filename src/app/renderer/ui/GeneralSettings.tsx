@@ -97,7 +97,7 @@ export function AnalysisPreferencesForm(props: {
         onChange={event => onChange({ ...draft, concurrencyDraft: event.target.value })} />
     </div>
     <div className="field">
-      <SettingsHelpLabel htmlFor="page-scan-format-setting" label="Page scan image format" help="Format used for initial Stage 1 page scanning. Automatic and manual page retries always use PNG, as do grading, Practice and handwriting. Applies to the next analysis or retry." />
+      <SettingsHelpLabel htmlFor="page-scan-format-setting" label="Page scan image format" help="Format used for Stage 1 page scanning. Automatic retries after temporary connection or provider errors keep it unless PNG fallback has started. Manual retries, grading, Practice and handwriting use PNG." />
       <SettingsSelect label="Page scan image format" id="page-scan-format-setting" value={draft.formatDraft} disabled={saved === null || busy} onValueChange={nextValue => {
         if (validAnalysisImageFormat(nextValue)) onChange({ ...draft, formatDraft: nextValue });
       }}>
