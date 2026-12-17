@@ -814,6 +814,51 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect((await started).rows[0]).toEqual(row);
     expect(f.requests).toHaveLength(2);
   });
+  it("keeps queued text and ink saves separate from the active batch’s submitted revisions", async () => {
+    const f = await durableSetup();
+    const release = f.hold();
+    const pending = f.grading().start(ids.runId);
+    const current = f.service();
+    const answers = current.voice(ids.subjectId, ids.sessionId);
+    const peer = { identity: {}, live: () => true, send: vi.fn() };
+    const next = { ...ids, unitId: "1(b)" };
+    try {
+      await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+      expect(() => f.grading().start(ids.runId, next.unitId)).toThrow(E.GRADE_BUSY);
+      await expect(current.withIdlePdfMutation(ids.subjectId, ids.sessionId, async () => {})).rejects.toThrow(/PDF cannot be removed/);
+      const reviewed = await answers.review(peer, { ...next, draftId: null, text: "Synthetic local edit" });
+      await expect(answers.send(peer, { ...next, draftId: reviewed.draftId, submissionId: "edit-during-grade",
+        expectedRevision: 1, reviewId: reviewed.reviewId, finalText: "Synthetic local edit", formatId: null, proceedWrong: false }))
+        .resolves.toMatchObject({ revision: 2 });
+      await expect(answers.saveHandwriting(peer, { ...next, submissionId: "ink-during-grade", expectedRevision: 2,
+        pngBytes: Uint8Array.from(png).buffer })).resolves.toMatchObject({ revision: 3 });
+      expect((await answers.get(peer, next)).answer).toMatchObject({ revision: 3, inputBasis: "handwriting" });
+    } finally { release(); }
+    const outcome = await pending;
+    expect(outcome.rows[0]).toMatchObject({ unitId: "1(a)", revision: 1, state: "committed" });
+    expect(outcome.rows[1]).toMatchObject({ unitId: "1(b)", revision: 3, state: "ungraded", grade: null });
+    expect(f.requests).toHaveLength(1);
+  });
+
+  it("does not commit a grader response for a replaced in-flight revision and continues the batch", async () => {
+    const f = await durableSetup();
+    const release = f.hold();
+    const pending = f.grading().start(ids.runId);
+    const peer = { identity: {}, live: () => true, send: vi.fn() };
+    const first = { ...ids, unitId: "1(a)" };
+    try {
+      await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+      await expect(f.service().voice(ids.subjectId, ids.sessionId).saveHandwriting(peer, { ...first,
+        submissionId: "replace-in-flight", expectedRevision: 1, pngBytes: Uint8Array.from(png).buffer }))
+        .resolves.toMatchObject({ revision: 2 });
+    } finally { release(); }
+    const outcome = await pending;
+    expect(outcome.rows[0]).toMatchObject({ unitId: "1(a)", revision: 2, state: "ungraded", grade: null });
+    expect(outcome.rows[1]).toMatchObject({ unitId: "1(b)", revision: 1, state: "committed" });
+    expect(f.requests).toHaveLength(2);
+    expect(f.notify).not.toHaveBeenCalled();
+  });
+
   it("refuses an instant MCQ grade on a written answer before provider work", async () => {
     const f = await durableSetup();
     await expect(f.grading().startUnit(ids.runId, "1(a)", 1, true)).rejects.toMatchObject({ code: E.GRADE_STALE });

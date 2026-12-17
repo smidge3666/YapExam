@@ -680,10 +680,25 @@ export class GradeService {
     job.done = this.#run(runId, job, retryUnitId).catch(error => { this.#notice(failure(error)); throw error; }).finally(() => { this.#job = undefined; });
     return job.done;
   }
+  /** Freeze submitted revisions at the batch boundary, never capturing later edits. */
+  #captureTargets(first: Paper, job: Job) {
+    return this.#h.commit(async tx => {
+      const revisions = new Map<string, number>();
+      for (const { unitId } of first.units) {
+        if (job.stopped || job.controller.signal.aborted || this.#closing) break;
+        if (job.retryUnitId && unitId !== job.retryUnitId) continue;
+        const address = { runId: job.runId, unitId };
+        const answer = (await tx.doc(AnswerDoc, answerKey(address), address)).current;
+        if (job.expectedAnswerRevision !== undefined) requireGrade(answer?.revision === job.expectedAnswerRevision);
+        if (answer?.answered) revisions.set(unitId, answer.revision);
+      }
+      return revisions;
+    }, ctx);
+  }
   // Resolve every selected letter in a single writer snapshot. A compact table
   // can cover an entire paper, so verify the same PDF pair once for this batch.
-  async #compareChoices(first: Paper, job: Job) {
-    const ids = new Set(first.units.filter(u => u.choice && (!job.retryUnitId || u.unitId === job.retryUnitId)).map(u => u.unitId));
+  async #compareChoices(first: Paper, job: Job, revisions: ReadonlyMap<string, number>) {
+    const ids = new Set(first.units.filter(u => u.choice && revisions.has(u.unitId)).map(u => u.unitId));
     if (!ids.size || job.stopped || this.#closing) return;
     await this.#h.commit(async tx => {
       const paper = await this.#paper(job.runId, tx, first.pages.map(p => p.pageKey));
@@ -694,7 +709,7 @@ export class GradeService {
         if (!ids.has(unit.unitId) || !unit.choice) continue;
         const answer = (await tx.doc(AnswerDoc, answerKey(unit), { runId: job.runId, unitId: unit.unitId })).current;
         if (job.expectedAnswerRevision !== undefined) requireGrade(answer?.revision === job.expectedAnswerRevision);
-        if (!answer?.answered) continue;
+        if (!answer?.answered || answer.revision !== revisions.get(unit.unitId)) continue;
         let candidate: Candidate;
         try { candidate = await this.#candidate(paper, unit, JSON.parse(JSON.stringify(answer)) as StoredAnswer); }
         catch (error) {
@@ -734,27 +749,28 @@ export class GradeService {
     // The automatic path must never fall through to the provider-backed grader.
     if (job.choiceOnly) requireGrade(target?.choice);
     if (target && !target.choice) requireGrade(first.loaded, E.GRADE_SCHEMA);
-    await this.#compareChoices(first, job);
+    const revisions = await this.#captureTargets(first, job);
+    await this.#compareChoices(first, job, revisions);
     if (job.choiceOnly || !first.loaded) {
       const rows = this.#closing ? [] : await this.#rows(runId);
       if (!retryUnitId && !job.stopped && !job.controller.signal.aborted && !this.#closing) {
         // Rows already contain only answered units. Warn once for the whole batch.
-        const answered = new Set(rows.map(row => row.unitId));
-        if (first.units.some(unit => !unit.choice && answered.has(unit.unitId))) this.#notice(E.GRADE_SCHEMA, false);
+        if (first.units.some(unit => !unit.choice && revisions.has(unit.unitId))) this.#notice(E.GRADE_SCHEMA, false);
       }
       return { running: false, rows };
     }
     for (const listed of first.units) {
       if (listed.choice) continue;
       if (job.stopped || job.controller.signal.aborted || this.#closing) break;
-      if (retryUnitId && listed.unitId !== retryUnitId) continue;
+      const expected = revisions.get(listed.unitId);
+      if (expected === undefined) continue;
       const paper = await this.#paper(runId);
       const unit = paper.units.find(u => u.unitId === listed.unitId);
       if (job.expectedAnswerRevision !== undefined) requireGrade(unit);
       if (!unit) continue;
       const answer = (await this.#h.snapshot(AnswerDoc, answerKey(unit), ctx))?.current;
       if (job.expectedAnswerRevision !== undefined) requireGrade(answer?.revision === job.expectedAnswerRevision);
-      if (!answer?.answered) continue;
+      if (!answer?.answered || answer.revision !== expected) continue;
       let candidate: Candidate;
       try { candidate = await this.#candidate(paper, unit, answer); }
       catch (error) {
@@ -774,6 +790,11 @@ export class GradeService {
       this.#active = { input, live };
       try {
         const admission = await this.#h.commit(async tx => {
+          if (job.stopped || signal.aborted) return null;
+          if (job.expectedAnswerRevision === undefined) {
+            const current = (await tx.doc(AnswerDoc, answerKey(unit), { runId, unitId: unit.unitId })).current;
+            if (current?.revision !== expected) return null;
+          }
           await live.verify(tx);
           if (job.stopped || signal.aborted) return null;
           const cell = await tx.doc(GradeDoc, gradeKey(i), i);
@@ -817,7 +838,11 @@ export class GradeService {
           const uncertain = cell?.state === "uncertain" || cell?.state === "dispatched";
           const code = cell?.code ?? E.GRADE_INTERRUPTED;
           live.report("settle", { status: uncertain ? "uncertain" : outcome.status === "aborted" ? "aborted" : "failed", code, ms: Date.now() - admittedAt });
-          this.#notice(code, uncertain, unit.unitId);
+          // Grading a replaced revision is no longer actionable. The new answer
+          // stays ungraded; its row is derived without the old receipt.
+          const superseded = code === E.GRADE_STALE &&
+            (await this.#h.snapshot(AnswerDoc, answerKey(unit), ctx))?.current?.revision !== expected;
+          if (!superseded) this.#notice(code, uncertain, unit.unitId);
         }
       } finally { this.#active = undefined; }
     }

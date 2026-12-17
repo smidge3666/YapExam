@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { GradeRow } from "@shared/analysis.js";
 import { E } from "@shared/errors.js";
 import type { AppLanguage } from "../i18n.js";
-import { GradeReview, resetDraftOverride } from "./AnswerPanel.js";
+import { GradeReview, GradingControls, resetDraftOverride, type GradingView } from "./AnswerPanel.js";
 import { maximumConfirmationRequired, validSchemeEdit } from "./scheme-selection.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
 import { UnitScheme } from "./SchemeMarkdown.js";
@@ -114,6 +114,22 @@ describe("saved grade review", () => {
     expect(afterDraft.text).not.toBe(draft.text);
     expect(render("en", saved.revision)).toBe(before);
     expect(render("en", saved.revision + 1)).toBe("");
+  });
+  it("leaves Stop available but locks other grading actions during a batch", () => {
+    const unit = emptyUnit(row.unitId);
+    unit.choice = { options: [{ id: "A", sources: ["q"] }], key: { id: "A", source: "s" } };
+    const nothing = async () => {};
+    const grading: GradingView = {
+      enabled: true, state: { running: true, rows: [row, { ...row, unitId: "other", state: "failed", grade: null }] },
+      instant: true, setInstant() {}, markChoice: nothing, error: null,
+      running: true, stopping: false, started: true, clearing: false, refresh() {}, run: nothing,
+      runUnit: async () => null, stop: nothing, clear: nothing,
+    };
+    const html = renderToStaticMarkup(createElement(GradingControls, { grading, units: [unit], selectedUnitId: row.unitId }));
+    expect(html).toContain('<button type="button" class="secondary-button">Stop</button>');
+    expect(html).toMatch(/<input[^>]+role="switch"[^>]+disabled=""/);
+    expect(html).toMatch(/<button[^>]+disabled="">Clear grade<\/button>/);
+    expect(html).toMatch(/<button[^>]+disabled="">Retry<\/button>/);
   });
   it("hides missing, failed, pending or incomplete grades", () => {
     expect(renderToStaticMarkup(createElement(GradeReview, { row: undefined, revision: 4, language: "en" }))).toBe("");

@@ -149,6 +149,7 @@ export class AnswerService {
     ids: Session; harness: Harness; conversationId: ConversationId; host: VoiceHost;
     units(runId: string): Promise<readonly GradableUnit[]>;
     sourcesCurrent(runId: string): Promise<boolean>;
+    localSaveBusy(): boolean;
     visionBusy(): boolean;
   }) {}
 
@@ -1036,10 +1037,10 @@ export class AnswerService {
       const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, answerKey(req), ctx), req, digest);
       this.#available(peer);
       if (duplicate) return duplicate;
-      if (this.#manualUnitBusy(req) || this.deps.visionBusy()) throw busy();
+      if (this.#manualUnitBusy(req) || this.deps.localSaveBusy()) throw busy();
       return this.#commitAnswer(peer, req, digest, unit, "ink", async () => {
         const policy = await this.host.policy(req.subjectId);
-        if (this.#manualUnitBusy(req) || this.deps.visionBusy()) throw busy();
+        if (this.#manualUnitBusy(req) || this.deps.localSaveBusy()) throw busy();
         return { inputBasis: "handwriting", handwritingImage, rawTranscript: "", segments: [], normalizedText: null, finalText: "", formatId: null,
           language: { status: "unassessed", basis: "typed_only", policyDigest: policy.digest, language: policy.language,
             totalWords: 0, taggedWords: 0, foreignWords: 0, proceeded: false } };

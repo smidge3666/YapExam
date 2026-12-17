@@ -88,6 +88,30 @@ describe("durable voice answers", () => {
     }
   });
 
+  it("keeps handwriting saves locked during PDF mutation and accepts them once it ends", async () => {
+    const f = await voiceFixture();
+    await f.seed();
+    const peer = f.peer(), s = f.service.voice(subjectId, sessionId);
+    const entered = deferred(), release = deferred();
+    const mutation = f.service.withIdlePdfMutation(subjectId, sessionId, async () => {
+      entered.release();
+      await release.done;
+    });
+    const valid = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64");
+    const saved = { ...IDS, submissionId: "ink-pdf-guard", expectedRevision: 0,
+      pngBytes: Uint8Array.from(valid).buffer };
+    try {
+      await entered.done;
+      await expect(s.saveHandwriting(peer, saved)).rejects.toMatchObject({ code: E.ANSWER_STALE });
+    } finally {
+      release.release();
+      await mutation;
+    }
+    try {
+      await expect(s.saveHandwriting(peer, saved)).resolves.toMatchObject({ revision: 1 });
+    } finally { await f.service.closeAll(); }
+  });
+
   it("rejects pending reads when analysis admission discards the old draft", async () => {
     const f = await voiceFixture();
     await f.seed();
