@@ -105,6 +105,27 @@ describe("v4 structure controls", () => {
     expect(structuring).not.toContain("Retry structuring");
     expect(structuring).not.toContain("analysis-retry-failed");
   });
+  it("shows structuring over an older Ready projection until the verified result commits", () => {
+    const progress: RunProgressView = {
+      runId: state.runId!, seq: 1, status: "running", structureState: "extracting",
+      pagesDone: 40, pagesTotal: 40, pagesFailed: 0, modelCalls: 40, currentPageKey: null,
+      currentPageKeys: { question: null, scheme: null }, remainingPages: { question: 0, scheme: 0 },
+      eta: null, settledPage: null, slowPages: { question: null, scheme: null },
+      pairing: "unknown", pairingCoverage: "partial", pairingReasons: [],
+    };
+    const prior = { status: "complete" as const, structure: { ...structure("ready"), unitCount: 1 } };
+    for (const phase of ["extracting", "structuring"] as const) {
+      const html = render(prior, null, true, [], null, { ...progress, structureState: phase });
+      expect(html).toContain("Structuring paper");
+      expect(html).not.toContain(">Ready<");
+      expect(html).toContain("analysis-stop");
+    }
+    const stopped = render({ status: "stopped", structure: structure("interrupted") },
+      null, true, [], null, { ...progress, status: "stopped", structureState: "interrupted" });
+    expect(stopped).not.toContain(">Ready<");
+    expect(stopped).not.toContain("Structuring paper");
+    expect(render(prior)).toContain(">Ready<");
+  });
   it("offers explicit structuring retry from a durable retryable review, even without a Vision estimate", () => {
     const review = render({ status: "complete", failedPages: [], structure: structure("review", true, "unknown_capacity") }, "No model available", false);
     expect(review).toContain("Needs review");

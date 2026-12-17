@@ -110,7 +110,7 @@ export interface AnalysisRunnerOptions {
   readonly harness: Harness;
   /** Pushed to the renderer as `analysis:progress` (Gate 3c owns the channel). */
   readonly onProgress?: (progress: RunProgress) => void;
-  readonly onSettled?: (progress: RunProgress, signal: AbortSignal) => Promise<RunProgress | void>;
+  readonly onSettled?: (progress: RunProgress, signal: AbortSignal, scansSettledAt: number) => Promise<RunProgress | void>;
 }
 
 type RunPage = { pageKey: string; slot: PaperSlot; pageNumber: number };
@@ -120,6 +120,8 @@ type ActiveRun = {
   interruptOnStop?: boolean;
   tasks: Map<TaskId, Promise<unknown> | null>;
   recordPageEvent?: (event: PageLogEvent) => void;
+  scanStartedAt?: number;
+  firstDispatchRecorded?: boolean;
   lastProgress?: RunProgress;
 };
 const SLOTS = ["question", "scheme"] as const;
@@ -229,8 +231,8 @@ export class AnalysisRunner {
     active.interruptOnStop = input.preserveRunTotals === true;
     if (active.stop && active.interruptOnStop) this.depart();
     try {
-      const { progress, failure } = await this.#run(active, input, deps);
-      const settled = await this.options.onSettled?.(progress, active.departure.signal) ?? progress;
+      const { progress, failure, scansSettledAt } = await this.#run(active, input, deps);
+      const settled = await this.options.onSettled?.(progress, active.departure.signal, scansSettledAt) ?? progress;
       this.#publish(settled);
       if (failure) throw failure.error;
       return settled;
@@ -257,8 +259,13 @@ export class AnalysisRunner {
   }
 
   /** Only the current run may publish per-attempt warnings. */
-  recordPageEvent(event: PageLogEvent): void {
-    if (this.#active?.runId === event.runId) this.#active.recordPageEvent?.(event);
+  recordPageEvent(event: PageLogEvent): PageLogEvent {
+    const active = this.#active;
+    if (active?.runId !== event.runId) return event;
+    active.recordPageEvent?.(event);
+    if (event.event !== "analysis.task.start" || active.scanStartedAt === undefined || active.firstDispatchRecorded) return event;
+    active.firstDispatchRecorded = true;
+    return { ...event, firstDispatchMs: performance.now() - active.scanStartedAt };
   }
 
   /** Latch both lanes; already-admitted work must settle. */
@@ -295,12 +302,12 @@ export class AnalysisRunner {
     await this.#active?.done;
   }
 
-  async #run(active: ActiveRun, input: StartRunInput, deps: PageTaskDeps): Promise<{ progress: RunProgress; failure?: { error: unknown } }> {
+  async #run(active: ActiveRun, input: StartRunInput, deps: PageTaskDeps): Promise<{ progress: RunProgress; failure?: { error: unknown }; scansSettledAt: number }> {
+    const scanStartedAt = active.scanStartedAt = performance.now();
     const { harness, context } = { harness: this.options.harness, context: input.context };
 
     registerPageTaskDeps(String(input.conversationId), { ...deps, departureSignal: active.departure.signal, logEvent: event => {
-      deps.logEvent(event);
-      this.recordPageEvent(event);
+      deps.logEvent(this.recordPageEvent(event));
     } });
 
     const pages = SLOTS.flatMap(slot =>
@@ -566,19 +573,21 @@ export class AnalysisRunner {
       // session underneath the sibling's network call, bitmap wait, or progress write.
       outcomes = await Promise.allSettled(SLOTS.map(slot => guarded(() => lane(slot))));
     }
+    const scansSettledAt = performance.now();
     active.recordPageEvent = undefined;
     await projection;
     const rejected = outcomes.find(result => result.status === "rejected");
     const final = await this.#finish(harness, input, active.stop, pages.length);
-    log.info("analysis.run.stop", active.stop ? "Analysis run stopped" : "Analysis run finished", {
+    log.info(active.stop ? "analysis.run.stop" : "analysis.scan.settled", active.stop ? "Analysis run stopped" : "Page scans settled", {
       subjectId: input.subjectId,
       sessionId: input.sessionId,
       runId: input.runId,
       pagesDone: final.pagesDone,
       pagesTotal: final.pagesTotal,
-      status: final.status,
+      status: active.stop ? "stopped" : final.status === "complete" ? "committed" : "failed",
+      ms: scansSettledAt - scanStartedAt,
     });
-    return { progress: final, failure: projectionError ?? (rejected?.status === "rejected" ? { error: rejected.reason } : undefined) };
+    return { progress: final, scansSettledAt, failure: projectionError ?? (rejected?.status === "rejected" ? { error: rejected.reason } : undefined) };
   }
 
   /** Require a durable page outcome from both fresh and recovered task IDs. */

@@ -26,7 +26,7 @@ import type { StructureSummary } from "@shared/analysis.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 import { isMobile } from "../mobile-lifecycle.js";
 import type { SessionAnalysisView } from "./use-session-analysis.js";
-import { presentStatus } from "./session-status.js";
+import { isStructuringPaper, presentStatus } from "./session-status.js";
 import { AnalysisPageMap } from "./AnalysisPageMap.js";
 
 export interface SessionAnalysisPanelProps {
@@ -136,14 +136,16 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const status = analysis.state?.stale ? "stale" : analysis.state?.status ?? "not_started";
   const structure = status !== "stale" ? analysis.state?.structure : undefined;
   const ms = currentAppLanguage() === "ms";
-  const pushedStage = analysis.progress?.structureState;
-  const activeStage = pushedStage === "structuring" || pushedStage === "extracting" ? pushedStage : analysis.structureAction;
-  const presentedStructure = activeStage && structure?.state !== "structuring" ? { state: activeStage, code: null, canRetry: false, reviewRegions: [] } : structure;
+  const progress = analysis.progress;
+  const pushedStage = progress?.structureState;
+  const activeStage = progress && isStructuringPaper(progress) ? "structuring"
+    : pushedStage === "extracting" ? pushedStage : analysis.structureAction;
+  const presentedStructure = activeStage && structure?.state !== activeStage
+    ? { state: activeStage, code: null, canRetry: false, reviewRegions: [] } : structure;
   const structurePresentation = presentedStructure ? structureMessage(presentedStructure, ms) : null;
   const hasRun = !!analysis.state?.runId;
-  const progress = analysis.progress;
   const presented = presentStatus({
-    status: retrying ? (stoppingRetry ? "stopping" : "running") : status,
+    status: retrying ? (stoppingRetry ? "stopping" : "running") : activeStage ? "running" : status,
     pagesFailed: progress?.pagesFailed ?? analysis.state?.pagesFailed ?? 0,
     pagesDone: progress?.pagesDone ?? analysis.state?.pagesDone ?? 0,
     structure,

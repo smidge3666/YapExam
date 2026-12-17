@@ -104,9 +104,15 @@ export function advanceSidebarProgress(previous: SidebarAnalysisRow | undefined,
   return { progress, revision: (previous?.revision ?? 0) + Number(settled) };
 }
 
+/** All selected scans are settled, but Formatter and verification still gate readiness. */
+export function isStructuringPaper(progress: Pick<SidebarProgress, "status" | "structureState" | "pagesDone" | "pagesTotal">): boolean {
+  return progress.structureState === "structuring" || (progress.status === "running" &&
+    progress.structureState === "extracting" && progress.pagesTotal > 0 && progress.pagesDone === progress.pagesTotal);
+}
+
 export function presentLiveAnalysis(progress: SidebarProgress, strings: AppStrings): StatusPresentation {
   const label = progress.status === "stopping" ? strings["analysis.stopping"]
-    : progress.structureState === "structuring" ? strings["analysis.status.structuring"]
+    : isStructuringPaper(progress) ? strings["analysis.status.structuring"]
     : `${strings["analysis.status.inProgress"]} — ${strings["analysis.progress"](progress.pagesDone, progress.pagesTotal)}`;
   return { tone: "busy", label, tooltip: label };
 }

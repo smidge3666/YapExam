@@ -1093,7 +1093,7 @@ export class SessionAnalysisService {
         const registry = AnalysisRunner.registry(() => {
           const current = session();
           if (!current) throw new Error("No active analysis host");
-          return current.deps;
+          return { ...current.deps, logEvent: event => current.deps.logEvent(current.runner.recordPageEvent(event)) };
         }, () => session()?.structureLive);
         registry.install({ name: "spm.voice", tasks: [createFormatterTask((input, signal) => {
           const voice = session()?.voice;
@@ -1363,7 +1363,7 @@ export class SessionAnalysisService {
               currentRunId: this.#liveRun.get(key) ?? "",
             });
           },
-          onSettled: (progress, signal) => this.#derivePairingAfterRun(input.subjectId, input.sessionId, progress, signal),
+          onSettled: (progress, signal, scansSettledAt) => this.#derivePairingAfterRun(input.subjectId, input.sessionId, progress, signal, scansSettledAt),
         }),
         broker,
         analysisEncoding: this.#resolveAnalysisEncoding(),
@@ -1723,7 +1723,7 @@ export class SessionAnalysisService {
   }
 
   /** Finalize while the runner still owns its claim and shutdown still waits. */
-  async #derivePairingAfterRun(subjectId: string, sessionId: string, progress: RunProgress, signal: AbortSignal): Promise<RunProgress | void> {
+  async #derivePairingAfterRun(subjectId: string, sessionId: string, progress: RunProgress, signal: AbortSignal, scansSettledAt: number): Promise<RunProgress | void> {
     const sessionKey = this.#key(subjectId, sessionId);
     const { runId } = progress;
     try {
@@ -1732,7 +1732,7 @@ export class SessionAnalysisService {
       if (!session) return;
       const manifest = await session.harness.snapshot(AnalysisManifestDoc, this.#context);
       if (manifest?.runId === runId && extractionVersionOf(manifest) === 4) {
-        progress = await this.#finalizeStructure(session, progress, signal);
+        progress = await this.#finalizeStructure(session, progress, signal, subjectId, sessionId, scansSettledAt);
       }
       await this.deriveUnitsAndPairing(subjectId, sessionId, { expectedRunId: runId });
       return progress;
@@ -1781,7 +1781,8 @@ export class SessionAnalysisService {
   }
 
   /** The page claim remains held until the verified proposal and manifest commit together. */
-  async #finalizeStructure(session: SessionExtras, progress: RunProgress, signal: AbortSignal): Promise<RunProgress> {
+  async #finalizeStructure(session: SessionExtras, progress: RunProgress, signal: AbortSignal,
+    subjectId: string, sessionId: string, scansSettledAt: number): Promise<RunProgress> {
     const { harness, conversationId } = session;
     const context = BACKGROUND_CONTEXT;
     const manifest = await harness.snapshot(AnalysisManifestDoc, context);
@@ -1861,7 +1862,11 @@ export class SessionAnalysisService {
       } else if (signal.aborted || !caller || !snapshot) {
         await harness.commit(tx => publish(tx, undefined, signal.aborted ? "interrupted" : prior.code ?? "snapshot"), context);
       } else {
-        session.structureLive = { snapshot, caller, signal, isCurrent, publish: (tx, record) => publish(tx, record) };
+        session.structureLive = { snapshot, caller, signal, isCurrent, publish: (tx, record) => publish(tx, record),
+          report: (phase, metadata) => log.info("analysis.structure." + phase, "Paper structure " + phase, {
+            subjectId, sessionId, runId: progress.runId, ...metadata,
+            ...(phase === "dispatch" && metadata.attempt === 1 ? { scanToFormatterMs: performance.now() - scansSettledAt } : {}),
+          }) };
         const id = await harness.commit(tx => tx.createTask(PaperStructureTask,
           { ...identity, attemptId: randomUUID(), retryNotDispatched: retry },
           { ownership: { kind: "conversation" }, conversationId }), context);

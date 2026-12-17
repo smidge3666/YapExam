@@ -53,16 +53,32 @@ describe("projectLogContext — the allowlist is the privacy boundary (finding 2
       sessionId: SESSION_A,
       pageKey: "q:07",
       ms: 45475,
+      rasterMs: 11.5,
+      firstDispatchMs: 20,
+      backoffMs: 1000,
+      scanToFormatterMs: 12,
+      verifyMs: 1.2,
+      commitMs: 0.5,
       imageBytes: 742113,
+      inputBytes: 471,
       model: "asai/gpt-6.1-sol",
       promptHash: "a1b2",
     });
     expect(out).toEqual({
       pageKey: "q:07",
       ms: 45475,
+      rasterMs: 11.5,
+      firstDispatchMs: 20,
+      backoffMs: 1000,
+      scanToFormatterMs: 12,
+      verifyMs: 1.2,
+      commitMs: 0.5,
       imageBytes: 742113,
+      inputBytes: 471,
       model: "asai/gpt-6.1-sol",
     });
+    expect(projectLogContext({ rasterMs: -1, firstDispatchMs: NaN, commitMs: Infinity, inputBytes: 0.5,
+      backoffMs: "raw string", verifyMs: {}, scanToFormatterMs: null })).toEqual({});
   });
 
   it("DROPS every forbidden field even when a caller passes it", () => {
