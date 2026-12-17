@@ -116,11 +116,13 @@ export function useGrading(address: AnswerRun | null) {
           setView({ address, state: result.value });
           setReadFailure(null);
         } else {
+          target.running = false;
           setView(null);
           setReadFailure({ address, code: result.error.code });
         }
       } catch {
         if (!alive || visit.current !== target || target.generation !== generation) return;
+        target.running = false;
         setView(null); setReadFailure({ address, code: E.GRADE_RESPONSE });
       }
       if (alive && visit.current === target && (target.pending || target.running))
@@ -196,6 +198,7 @@ export function useGrading(address: AnswerRun | null) {
         setView({ address: target.address, state: result.value });
         return;
       }
+      if (result.error.code === E.GRADE_BUSY) { refresh(); return; }
       setFailure({ address: target.address, code: result.error.code });
     } catch {
       if (visit.current !== target || target.generation !== generation) return;

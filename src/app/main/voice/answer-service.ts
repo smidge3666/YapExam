@@ -150,6 +150,7 @@ export class AnswerService {
     units(runId: string): Promise<readonly GradableUnit[]>;
     sourcesCurrent(runId: string): Promise<boolean>;
     localSaveBusy(): boolean;
+    gradingCapture?(): Promise<unknown> | undefined;
     visionBusy(): boolean;
   }) {}
 
@@ -983,6 +984,10 @@ export class AnswerService {
 
   async #commitAnswer(peer: VoicePeer, req: Submission, digest: string, unit: GradableUnit, modality: "text" | "ink" | "choice", content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis" | "handwritingImage" | "choiceRevision">>, strictDraft?: { job: QueuedVoiceUnit; check: () => void }): Promise<V.AnswerReceipt> {
     let clearedVoice: string | undefined;
+    // Wait only for the read-only startup snapshot. Check again after every
+    // await so a new batch cannot slip between capture and queuing this commit.
+    for (let capture = this.deps.gradingCapture?.(); capture; capture = this.deps.gradingCapture?.())
+      await capture.catch(() => {});
     const receipt = await this.harness.commit(async tx => {
       const manifest = await tx.doc(AnalysisManifestDoc);
       const target = await this.#writableInTx(tx, manifest, req, unit);

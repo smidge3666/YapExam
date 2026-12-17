@@ -1430,6 +1430,7 @@ export class SessionAnalysisService {
           sourcesCurrent: async runId => await this.#currentRunId(extras, context) === runId &&
             !(await this.#staleVerdict(input.subjectId, input.sessionId)).stale,
           localSaveBusy,
+          gradingCapture: () => extras.grading?.capturingTargets,
           visionBusy: () => localSaveBusy() || !!extras.grading?.busy,
         });
         if (this.#departures.has(key)) extras.voice.latchDeparture();

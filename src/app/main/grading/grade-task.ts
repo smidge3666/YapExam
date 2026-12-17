@@ -464,6 +464,8 @@ export class GradeService {
     available(): boolean; canStart(): boolean; stale(): Promise<boolean>; sourcesCurrent(manifest: ManifestDoc): Promise<boolean>; resolve(runId: string, links: DiagramLink[], signal: AbortSignal): Promise<LinkedDiagram[]>;
     notify(code: GradeCode, uncertain: boolean, unitId?: string): void;
   }) {}
+  #capturing?: Promise<Map<string, number>>;
+  get capturingTargets() { return this.#capturing; }
   get busy() { return !!this.#job || !!this.#clearing; }
   get #h() { return this.deps.harness; }
   latchDeparture() { this.#closing = true; if (this.#job) this.#job.stopped = true; }
@@ -686,25 +688,25 @@ export class GradeService {
     job.done = this.#run(runId, job, retryUnitId).catch(error => { this.#notice(failure(error)); throw error; }).finally(() => { this.#job = undefined; });
     return job.done;
   }
-  /** Queue a local writer snapshot before any asynchronous preflight, so
-   * saves accepted after Start cannot enter the batch. No schema I/O here. */
-  #captureTargets(job: Job) {
-    return this.#h.commit(async tx => {
-      const revisions = new Map<string, number>();
-      if (job.stopped || job.controller.signal.aborted || this.#closing) return revisions;
-      const manifest = await this.#manifest(job.runId, tx);
-      const { units } = await this.#paperUnits(manifest, job.runId, tx);
-      for (const { unitId } of units) {
-        if (job.stopped || job.controller.signal.aborted || this.#closing) break;
-        if (job.retryUnitId && unitId !== job.retryUnitId) continue;
-        const address = { runId: job.runId, unitId };
-        const answer = (await tx.doc(AnswerDoc, answerKey(address), address)).current;
-        // A targeted request still verifies its explicit revision even if
-        // that revision is a cleared answer, which itself cannot be graded.
-        if (answer && (answer.answered || job.expectedAnswerRevision !== undefined)) revisions.set(unitId, answer.revision);
-      }
-      return revisions;
-    }, ctx);
+  /** Drain queued answer commits, then read without materializing absent documents.
+   * Newly queued answer submissions wait on just this capture, not grading. */
+  async #captureTargets(job: Job) {
+    this.#check();
+    await this.#h.commit(async () => {}, ctx);
+    const revisions = new Map<string, number>();
+    if (job.stopped || job.controller.signal.aborted || this.#closing) return revisions;
+    const manifest = await this.#manifest(job.runId);
+    const { units } = await this.#paperUnits(manifest, job.runId);
+    for (const { unitId } of units) {
+      if (job.stopped || job.controller.signal.aborted || this.#closing) break;
+      if (job.retryUnitId && unitId !== job.retryUnitId) continue;
+      const address = { runId: job.runId, unitId };
+      const answer = (await this.#h.snapshot(AnswerDoc, answerKey(address), ctx))?.current;
+      // A targeted request still verifies its explicit revision even if
+      // that revision is a cleared answer, which itself cannot be graded.
+      if (answer && (answer.answered || job.expectedAnswerRevision !== undefined)) revisions.set(unitId, answer.revision);
+    }
+    return revisions;
   }
   // Resolve every selected letter in a single writer snapshot. A compact table
   // can cover an entire paper, so verify the same PDF pair once for this batch.
@@ -751,10 +753,14 @@ export class GradeService {
     }, ctx);
   }
   async #run(runId: string, job: Job, retryUnitId?: string): Promise<GradingState> {
-    const revisions = await this.#captureTargets(job);
+    const capture = this.#capturing = this.#captureTargets(job);
+    const captured = await capture.then(revisions => ({ revisions }), (error: unknown) => ({ error }));
+    this.#capturing = undefined;
     requireGrade(!await this.deps.stale());
     const inspection = await this.#h.inspect(ctx);
     requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
+    if ("error" in captured) throw captured.error;
+    const { revisions } = captured;
     const first = await this.#paper(runId);
     const target = retryUnitId ? first.units.find(u => u.unitId === retryUnitId) : undefined;
     requireGrade(!retryUnitId || target);
