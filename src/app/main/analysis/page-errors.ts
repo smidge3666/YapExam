@@ -77,6 +77,11 @@ export function fixedMessage(code: AnalysisErrorCode): string {
   return FIXED_MESSAGES[code];
 }
 
+// Only clearly transient failures can retry with the same lossy scan encoding.
+export function keepsScanEncoding(code: AnalysisErrorCode): boolean {
+  return code === "rate_limited" || code === "server_error" || code === "timeout" || code === "network";
+}
+
 export function isRetryableCode(code: AnalysisErrorCode): boolean {
   return !TERMINAL.has(code);
 }

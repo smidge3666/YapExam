@@ -12,9 +12,9 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily, RunStateDocToken } from "./analysis-docs.js";
 import { attemptDocKey, pageDocKey, pageKeyFor } from "./run-manifest.js";
-import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
+import { BitmapBroker, BitmapRejected, type BitmapRequest } from "./bitmap-broker.js";
 import { AnalyzePageTask, initialPage, type PageTaskInput, type PageTaskDeps, type PageLogEvent } from "./page-task.js";
-import { createFakeModelCaller, type PageCallInput } from "./page-model-caller.js";
+import { createFakeModelCaller, type PageCallInput, type PageCallResult } from "./page-model-caller.js";
 import { __clearPageTaskDepsForTest, registerPageTaskDeps } from "./analysis-host.js";
 import type { RolePrompt } from "./role-prompt.js";
 import { parsePageRange } from "./page-range.js";
@@ -50,6 +50,7 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]);
 
 export async function openFixture(options?: {
   readonly replies?: readonly string[];
+  readonly failures?: readonly (Partial<PageCallResult> | null)[];
   readonly textRuns?: number;
   readonly producers?: { vision: boolean; digital: boolean };
   readonly bitmapOverride?: (request: BitmapRequest) => ReturnType<PageTaskDeps["requestBitmap"]> | null;
@@ -109,7 +110,11 @@ export async function openFixture(options?: {
         return (input: PageCallInput) => {
           options?.onCall?.(input);
           const text = replies?.[Math.min(call, replies.length - 1)] ?? visionReply(visionPage(input.slot));
+          const failure = options?.failures?.[call];
           call += 1;
+          if (failure) return { text, failure: { text: "", stopReason: "error", errorMessage: null,
+            usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cost: null },
+            latencyMs: 0, status: null, retryAfterMs: null, timedOut: false, ...failure } };
           return { text };
         };
       })(),
@@ -271,10 +276,120 @@ describe("v4 physical extraction, durable evidence and historical compatibility"
     } finally { if (!closed) await f.close(); }
   });
 
+  const webp = "image/webp";
+  const png = "image/png";
+  const retryBitmap = (request: BitmapRequest, initialPng = false) => {
+    const usePng = initialPng || request.forcePng;
+    return Promise.resolve({ pageKey: request.pageKey, bytes: usePng ? PNG : new Uint8Array(4),
+      mimeType: usePng ? png : webp, pixelWidth: 1064, pixelHeight: 1600, longEdgePx: request.longEdgePx });
+  };
+  const rateLimit = { status: 429, retryAfterMs: 1234 };
+
+  it.each([
+    { failure: rateLimit, code: "rate_limited" },
+    { failure: { status: 503 }, code: "server_error" },
+    { failure: { timedOut: true }, code: "timeout" },
+    { failure: { errorMessage: "socket hang up" }, code: "network" },
+  ])("retains WebP after $code without changing attempts or backoff", async ({ failure, code }) => {
+    const sent: PageCallInput["image"][] = [];
+    const f = await openFixture({ replies: [JSON.stringify(question)], failures: [failure],
+      onCall: call => sent.push(call.image), bitmapOverride: retryBitmap });
+    try {
+      await manifest(f, ["q:02"]);
+      await runPage(f, { runId, extractionVersion: 4, pageKey: "q:02", slot: "question", pageNumber: 2 });
+      expect(sent.map(({ mimeType, bytes }) => [mimeType, bytes.length])).toEqual([[webp, 4], [webp, 4]]);
+      expect(f.logEvents.find(event => event.event === "analysis.task.retry")).toMatchObject({
+        code, backoffMs: code === "rate_limited" ? 1234 : ANALYSIS_CONFIG.backoffBaseMs,
+      });
+      expect(await f.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, "q:02"), ctx))
+        .toMatchObject({ status: "committed", attempts: 2, modelCalls: 2 });
+    } finally { await f.close(); }
+  });
+
+  it.each([400, 422])("keeps compatibility PNG after %s and a subsequent rate limit", async status => {
+    const sent: string[] = [];
+    const f = await openFixture({ replies: [JSON.stringify(question)], failures: [{ status }, rateLimit],
+      onCall: call => sent.push(call.image.mimeType), bitmapOverride: retryBitmap });
+    try {
+      await manifest(f, ["q:02"]);
+      await runPage(f, { runId, extractionVersion: 4, pageKey: "q:02", slot: "question", pageNumber: 2 });
+      expect(sent).toEqual([webp, png, png]);
+    } finally { await f.close(); }
+  });
+
+  it.each([400,422])("keeps WebP for a rate limit, then switches to PNG after %s", async status => {
+    const sent: string[] = [];
+    const f = await openFixture({ replies:[JSON.stringify(question)], failures:[rateLimit,{status}],
+      onCall: call => sent.push(call.image.mimeType), bitmapOverride:retryBitmap, configOverrides:{retryCap:2} });
+    try {
+      await manifest(f,["q:02"]);
+      await runPage(f,{ runId,extractionVersion:4,pageKey:"q:02",slot:"question",pageNumber:2 });
+      expect(sent).toEqual([webp,webp,png]);
+      expect(await f.harness.snapshot(PageAnalysisDoc,pageDocKey(runId,"q:02"),ctx))
+        .toMatchObject({status:"committed",attempts:3,modelCalls:3});
+    } finally { await f.close(); }
+  });
+
+  it.each([false,true])("keeps PNG after a rate limit on a legacy retry or an explicit manual repair (%s)", async failedPageRepair => {
+    const sent: string[] = [];
+    const f = await openFixture({ replies:[JSON.stringify(question)], failures:[rateLimit],
+      onCall: call => sent.push(call.image.mimeType), bitmapOverride:retryBitmap, configOverrides:{retryCap:2} });
+    try {
+      await manifest(f,["q:02"]);
+      // priorAttempts=1 starts the real task with the old checkpoint shape:
+      // { phase:"call", attempt:2 } and no encoding flag.
+      await runPage(f,{ runId,extractionVersion:4,pageKey:"q:02",slot:"question",pageNumber:2,
+        priorAttempts:failedPageRepair ? 0 : 1, failedPageRepair });
+      expect(sent).toEqual([png,png]);
+      expect(f.bitmapRequests.map(request => request.forcePng)).toEqual([true,true]);
+      expect(await f.harness.snapshot(PageAnalysisDoc,pageDocKey(runId,"q:02"),ctx))
+        .toMatchObject({status:"committed"});
+    } finally { await f.close(); }
+  });
+
+  it("can switch a transient WebP retry to PNG when WebP encoding then fails", async () => {
+    const sent: string[] = [];
+    let requested = 0;
+    const f = await openFixture({ replies: [JSON.stringify(question)], failures: [rateLimit],
+      onCall: call => sent.push(call.image.mimeType), bitmapOverride: request => ++requested === 2
+        ? Promise.reject(new BitmapRejected("encode_format", "Cannot encode synthetic image.", webp)) : retryBitmap(request) });
+    try {
+      await manifest(f, ["q:02"]);
+      await runPage(f, { runId, extractionVersion: 4, pageKey: "q:02", slot: "question", pageNumber: 2 });
+      expect(sent).toEqual([webp, png]);
+      expect(requested).toBe(3);
+    } finally { await f.close(); }
+  });
+
+  it.each(["malformed JSON", ""])("switches to PNG after unusable evidence (%j)", async text => {
+    const sent: string[] = [];
+    const f = await openFixture({ replies: [text, JSON.stringify(question)], bitmapOverride: retryBitmap,
+      onCall: call => sent.push(call.image.mimeType) });
+    try {
+      await manifest(f, ["q:02"]);
+      await runPage(f, { runId, extractionVersion: 4, pageKey: "q:02", slot: "question", pageNumber: 2 });
+      expect(sent).toEqual([webp, png]);
+    } finally { await f.close(); }
+  });
+
+  it("keeps the configured PNG after a later transient failure", async () => {
+    const sent: string[] = [];
+    let requested = 0;
+    const f = await openFixture({ replies: [JSON.stringify(question)], failures: [rateLimit],
+      bitmapOverride: request => retryBitmap(request, ++requested === 1),
+      onCall: call => sent.push(call.image.mimeType) });
+    try {
+      await manifest(f, ["q:02"]);
+      await runPage(f, { runId, extractionVersion: 4, pageKey: "q:02", slot: "question", pageNumber: 2 });
+      expect(sent).toEqual([png, png]);
+      expect(f.bitmapRequests[1]?.forcePng).toBe(true);
+    } finally { await f.close(); }
+  });
+
   it("retries only the failed target, keeping v4 validation feedback and original attempt evidence", async () => {
     const calls: PageCallInput[] = [];
     const f = await openFixture({replies:[JSON.stringify({...question,fragments:[]}), JSON.stringify(question)],
-      onCall:i=>calls.push(i), configOverrides:{retryCap:0}});
+      onCall:i=>calls.push(i), bitmapOverride: retryBitmap, configOverrides:{retryCap:0}});
     try {
       await manifest(f,["q:01","q:02","q:03"]);
       await runPage(f,{runId,extractionVersion:4,pageKey:"q:02",slot:"question",pageNumber:2});
@@ -282,6 +397,7 @@ describe("v4 physical extraction, durable evidence and historical compatibility"
       expect(failed).toMatchObject({extractionVersion:4,status:"failed",observation:null,error:{code:"malformed_output"}});
       await runPage(f,{runId,extractionVersion:4,pageKey:"q:02",slot:"question",pageNumber:2,priorAttempts:1,failedPageRepair:true});
       expect(f.bitmapRequests.map(r=>r.pageNumber)).toEqual([2,2]);
+      expect(calls.map(call => call.image.mimeType)).toEqual([webp, png]);
       expect(calls[1]).not.toHaveProperty("failedPageRepair");
       expect(calls[1]?.validationFeedback).toEqual({checkName:"observation empty nonblank",fieldPath:"$"});
       expect(await f.harness.snapshot(PageAnalysisDoc,pageDocKey(runId,"q:02"),ctx)).toMatchObject({status:"committed",attempts:2,extractionVersion:4});
@@ -597,7 +713,7 @@ describe("durable exact-white blank results", () => {
           const attempt = await fixture.harness.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey(runId, pageKey), 1), ctx);
           expect(attempt).toMatchObject({ producer: "local_blank", modelCalled: false, inputTokens: null, outputTokens: null, modelId: null, latencyMs: null });
           expect(fixture.logEvents.filter(e => e.pageKey === pageKey)).toEqual([
-            { event: "analysis.task.commit", pageKey, runId, attempt: 1, status: "committed", imageCount: 0 },
+            { event: "analysis.task.commit", pageKey, runId, attempt: 1, status: "committed", imageCount: 0, rasterMs: expect.any(Number) },
           ]);
         }
         const last = await fixture.harness.snapshot(PageAnalysisDoc, pageDocKey(runId, keys[3]!), ctx);

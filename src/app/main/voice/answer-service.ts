@@ -149,6 +149,8 @@ export class AnswerService {
     ids: Session; harness: Harness; conversationId: ConversationId; host: VoiceHost;
     units(runId: string): Promise<readonly GradableUnit[]>;
     sourcesCurrent(runId: string): Promise<boolean>;
+    localSaveBusy(): boolean;
+    gradingCapture?(): Promise<unknown> | undefined;
     visionBusy(): boolean;
   }) {}
 
@@ -972,7 +974,7 @@ export class AnswerService {
           (req.choice !== null && !availableChoices(unit.choice).includes(req.choice))) throw stale();
       if (this.#manualUnitBusy(req)) throw busy();
       const digest = createHash("sha256").update(JSON.stringify(["choice", req.choice, req.expectedRevision, req.structureRevision])).digest("hex");
-      const receipt = await this.#commitAnswer(peer, req, digest, unit, "choice", async () => ({
+      const receipt = await this.#commitAnswer(peer, req, digest, unit, req.choice === null ? "clear-choice" : "choice", async () => ({
         inputBasis: "choice", choiceRevision: choiceAnswerRevision(unit), finalText: req.choice ?? "",
         rawTranscript: "", segments: [], normalizedText: null, formatId: null, language: null,
       }));
@@ -980,17 +982,24 @@ export class AnswerService {
     });
   }
 
-  async #commitAnswer(peer: VoicePeer, req: Submission, digest: string, unit: GradableUnit, modality: "text" | "ink" | "choice", content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis" | "handwritingImage" | "choiceRevision">>, strictDraft?: { job: QueuedVoiceUnit; check: () => void }): Promise<V.AnswerReceipt> {
+  async #commitAnswer(peer: VoicePeer, req: Submission, digest: string, unit: GradableUnit, modality: "text" | "ink" | "choice" | "clear-choice", content: () => Promise<Pick<V.StoredAnswer, "rawTranscript" | "segments" | "normalizedText" | "finalText" | "formatId" | "language" | "inputBasis" | "handwritingImage" | "choiceRevision">>, strictDraft?: { job: QueuedVoiceUnit; check: () => void }): Promise<V.AnswerReceipt> {
     let clearedVoice: string | undefined;
+    const choice = modality === "choice" || modality === "clear-choice";
+    // Wait only for the read-only startup snapshot. Check again after every
+    // await so a new batch cannot slip between capture and queuing this commit.
+    for (let capture = this.deps.gradingCapture?.(); capture; capture = this.deps.gradingCapture?.())
+      await capture.catch(() => {});
     const receipt = await this.harness.commit(async tx => {
       const manifest = await tx.doc(AnalysisManifestDoc);
       const target = await this.#writableInTx(tx, manifest, req, unit);
-      if (!!target.choice !== (modality === "choice")) throw stale();
+      if (!!target.choice !== choice) throw stale();
       const cell = await tx.doc(AnswerDoc, answerKey(req), { runId: req.runId, unitId: req.unitId });
       this.#available(peer);
       const retry = submissionReceipt(cell, req, digest);
       if (retry) return retry;
-      if (cell.current && (cell.current.inputBasis === "choice") !== !!target.choice)
+      // Legacy manual repairs could leave a written answer under a restored
+      // MCQ. Only an explicit clear may replace that older modality.
+      if (modality !== "clear-choice" && cell.current && (cell.current.inputBasis === "choice") !== choice)
         throw new VoiceFault(E.ANSWER_CONFLICT);
       if ((cell.current?.revision ?? 0) !== req.expectedRevision) throw new VoiceFault(E.ANSWER_CONFLICT);
       const strictCell = strictDraft ? await tx.doc(AnswerDraftDoc, answerKey(req), { runId: req.runId, unitId: req.unitId }) : undefined;
@@ -1002,7 +1011,7 @@ export class AnswerService {
       const current = await content();
       this.#available(peer);
       strictDraft?.check();
-      cell.current = { ...current, runId: req.runId, unitId: req.unitId, revision, submissionId: req.submissionId, answered: modality !== "choice" || !!current.finalText, committedAt: Date.now() };
+      cell.current = { ...current, runId: req.runId, unitId: req.unitId, revision, submissionId: req.submissionId, answered: !choice || !!current.finalText, committedAt: Date.now() };
       let draftRevision: number | undefined;
       if (req.submittedDraftRevision !== undefined) {
         const draft = strictCell ?? await tx.doc(AnswerDraftDoc, answerKey(req), { runId: req.runId, unitId: req.unitId });
@@ -1036,10 +1045,10 @@ export class AnswerService {
       const duplicate = submissionReceipt(await this.harness.snapshot(AnswerDoc, answerKey(req), ctx), req, digest);
       this.#available(peer);
       if (duplicate) return duplicate;
-      if (this.#manualUnitBusy(req) || this.deps.visionBusy()) throw busy();
+      if (this.#manualUnitBusy(req) || this.deps.localSaveBusy()) throw busy();
       return this.#commitAnswer(peer, req, digest, unit, "ink", async () => {
         const policy = await this.host.policy(req.subjectId);
-        if (this.#manualUnitBusy(req) || this.deps.visionBusy()) throw busy();
+        if (this.#manualUnitBusy(req) || this.deps.localSaveBusy()) throw busy();
         return { inputBasis: "handwriting", handwritingImage, rawTranscript: "", segments: [], normalizedText: null, finalText: "", formatId: null,
           language: { status: "unassessed", basis: "typed_only", policyDigest: policy.digest, language: policy.language,
             totalWords: 0, taggedWords: 0, foreignWords: 0, proceeded: false } };

@@ -22,6 +22,10 @@ const events = {
   "analysis.page.zero_anchor": ["vision", "warning"],
   "analysis.page.low_confidence": ["vision", "warning"],
   "analysis.model.slow": ["vision", "warning"],
+  "analysis.scan.settled": ["vision", "committed"],
+  "analysis.structure.dispatch": ["formatter", "running"],
+  "analysis.structure.response": ["formatter", "responded"],
+  "analysis.structure.settle": ["formatter", "committed"],
   "analysis.run.start": ["vision", "running"],
   "analysis.run.finished": ["vision", "committed"],
   "analysis.run.failed": ["vision", "failed"],
@@ -49,9 +53,10 @@ const statuses = new Set<AgentLogStatus>(["admitted","running","responded","comm
 const analysisCodes = ["unauthorized","plan_allowance","plan_entitlement","plan_unsupported","plan_interrupted","rate_limited","server_error","timeout","network","malformed_output","empty_model_result",
   "null_mark_value","image_too_large","page_failed","missing_provider","missing_model","missing_pdf","invalid_schema","missing_role_prompt","harness_fault"] as const satisfies readonly AnalysisErrorCode[];
 const codes: ReadonlySet<string> = new Set<AgentLogCode>([...Object.values(E), ...analysisCodes]);
-const counts = ["attempt","pagesDone","pagesTotal","imageCount","imageBytes","markCount","anchorCount","hitCount","missCount"] as const;
+const counts = ["attempt","pagesDone","pagesTotal","imageCount","imageBytes","markCount","anchorCount","hitCount","missCount","inputBytes"] as const;
+const durations = ["rasterMs","firstDispatchMs","backoffMs","scanToFormatterMs","verifyMs","commitMs"] as const;
 const usageCounts = ["inputTokens","outputTokens","reasoningTokens"] as const;
-export const APPROVED_LOG_FIELDS = ["model","thinking","pageKey","ms",...counts,"code","usage","confidence"] as const;
+export const APPROVED_LOG_FIELDS = ["model","thinking","pageKey","ms",...durations,...counts,"code","usage","confidence"] as const;
 export const FORBIDDEN_LOG_FIELDS = ["message","detail","prompt","promptText","systemPrompt","image","imageBase64",
   "imageBytesData","rawResponse","modelOutput","response","reasoning","reasoningText","thinkingText","apiKey","authorization","password","secret","token","path","answer","transcript"] as const;
 const object = (v: unknown): Record<string, unknown> | undefined => v !== null && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined;
@@ -78,6 +83,7 @@ export function projectLogContext(value: unknown, worker?: AgentWorker): AgentLo
   if (typeof c.pageKey === "string" && /^[qs]:\d{2,7}$/.test(c.pageKey)) out.pageKey = c.pageKey;
   const ms = c.ms ?? c.latencyMs;
   if (nonnegative(ms)) out.ms = ms;
+  for (const k of durations) if (nonnegative(c[k])) out[k] = c[k];
   for (const k of counts) if (integer(c[k])) out[k] = c[k];
   if (typeof c.code === "string" && codes.has(c.code)) out.code = c.code as AgentLogCode;
   const u = object(c.usage);

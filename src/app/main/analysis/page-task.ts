@@ -12,6 +12,7 @@ import {
   classify,
   classifyModelFailure,
   classifyValidationFailure,
+  keepsScanEncoding,
   type ClassifiedFailure,
 } from "./page-errors.js";
 import { boundedValidationFeedback, canonicalClosedUnitId, type PageCallInput, type PageCallResult, type PageModelCaller, type PageModelTarget } from "./page-model-caller.js";
@@ -31,7 +32,13 @@ export interface PageTaskInput {
   priorAttempts?: number;
   priorModelCalls?: number;
 }
-export type PageTaskState = { phase: "call"; attempt: number; modelCalls?: number };
+export type PageTaskState = {
+  phase: "call";
+  attempt: number;
+  modelCalls?: number;
+  /** Sticky once lossless fallback starts. Older retry checkpoints omit this and stay PNG. */
+  forcePng?: boolean;
+};
 export interface PageTaskResultValue {
   pageKey: string;
   status: PageStatus;
@@ -58,6 +65,8 @@ export interface PageLogEvent {
   ms?: number;
   model?: string;
   thinking?: string;
+  rasterMs?: number;
+  firstDispatchMs?: number;
   imageBytes?: number;
   imageCount?: number;
   backoffMs?: number;
@@ -227,12 +236,15 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
         };
         try {
           let retryAfterMs: number | null = null;
+          let rasterMs: number | undefined;
+          let callMs: number | undefined;
           let reportedUsage = false;
           let validation: ValidationDiagnostic | undefined;
           let validationCheck: string | undefined;
+          let forcePng = task.input.failedPageRepair === true || (attempt > 1 && task.state.checkpoint.forcePng !== false);
           const extract = async (): Promise<ClassifiedFailure | null> => {
-            const isRetryAttempt = attempt > 1 || task.input.failedPageRepair === true;
             let bitmap: Awaited<ReturnType<PageTaskDeps["requestBitmap"]>>;
+            const rasterAt = performance.now();
             try {
               bitmap = await deps.requestBitmap({
                 runId,
@@ -242,13 +254,13 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 longEdgePx: config.renderLongEdgePx,
                 reason: "initial",
                 purpose: "analysis",
-                ...(isRetryAttempt ? { isRetry: true } : {}),
+                ...(forcePng ? { forcePng: true } : {}),
                 requestId: randomUUID(),
               }, signal);
             } catch (error) {
               if (error instanceof BitmapRejected && error.code === "encode_format") {
                 validationCheck = "encode_format";
-                const retryWithPng = !isRetryAttempt && error.mimeType === "image/webp";
+                const retryWithPng = !forcePng && error.mimeType === "image/webp";
                 return { ...classify("page_failed"), message: "The requested image format could not be encoded.", retryable: retryWithPng };
               }
               const failure = classify(
@@ -257,7 +269,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                   : "page_failed",
               );
               return { ...failure, retryable: false };
-            }
+            } finally { rasterMs = performance.now() - rasterAt; }
             if (signal.aborted) return null;
             if (!("bytes" in bitmap)) {
               const predecessor = previous?.status === "committed" ? previous : undefined;
@@ -303,7 +315,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 try {
                   const neighbor = await deps.requestBitmap({ runId, pageKey: neighborKey, slot,
                     pageNumber: neighborNumber, longEdgePx: config.renderLongEdgePx,
-                    reason: "initial", purpose: "analysis", isRetry: true, requestId: randomUUID(), contextForPageKey: pageKey }, signal);
+                    reason: "initial", purpose: "analysis", forcePng: true, requestId: randomUUID(), contextForPageKey: pageKey }, signal);
                   contextImages.push({ pageNumber: neighborNumber, image: "bytes" in neighbor ? neighbor : null });
                 } catch (error) {
                   // Never silently omit a required selected neighbor and spend a paid call on
@@ -343,12 +355,14 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             event("analysis.task.start", { model: modelId, thinking,
               imageBytes: bitmap.bytes.byteLength + contextImages.reduce((n, c) => n + (c.image?.bytes.byteLength ?? 0), 0),
               ...(task.input.failedPageRepair ? { imageCount: 1 + contextImages.filter(c => c.image !== null).length } : {}) });
+            forcePng ||= bitmap.mimeType === "image/png";
             const withWebpFallback = (classified: ClassifiedFailure): ClassifiedFailure =>
-              !isRetryAttempt && bitmap.mimeType === "image/webp" &&
+              !forcePng && bitmap.mimeType === "image/webp" &&
               classified.code === "plan_unsupported" && (classified.status === 400 || classified.status === 422)
                 ? { ...classified, retryable: true }
                 : classified;
             let reply: PageCallResult;
+            const callAt = performance.now();
             try {
               modelCalled = true;
               page = { ...page, modelCalls: priorCalls + 1 };
@@ -386,7 +400,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
                 timedOut: false,
                 aborted: runtime.signal.aborted,
               }));
-            }
+            } finally { callMs = performance.now() - callAt; }
             page = { ...page, usage: reply.usage, latencyMs: reply.latencyMs };
             reportedUsage = true;
             if (signal.aborted) return null;
@@ -471,7 +485,9 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             // sleeping less than the clamped base/Retry-After delay or exceeding backoffMaxMs.
             const jitter = !deps.sleep ? Math.round(baseBackoff * Math.random() * 0.25) : 0;
             const backoffMs = Math.min(config.backoffMaxMs, baseBackoff + jitter);
-            event("analysis.task.retry", { code: failure.code, backoffMs, validationCheck });
+            event("analysis.task.retry", { code: failure.code, backoffMs, validationCheck,
+              ...(rasterMs === undefined ? {} : { rasterMs }),
+              ...(callMs === undefined ? {} : { ms: callMs }) });
             try {
               if (deps.sleep) await deps.sleep(backoffMs, signal);
               else await delay(backoffMs, undefined, { signal });
@@ -479,10 +495,11 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
               if (!signal.aborted) throw error;
             }
             if (signal.aborted) { await finishInterruption(); return; }
+            const nextForcePng = forcePng || !keepsScanEncoding(failure.code);
             await runtime.commit(async (tx) => {
               if (signal.aborted) return interrupt(tx);
               await writeAttempt(tx, page, modelCalled, "retry");
-              return { status: "running", checkpoint: { phase: "call", attempt: attempt + 1, modelCalls: page.modelCalls } };
+              return { status: "running", checkpoint: { phase: "call", attempt: attempt + 1, modelCalls: page.modelCalls, forcePng: nextForcePng } };
             }, context);
             settled = true;
             return;
@@ -503,7 +520,9 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           if (interrupted) return;
           event("analysis.task.commit", {
             status: page.status,
-            ...(reportedUsage && page.latencyMs !== null && page.usage ? { ms: page.latencyMs, usage: page.usage } : {}),
+            ...(rasterMs === undefined ? {} : { rasterMs }),
+            ...(callMs === undefined ? {} : { ms: callMs }),
+            ...(reportedUsage && page.usage ? { usage: page.usage } : {}),
             ...(page.modelId && page.requestSettings ? { model: page.modelId, thinking: page.requestSettings.thinking } : {}),
             ...(page.producer === "local_blank" ? { imageCount: 0 } : {}),
             ...(failure ? { code: failure.code, validationCheck } : {}),

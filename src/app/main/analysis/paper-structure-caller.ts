@@ -14,6 +14,7 @@ export type StructureProvenance = { providerId: string; modelId: string; routeHa
 export type StructureCapacity = { inputBytes: number };
 export type PaperStructureCaller = {
   readonly provenance: StructureProvenance;
+  readonly thinking?: import("@shared/analysis.js").AgentLogMetadata["thinking"];
   readonly promptHash: string;
   preflight(content: string, fragmentCount: number): StructureCapacity;
   call(content: string, signal: AbortSignal, beforeDispatch: () => Promise<void>, report: (phase: "start" | "response", metadata: FormatterLog) => void): Promise<string>;
@@ -57,7 +58,7 @@ export async function preparePaperStructureCaller(deps: RoleChatDeps, subjectId:
   };
   const call = createRoleChatCaller(deps, "formatter", { route, maxMessageBytes: INPUT_BYTES,
     maxOutputBytes, maxOutputTokens, timeoutMs: TIMEOUT_MS });
-  return { provenance, promptHash: prompt.promptHash, preflight,
+  return { provenance, thinking: role.thinking.kind === "preset" ? role.thinking.level : "custom", promptHash: prompt.promptHash, preflight,
     async call(content, signal, beforeDispatch, report) {
       // Recheck capacity against the exact submitted envelope, including repairs.
       let fragmentCount: number;

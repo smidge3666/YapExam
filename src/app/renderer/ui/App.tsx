@@ -2737,7 +2737,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           audioOrb={isMobile() && selected?.choice && answerAddress ? navigate =>
             <ChoiceOrb key={runId} choice={selected.choice!} disabled={!!selected.structureReview || leaving || !!removingSlot || settingsOpen ||
               !!contextReview || !!coverLoss || !!checkingSlot || !!draftDeparture || !!draftInvalidate || handwriting.enabled || !!removeTarget ||
-              (narrowMobile && !!paperPanel) || sessionMenuOpen || grading.running}
+              (narrowMobile && !!paperPanel) || sessionMenuOpen}
               feedback={choiceFeedback(savedChoiceGrade(grading.state?.rows, selected, selectedSavedAnswer, !!pendingChoice))}
               value={pendingChoice ? pendingChoice.latest :
                 selectedSavedAnswer?.inputBasis === "choice" ? selectedSavedAnswer.text : null}

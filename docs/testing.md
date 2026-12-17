@@ -95,7 +95,7 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | UI and composer | ui-bugs-offline.mjs, smoke.mjs |
 | Schema and agent management | smoke.mjs --schema-editor, smoke.mjs --agents-editor; schema-service, schema-draft, app-router and mobile bootstrap/filesystem tests |
 | Analysis retry | retry-first-offline.mjs |
-| Background paper analysis | background-analysis-offline.mjs (synthetic loopback; concurrent grading, re-entry, sidebar settlement and subject deletion) |
+| Background paper analysis | background-analysis-offline.mjs (synthetic loopback; held Formatter, safe timing fields, concurrent grading, re-entry, sidebar settlement and subject deletion) |
 | Manual scheme repair | manual-scheme-repair.mjs (also --departure) |
 | Handwriting | handwriting-offline.mjs (including immediate cross-question strokes during an outgoing draft save and the virtual Answer sheet) |
 | Subject and session cards | subject-session-cards-offline.mjs (synthetic PDF pair import, responsive desktop/mobile card layout, rename and confirmed deletion) |
@@ -107,6 +107,8 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | Providers | Focused Vitest suites: pi-native-service, pi-native-openai-e2e, pi-native-interaction, pi-native-role, pi-native-settings, pi-catalog, provider-store-compat and qa-budget |
 | Grade/review interaction | phase5-offline.mjs |
 | PDF regression | test-phase2.mjs |
+
+Analysis timing uses the existing redacted session log. Page task events record bitmap acquisition (queue, PDF rendering, encoding and transfer to main), encoded image bytes, the first Vision request offset and individual request durations and scheduled retry delays. The scan-settled event is wall time, not the sum of concurrent pages. Formatter rows record time from scan settlement to initial dispatch, input byte estimate, each dispatch-to-result duration, and host verification/assembly and commit times. These include local overhead and do not measure provider inference separately.
 
 Historical script names are retained because they are executable entry points, not an active roadmap. See [scripts](../scripts). Focused Vitest suites live next to their source. Use src/app/main/test-support/temp-dirs.ts tracked helpers (trackTempDir, trackTempDirForSuite or trackTempDirSync) rather than bare mkdtemp for test fixtures; clean up disposable profiles after runs. The desktop harness is [test-electron.mjs](../scripts/test-electron.mjs).
 
