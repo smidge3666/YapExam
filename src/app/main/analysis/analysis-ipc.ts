@@ -122,6 +122,8 @@ export function recordAnalysisPageEvent(clerk: Clerk, subjectId: string, session
     ...(event.usage === undefined ? {} : { usage: event.usage }),
     ...(event.validationCheck === undefined ? {} : { validationCheck: event.validationCheck }),
     ...(event.ms === undefined ? {} : { ms: event.ms }),
+    ...(event.rasterMs === undefined ? {} : { rasterMs: event.rasterMs }),
+    ...(event.firstDispatchMs === undefined ? {} : { firstDispatchMs: event.firstDispatchMs }),
     ...(event.model === undefined ? {} : { model: event.model }),
     ...(event.thinking === undefined ? {} : { thinking: event.thinking }),
     ...(event.imageBytes === undefined ? {} : { imageBytes: event.imageBytes }),
@@ -370,6 +372,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   });
 
   async function startAnalysis(request: IpcRequest<"analysis:start">, pending: { stopped: boolean }): Promise<IpcResponse<"analysis:start">> {
+    const startedAt = performance.now();
     const { subjectId, sessionId } = request;
     // Order is deliberate: cheapest and most specific refusal first, so the user is told
     // what is actually wrong rather than a downstream symptom. Range and provider checks
@@ -510,6 +513,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
           pagesTotal: progress.pagesTotal,
           pagesFailed: progress.pagesFailed,
           status: progress.status,
+          ms: performance.now() - startedAt,
         });
       })
       .catch((error: unknown) => {

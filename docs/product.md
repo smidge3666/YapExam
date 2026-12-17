@@ -15,6 +15,8 @@ This file is the primary product reference. The subsystem documents define the i
 
 No provider is necessary to create subjects, import or read PDFs. AI operations require appropriate configured roles, usable evidence and explicit user action. Never silently widen the selected page range, substitute a different provider or infer missing marks.
 
+The analysis estimate covers page scans only. After scanning, **Structuring paper** stays visible through verification; questions are not ready until the result is saved.
+
 ## Paper type and multiple choice
 
 The import picker starts on **Auto** for each session. Confirm or change it in the existing Start analysis dialog. Auto can switch between written questions and single-answer A–D questions in one paper. **Subjective** always uses written controls. **Objective (MCQ)** always offers letters on answerable questions. Changing a completed analysis requires a fresh start.

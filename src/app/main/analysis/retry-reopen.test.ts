@@ -1082,7 +1082,7 @@ describe("v4 whole-paper lifecycle", () => {
       if (badRoute) throw new StructureCallFault("route");
       return structure.prepareStructure();
     } });
-    const notify = vi.fn(), warn = vi.spyOn(log, "warn");
+    const notify = vi.fn(), warn = vi.spyOn(log, "warn"), info = vi.spyOn(log,"info");
     f.service.setNotifier(notify);
     try {
       await f.openForWork();
@@ -1104,14 +1104,19 @@ describe("v4 whole-paper lifecycle", () => {
       expect((await f.service.state(SUBJECT, SESSION)).structure).toMatchObject({ state: "review", code: "oversize", canRetry: true });
       badRoute = false;
       oversized = false;
+      info.mockClear();
       expect(await f.service.retryStructure(v4Ids)).toMatchObject({structureState:"ready"});
       expect(f.calls).toEqual(vision);
       expect(structure.digests).toHaveLength(1);
+      expect(info.mock.calls.some(([event]) => event === "analysis.scan.settled")).toBe(false);
+      const dispatched = info.mock.calls.find(([event]) => event === "analysis.structure.dispatch");
+      expect(dispatched).toBeDefined();
+      expect(dispatched?.[2]).not.toHaveProperty("scanToFormatterMs");
       const harness = await f.service.harnessForTest(SUBJECT,SESSION);
       const record = await harness.snapshot(PaperStructureDoc,paperStructureKey({runId:v4Ids.runId,inputDigest:structure.digests[0]!}),ctx);
       expect(record?.receipts).toHaveLength(1);
       expect(await f.service.readUnits(SUBJECT,SESSION)).toHaveLength(3);
-    } finally { warn.mockRestore(); await f.close(); }
+    } finally { warn.mockRestore(); info.mockRestore(); await f.close(); }
   }, SUBJECT_TEST_TIMEOUT);
 
   it("cancels structuring on Stop and does not replay its uncertain dispatch on Continue", async () => {

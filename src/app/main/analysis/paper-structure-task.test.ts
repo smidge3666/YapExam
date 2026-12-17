@@ -31,7 +31,8 @@ async function fixture(options: { responses?: string[]; preflight?: (payload: st
   const identity = { runId, inputDigest: snapshot.input.inputDigest };
   let current = true, calls = 0;
   const payloads: unknown[] = [];
-  const caller: PaperStructureCaller = { promptHash: options.wrongPrompt ? "other-prompt" : promptHash, provenance: { providerId: "fake", modelId: "fake", routeHash: "route-hash", promptHash, promptSource: "bundled", contextLength: 128000, maxOutputTokens: 32768, maxOutputBytes: 131072, timeoutMs: 180000 },
+  const timing = vi.fn();
+  const caller: PaperStructureCaller = { thinking: "low", promptHash: options.wrongPrompt ? "other-prompt" : promptHash, provenance: { providerId: "fake", modelId: "fake", routeHash: "route-hash", promptHash, promptSource: "bundled", contextLength: 128000, maxOutputTokens: 32768, maxOutputBytes: 131072, timeoutMs: 180000 },
     preflight: vi.fn(payload => { options.preflight?.(payload); return { inputBytes: 1 }; }),
     async call(payload, _signal, beforeDispatch, report) {
       options.before?.();
@@ -43,14 +44,14 @@ async function fixture(options: { responses?: string[]; preflight?: (payload: st
       return options.responses?.[calls - 1] ?? JSON.stringify(valid);
     },
   };
-  const task = createPaperStructureTask(() => ({ snapshot, caller, signal: options.signal, isCurrent: async () => current }));
+  const task = createPaperStructureTask(() => ({ snapshot, caller, signal: options.signal, isCurrent: async () => current, report: timing }));
   const registry = createRegistry(); registry.install({ name: "structuring-tests", tasks: [task] as never });
   const storagePath = join(await trackTempDir("structure-task-"), "session.sqlite");
   const open = async () => Harness.open(await openNodeSqliteStorage(storagePath),
     { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
   let harness = await open();
   let root = await harness.root(ctx); harness.resume();
-  return { valid, snapshot, payloads, calls: () => calls, setStale: () => { current = false; }, close: () => harness.close(ctx),
+  return { valid, snapshot, payloads, timing, calls: () => calls, setStale: () => { current = false; }, close: () => harness.close(ctx),
     async reopen() {
       await harness.close(ctx);
       harness = await open(); root = await harness.root(ctx); harness.resume();
@@ -81,6 +82,10 @@ describe("durable whole-paper task", () => {
       expect(record?.projection?.units).toHaveLength(1);
       expect(await f.run("second")).toEqual(record);
       expect(f.calls()).toBe(1);
+      expect(f.timing).toHaveBeenCalledWith("dispatch", expect.objectContaining({model:"fake",thinking:"low"}));
+      expect(f.timing).toHaveBeenCalledWith("response", expect.objectContaining({model:"fake",thinking:"low",
+        usage:{inputTokens:5,outputTokens:10,reasoningTokens:0,cost:null}}));
+
     } finally { await f.close(); }
   });
   it("repairs once using the pinned original input and exact errors, and records both receipts", async () => {
