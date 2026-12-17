@@ -382,13 +382,16 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     </button>
   );
 
+  const stopButton = running ? <button type="button" className="secondary-button analysis-stop" onClick={() => void stop()} disabled={stopping}>
+    {stopping ? t["analysis.stopping"] : t["analysis.stop"]}
+  </button> : null;
+  const mobile = isMobile();
   return <>
     <section className="panel analysis-panel" aria-label={t["session.screen.title"]}>
       <div className="panel-body">
+        {mobile && stopButton}
         {props.active !== false && <AnalysisPageMap session={session} analysis={analysis} pageCounts={props.pageCounts} onNavigate={props.onNavigatePage} />}
-        {running && <button type="button" className="secondary-button analysis-stop" onClick={() => void stop()} disabled={stopping}>
-          {stopping ? t["analysis.stopping"] : t["analysis.stop"]}
-        </button>}
+        {!mobile && stopButton}
         {(!running || presentedStructure?.state === "structuring") && <div className="analysis-status-head">
           <span className={`status-dot ${presented.tone}`} aria-hidden="true" />
           <strong>{structurePresentation && !stopping ? structurePresentation.label : status === "complete_with_failures" ? t["analysis.status.needsReview"] : status === "stopped" ? t["analysis.status.stoppedShort"] : presented.label}</strong>
@@ -422,8 +425,7 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           {t["session.pages.scope"]}
         </button>
 
-        {/* Slots: each one is independent. Removing warns that analysis will need re-running, with
-            no extra confirmation step (owner §33.4 keeps confirmation for spending, not for scope). */}
+        {/* Slots are independent. Question-paper changes also protect saved cover ink in the session. */}
         <div className="analysis-slots">
           <SlotRow
             label={t["session.slot.question"]}
@@ -550,8 +552,6 @@ function SlotRow(props: {
       {props.fileName ? mobile ? props.mobileReplaceLabel : props.replaceLabel : mobile ? props.mobileImportLabel : props.importLabel}
     </button>
     {props.fileName ? (
-      // The warning is the tooltip on the Remove control itself, so it is present at the moment of
-      // the decision and needs no extra dialog (owner §33.4: no extra confirmation for scope).
       <button type="button" className="danger-link" disabled={props.disabled} onClick={props.onRemove} title={props.removeHint} aria-label={`${props.removeLabel}: ${props.label}`}>
         {props.removeLabel}
       </button>

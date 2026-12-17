@@ -30,8 +30,16 @@ import { readStored, STORAGE_KEYS, writeStored } from "./storage.js";
 export type AppLanguage = "en" | "ms";
 
 export const COVER_PREVIEW_STRINGS = {
-  en: { coverPage: "Cover page", loading: "Loading cover…", unavailable: "No preview", saveFailed: "Cover drawing could not be saved." },
-  ms: { coverPage: "Halaman muka", loading: "Memuatkan muka depan…", unavailable: "Tiada pratonton", saveFailed: "Lukisan muka depan tidak dapat disimpan." },
+  en: { coverPage: "Cover page", loading: "Loading cover…", unavailable: "No preview", saveFailed: "Cover drawing could not be saved.",
+    checkFailed: "Could not check for cover notes. Try again before changing the question paper.",
+    replaceTitle: "Replace question paper?", removeTitle: "Remove question paper?",
+    clearWarning: "This clears your saved notes on page 1. Your original PDF is unchanged.",
+    cancel: "Cancel", replace: "Replace and clear notes", remove: "Remove and clear notes" },
+  ms: { coverPage: "Halaman muka", loading: "Memuatkan muka depan…", unavailable: "Tiada pratonton", saveFailed: "Lukisan muka depan tidak dapat disimpan.",
+    checkFailed: "Nota muka depan tidak dapat disemak. Cuba lagi sebelum menukar kertas soalan.",
+    replaceTitle: "Gantikan kertas soalan?", removeTitle: "Buang kertas soalan?",
+    clearWarning: "Ini memadamkan nota anda yang tersimpan pada halaman 1. PDF asal tidak berubah.",
+    cancel: "Batal", replace: "Gantikan dan padam nota", remove: "Buang dan padam nota" },
 } as const;
 
 export const DEBUG_STRINGS = {
@@ -769,7 +777,11 @@ const GRADING_EN = {
   ungraded: "Not marked", pending: "Marking…", unavailable: "Grading status unavailable.", refresh: "Refresh grading status",
   uncertain: "This attempt may already have been charged. Retry explicitly to mark it again.",
   failed: "Marking failed. Retry explicitly.", complete: "All saved answers marked.",
-  blocked: "Stop or finish paper analysis before grading.",
+  blocked: "Grading is not available for the current analysis.",
+  notStarted: "Run paper analysis first.",
+  analysisActive: "Stop or finish paper analysis before grading.",
+  noSubjectSchema: "Verified multiple-choice answers can be graded without a schema. Written answers require a grading schema.",
+  invalidSubjectSchema: "The selected schema is missing or invalid. Select a valid schema and reanalyse before grading.",
   needsReview: "Needs review", allocation: (marks: number) => `${marks} ${marks === 1 ? "mark" : "marks"}`,
   allocationUnknown: "Maximum unknown", allocationConflict: "Maximum conflict", allocationManual: "Manually confirmed", childrenMaximum: "Required parts", markBreakdown: "Mark breakdown", shared: "shared", scopeParent: "Whole question",
   scopeUnknown: "Unresolved", scopeLegacy: "Not recorded",
@@ -808,7 +820,11 @@ const GRADING_MS: typeof GRADING_EN = {
   ungraded: "Belum ditanda", pending: "Sedang menanda…", unavailable: "Status pemarkahan tidak tersedia.", refresh: "Muat semula status pemarkahan",
   uncertain: "Percubaan ini mungkin telah dikenakan caj. Pilih Cuba lagi untuk menandanya semula.",
   failed: "Pemarkahan gagal. Pilih Cuba lagi.", complete: "Semua jawapan tersimpan telah ditanda.",
-  blocked: "Hentikan atau selesaikan analisis kertas sebelum pemarkahan.",
+  blocked: "Pemarkahan tidak tersedia untuk analisis semasa.",
+  notStarted: "Jalankan analisis kertas dahulu.",
+  analysisActive: "Hentikan atau selesaikan analisis kertas sebelum pemarkahan.",
+  noSubjectSchema: "Jawapan aneka pilihan yang disahkan boleh ditanda tanpa skema. Jawapan bertulis memerlukan skema pemarkahan.",
+  invalidSubjectSchema: "Skema yang dipilih tiada atau tidak sah. Pilih skema yang sah dan jalankan semula analisis sebelum pemarkahan.",
   needsReview: "Perlu semakan", allocation: marks => `${marks} markah`,
   allocationUnknown: "Markah maksimum tidak diketahui", allocationConflict: "Markah maksimum bercanggah", allocationManual: "Disahkan secara manual", childrenMaximum: "Bahagian wajib", markBreakdown: "Pecahan markah", shared: "dikongsi", scopeParent: "Seluruh soalan",
   scopeUnknown: "Belum dikenal pasti", scopeLegacy: "Tidak direkodkan",

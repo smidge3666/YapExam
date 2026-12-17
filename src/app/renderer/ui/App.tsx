@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
 import { SubjectSessionCards } from "./SubjectSessionCards.js";
+import { PaperOperationDialog } from "./PaperOperationDialog.js";
 import { SessionCardDeleteDialog } from "./SessionCardDeleteDialog.js";
 import { getCoverInkController, forgetCoverInk } from "./cover-ink.js";
 import { forgetCoverThumb } from "../pdf/cover-thumb-queue.js";
@@ -46,7 +47,7 @@ import { DebugSettings } from "./DebugSettings.js";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import type { DraftFlushStatus, IpcRequest } from "@shared/ipc.js";
-import { APP_STRINGS, COVER_PREVIEW_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
+import { APP_STRINGS, COVER_PREVIEW_STRINGS, GRADING_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { advanceSidebarProgress, isLiveAnalysis, presentSidebarStatus, presentStatus, type SidebarAnalysisRow, type SidebarProgress } from "./session-status.js";
 import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
@@ -1030,7 +1031,8 @@ function SubjectConfiguration({ subject, onSaved }: { subject: Subject; onSaved:
         {schemas?.map(schema => <option key={schema.id} value={schema.id}>{schema.fileName}{!schema.language ? " (invalid)" : ""}</option>)}
       </select></label>
       <p className="field-note" data-testid="subject-answer-language">Answer language: {schemas?.find(schema => schema.id === schemaId)?.language ? languageLabel(schemas.find(schema => schema.id === schemaId)!.language!) : "Not configured"}</p>
-      {(!schemaId || missing || schemas?.find(schema => schema.id === schemaId)?.language === null) && <p className="field-note" role="status">A grading schema is optional for dictation and saving answers, but required for grading.</p>}
+      {!schemaId && <p className="field-note" role="status">{GRADING_STRINGS[currentAppLanguage()].noSubjectSchema}</p>}
+      {(missing || schemas?.find(schema => schema.id === schemaId)?.language === null) && <p className="field-note" role="status">{GRADING_STRINGS[currentAppLanguage()].invalidSubjectSchema}</p>}
       {busy && <span className="status-line" role="status">Saving…</span>}
       {status && <span className="status-line" role="alert">{status}</span>}
     </div>
@@ -1044,20 +1046,22 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: (su
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const create = async () => {
+    if (busy || !name.trim()) return;
     setBusy(true);
-    const result = await window.harness["subject:create"]({ name, settings: { schemaId: null, customModels: [], roleOverrides: {} } });
-    setBusy(false);
-    if (result.ok) await onCreated(result.value);
-    else setError(result.error.message);
+    try {
+      const result = await window.harness["subject:create"]({ name, settings: { schemaId: null, customModels: [], roleOverrides: {} } });
+      if (result.ok) await onCreated(result.value);
+      else setError(result.error.message);
+    } finally { setBusy(false); }
   };
-  return <div className="modal-backdrop" data-mobile-back-blocked={busy} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
-    <div className="modal small-modal">
-      <div className="modal-header"><div><div className="section-label">NEW SUBJECT</div><h2>Create subject</h2></div><button type="button" className="close-button" onClick={close} aria-label="Close">×</button></div>
-      <label className="field">Subject name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Biology" /></label>
-      {error && <div className="inline-error">{error}</div>}
-      <div className="modal-actions"><button type="button" className="secondary-button" onClick={close}>Cancel</button><button type="button" className="primary-button" disabled={busy || !name.trim()} onClick={() => void create()}>{busy ? "Creating…" : "Create subject"}</button></div>
-    </div>
-  </div>;
+  return <PaperOperationDialog small busy={busy} initialFocus="input" onClose={close}>{titleId =>
+    <form className="paper-operation-form" onSubmit={event => { event.preventDefault(); void create(); }}>
+      <div className="modal-header"><div><div className="section-label">NEW SUBJECT</div><h2 id={titleId} tabIndex={-1}>Create subject</h2></div><button type="button" className="close-button" disabled={busy} onClick={close} aria-label="Close">×</button></div>
+      <label className="field">Subject name<input disabled={busy} value={name} onChange={event => setName(event.target.value)} placeholder="e.g. Biology" /></label>
+      {error && <div className="inline-error" role="alert">{error}</div>}
+      <div className="modal-actions"><button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button><button type="submit" className="primary-button" disabled={busy || !name.trim()}>{busy ? "Creating…" : "Create subject"}</button></div>
+    </form>}
+  </PaperOperationDialog>;
 }
 
 function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: string; subjects?: readonly Subject[]; close: () => void; onCreated: () => Promise<void> }) {
@@ -1080,27 +1084,29 @@ function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: s
     else if (!result.ok) setError(result.error.message);
   };
   const create = async () => {
+    if (busy || !name.trim() || !question || !scheme) return;
     setBusy(true);
-    const result = await window.harness["session:create"]({ subjectId: chosenSubjectId, name, paperType, pdfs: question && scheme ? [{ slot: "question", selectionId: question.selectionId }, { slot: "scheme", selectionId: scheme.selectionId }] : [] });
-    setBusy(false);
-    if (result.ok) await onCreated();
-    else setError(result.error.message);
+    try {
+      const result = await window.harness["session:create"]({ subjectId: chosenSubjectId, name, paperType, pdfs: [{ slot: "question", selectionId: question.selectionId }, { slot: "scheme", selectionId: scheme.selectionId }] });
+      if (result.ok) await onCreated();
+      else setError(result.error.message);
+    } finally { setBusy(false); }
   };
-  return <div className="modal-backdrop" data-mobile-back-blocked={busy} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
-    <div className="modal">
-      <div className="modal-header"><div><div className="section-label">NEW SESSION</div><h2>Import paper pair</h2></div><button type="button" className="close-button" onClick={close} aria-label="Close">×</button></div>
-      {subjects && subjects.length > 0 && <label className="field">Subject<select value={chosenSubjectId} onChange={(event) => setChosenSubjectId(event.target.value)}>{subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
-      <label className="field">Session name<input value={name} onChange={(event) => { customName.current = Boolean(event.target.value.trim()); setName(event.target.value); }} placeholder="Question paper filename" /></label>
+  return <PaperOperationDialog busy={busy} initialFocus=".pdf-slot" onClose={close}>{titleId =>
+    <form className="paper-operation-form" onSubmit={event => { event.preventDefault(); void create(); }}>
+      <div className="modal-header"><div><div className="section-label">NEW SESSION</div><h2 id={titleId} tabIndex={-1}>Import paper pair</h2></div><button type="button" className="close-button" disabled={busy} onClick={close} aria-label="Close">×</button></div>
+      {subjects && subjects.length > 0 && <label className="field">Subject<select value={chosenSubjectId} disabled={busy} onChange={event => setChosenSubjectId(event.target.value)}>{subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
+      <label className="field">Session name<input value={name} disabled={busy} onChange={event => { customName.current = Boolean(event.target.value.trim()); setName(event.target.value); }} placeholder="Question paper filename" /></label>
       <div className="pdf-slots">
-        <PdfSlotButton label="Question paper" value={question?.fileName} onClick={() => void choose("question")} />
-        <PdfSlotButton label="Answer scheme" value={scheme?.fileName} onClick={() => void choose("scheme")} />
+        <PdfSlotButton label="Question paper" value={question?.fileName} onClick={() => void choose("question")} disabled={busy} />
+        <PdfSlotButton label="Answer scheme" value={scheme?.fileName} onClick={() => void choose("scheme")} disabled={busy} />
       </div>
-      <PaperTypePicker value={paperType} onChange={setPaperType} />
+      <PaperTypePicker value={paperType} onChange={setPaperType} disabled={busy} />
       <p className="hint">Choose each PDF explicitly. Files are copied into this session folder; originals are unchanged.</p>
-      {error && <div className="inline-error">{error}</div>}
-      <div className="modal-actions"><button type="button" className="secondary-button" onClick={close}>Cancel</button><button type="button" className="primary-button" disabled={busy || !name.trim() || !question || !scheme} onClick={() => void create()}>{busy ? "Importing…" : "Create session"}</button></div>
-    </div>
-  </div>;
+      {error && <div className="inline-error" role="alert">{error}</div>}
+      <div className="modal-actions"><button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button><button type="submit" className="primary-button" disabled={busy || !name.trim() || !question || !scheme}>{busy ? "Importing…" : "Create session"}</button></div>
+    </form>}
+  </PaperOperationDialog>;
 }
 
 function RenameSessionDialog({ session, close, onSaved }: { session: SessionSummary; close: () => void; onSaved: (updated: SessionSummary) => Promise<void> }) {
@@ -1126,8 +1132,8 @@ function RenameSessionDialog({ session, close, onSaved }: { session: SessionSumm
   </div>;
 }
 
-function PdfSlotButton({ label, value, onClick }: { label: string; value?: string; onClick: () => void }) {
-  return <button type="button" className={`pdf-slot ${value ? "chosen" : ""}`} onClick={onClick}><span className="pdf-icon">PDF</span><span className="pdf-slot-text"><strong>{label}</strong><small>{value ?? "Choose a PDF…"}</small></span><span className="slot-action">{value ? "Change" : "Choose"}</span></button>;
+function PdfSlotButton({ label, value, onClick, disabled }: { label: string; value?: string; onClick: () => void; disabled?: boolean }) {
+  return <button type="button" className={`pdf-slot ${value ? "chosen" : ""}`} onClick={onClick} disabled={disabled}><span className="pdf-icon">PDF</span><span className="pdf-slot-text"><strong>{label}</strong><small>{value ?? "Choose a PDF…"}</small></span><span className="slot-action">{value ? "Change" : "Choose"}</span></button>;
 }
 
 /* ------------------------------------------------------------------- settings */
@@ -2026,20 +2032,30 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const [removingSlot, setRemovingSlot] = useState<PdfSlot | null>(null);
   const removal = useRef(false);
   const coverInk = getCoverInkController(session);
+  const coverText = COVER_PREVIEW_STRINGS[currentAppLanguage()];
+  const [coverLoss, setCoverLoss] = useState<{ selectionId?: string } | null>(null);
   useSyncExternalStore(coverInk?.subscribe ?? emptyCoverSubscribe, coverInk?.getSnapshot ?? emptyCoverSnapshot, coverInk?.getSnapshot ?? emptyCoverSnapshot);
 
-  const mutateSlot = async (slot: PdfSlot, selectionId?: string) => {
+  const mutateSlot = async (slot: PdfSlot, selectionId?: string, allowCoverLoss = false) => {
     if (removal.current) return;
-    void stopSessionCapture({ subjectId: session.subjectId, sessionId: session.id });
     removal.current = true;
-    flushSync(() => setRemovingSlot(slot));
     setActionError(null);
     try {
       coverInk?.finishGesture();
-      if (coverInk && !await coverInk.flush()) {
-        setActionError(COVER_PREVIEW_STRINGS[currentAppLanguage()].saveFailed);
+      if (slot === "question" && coverInk && !await coverInk.load()) {
+        setActionError(coverText.checkFailed);
         return;
       }
+      if (coverInk && !await coverInk.flush()) {
+        setActionError(coverText.saveFailed);
+        return;
+      }
+      if (slot === "question" && coverInk?.ink?.strokes.length && !allowCoverLoss) {
+        setCoverLoss({ selectionId });
+        return;
+      }
+      void stopSessionCapture({ subjectId: session.subjectId, sessionId: session.id });
+      flushSync(() => setRemovingSlot(slot));
       const result = await pdfSlotReaders.withClosed(`${session.subjectId}/${session.id}/${slot}`, async () => {
         invalidatePdfRenderCache();
         const address = { subjectId: session.subjectId, sessionId: session.id, slot };
@@ -2793,7 +2809,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             />
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
-              <GradingControls grading={grading} busy={!!answerAddress && answerBusy || practiceBusy || removingQuestion} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} />
+              <GradingControls grading={grading} busy={!!answerAddress && answerBusy || practiceBusy || removingQuestion} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} analysisPending={visionActive ? "active" : !runId && (status === null || status === "not_started") ? "notStarted" : undefined} />
               {!grading.enabled && !visionActive && !removingSlot && <div className="inspector-recovery">
                 <button type="button" className="secondary-button" onClick={() => { selectSideTab("analysis"); document.getElementById("session-tab-analysis")?.focus(); }}>{t["analysis.open"]}</button>
                 {!modelLabel && <button type="button" className="secondary-button" onClick={onConfigureModel}>{t["analysis.configureModel"]}</button>}
@@ -2815,6 +2831,20 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         />
       </div>
     </div>
+    {coverLoss && <PaperOperationDialog small alert initialFocus="[data-mobile-back]" onClose={() => setCoverLoss(null)}>{titleId =>
+      <>
+        <div className="modal-header"><h2 id={titleId} tabIndex={-1}>{coverLoss.selectionId ? coverText.replaceTitle : coverText.removeTitle}</h2></div>
+        <p className="hint" id={titleId + "-body"}>{coverText.clearWarning}</p>
+        <div className="modal-actions">
+          <button type="button" data-mobile-back className="secondary-button" onClick={() => setCoverLoss(null)}>{coverText.cancel}</button>
+          <button type="button" className="danger-link" onClick={() => {
+            const { selectionId } = coverLoss;
+            setCoverLoss(null);
+            void mutateSlot("question", selectionId, true);
+          }}>{coverLoss.selectionId ? coverText.replace : coverText.remove}</button>
+        </div>
+      </>}
+    </PaperOperationDialog>}
     {draftDeparture && <div className="modal-backdrop"><div className="modal small-modal draft-departure-dialog" role="alertdialog" aria-modal="true" aria-labelledby="draft-departure-title" aria-describedby="draft-departure-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setDraftDeparture(null); } }}>
       <div className="modal-header"><h2 id="draft-departure-title">{draftT.leaveTitle}</h2></div>
       <p id="draft-departure-message">{draftT.leaveMessage}</p>

@@ -28,6 +28,18 @@ npm run build
 
 Do not run a dependency installation or live provider tests as part of a documentation-only change. Use the existing pinned installation where available. Full application rebuilds are not required for documentation-only edits.
 
+## Offline session usability
+
+After generating fixtures and building, run the [session usability smoke](../scripts/session-usability-offline.mjs):
+
+```bash
+npm run fixtures
+npm run build
+YAPEXAM_TEST_HEADLESS=1 node scripts/session-usability-offline.mjs
+```
+
+It uses a disposable Electron profile, synthetic PDFs and no external providers. It checks create/import keyboard focus and dismissal, cover-note protection during PDF changes, grading guidance, and touch-emulated page-map controls at 320px and 360px. It does not replace native Android QA.
+
 ## Offline paper performance
 
 Run [the performance suite](../scripts/performance.test.mjs) separately from other tests. Use Node 26.13.0, Poppler `pdftoppm` and the same locked dependencies for comparisons. Copy the suite into a clean snapshot of the baseline to repeat the original measurement. The optional corpus path must contain the files in [test-manifest.json](../test-manifest.json). Omit it for a synthetic-only run with different numbers.
