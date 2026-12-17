@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Box, ManualQuestion, Observation, PageAnalysis, PageUnit, PaperSlot, StoredGrade } from "@shared/analysis.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
+import { hasVisualGradeSources } from "../grading/grader.js";
 import { visionPage } from "../test-support/vision-page.js";
 import { initialPage } from "./page-task.js";
 import { deriveAnalysis } from "./pairing.js";
@@ -67,6 +68,14 @@ describe("practice capture evidence",()=>{
     expect(got.assets.filter(a=>a.evidenceKind).map(a=>[a.figureId,a.pageKey,a.box])).toEqual(
       [q1,q2,q3,s1,s2].map(p=>[`source-page-${p.pageKey}`,p.pageKey,[0,0,1,1]]));
     expect(JSON.stringify(got)).not.toContain("Unrelated scheme note");
+    const direct = {...u,schemeRegions:[],rubric:{...u.rubric,fragments:[]},manualScheme:{entry:"text" as const,revision:"typed",
+      regions:[],content:{schemeText:u.rubric.schemeText,schemeMaxMarks:2},requiresVisualGrading:false}};
+    const typed = captureEvidence(direct,[q1,q2,q3],[q1.pageKey,q2.pageKey,q3.pageKey],false);
+    const evidence = typed.assets.filter(a=>a.evidenceKind);
+    expect(evidence.map(a=>a.pageKey)).toEqual(["q:01","q:02","q:03"]);
+    expect(hasVisualGradeSources(direct,evidence)).toBe(true);
+    expect(hasVisualGradeSources(direct,[])).toBe(false);
+    expect(hasVisualGradeSources(u,evidence)).toBe(false);
     expect(()=>captureEvidence({...u,structureReview:"ambiguous"},pages,[q1.pageKey,q2.pageKey],true)).toThrow();
     expect(()=>captureEvidence({...u,structureRevision:undefined},pages,[q1.pageKey,q2.pageKey],true)).toThrow();
     expect(()=>captureEvidence({...u,schemeRegions:[ref(s1,0),{...ref(s2,0),box:[.2,.2,.3,.3]}]},pages,[q1.pageKey,q2.pageKey],true)).toThrow();
@@ -139,6 +148,13 @@ describe("practice capture evidence",()=>{
     const manual = {...derived,schemeRegions:regions,manualScheme:{revision:"manual",regions,content:{schemeText:"Synthetic marking",schemeMaxMarks:2},requiresVisualGrading:true}};
     expect(captureEvidence(manual,[q,s],[q.pageKey],true).assets.at(-1)).toMatchObject({pageKey:"s:01",box:regions[0]!.box,evidenceKind:"scheme"});
     expect(()=>captureEvidence({...derived,schemeRegions:[]},[q,s],[q.pageKey],true)).toThrow();
+    const direct = {...derived,schemeRegions:[],manualScheme:{entry:"text" as const,revision:"typed",regions:[],
+      content:{schemeText:derived.rubric!.schemeText,schemeMaxMarks:2},requiresVisualGrading:false}};
+    const typed = captureEvidence(direct,[q],[q.pageKey],false);
+    expect(typed.gradingBlock).toBeNull();
+    expect(typed.assets.map(a=>[a.pageKey,a.evidenceKind])).toEqual([["q:01","question"]]);
+    expect(()=>captureEvidence(direct,[],[q.pageKey],false)).toThrow();
+    expect(()=>captureEvidence({...direct,manualScheme:{...direct.manualScheme,entry:undefined}},[q],[q.pageKey],false)).toThrow();
   });
   it("seeds only a finite valid score with a known positive maximum",()=>{
     const grade = {finalMarks:2,schemeMaxMarks:3} as StoredGrade;

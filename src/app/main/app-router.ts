@@ -12,7 +12,7 @@ import type { SettingsStore } from "./settings-store.js";
 import { deleteSchema, listSchemas, readSchema, writeSchema } from "./schema-service.js";
 import { SCHEMA_ID, loadSchema, readSchemaSource } from "./analysis/schema-parser.js";
 import { listAgentPrompts, readAgentPrompt, writeAgentPrompt, restoreAgentPrompt } from "./analysis/role-prompt.js";
-import { createGrader, GradeFault, visualGradeRequired } from "./grading/grader.js";
+import { createGrader, GradeFault, hasVisualGradeSources, visualGradeRequired } from "./grading/grader.js";
 import { assertId } from "./paths.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
 import { preparePaperStructureCaller } from "./analysis/paper-structure-caller.js";
@@ -704,7 +704,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         if (!image.figureId) throw new GradeFault(E.GRADE_IMAGE);
         return { pageKey: image.pageKey, figureId: image.figureId, bytes: image.bytes, mimeType: image.mimeType, box: image.box, evidenceKind: image.evidenceKind };
       });
-      if (visual && (!diagrams.some(d => d.evidenceKind === "question") || !diagrams.some(d => d.evidenceKind === "scheme"))) throw new GradeFault(E.GRADE_IMAGE);
+      if (visual && !hasVisualGradeSources(card.unit, diagrams)) throw new GradeFault(E.GRADE_IMAGE);
       const input = { subjectId: card.liveSubjectId, schemaId, unit: card.unit, answer };
       const sourceDigest = createHash("sha256").update(JSON.stringify({
         cardDigest:card.digest, source:card.source, manualRevision:card.unit.manualScheme?.revision,
