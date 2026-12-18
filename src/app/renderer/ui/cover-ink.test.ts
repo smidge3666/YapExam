@@ -82,7 +82,7 @@ describe("cover ink", () => {
       await cover.load();
       hit(otherPage, .2, .3);
       expect(cover.drawing.hasAnyInk()).toBe(false);
-      hit(background, .2, .3); // No analysis boxes yet.
+      hit(background, .2, .3, mobile ? "pen" : "mouse"); // Pen does not require Finger draw.
       expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(1);
       expect(answers.hasAnyInk()).toBe(false);
       boxes.set(1, [box]); binding.refresh();

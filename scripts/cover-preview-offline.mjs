@@ -57,6 +57,20 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
     assert.deepEqual(await readFile(join(dir, "question.pdf")), pdf);
     assert.deepEqual(await readFile(join(dir, "cover-thumb.png")), thumb);
     console.log("PASS pre-analysis drawing, live SVG preview, autosave and unchanged clean PDF/thumbnail");
+    for (const [width,height] of [[800,600],[1024,540],[1440,900],[1920,1080]]) {
+      await send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:false});
+      await evaluate("new Promise(r=>setTimeout(r,300))");
+      const point = await evaluate(`(() => {
+        const scroll=document.querySelector('.question-pane .pdf-scroll');
+        scroll.scrollTop=0;
+        const page=scroll.querySelector('.pdf-page-inner');
+        const r=page.getBoundingClientRect();
+        return {x:Math.round(r.x+r.width*.2),y:Math.round(r.top+70),action:getComputedStyle(page).touchAction};
+      })()`);
+      assert.equal(point.action,"auto");
+      await send("Input.dispatchMouseEvent",{type:"mouseWheel",x:point.x,y:point.y,deltaX:0,deltaY:100});
+      await poll("document.querySelector('.question-pane .pdf-scroll').scrollTop>0","desktop wheel scroll at "+width);
+    }
     const css = (await Promise.all(["mobile.css", "mobile-pdf-controls.css", "mobile-session-panels.css"].map(file => readFile("src/app/renderer/ui/" + file, "utf8")))).join("\n");
     await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 568, deviceScaleFactor: 1, mobile: true });
     await send("Emulation.setTouchEmulationEnabled", { enabled: true });
@@ -115,6 +129,8 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
       await evaluate('document.querySelector(".paper-panel-close")?.click()');
       await evaluate('document.querySelector(".question-pane .write-mode").click()');
       await setFinger(true);
+      await evaluate("new Promise(r=>setTimeout(r,400))");
+      await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop=0");
       const geometry = await evaluate(`(() => {
         const toolbar = document.querySelector('.mobile-writing-toolbar');
         const finger = toolbar.querySelector('button[aria-label="Finger draw"]');
@@ -122,11 +138,59 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
         const page = document.querySelector('.question-pane .pdf-page[data-page="1"]').getBoundingClientRect();
         return { hit: finger.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
           width:r.width,height:r.height,label:toolbar.textContent.includes("Cover page"),inside:t.left>=-1 && t.right<=innerWidth+1 && t.bottom<=innerHeight,
-          available: Math.min(page.bottom,innerHeight) - Math.max(page.top,t.bottom),
+          clearance: page.top-t.bottom,
+          available: Math.min(page.bottom,document.querySelector('.question-pane .write-mode').getBoundingClientRect().top) - Math.max(page.top,t.bottom),
+          x:Math.round(page.left+page.width*.3), y:Math.round(Math.max(page.top,t.bottom)+10),
+          margin:Math.round(page.left-6),
           overflow:toolbar.scrollWidth > toolbar.clientWidth+1 };
       })()`);
-      assert.ok(geometry.hit && geometry.label && geometry.inside && !geometry.overflow && geometry.width>=44 && geometry.height>=44 && geometry.available>32,
+      assert.ok(geometry.hit && geometry.label && geometry.inside && !geometry.overflow && geometry.width>=44 && geometry.height>=44 && geometry.available>44 && geometry.clearance>=-1,
         JSON.stringify({width,height,geometry}));
+      const drawAt = async (x,y) => {
+        const before = await inkCount();
+        await touch("touchStart", [{x,y,id:1}]);
+        await touch("touchMove", [{x:x+16,y:y+24,id:1}]);
+        await touch("touchEnd", []);
+        await eventually(async () => await inkCount()===before+1, "cover stroke at "+width);
+      };
+      await drawAt(geometry.x,geometry.y);
+      if (width >= 960) {
+        const toggle = ".page-bar .paper-controls-toggle";
+        const before = await evaluate(`document.querySelector('${toggle}').getAttribute('aria-expanded')`);
+        await evaluate(`document.querySelector('${toggle}').click()`);
+        await poll(`document.querySelector('${toggle}').getAttribute('aria-expanded') !== '${before}'`, "tablet paper panel toggled");
+        await evaluate("new Promise(r=>setTimeout(r,400))");
+        await drawAt(geometry.x,geometry.y);
+      }
+      const scrollAt = async (x,y) => {
+        const scroll = "document.querySelector('.question-pane .pdf-scroll')";
+        const before = await evaluate(scroll+".scrollTop");
+        await touch("touchStart", [{x,y,id:1}]);
+        for (let dy=10;dy<=60;dy+=10) await touch("touchMove", [{x,y:y-dy,id:1}]);
+        await touch("touchEnd", []);
+        await poll(scroll+".scrollTop>"+before, "one-finger scroll at "+width);
+      };
+      if (width<=360) {
+        await scrollAt(geometry.margin, geometry.y+80);
+        await evaluate("document.querySelectorAll('.question-pane .pdf-page')[1].scrollIntoView()");
+        await scrollAt(geometry.x,geometry.y+80);
+      }
+      const fill = await evaluate(`(() => {
+        const viewer=document.querySelector('.question-pane .pdf-viewer');
+        const select=viewer.querySelector('select');
+        select.value='1'; select.dispatchEvent(new Event('change',{bubbles:true}));
+        viewer.querySelector('.pdf-scroll').scrollTop=0;
+        const page=viewer.querySelector('.pdf-page').getBoundingClientRect();
+        const toolbar=viewer.querySelector('.mobile-writing-toolbar') ?? document.querySelector('.mobile-writing-toolbar');
+        const x=Math.round(page.left+page.width*.25), y=Math.round(Math.max(page.top,toolbar.getBoundingClientRect().bottom)+50);
+        return {x,y,width:page.width,inside:[x,x+40].every(px=>viewer.querySelector('.pdf-scroll').contains(document.elementFromPoint(px,y)))};
+      })()`);
+      assert.ok(fill.inside, JSON.stringify({width,height,fill}));
+      const first={x:fill.x,y:fill.y,id:1},second={...first,x:first.x+40,id:2};
+      await touch("touchStart",[first,second]);
+      await touch("touchMove",[{...first,x:first.x-20,y:first.y-10},{...second,x:second.x+20,y:second.y-10}]);
+      await touch("touchEnd",[]);
+      await poll(`document.querySelector('.question-pane .pdf-page').clientWidth>${fill.width+2}`, "pinch at Fill "+width);
       console.log("PASS cover controls visible " + width + "×" + height, JSON.stringify(geometry));
     }
   } finally { page.close(); }
