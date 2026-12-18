@@ -3,12 +3,12 @@ import type { PluginContext, PluginModule } from "@shared/plugin-sdk.js";
 import type { PluginsHostSnapshot } from "@shared/plugin-ipc.js";
 import { PluginHost, pluginUrl } from "./host.js";
 import { insertDraft } from "./draft.js";
-import { dispatchCommand } from "./shortcuts.js";
+import { chord, dispatchCommand, reserved } from "./shortcuts.js";
 import { unwindMobileBack } from "../mobile-lifecycle.js";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 const manifest = { id: "example", name: "Example", description: "", entry: "main.js",
-  version: "0.1.0", minAppVersion: "0.1.0", apiVersion: 1, capabilities: ["ui", "commands", "paper.read", "paper.draft"] as const };
+  version: "0.1.0", minAppVersion: "0.1.0", apiVersion: 1, capabilities: ["ui", "commands", "paper.read", "paper.draft", "storage"] as const };
 function config(): PluginsHostSnapshot {
   return { safeMode: false, thirdPartyEnabled: true, enabled: { example: true }, plugins: [manifest],
     shortcutOverrides: {}, crashDisabled: {}, warnings: [] };
@@ -59,6 +59,50 @@ it("disposes surfaces, commands, subscriptions, modals and stale actions on relo
   await apply();
   expect(load).toHaveBeenCalledTimes(2);
 });
+it("allows storage during unload, rejects new registrations and always disposes before deletion", async () => {
+  const calls: string[] = [];
+  const register = vi.fn((tab: () => void, command: () => void) => {
+    expect(tab).toThrow("unavailable");
+    expect(command).toThrow("unavailable");
+  });
+  let ctx!: PluginContext;
+  const def = { id: "one", label: "Tool", mount() {} };
+  const { host, state, apply } = setup({
+    onload(context) {
+      ctx = context;
+      ctx.ui.registerFloatingTool(def);
+      ctx.onCleanup(() => calls.push("cleanup"));
+    },
+    async onunload() {
+      await ctx.storage.save({ draft: 1 });
+      register(() => ctx.ui.registerPaperTab(def), () => ctx.commands.registerCommand({ id: "late", title: "Late", run() {} }));
+    },
+  });
+  const writeData = vi.fn(async () => { calls.push("save"); return { ok: true }; });
+  const uninstall = vi.fn(async () => { calls.push("delete"); state.plugins = []; return { ok: true, value: state }; });
+  Object.assign(window.harness, { "plugins:writeData": writeData, "plugins:uninstall": uninstall });
+  await apply();
+  await host.uninstall("example", true);
+  expect(calls).toEqual(["save", "cleanup", "delete"]);
+  expect(writeData).toHaveBeenCalledWith({ id: "example", data: { draft: 1 } });
+  expect(register).toHaveBeenCalledOnce();
+  expect(host.snapshot().notice).toBeUndefined();
+  expect(host.snapshot().floatingTools).toHaveLength(0);
+  expect(host.snapshot().paperTabs).toHaveLength(0);
+  await expect(ctx.storage.save(2)).rejects.toThrow("unavailable");
+});
+it("expires a hung unload and disposes existing registrations", async () => {
+  vi.useFakeTimers();
+  const { host, apply } = setup({
+    onload(ctx) { ctx.commands.registerCommand({ id: "test", title: "Test", run() {} }); },
+    onunload: () => new Promise<void>(() => {}),
+  });
+  await apply();
+  const stop = host.stop();
+  await vi.advanceTimersByTimeAsync(1600);
+  await stop;
+  expect(host.snapshot().commands).toHaveLength(0);
+});
 it("boots core independently and removes its tracked style when disabled", async () => {
   const remove = vi.fn(), style = { dataset: {}, remove };
   vi.stubGlobal("document", { createElement: () => style, head: { appendChild: vi.fn() } });
@@ -84,7 +128,7 @@ it.each([true, false])("isolates interrupted boots (timeout=%s)", async timeout 
   await vi.advanceTimersByTimeAsync(9000);
   await boot;
   expect(dispose).toHaveBeenCalledOnce();
-  expect(crash).toHaveBeenCalledWith({ id: "example", message: "Startup failed" });
+  expect(crash).toHaveBeenCalledWith({ id: "example" });
   expect(host.snapshot().config?.enabled.example).toBe(false);
 });
 it("gives app shortcuts, dialogs, editors and disabled bindings priority", async () => {
@@ -115,6 +159,14 @@ it("gives app shortcuts, dialogs, editors and disabled bindings priority", async
   state.shortcutOverrides["example:go"] = "Alt+C";
   press("c");
   expect(run).toHaveBeenCalledOnce();
+  const option = { ...prefs.shortcut, key: "ç", code: "KeyC", preventDefault() {}, getModifierState: () => false };
+  dispatchCommand(host, prefs, option as unknown as KeyboardEvent);
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(chord({ ...option, key: "¡", code: "Digit1" } as unknown as KeyboardEvent)).toBe("Alt+1");
+  for (const modifier of ["ctrlKey", "metaKey"]) {
+    expect(reserved({ key: "Enter", [modifier]: true } as unknown as KeyboardEvent, prefs, false, false)).toBe(true);
+  }
+  expect(reserved({ ...option, key: "v", target: new Target(true) } as unknown as KeyboardEvent, prefs, false, false)).toBe(true);
 });
 it("inserts into unsent wording only when the composer allows edits", () => {
   const edit = vi.fn();

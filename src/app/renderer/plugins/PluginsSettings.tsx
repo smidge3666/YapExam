@@ -1,28 +1,38 @@
 import { PaperOperationDialog } from "../ui/PaperOperationDialog.js";
-import { useState } from "react";
+import { AnswerPreferencesContext } from "../ui/AnswerPreferences.js";
+import type { CorePlugin } from "./core-plugins.js";
+import { useContext, useState } from "react";
 import type { PluginManifest } from "@shared/plugin-sdk.js";
 import { PluginMount, usePlugins } from "./PluginMount.js";
 import { unwrap } from "./host.js";
-import { chord } from "./shortcuts.js";
+import { chord, reserved } from "./shortcuts.js";
 
 export function PluginsSettings({ preview }: { preview: boolean }) {
   const { host, config, status, settingsPanes, commands } = usePlugins();
   const [prompt, setPrompt] = useState<"trust" | PluginManifest | null>(null);
   const [settings, setSettings] = useState("");
+  const prefs = useContext(AnswerPreferencesContext);
+  const [conflict, setConflict] = useState("");
+  const [feedback, setFeedback] = useState<{ role: "status" | "alert"; message: string }>();
   const [busy, setBusy] = useState(false);
   if (!config) return <p>Plugin settings unavailable.</p>;
   const run = async (action: () => Promise<unknown>) => {
     setPrompt(null);
     setBusy(true);
-    try { await action(); } catch { host.warn(); } finally { setBusy(false); }
+    setFeedback(undefined);
+    setConflict("");
+    try { await action(); }
+    catch (error) {
+      setFeedback({ role: "alert", message: error instanceof Error ? error.message : "A plugin action failed." });
+    } finally { setBusy(false); }
   };
   const trust = config.thirdPartyEnabled;
   const blocked = !trust || config.safeMode;
-  const card = (plugin: PluginManifest, core: boolean) => {
+  const card = (plugin: PluginManifest, core?: CorePlugin) => {
     const { id } = plugin;
     const panes = settingsPanes.filter(p => p.ctx.manifest.id === id);
     const error = Object.hasOwn(config.crashDisabled, id) ? config.crashDisabled[id] : status[id]?.error;
-    const enabled = config.enabled[id] === true;
+    const enabled = core ? (config.enabled[id] ?? core.defaultEnabled) : config.enabled[id] === true;
     return <article className="plugin-card" key={id}>
       <div className="plugin-row">
         <strong>{plugin.name}</strong><small>v{plugin.version}</small>
@@ -41,24 +51,37 @@ export function PluginsSettings({ preview }: { preview: boolean }) {
         return <div className="plugin-row" key={key}>
           <label>{def.title} <input aria-label={"Shortcut for " + def.title} readOnly value={binding ?? "Off"} title="Press a shortcut to rebind"
             onKeyDown={event => {
-              if (["Tab", "Control", "Meta", "Shift", "Alt", "Escape", "Enter", "Backspace"].includes(event.key)) return;
+              if (["Tab", "Control", "Meta", "Shift", "Alt", "Escape"].includes(event.key) || event.nativeEvent.isComposing) return;
               event.preventDefault();
+              if (reserved(event.nativeEvent, prefs, host.mobile, host.hasChoice)) {
+                setConflict(key);
+                return;
+              }
               void save(chord(event.nativeEvent));
             }} /></label>
           <button type="button" onClick={() => save(null)}>Disable shortcut</button>
           {def.defaultShortcut && <button type="button" onClick={() => save(def.defaultShortcut!)}>Reset</button>}
+          {conflict === key && <small role="alert">YapExam uses this shortcut. Choose another combination.</small>}
         </div>;
       })}
       {!core && <button type="button" onClick={() => setPrompt(plugin)}>Uninstall</button>}
       {settings === id && !preview && panes.map(item => <PluginMount key={item.key} item={item} />)}
     </article>;
   };
-  const remove = (id: string, deleteData: boolean) => run(() =>
-    host.apply(() => unwrap(window.harness["plugins:uninstall"]({ id, deleteData }))));
+  const remove = (id: string, deleteData: boolean) => run(() => host.uninstall(id, deleteData));
+  const importZip = () => run(() => host.apply(async () => {
+    const { status, plugin, snapshot } = await unwrap(window.harness["plugins:importZip"](undefined));
+    if (plugin && status !== "canceled") {
+      setFeedback({ role: "status", message: status === "updated"
+        ? plugin.name + " updated. Review its capabilities and re-enable it to use the new version."
+        : plugin.name + " installed. Review its capabilities before enabling it." });
+    }
+    return snapshot;
+  }));
   return <section className="panel plugin-settings">
     <fieldset className="panel-body" disabled={busy}>
       <h2>Core Plugins</h2>
-      {host.core.map(({ manifest }) => card(manifest, true))}
+      {host.core.map(core => card(core.manifest, core))}
       <h2>Third-Party Plugins</h2>
       <label><input type="checkbox" role="switch" checked={trust}
         onChange={() => trust ? run(() => host.configure({ thirdPartyEnabled: false })) : setPrompt("trust")} /> Trust third-party plugins</label>
@@ -66,14 +89,15 @@ export function PluginsSettings({ preview }: { preview: boolean }) {
         onChange={() => run(() => host.configure({ safeMode: !config.safeMode }))} /> Safe Mode</label>
       <p>Safe Mode pauses all third-party plugins. Core plugins stay available.</p>
       <div className="plugin-row">
-        <button type="button" onClick={() => run(() => host.apply(async () => (await unwrap(window.harness["plugins:importZip"](undefined))).snapshot))}>Import .zip</button>
+        <button type="button" onClick={importZip}>Import .zip</button>
         {!host.mobile && <button type="button" onClick={() => run(async () => {
-          if (!(await unwrap(window.harness["plugins:openFolder"](undefined))).opened) host.warn();
+          if (!(await unwrap(window.harness["plugins:openFolder"](undefined))).opened) throw Error("Could not open the plugins folder.");
         })}>Open Plugins Folder</button>}
         <button type="button" onClick={() => run(() => host.refresh(true))}>Reload Plugins</button>
       </div>
+      {feedback && <p role={feedback.role}>{feedback.message}</p>}
       {config.warnings.map(warning => <p key={warning} role="alert">{warning}</p>)}
-      {config.plugins.map(plugin => card(plugin, false))}
+      {config.plugins.map(plugin => card(plugin))}
     </fieldset>
     {prompt && <PaperOperationDialog alert small initialFocus="[data-mobile-back]" onClose={() => setPrompt(null)}>{titleId =>
       <>

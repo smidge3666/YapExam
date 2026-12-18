@@ -8,7 +8,7 @@ import { Registry, type Registration } from "./registry.js";
 
 type PaperActions = Pick<PluginContext["paper"], "insertDraftText" | "navigatePage" | "toggleTab">;
 type Loaded = { default?: PluginModule; plugin?: PluginModule; styles?: string };
-type Live = { cleanups: Set<Dispose>; module?: PluginModule };
+type Live = { cleanups: Set<Dispose>; module?: PluginModule; unloading?: boolean };
 export async function unwrap<T>(response: Promise<Result<T>>): Promise<T> {
   const result = await response;
   if (!result.ok) throw Error(result.error.message);
@@ -72,6 +72,18 @@ export class PluginHost extends Registry {
   configure(patch: PluginsConfigPatch) {
     return this.apply(() => unwrap(window.harness["plugins:setConfig"](patch)));
   }
+  async uninstall(id: string, deleteData: boolean) {
+    try {
+      await this.apply(async () => {
+        // Finish the last storage write before the user’s delete decision takes effect.
+        await this.unload(id);
+        return unwrap(window.harness["plugins:uninstall"]({ id, deleteData }));
+      });
+    } catch (error) {
+      await this.refresh();
+      throw error;
+    }
+  }
   apply(read: () => Promise<PluginsHostSnapshot>, reload = false) {
     const work = this.queue.then(async () => {
       const config = await read();
@@ -91,7 +103,7 @@ export class PluginHost extends Registry {
       await Promise.all([...this.live.keys()].filter(id => reload || !wanted.has(id)).map(id => this.unload(id)));
       await Promise.all([...wanted.values()].filter(p => !this.live.has(p.manifest.id)).map(p => this.load(p.manifest, p.core)));
     });
-    this.queue = work.catch(this.warn);
+    this.queue = work.catch(() => {}); // The caller reports the error. Keep later operations runnable.
     return work;
   }
   stop() {
@@ -100,13 +112,18 @@ export class PluginHost extends Registry {
   }
   private async unload(id: string) {
     const live = this.live.get(id);
-    if (!live) return;
-    this.live.delete(id);
-    for (const dispose of [...live.cleanups].reverse()) {
-      try { dispose(); } catch { this.warn(); }
+    if (!live || live.unloading) return;
+    live.unloading = true;
+    try {
+      await bounded(Promise.resolve(live.module?.onunload?.()), 1500);
+    } catch { this.warn(); }
+    finally {
+      this.live.delete(id);
+      for (const dispose of [...live.cleanups].reverse()) {
+        try { dispose(); } catch { this.warn(); }
+      }
+      this.status(id, "idle");
     }
-    try { await bounded(Promise.resolve(live.module?.onunload?.()), 1500); } catch { this.warn(); }
-    this.status(id, "idle");
   }
 
   private async load(manifest: PluginManifest, core?: CorePlugin) {
@@ -117,7 +134,7 @@ export class PluginHost extends Registry {
     const ctx = this.context(manifest, live, rev);
     const start = async () => {
       const loaded: Loaded = core ? await core.load() : await this.loadModule(ctx.ui.assetUrl(manifest.entry ?? "main.js"));
-      if (this.live.get(id) !== live) return;
+      if (this.live.get(id) !== live || live.unloading) return;
       live.module = loaded.default ?? loaded.plugin;
       if (!live.module?.onload) throw Error("Expected a plugin module.");
       let css = core ? loaded.styles : undefined;
@@ -126,7 +143,7 @@ export class PluginHost extends Registry {
         if (!response.ok) throw Error("Failed to read stylesheet.");
         css = await response.text();
       }
-      if (this.live.get(id) !== live) return;
+      if (this.live.get(id) !== live || live.unloading) return;
       if (css) {
         const style = document.createElement("style");
         style.dataset.pluginId = id;
@@ -143,7 +160,7 @@ export class PluginHost extends Registry {
       await this.unload(id);
       this.status(id, "error", "Startup failed");
       try {
-        const config = await unwrap(window.harness["plugins:recordBootCrash"]({ id, message: "Startup failed" }));
+        const config = await unwrap(window.harness["plugins:recordBootCrash"]({ id }));
         this.update({ config });
       } catch { this.warn(); }
     }
@@ -152,7 +169,8 @@ export class PluginHost extends Registry {
   private context(manifest: PluginManifest, live: Live, revision: number): PluginContext {
     const host = this, { id } = manifest;
     const requireActive = (capability?: PluginCapability) => {
-      if (host.live.get(id) !== live || capability && !manifest.capabilities.includes(capability)) throw Error("Plugin action unavailable.");
+      if (host.live.get(id) !== live || live.unloading && capability !== "storage" ||
+          capability && !manifest.capabilities.includes(capability)) throw Error("Plugin action unavailable.");
     };
     const track = (fn: Dispose): Dispose => {
       requireActive();

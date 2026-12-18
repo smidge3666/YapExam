@@ -953,9 +953,12 @@ function isAppError(value: unknown): value is AppError {
 }
 
 export function toAppError(channel: IpcChannel, error: unknown): AppError {
-  if (channel.startsWith("plugins:")) return appError(E.INVALID, channel === "plugins:importZip"
-    ? "Could not install plugin. Check the ZIP size, files and manifest compatibility."
-    : "Could not complete the plugin operation. Check plugin files and storage.");
+  if (channel.startsWith("plugins:")) {
+    log.warn("plugins.ipc", "Plugin operation failed", { operation: channel, code: E.INVALID });
+    return appError(E.INVALID, channel === "plugins:importZip"
+      ? "Could not install plugin. Check the ZIP size, files and manifest compatibility."
+      : "Could not complete the plugin operation. Check plugin files and storage.");
+  }
   if (channel.startsWith("provider:native-")) {
     log.warn("provider.native", "Native provider request failed", { operation: channel });
     if (error instanceof PiNativeFault && error.kind === "storage") return appError(E.KEY_STORE_UNAVAILABLE, "Enable or unlock the OS keyring before connecting this native provider.", { retryable: true });

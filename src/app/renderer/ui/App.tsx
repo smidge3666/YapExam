@@ -590,7 +590,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   useLayoutEffect(() => {
     const update = () => {
       plugins.setApp({ view, subjectId: view === "explorer" ? selectedSubject : null, sessionId: selectedSession?.id ?? null },
-        { name: theme.name, dark: parseInt(theme.background.slice(1, 3), 16) < 128 }, isMobileDrawer());
+        { name: theme.name, dark: themeMode(theme) === "dark" }, isMobileDrawer());
       if (!sidebarCollapsed || settingsOpen || !isMobileDrawer()) plugins.closeMobileTool();
     };
     update();
@@ -2661,8 +2661,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         return answerPanel.current?.insertDraftText(text, mode) ?? { ok: false, reason: "read-error" };
       },
       navigatePage(slot, page) {
-        if (leaving || (slot !== "question" && slot !== "scheme") || !Number.isSafeInteger(page) ||
-            page < 1 || page > (pageCounts[slot] ?? 0)) return false;
+        if (leaving || (slot !== "question" && slot !== "scheme") || (slot === "scheme" && !schemeAvailable) ||
+            !Number.isSafeInteger(page) || page < 1 || page > (pageCounts[slot] ?? 0)) return false;
         navigatePage(slot, page);
         return true;
       },

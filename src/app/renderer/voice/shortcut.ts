@@ -52,13 +52,17 @@ export function shortcutFromKey(event: KeyboardEvent): HoldShortcut | "reserved"
   return !event.isComposing && !event.getModifierState("AltGraph") && validBinding(binding) ? binding : "unsupported";
 }
 
+export function matchesHoldBinding(event: KeyboardEvent, binding: HoldShortcut) {
+  const actual = shortcutFromKey(event);
+  return typeof actual !== "string" && binding.key === actual.key &&
+    Object.values(MODIFIERS).every(flag => actual[flag] === binding[flag]);
+}
+
 export function matchesHoldShortcut(event: KeyboardEvent, binding: HoldShortcut) {
   if (isMobile()) return false;
   const target = event.target;
   if (typeof Element !== "undefined" && target instanceof Element && target.closest("[inert], dialog[open], [aria-modal='true']")) return false;
-  const actual = shortcutFromKey(event);
-  if (typeof actual === "string" || binding.key !== actual.key ||
-      Object.values(MODIFIERS).some(flag => actual[flag] !== binding[flag])) return false;
+  if (!matchesHoldBinding(event, binding)) return false;
   // Shift still types letters/punctuation. Keep editable controls and select type-ahead native.
   // Outside them the active mic binding takes precedence over button activation.
   if (printable(binding.key) && !binding.ctrlKey && !binding.altKey && !binding.metaKey) {

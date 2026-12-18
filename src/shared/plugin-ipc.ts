@@ -22,7 +22,7 @@ type Channel<Request, Response = PluginsHostSnapshot> = { request: Request; resp
 export interface PluginsIpc {
   "plugins:state": Channel<undefined>;
   "plugins:setConfig": Channel<PluginsConfigPatch>;
-  "plugins:recordBootCrash": Channel<{ id: string; message: string }>;
+  "plugins:recordBootCrash": Channel<{ id: string }>;
   "plugins:rescan": Channel<undefined>;
   "plugins:importZip": Channel<undefined, PluginImport>;
   "plugins:uninstall": Channel<{ id: string; deleteData: boolean }>;
