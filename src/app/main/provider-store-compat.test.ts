@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import type { ProviderInput, RoleRouting } from "@shared/types.js";
 import { resolveRole } from "./analysis/role-resolution.js";
@@ -11,6 +11,10 @@ import { trackTempDir } from "./test-support/temp-dirs.js";
 
 // Synthetic ciphertext stands in for an existing OS-protected blob. No real keyring or network.
 vi.mock("./safe-storage.js", () => ({ decryptKey: vi.fn(), encryptKey: vi.fn() }));
+vi.mock("node:fs/promises", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, rename: vi.fn(fs.rename) };
+});
 const id = "a".repeat(32);
 const legacy = {
   id, label: "Saved endpoint", baseUrl: "https://example.invalid/v1", hasKey: true,
@@ -60,6 +64,29 @@ describe("provider kind compatibility", () => {
     expect(await readFile(keyFile(paths, id))).toEqual(blob);
     expect(await readFile(paths.settingsFile, "utf8")).toBe(settings);
     expect(await readFile(subjectFile(paths, subject.id))).toEqual(subjectBytes);
+  });
+
+  it("keeps desktop ciphertext private through create, rotation and re-encryption", async () => {
+    const paths = appPaths(await trackTempDir("yap-provider-private-"));
+    const key = keyFile(paths, id);
+    const vault = {
+      encrypt: vi.fn().mockResolvedValueOnce({ blob: Buffer.of(1) }).mockResolvedValueOnce({ blob: Buffer.of(2) })
+        .mockResolvedValueOnce({ blob: Buffer.of(3) }).mockResolvedValueOnce({ blob: Buffer.of(4) }),
+      decrypt: vi.fn().mockResolvedValue({ plaintext: "fixture-only", shouldReEncrypt: true }),
+    };
+    const store = new ProviderStore(paths, vault);
+    const input = { id: null, label: "Fixture", baseUrl: "https://example.invalid/v1", apiKey: "fixture-only" };
+    const verify = async (byte: number) => {
+      expect(await readFile(key)).toEqual(Buffer.of(byte));
+      if (process.platform !== "win32") expect((await stat(key)).mode & 0o777).toBe(0o600);
+    };
+    await store.save(input, id); await verify(1);
+    await store.save({ ...input, id }, id); await verify(2);
+    expect(await store.readKey(id)).toBe("fixture-only"); await verify(3);
+    vi.mocked(rename).mockRejectedValueOnce(new Error("injected rename failure"));
+    await expect(store.save({ ...input, id }, id)).rejects.toThrow("injected rename failure");
+    await verify(3);
+    expect(await readdir(paths.keysDir)).toEqual([id + ".bin"]);
   });
 
   it("keeps pre-catalog defaults and tags newly created keyless providers", async () => {

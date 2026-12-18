@@ -198,6 +198,7 @@
 :root[data-mobile="true"] .provider-modal > .panel-body > * { flex-shrink: 0; }
 :root[data-mobile="true"] .provider-modal .field { padding: 0; }
 :root[data-mobile="true"] .provider-modal .inline-row { flex-wrap: wrap; }
+:root[data-mobile="true"] .provider-form :is(input:not([type="checkbox"]),button) { min-width: 44px; min-height: 44px; }
 :root[data-mobile="true"] .provider-form > .modal-actions {
   position: sticky;
   bottom: 0;

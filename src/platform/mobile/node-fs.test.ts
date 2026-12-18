@@ -7,9 +7,10 @@ import * as fs from "./shims/node-fs-promises.js";
 import { createReadStream } from "./shims/node-fs.js";
 import * as path from "./shims/node-path.js";
 import { MemoryMobileFsBackend, MOBILE_DATA_ROOT as data, MOBILE_RESOURCES_ROOT as resources } from "./fs-backend.js";
-import { appPaths, pdfRenderCacheFile, piNativeAuthFile, sessionPdfFile } from "../../app/main/paths.js";
+import { appPaths, keyFile, pdfRenderCacheFile, piNativeAuthFile, sessionPdfFile } from "../../app/main/paths.js";
 import { SubjectStore } from "../../app/main/subject-store.js";
 import { SessionStore } from "../../app/main/session-store.js";
+import { ProviderStore } from "../../app/main/provider-store.js";
 import { listSchemas, readSchema, writeSchema, deleteSchema } from "../../app/main/schema-service.js";
 import { loadRolePrompt, writeAgentPrompt, restoreAgentPrompt } from "../../app/main/analysis/role-prompt.js";
 import { openSessionLog } from "../../app/main/analysis/session-log.js";
@@ -27,6 +28,39 @@ beforeEach(() => { fs.setMobileFsBackend(new MemoryMobileFsBackend()); });
 afterEach(() => { fs.setMobileFsBackend(undefined); vi.restoreAllMocks(); });
 
 describe("mobile filesystem parity", () => {
+  it("stores, replaces and reopens custom-provider ciphertext with private permissions and no chmod", async () => {
+    const backend = new MemoryMobileFsBackend();
+    fs.setMobileFsBackend(backend);
+    const id = "a".repeat(32);
+    const seal = Buffer.from([1, 2, 3, 4]), replacement = Buffer.from([4, 3, 2, 1]);
+    const vault = {
+      encrypt: vi.fn().mockResolvedValueOnce({ blob: seal }).mockResolvedValue({ blob: replacement }),
+      decrypt: vi.fn().mockResolvedValue({ plaintext: "synthetic-only", shouldReEncrypt: false }),
+    };
+    const store = new ProviderStore(paths, vault);
+    const input = { id: null, label: "Offline fixture", baseUrl: "https://example.invalid/v1", apiKey: "synthetic-only" };
+    const key = keyFile(paths, id);
+    expect(await store.save(input, id)).toMatchObject({ id, hasKey: true });
+    expect([...(await fs.readFile(key) as Uint8Array)]).toEqual([...seal]);
+    expect((await fs.stat(key)).mode & 0o777).toBe(0o600);
+    await store.save({ ...input, id, apiKey: "synthetic-replacement" }, id);
+    expect([...(await fs.readFile(key) as Uint8Array)]).toEqual([...replacement]);
+    expect((await fs.stat(key)).mode & 0o777).toBe(0o600);
+    expect(await fs.readdir(paths.keysDir)).toEqual([id + ".bin"]);
+    const reopened = new ProviderStore(paths, vault);
+    await reopened.load();
+    expect(reopened.list()[0]).toMatchObject({ id, hasKey: true });
+    expect(await reopened.readKey(id)).toBe("synthetic-only");
+    expect([...vault.decrypt.mock.calls[0]![0]]).toEqual([...replacement]);
+    expect(await fs.readFile(paths.providersFile, "utf8")).not.toContain("synthetic-");
+    vault.encrypt.mockResolvedValueOnce({ blob: Buffer.from([9, 9]) });
+    vi.spyOn(backend, "rename").mockImplementationOnce(() => { throw new Error("injected rename failure"); });
+    await expect(store.save({ ...input, id, label: "Uncommitted" }, id)).rejects.toThrow("injected rename failure");
+    expect([...(await fs.readFile(key) as Uint8Array)]).toEqual([...replacement]);
+    expect(store.get(id)?.label).toBe("Offline fixture");
+    expect(await fs.readdir(paths.keysDir)).toEqual([id + ".bin"]);
+  });
+
   it("matches POSIX path operations on absolute synthetic paths", async () => {
     const node = await vi.importActual<typeof import("node:path")>("node:path");
     const cases = ["", ".", "..", "/", "//", "//foo", "/foo//bar/", "/foo/../bar/.", "foo/../../bar", "foo/.x", "foo/..x", "foo/bar."];
