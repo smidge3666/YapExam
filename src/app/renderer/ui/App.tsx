@@ -2200,7 +2200,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const flushDrafts = async () => {
     handwriting.finishGesture();
     coverInk?.finishGesture();
-    const [answersSaved, coverSaved] = await Promise.all([drafts.flushAll(), coverInk?.flush() ?? true]);
+    const [answersSaved, coverSaved] = await Promise.all([drafts.flushAll(), coverInk?.flush() ?? true, coverInk?.flushPreview?.()]);
     return answersSaved && coverSaved;
   };
   const guardInk = (after: () => void, retry = false, onCancel?: () => void) => {

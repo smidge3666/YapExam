@@ -30,12 +30,12 @@ import { readStored, STORAGE_KEYS, writeStored } from "./storage.js";
 export type AppLanguage = "en" | "ms";
 
 export const COVER_PREVIEW_STRINGS = {
-  en: { coverPage: "Cover page", loading: "Loading cover…", unavailable: "No preview", saveFailed: "Paper drawings could not be saved.",
+  en: { preview: "Paper preview", loading: "Loading preview…", unavailable: "No preview", saveFailed: "Paper drawings could not be saved.",
     checkFailed: "Could not check for paper drawings. Try again before changing the question paper.",
     replaceTitle: "Replace question paper?", removeTitle: "Remove question paper?",
     clearWarning: "This clears your saved drawings on all pages. Your original PDF is unchanged.",
     cancel: "Cancel", replace: "Replace and clear notes", remove: "Remove and clear notes" },
-  ms: { coverPage: "Halaman muka", loading: "Memuatkan muka depan…", unavailable: "Tiada pratonton", saveFailed: "Lukisan pada kertas soalan tidak dapat disimpan.",
+  ms: { preview: "Pratonton kertas", loading: "Memuatkan pratonton…", unavailable: "Tiada pratonton", saveFailed: "Lukisan pada kertas soalan tidak dapat disimpan.",
     checkFailed: "Lukisan pada kertas soalan tidak dapat disemak. Cuba lagi sebelum menukar kertas soalan.",
     replaceTitle: "Gantikan kertas soalan?", removeTitle: "Buang kertas soalan?",
     clearWarning: "Ini memadamkan lukisan anda yang tersimpan pada semua halaman. PDF asal tidak berubah.",

@@ -40,23 +40,57 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
     assert.equal(await evaluate('document.querySelectorAll(".pdf-overlay-box").length'), 0);
     await evaluate('document.querySelector(".sidebar-toggle").click()');
     await poll(imageReady, "sidebar visible");
+    const preview = () => readFile(join(dir, "cover-thumb.png"));
+    const inverted = 'document.querySelector(".pdf-display-filter-invert input").click()';
+    await evaluate(inverted);
+    await eventually(async () => {
+      const image = await preview();
+      return !image.equals(thumb) && JSON.parse(await readFile(join(dir, "cover-thumb.json"), "utf8")).composed;
+    }, "filtered thumbnail");
+    const darkCorner = `(() => {
+      const img = document.querySelector(".session-cover-image");
+      if (!img?.naturalWidth) return false;
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      return ctx.getImageData(2, 2, 1, 1).data[0] < 20;
+    })()`;
+    await poll(darkCorner, "inverted preview pixels");
+    const filtered = await preview();
     await evaluate('document.querySelector(".question-pane .write-mode").click()');
     await poll('document.querySelector(".pdf-writing-toolbar")', "cover toolbar");
-    const point = await evaluate(`(() => {
-      const page=document.querySelector('.question-pane .pdf-page[data-page="1"]');
-      const r=page.getBoundingClientRect();
-      return {x:r.left+r.width*.35,y:r.top+r.height*.18};
-    })()`);
-    await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...point });
-    await send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: point.x+35, y: point.y+25 });
-    await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", buttons: 0, clickCount: 1, x: point.x+35, y: point.y+25 });
-    await poll('document.querySelector(".question-pane .pdf-handwriting-ink path") && document.querySelector(".session-cover-ink path")', "live cover and sidebar ink");
+    const drawOnPage = async (pageNumber, fraction) => {
+      const point = await evaluate(`(() => {
+        const page=document.querySelector('.question-pane .pdf-page[data-page="${pageNumber}"]');
+        const r=page.getBoundingClientRect();
+        return {x:r.left+r.width*${fraction},y:r.top+r.height*.18};
+      })()`);
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...point });
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: point.x+35, y: point.y+25 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", buttons: 0, clickCount: 1, x: point.x+35, y: point.y+25 });
+    };
+    await drawOnPage(1, .35);
+    await poll('document.querySelector(".question-pane .pdf-handwriting-ink path")', "live cover ink");
     await eventually(async () => {
       try { return JSON.parse(await readFile(join(dir, "cover-ink.json"), "utf8")).strokes.length === 1; } catch { return false; }
     }, "cover autosave");
     assert.deepEqual(await readFile(join(dir, "question.pdf")), pdf);
-    assert.deepEqual(await readFile(join(dir, "cover-thumb.png")), thumb);
-    console.log("PASS pre-analysis drawing, live SVG preview, autosave and unchanged clean PDF/thumbnail");
+    await eventually(async () => !(await preview()).equals(filtered), "ink baked into thumbnail");
+    await poll(imageReady + ' && !document.querySelector(".session-cover-ink")', "composed sidebar preview without duplicate ink");
+    const drawn = await preview();
+    await evaluate(`document.querySelector('.question-pane .pdf-page[data-page="2"]').scrollIntoView()`);
+    await poll('document.querySelector(".question-pane .pdf-page-indicator").textContent.startsWith("2/")', "second page");
+    await eventually(async () => !(await preview()).equals(drawn), "second page replaces cover");
+    await poll(darkCorner, "second page still inverted");
+    const beforeSecondStroke = await preview();
+    await drawOnPage(2, .55);
+    await poll(`document.querySelector('.question-pane .pdf-page[data-page="2"] .pdf-handwriting-ink path')`, "live Page 2 ink");
+    await eventually(async () => !(await preview()).equals(beforeSecondStroke), "Page 2 ink baked into its preview");
+    await evaluate('document.querySelector(".question-pane .pdf-scroll").scrollTop = 0');
+    await eventually(async () => (await preview()).equals(drawn), "Page 1 preview excludes Page 2 ink");
+    await evaluate(`document.querySelector('.pdf-writing-toolbar [aria-keyshortcuts="Control+Z"]').click()`);
+    await eventually(async () => JSON.parse(await readFile(join(dir, "cover-ink.json"), "utf8")).strokes.length === 1, "undo Page 2 stroke");
+    await evaluate(inverted);
+    console.log("PASS filtered previews with independent Page 1 and Page 2 ink, autosave and unchanged clean PDF");
     for (const [width,height] of [[800,600],[1024,540],[1440,900],[1920,1080]]) {
       await send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:false});
       await evaluate("new Promise(r=>setTimeout(r,300))");
@@ -172,8 +206,20 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
       };
       if (width<=360) {
         await scrollAt(geometry.margin, geometry.y+80);
-        await evaluate("document.querySelectorAll('.question-pane .pdf-page')[1].scrollIntoView()");
-        await scrollAt(geometry.x,geometry.y+80);
+        const second = await evaluate(`(() => {
+          const page = document.querySelector('.question-pane .pdf-page[data-page="2"]');
+          page.scrollIntoView({ block: "center", behavior: "instant" });
+          const rect = page.getBoundingClientRect();
+          return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+        })()`);
+        // Finger draw now owns touches on every page, while the margin still scrolls.
+        await drawAt(second.x, second.y);
+        assert.equal(JSON.parse(await readFile(join(dir, "cover-ink.json"), "utf8")).strokes.at(-1).fragment.pageNumber, 2);
+        await evaluate(`document.querySelector(${JSON.stringify(finger)}).click()`);
+        await setFinger(false);
+        await scrollAt(second.x, second.y);
+        await evaluate(`document.querySelector(${JSON.stringify(finger)}).click()`);
+        await setFinger(true);
       }
       const fill = await evaluate(`(() => {
         const viewer=document.querySelector('.question-pane .pdf-viewer');
