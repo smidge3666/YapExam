@@ -14,6 +14,12 @@ it("serves only enabled, safe local assets from a dropped plugin and revokes the
     apiVersion: 1, minAppVersion: version, capabilities: [] }));
   await writeFile(join(dir, "main.js"), "export default {}");
   await writeFile(join(dir, "styles.css"), "");
+  await mkdir(join(dir, "assets"));
+  await writeFile(join(dir, "assets", "data.json"), "[]");
+  await writeFile(join(dir, "data.json"), "private");
+  await writeFile(join(dir, "DATA.JSON"), "private");
+  await writeFile(join(dir, "picture.PNG"), "");
+  await writeFile(join(dir, "icon.SVG"), "<svg/>");
   await symlink(dir, join(dir, "loop"));
   await symlink(join(dir, "main.js"), join(dir, "link.js"));
   const store = new PluginStore(paths, version);
@@ -26,7 +32,10 @@ it("serves only enabled, safe local assets from a dropped plugin and revokes the
   expect(response.headers.get("Content-Type")).toContain("text/javascript");
   expect(await response.text()).toBe("export default {}");
   expect((await get("styles.css")).headers.get("Content-Type")).toContain("text/css");
-  for (const path of ["loop/main.js", "link.js", "main.js?foo", "main.js?rev=2&rev=3", "../test-1/main.js",
+  expect((await get("picture.PNG")).headers.get("Content-Type")).toBe("image/png");
+  expect((await get("icon.SVG")).headers.get("Content-Type")).toBe("image/svg+xml");
+  expect(await (await get("assets/data.json")).text()).toBe("[]");
+  for (const path of ["DATA.JSON", "loop/main.js", "link.js", "main.js?foo", "main.js?rev=2&rev=3", "../test-1/main.js",
     "%2e%2e/test-1/main.js", "a%2fb.js", "data.json", "missing.js", "bad.html"]) expect((await get(path)).ok).toBe(false);
   expect((await get("main.js", "POST")).ok).toBe(false);
   await store.setConfig({ safeMode: true });

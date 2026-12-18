@@ -61,39 +61,54 @@ export function parsePluginZip(bytes: Uint8Array, appVersion: string) {
   const invalid = () => Error("Invalid or unsafe plugin archive.");
   if (bytes.length > ZIP_LIMIT || bytes.length < 22 || u32(0) !== 0x04034b50) throw invalid();
   let end = bytes.length - 22;
-  while (end > 0 && u32(end) !== 0x06054b50) end--;
+  const earliest = Math.max(0, bytes.length - 65557); // Fixed record plus a 16-bit comment.
+  while (end >= earliest && (u32(end) !== 0x06054b50 || end + 22 + u16(end + 20) !== bytes.length)) end--;
+  if (end < earliest) throw invalid();
   const count = u16(end + 10), central = u32(end + 16);
-  if (!end || end + 22 + u16(end + 20) !== bytes.length || u32(end + 4) ||
-      count !== u16(end + 8) || count > 200 || central + u32(end + 12) !== end) throw invalid();
+  if (u32(end + 4) || count !== u16(end + 8) || count > 200 ||
+      central > end || central + u32(end + 12) !== end) throw invalid();
   const files = new Map<string, Uint8Array>(), seen = new Set<string>();
   let offset = central, total = 0;
   for (let i = 0; i < count; i++) {
+    if (offset + 46 > end || u32(offset) !== 0x02014b50) throw invalid();
+    const os = u16(offset + 4) >>> 8;
     const flags = u16(offset + 8), method = u16(offset + 10), checksum = u32(offset + 16);
     const size = u32(offset + 20), length = u32(offset + 24), nameLength = u16(offset + 28);
-    const kind = u32(offset + 38) >>> 28, local = u32(offset + 42);
-    const name = decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
+    const kind = os === 3 || os === 19 ? u32(offset + 38) >>> 28 : 0;
+    const local = u32(offset + 42);
+    const nameEnd = offset + 46 + nameLength;
+    const next = nameEnd + u16(offset + 30) + u16(offset + 32);
+    if (!nameLength || next > end || local + 30 > central || u32(local) !== 0x04034b50 ||
+        u16(local + 26) !== nameLength || u16(local + 8) !== method || u16(local + 6) !== flags) throw invalid();
+    const start = local + 30 + nameLength + u16(local + 28);
+    if (start + size > central) throw invalid();
+    const name = decode(bytes.subarray(offset + 46, nameEnd));
     const directory = name.endsWith("/");
     const path = directory ? name.slice(0, -1) : name;
     assetSegments(path);
-    const start = local + 30 + nameLength + u16(local + 28);
     total += length;
-    if (u32(offset) !== 0x02014b50 || u32(local) !== 0x04034b50 || flags & 1 ||
-        method !== 0 && method !== 8 || u16(local + 8) !== method || u16(local + 26) !== nameLength ||
+    if (flags & 1 || method !== 0 && method !== 8 ||
         decode(bytes.subarray(local + 30, local + 30 + nameLength)) !== name ||
         seen.has(path.toLowerCase()) || (kind && kind !== (directory ? 4 : 8)) ||
-        directory && length || total > ASSET_LIMIT || length > 200 * size ||
-        start + size > central || method === 0 && length !== size) throw invalid();
+        directory && length || total > ASSET_LIMIT || (length > 64 * 1024 && length > 200 * size) ||
+        method === 0 && length !== size) throw invalid();
     seen.add(path.toLowerCase());
     const raw = bytes.subarray(start, start + size);
-    const data = method === 0 ? raw : inflateSync(raw, { out: new Uint8Array(length + 1) });
+    let data: Uint8Array;
+    try { data = method === 0 ? raw : inflateSync(raw, { out: new Uint8Array(length + 1) }); }
+    catch { throw invalid(); }
     if (data.length !== length || crc32(data) !== checksum) throw invalid();
     if (!directory) files.set(path, data);
-    offset += 46 + nameLength + u16(offset + 30) + u16(offset + 32);
+    offset = next;
   }
   if (offset !== end) throw invalid();
   if (!files.has("manifest.json")) {
     const first = files.keys().next().value?.split("/")[0] + "/";
-    if ([...seen].some(path => path !== first.slice(0, -1).toLowerCase() && !path.startsWith(first.toLowerCase()))) throw invalid();
+    for (const path of seen) {
+      if (path === first.slice(0, -1).toLowerCase()) continue;
+      if (!path.startsWith(first.toLowerCase())) throw invalid();
+      assetSegments(path.slice(first.length));
+    }
     for (const [path, data] of [...files]) {
       if (!path.startsWith(first)) throw invalid();
       files.delete(path);

@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { DiscoveredPlugin, PluginImport, PluginsConfig, PluginsConfigPatch, PluginsHostSnapshot } from "@shared/plugin-ipc.js";
-import { newId, writeJsonAtomic } from "./fs.js";
+import { newId, writeJsonAtomic, writeTextAtomic } from "./fs.js";
 import { assertPluginId, pluginAssetPath, pluginDataFile, pluginDir, pluginBackup, pluginStage, pluginStat,
   stagedFile, PLUGIN_ID_PATTERN, type AppPaths } from "./paths.js";
 import { ASSET_LIMIT, MANIFEST_LIMIT, parsePluginManifest, parsePluginZip, ZIP_LIMIT } from "./plugin-zip.js";
@@ -173,13 +173,16 @@ export class PluginStore {
       const json = JSON.stringify(data, function(key, value) {
         const item = this[key];
         if (typeof item === "number" && !Number.isFinite(item) ||
-            item && typeof item === "object" && !Array.isArray(item) && Object.getPrototypeOf(item) !== Object.prototype ||
-            ["undefined", "bigint", "symbol", "function"].includes(typeof item)) throw Error("Expected JSON data.");
+            item && typeof item === "object" && ((!Array.isArray(item) && Object.getPrototypeOf(item) !== Object.prototype) ||
+              Object.getOwnPropertySymbols(item).length || typeof item.toJSON === "function") ||
+            item === undefined && Array.isArray(this) ||
+            ["bigint", "symbol", "function"].includes(typeof item)) throw Error("Expected JSON data.");
         return value;
       }, 2);
+      if (json === undefined) throw Error("Expected JSON data.");
       if (Buffer.byteLength(json) + 1 > DATA_LIMIT) throw Error("Plugin data exceeds 2 MiB.");
       await this.directory(id);
-      await writeJsonAtomic(pluginDataFile(this.paths, id), JSON.parse(json));
+      await writeTextAtomic(pluginDataFile(this.paths, id), json + "\n");
       return { ok: true as const };
     });
   }

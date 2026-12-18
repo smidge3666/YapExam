@@ -29,9 +29,9 @@ class PluginAssetBridge(private val context: Context) {
             if (config.opt("thirdPartyEnabled") != true || config.opt("safeMode") != false ||
                 config.getJSONObject("enabled").opt(id) != true || config.getJSONObject("crashDisabled").has(id)) return deny()
             val parts = path.split('/').map { Uri.decode(it) }
-            if (parts.any { it.equals("data.json", true) || ':' in it }) return deny()
+            if (parts.first().equals("data.json", true) || parts.any { ':' in it }) return deny()
             val asset = workspaceFile(context, "plugins", id, *parts.toTypedArray())
-            val mime = types[asset.extension] ?: return deny()
+            val mime = types[asset.extension.lowercase()] ?: return deny()
             if (!asset.isFile || asset.length() > 25 * 1024 * 1024) return deny()
             val encoding = if (mime.startsWith("text/") || mime == "application/json") "utf-8" else null
             WebResourceResponse(mime, encoding, 200, "OK", headers, asset.inputStream())

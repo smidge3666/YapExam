@@ -17,7 +17,7 @@ export async function servePluginAsset(store: PluginStore, request: Pick<Request
       if (name.includes("/")) throw Error();
       return name;
     }).join("/");
-    const mime = types.get(/\.([a-z0-9]+)$/.exec(relative)?.[1] ?? "");
+    const mime = types.get(/\.([a-z0-9]+)$/i.exec(relative)?.[1]?.toLowerCase() ?? "");
     if (!mime) throw Error();
     const bytes = await store.asset(match[1]!, relative);
     return new Response(new Uint8Array(bytes), { headers: { ...headers, "Content-Type": mime } });

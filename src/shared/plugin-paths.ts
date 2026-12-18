@@ -7,8 +7,8 @@ export function assertPluginId(id: string): string {
 
 export function assetSegments(path: string): string[] {
   const parts = path.split("/");
-  if (path.length > 1024 || parts.some(part =>
+  if (path.length > 1024 || parts[0]?.toLowerCase() === "data.json" || parts.some(part =>
     !part || part === "." || part === ".." || /[\\\x00-\x1f:*?"<>|]|[. ]$/.test(part) ||
-    /^(data\.json|con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part))) throw Error("Invalid plugin asset path.");
+    /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part))) throw Error("Invalid plugin asset path.");
   return parts;
 }

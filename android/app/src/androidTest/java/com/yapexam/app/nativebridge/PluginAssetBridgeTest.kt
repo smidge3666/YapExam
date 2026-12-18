@@ -6,11 +6,8 @@ import android.net.Uri
 import android.webkit.WebResourceRequest
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import java.io.File
 import java.nio.file.Files
-import org.junit.After
 import org.junit.Assert.*
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -49,6 +46,17 @@ class PluginAssetBridgeTest {
             assertEquals(404, status("main.js"))
             config.writeText(enabled)
             assertEquals(200, status("main.js?rev=1"))
+            workspaceFile(context, "plugins", "abc", "DATA.JSON").writeText("private")
+            assertEquals(404, status("DATA.JSON"))
+            val bundled = workspaceFile(context, "plugins", "abc", "assets", "data.json")
+            check(bundled.parentFile!!.mkdirs())
+            bundled.writeText("[]")
+            assertEquals(200, status("assets/data.json"))
+            for ((name, mime) in mapOf("icon.PNG" to "image/png", "icon.SVG" to "image/svg+xml")) {
+                workspaceFile(context, "plugins", "abc", name).writeText("")
+                val response = bridge.intercept(Request(url + name))!!
+                response.data.use { assertEquals(mime, response.mimeType) }
+            }
             assertEquals(404, status("main.js", "POST"))
             assertEquals(404, status("main.js?other=1"))
             assertEquals(404, status("%2e%2e/abc/main.js"))
