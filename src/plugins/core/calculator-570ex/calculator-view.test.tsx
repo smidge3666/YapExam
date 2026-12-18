@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PluginContext } from "@shared/plugin-sdk.js";
 import calculator from "./index.js";
+import { calculatorKey } from "./ui/calculator-view.js";
 import { Calculator } from "./calculator.js";
 import { functions, numbers, type Key } from "./ui/keypad.js";
 
@@ -45,6 +46,68 @@ describe("570EX keypad", () => {
     expect(next.history).toHaveLength(2);
     next.press(["▲"]); next.press(["▲"]); next.press(["="]);
     expect(next.output).toBe("1/3");
+  });
+  it("recovers from an unreadable file and incompatible fields without blocking registration", async () => {
+    const { api, ctx } = fixture();
+    api.storage.load = async () => JSON.parse("{");
+    await calculator.onload(api);
+    expect(ctx.ui.registerPaperTab).toHaveBeenCalledOnce();
+    const fresh = fixture();
+    for (const data of [null, {}, { prefs: null, history: {}, memory: "{" }]) {
+      await fresh.api.storage.save(data);
+      await fresh.calc.restore();
+      expect(fresh.calc.prefs).toEqual({ angle: "Deg", display: "Norm1", digits: 3, mixed: false });
+      expect(fresh.calc.history).toEqual([]);
+      expect(fresh.calc.memory).toEqual({});
+    }
+  });
+  it("keeps valid preferences, rows and registers when neighboring entries are malformed", async () => {
+    const { calc, api, press } = fixture();
+    const valid = { tree: ["4"], result: "4" };
+    await api.storage.save({
+      prefs: { angle: "Rad", display: 2, mixed: true, digits: 500 },
+      history: [null, valid, { tree: [{ kind: "fraction", fields: [[]] }], result: "1" },
+        { tree: [{ kind: "power", fields: [[null]] }], result: "1" }],
+      memory: JSON.stringify({ A: { value: 1, exact: { n: "bad", d: "2", factor: 1 } },
+        B: { value: 0, exact: { n: "1", d: "0", factor: 1 } }, Ans: { value: 3 } }),
+    });
+    await calc.restore();
+    expect(calc.prefs).toEqual({ angle: "Rad", display: "Norm1", digits: 3, mixed: true });
+    expect(calc.history).toEqual([valid]);
+    expect(calc.memory).toEqual({ Ans: { value: 3 } });
+    press("▲", "=");
+    expect(calc.output).toBe("4");
+  });
+  it("evaluates the current expression again except for memory operations", () => {
+    const { calc, press } = fixture();
+    press("Ans", "+", "1", "=", "=", "CALC", "≈");
+    expect(calc.output).toBe("4");
+    press("STO", "(−)", "M+", "M+");
+    expect(calc.memory.A?.value).toBe(4);
+    expect(calc.memory.M?.value).toBe(8);
+    press("AC", "sin", "3", "0", ")", "=");
+    expect(calc.output).toBe("1/2");
+    calc.prefs.angle = "Rad";
+    press("=");
+    expect(calc.result?.value).toBeCloseTo(Math.sin(30));
+  });
+  it("keeps exponential keys separate and groups the mantissa before division", () => {
+    const { calc, press } = fixture();
+    press("2", "SHIFT", "log", "3", "=");
+    expect(calc.output).toBe("2000");
+    press("AC", "2", "SHIFT", "ln", "3", "=");
+    expect(calc.result?.value).toBeCloseTo(2 * Math.E ** 3);
+    press("AC", "1", "÷", "2", "×10ˣ", "3", "=");
+    expect(calc.output).toBe("1/2000");
+    press("AC", "1", "2", "° ′ ″", "3", "0", "° ′ ″", "=");
+    expect(calc.output).toBe("25/2");
+  });
+  it("leaves Enter and Space to the focused button and evaluates Enter at the root", () => {
+    const currentTarget = {}, target = { closest: (selector: string) => selector === "button" };
+    const event = { currentTarget, target, key: "Enter" };
+    expect(calculatorKey(event as unknown as KeyboardEvent)).toBeUndefined();
+    expect(calculatorKey({ ...event, key: " " } as unknown as KeyboardEvent)).toBeUndefined();
+    expect(calculatorKey({ ...event, target: currentTarget } as KeyboardEvent)).toBe("=");
   });
   it("uses one-shot SHIFT functions and inserts only when asked", () => {
     const { calc, ctx, press } = fixture();

@@ -4,14 +4,16 @@ export type Expr = { type: "atom"; text: string } | { type: "operation"; name: s
 const operation = (name: string, ...args: Expr[]): Expr => ({ type: "operation", name, args });
 const atom = (text: string): Expr => ({ type: "atom", text });
 const operators = new Map(Object.entries({ "+": 1, "-": 1, "*": 2, "/": 2, nCr: 3, nPr: 3, "^": 6, "ⁿ√": 6 }));
-const token = /(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?|RanInt#|Ran#|PreAns|Ans|nCr|nPr|Abs|[A-FMxy]|[a-z]+|⁻¹|ⁿ√|[π√∛()+*/^!²³%,°′″-]/y;
+const token = /(?:\d+\.?\d*|\.\d+)|RanInt#|Ran#|PreAns|Ans|nCr|nPr|Abs|[A-FMxye]|[a-z]+|⁻¹|ⁿ√|[π√∛()+*/^!²³%,°′″-]/y;
 
 /** Pratt parser. Prefix minus binds below powers, juxtaposition above division. */
 export function parse(input: string): Expr {
   if (input.length > 2048) fail("Stack");
-  const text = input.replace(/−/g, "-").replace(/×/g, "*").replace(/÷/g, "/")
+  // The scientific key joins the mantissa and scale by juxtaposition, above division.
+  const text = input.replace(/−/g, "-").replace(/×10\^/g, "(10)^").replace(/×/g, "*").replace(/÷/g, "/")
     .replace(/(\d+)\s+(\d+)\/(\d+)/g, "mixed($1,$2,$3)")
-    .replace(/(\d+)°(\d+)[′'](\d+(?:\.\d+)?)[″"]/g, "dms($1,$2,$3)")
+    .replace(/(\d+)°(\d+)[°′'](\d+(?:\.\d+)?)[°″"]/g, "dms($1,$2,$3)")
+    .replace(/(\d+)°(\d+)[°′']/g, "dms($1,$2,0)")
     .replace(/(sin|cos|tan|sinh|cosh|tanh)⁻¹/g, "a$1");
   const tokens: string[] = [];
   for (let i = 0; i < text.length;) {

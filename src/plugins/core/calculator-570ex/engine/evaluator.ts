@@ -48,8 +48,9 @@ function calculate(name: string, values: Value[], angle: Angle): Value {
   if (name === "mixed" || name === "dms") {
     if (values.length !== 3) fail("Argument");
     const last = values[2]!;
-    return add(a, name === "mixed" ? multiply(b, last, true) :
-      add(multiply(b, integer(60), true), multiply(last, integer(3600), true)));
+    const part = name === "mixed" ? multiply(b, last, true) :
+      add(multiply(b, integer(60), true), multiply(last, integer(3600), true));
+    return add(a, part, x < 0 ? -1 : 1);
   }
   if (name === "log" && values.length === 2) {
     if (x <= 0 || x === 1 || y <= 0) fail();

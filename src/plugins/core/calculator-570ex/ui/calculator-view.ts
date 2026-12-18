@@ -39,6 +39,13 @@ export function mountSettings(calc: Calculator): Mount {
   return el => calc.subscribe(() => el.replaceChildren(setup(calc, true)));
 }
 
+export function calculatorKey(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+  if ((event.key === "Enter" || event.key === " ") && event.target !== event.currentTarget &&
+      (event.target as Element)?.closest("button")) return;
+  return keyboard[event.key] ?? (/^[0-9+().,%!=]$/.test(event.key) ? event.key : undefined);
+}
+
 export function mountCalculator(calc: Calculator): Mount {
   return el => {
     const root = element("section", "ex-calculator");
@@ -80,8 +87,7 @@ export function mountCalculator(calc: Calculator): Mount {
     el.append(root);
 
     root.onkeydown = event => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
-      const action = keyboard[event.key] ?? (/^[0-9+().,%!=]$/.test(event.key) ? event.key : undefined);
+      const action = calculatorKey(event);
       if (!action) return;
       event.preventDefault();
       event.stopPropagation();

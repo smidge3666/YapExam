@@ -1,7 +1,7 @@
 import type { PluginContext } from "@shared/plugin-sdk.js";
-import { Editor, serialize, type History, type Row, type Structure } from "./engine/editor.js";
+import { Editor, serialize, validHistory, type History, type Row, type Structure } from "./engine/editor.js";
 import { evaluate, registers, remember, type Angle, type Memory, type Register } from "./engine/evaluator.js";
-import { defaultFormat, dms, format, integer, type Format, type Value } from "./engine/rational.js";
+import { defaultFormat, dms, format, integer, rational, type Format, type Value } from "./engine/rational.js";
 import type { Key } from "./ui/keypad.js";
 
 type Preferences = Format & { angle: Angle };
@@ -13,6 +13,28 @@ const templates = new Map<string, Structure>([
 const unary = ["sin", "cos", "tan", "sin⁻¹", "cos⁻¹", "tan⁻¹", "sinh", "cosh", "tanh",
   "asinh", "acosh", "atanh", "Abs", "log", "ln", "RanInt#", "dms"];
 const symbols: Record<string, string> = { "x⁻¹": "⁻¹", "x²": "²", "x³": "³", "(−)": "−" };
+
+function restoreMemory(text: string): Memory {
+  const memory: Memory = {};
+  if (typeof text !== "string") return memory;
+  let saved;
+  try { saved = JSON.parse(text); } catch { return memory; }
+  for (const key of registers) {
+    const item = saved?.[key];
+    if (!Number.isFinite(item?.value)) continue;
+    if (item.exact === undefined) {
+      memory[key] = { value: item.value };
+      continue;
+    }
+    const { n, d, factor } = item.exact ?? {};
+    if (typeof n !== "string" || !/^-?\d{1,100}$/.test(n) ||
+        typeof d !== "string" || !/^[1-9]\d{0,99}$/.test(d) ||
+        !(factor === "π" || Number.isSafeInteger(factor) && factor > 0 && factor <= 1e8)) continue;
+    const value = rational(BigInt(n), BigInt(d), factor);
+    if (value.value === item.value) memory[key] = value;
+  }
+  return memory;
+}
 
 export class Calculator {
   readonly editor = new Editor();
@@ -28,11 +50,18 @@ export class Calculator {
 
   constructor(private ctx: PluginContext) {}
   async restore() {
-    const saved = await this.ctx.storage.load<Saved>();
-    if (!saved) return;
-    this.prefs = saved.prefs;
-    this.history = saved.history;
-    this.memory = JSON.parse(saved.memory, (key, value) => key === "n" || key === "d" ? BigInt(value) : value);
+    let saved: Saved | null;
+    try { saved = await this.ctx.storage.load<Saved>(); } catch { saved = null; }
+    const prefs = saved?.prefs;
+    this.prefs = { ...defaultFormat, angle: "Deg" };
+    if (prefs) {
+      if (["Deg", "Rad", "Grad"].includes(prefs.angle)) this.prefs.angle = prefs.angle;
+      if (["Norm1", "Norm2", "Fix", "Sci"].includes(prefs.display)) this.prefs.display = prefs.display;
+      if (Number.isInteger(prefs.digits) && prefs.digits >= 0 && prefs.digits <= 9) this.prefs.digits = prefs.digits;
+      if (typeof prefs.mixed === "boolean") this.prefs.mixed = prefs.mixed;
+    }
+    this.history = Array.isArray(saved?.history) ? saved.history.slice(0, 30).filter(validHistory) : [];
+    this.memory = restoreMemory(saved?.memory ?? "");
   }
   subscribe(fn: () => void) {
     this.listeners.add(fn);
@@ -57,6 +86,7 @@ export class Calculator {
   }
   get text() { return this.output || serialize(this.editor.tree); }
   private calculate(target?: Register | "M+" | "M-") {
+    if (!target) this.result = undefined;
     const result = this.result ?? (this.editor.tree.length ?
       evaluate(serialize(this.editor.tree), this.prefs.angle, this.memory) : this.memory.Ans ?? integer(0));
     remember(this.memory, result, target);
@@ -150,7 +180,7 @@ export class Calculator {
     const editor = this.editor;
     if (this.result) {
       editor.reset();
-      if (["+", "−", "×", "÷", "x^□", "x²", "x³", "x⁻¹", "%", "!", "nCr", "nPr"].includes(key)) editor.input("Ans");
+      if (["+", "−", "×", "÷", "×10ˣ", "x^□", "x²", "x³", "x⁻¹", "%", "!", "nCr", "nPr"].includes(key)) editor.input("Ans");
       this.result = undefined;
     }
     this.override = "";

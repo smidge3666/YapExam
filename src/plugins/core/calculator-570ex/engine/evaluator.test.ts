@@ -12,8 +12,16 @@ it.each([
   ["6!", "720"], ["5×10^3", "5000"], ["3ⁿ√(-8)", "-2"], ["∛27", "3"],
   ["log(2,8)", "3"], ["log(100)", "2"], ["ln(e)", "1"], ["Abs(-5)", "5"],
   ["asinh(sinh(1))", "1"], ["acosh(cosh(2))", "2"], ["atanh(tanh(1))", "1"],
+  ["mixed(-2,1,3)", "-7/3"], ["dms(-12,30,0)", "-25/2"], ["12°30°", "25/2"], ["12°30°15°", "3001/240"],
   ["12°30′0″", "25/2"], ["RanInt#(3,3)", "3"], ["1/2π", "0.1591549431"],
 ])("evaluates %s", (input, output) => expect(format(evaluate(input))).toBe(output));
+
+it("lexes Euler's number separately from digits, variables and functions", () => {
+  expect(evaluate("2e+3").value).toBeCloseTo(2 * Math.E + 3);
+  expect(evaluate("2e-1").value).toBeCloseTo(2 * Math.E - 1);
+  expect(evaluate("ex", "Deg", { x: rational(3n) }).value).toBeCloseTo(Math.E * 3);
+  expect(evaluate("esin(30)").value).toBeCloseTo(Math.E / 2);
+});
 
 it("converts angle modes and display formats", () => {
   expect(format(evaluate("sin(π/2)", "Rad"))).toBe("1");

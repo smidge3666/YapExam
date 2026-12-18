@@ -1,13 +1,27 @@
-export type Structure = "fraction" | "mixed" | "power" | "sqrt" | "cbrt" | "root" | "log";
+const arity = { fraction: 2, mixed: 3, power: 1, sqrt: 1, cbrt: 1, root: 2, log: 2 };
+export type Structure = keyof typeof arity;
 export type Node = string | { kind: Structure; fields: Row[] };
 export type Row = Node[];
 type Cursor = { row: Row; offset: number };
 export type Layer = "SHIFT" | "ALPHA" | "STO" | "RCL" | null;
 export type History = { tree: Row; result: string };
 
+export function validHistory(entry: History): boolean {
+  let remaining = 256;
+  const validRow = (row: Row, depth: number): boolean => depth <= 64 && Array.isArray(row) && row.every(node => {
+    if (--remaining < 0) return false;
+    if (typeof node === "string") return node.length <= 32;
+    return node && typeof node.kind === "string" && Object.hasOwn(arity, node.kind) &&
+      Array.isArray(node.fields) && node.fields.length === arity[node.kind] &&
+      node.fields.every(field => validRow(field, depth + 1));
+  });
+  return typeof entry?.result === "string" && entry.result.length <= 256 && validRow(entry.tree, 0);
+}
+
 export function serialize(row: Row): string {
   return row.map(node => {
-    if (typeof node === "string") return node;
+    // The 10ˣ key inserts one base token. Keep it separate from preceding digits.
+    if (typeof node === "string") return node === "10" ? "(10)" : node;
     const [a, b, c] = node.fields.map(serialize);
     switch (node.kind) {
       case "fraction": return "((" + a + ")/(" + b + "))";
@@ -51,8 +65,7 @@ export class Editor {
   template(kind: Structure) {
     if (this.positions().length >= 256) return;
     const { row, offset } = this.cursor;
-    const count = kind === "mixed" ? 3 : ["power", "sqrt", "cbrt"].includes(kind) ? 1 : 2;
-    const fields: Row[] = Array.from({ length: count }, () => []);
+    const fields: Row[] = Array.from({ length: arity[kind] }, () => []);
     // Wrap the preceding operand when the fraction key follows a number.
     let start = offset;
     if (kind === "fraction") {
