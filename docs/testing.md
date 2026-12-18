@@ -28,6 +28,10 @@ npm run build
 
 Do not run a dependency installation or live provider tests as part of a documentation-only change. Use the existing pinned installation where available. Full application rebuilds are not required for documentation-only edits.
 
+### Browser event listener tests on Node
+
+The focused Escape, touch-ink and pinch suites use a browser-style event target for teardown tests. It normalizes the capture option on Node 22/24 without changing which listeners are removed. Real browser interaction checks still use native events.
+
 ## Offline session usability
 
 After generating fixtures and building, run the [session usability smoke](../scripts/session-usability-offline.mjs):
