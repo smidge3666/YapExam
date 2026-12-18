@@ -53,6 +53,8 @@ async function settleFailure(tx: Tx, input: GradeAttempt, code: GradeCode, revie
   cell.reviewReason = code === E.GRADE_REVIEW ? reviewReason ?? null : null;
   return { status: uncertain ? "uncertain" : "failed", code };
 }
+const MISSING_CHOICE_KEY = "No unique, verified answer key for this question.";
+
 type Candidate = { identity: GradeIdentity; links: DiagramLink[]; pageKeys: string[] } &
   ({ plan: PreparedGrading; local?: never } | { local: Omit<StoredGrade, "committedAt">; plan?: never });
 type Live = {
@@ -462,7 +464,7 @@ export class GradeService {
   constructor(private readonly deps: {
     ids: { subjectId: string; sessionId: string }; harness: Harness; conversationId: ConversationId; host: GradeHost;
     available(): boolean; canStart(): boolean; stale(): Promise<boolean>; sourcesCurrent(manifest: ManifestDoc): Promise<boolean>; resolve(runId: string, links: DiagramLink[], signal: AbortSignal): Promise<LinkedDiagram[]>;
-    notify(code: GradeCode, uncertain: boolean, unitId?: string): void;
+    notify(code: GradeCode, uncertain: boolean, printedLabel?: string | null, localChoiceReview?: string): void;
   }) {}
   #capturing?: Promise<Map<string, number>>;
   get capturingTargets() { return this.#capturing; }
@@ -482,9 +484,9 @@ export class GradeService {
     return a && a.input.attemptId === input.attemptId && input.epoch === this.#epoch &&
       gradeKey(a.input) === gradeKey(input) && !this.#closing ? a.live : undefined;
   }
-  #notice(code: GradeCode, uncertain = false, unitId?: string) {
+  #notice(code: GradeCode, uncertain = false, unit?: GradableUnit, localChoiceReview?: string) {
     log.warn("grading.failure", "Grading did not complete", { ...this.deps.ids, code, status: uncertain ? "uncertain" : "failed" });
-    this.deps.notify(code, uncertain, unitId);
+    this.deps.notify(code, uncertain, unit?.printedUnitId, localChoiceReview);
   }
   #check() { requireGrade(!this.#closing && !this.#unsafe && this.deps.available()); }
   async #manifest(runId: string, tx?: Tx) {
@@ -556,7 +558,7 @@ export class GradeService {
           !choice.options.every(o => isChoice(o.id) && o.sources.length) ||
           (!isDirectChoiceKey(unit) && (unit.manualScheme || unit.manualQuestion || !choice.options.length ||
             !unit.schemeRegions?.some(r => r.fragmentId === choice.key!.source))))
-        throw new GradeFault(E.GRADE_REVIEW, undefined, "No unique, verified answer key for this question.");
+        throw new GradeFault(E.GRADE_REVIEW, undefined, MISSING_CHOICE_KEY);
       if (answer.inputBasis !== "choice" || answer.choiceRevision !== choiceAnswerRevision(unit) ||
           !isChoice(answer.finalText) || !availableChoices(choice).includes(answer.finalText))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "Check your selection against the current question.");
@@ -727,7 +729,13 @@ export class GradeService {
         try { candidate = await this.#candidate(paper, unit, JSON.parse(JSON.stringify(answer)) as StoredAnswer); }
         catch (error) {
           if (!(error instanceof GradeFault)) throw error;
-          if (error.code !== E.GRADE_UNCONFIRMED) this.#notice(error.code, false, unit.unitId);
+          if (error.code !== E.GRADE_UNCONFIRMED) {
+            // Local MCQ rejection has no grader response. Report its existing
+            // deterministic review reason rather than attributing it to a model.
+            const reason = error.code === E.GRADE_REVIEW ? error.reviewReason : undefined;
+            this.#notice(error.code, false, unit, reason === MISSING_CHOICE_KEY
+              ? `${reason} Open “View / fix answer scheme” to check the key.` : reason);
+          }
           continue;
         }
         requireGrade(candidate.local);
@@ -794,7 +802,7 @@ export class GradeService {
       try { candidate = await this.#candidate(paper, unit, answer); }
       catch (error) {
         const code = failure(error);
-        if (code !== E.GRADE_UNCONFIRMED) this.#notice(code, false, unit.unitId);
+        if (code !== E.GRADE_UNCONFIRMED) this.#notice(code, false, unit);
         continue;
       }
       const i = candidate.identity;
@@ -839,7 +847,7 @@ export class GradeService {
           return { blocked: false as const, taskId };
         }, ctx);
         if (!admission) continue;
-        if (admission.blocked) { this.#notice(admission.code, admission.uncertain, unit.unitId); continue; }
+        if (admission.blocked) { this.#notice(admission.code, admission.uncertain, unit); continue; }
         const admittedAt = Date.now();
         live.report("admit", { imageCount: candidate.links.length });
         // waitForTask enables scheduling. Only this explicit start path can authorize a live grader.
@@ -861,7 +869,7 @@ export class GradeService {
           // stays ungraded; its row is derived without the old receipt.
           const superseded = code === E.GRADE_STALE &&
             (await this.#h.snapshot(AnswerDoc, answerKey(unit), ctx))?.current?.revision !== expected;
-          if (!superseded) this.#notice(code, uncertain, unit.unitId);
+          if (!superseded) this.#notice(code, uncertain, unit);
         }
       } finally { this.#active = undefined; }
     }

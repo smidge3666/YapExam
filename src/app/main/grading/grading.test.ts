@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { SessionAnalysisService } from "../analysis/session-analysis.js";
+import { SessionAnalysisService, gradingNoticeTitle, gradingReviewNotice } from "../analysis/session-analysis.js";
 import { AnalysisManifestDoc, PageAnalysisDoc } from "../analysis/analysis-docs.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
 import { pageDocKey } from "../analysis/run-manifest.js";
@@ -1074,6 +1074,8 @@ describe("5b pinned SQLite grading lifecycle", () => {
     f.setRaw(JSON.stringify({status:"needs_review",reason:"PRIVATE_REVIEW_REASON"}));
     const result=await f.grading().startUnit(ids.runId,"1(a)",1);
     expect(result.rows[0]).toMatchObject({state:"failed",code:E.GRADE_REVIEW,grade:null,reviewReason:"PRIVATE_REVIEW_REASON"});
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Grading incomplete/),
+      "Your answer is saved. The marking scheme and answer need review before marks can be awarded.", "warning");
     await f.reopen();
     expect((await f.grading().state(ids.runId)).rows[0]).toMatchObject({state:"failed",code:E.GRADE_REVIEW,grade:null,reviewReason:"PRIVATE_REVIEW_REASON"});
     expect(f.requests).toHaveLength(1);
@@ -1714,9 +1716,37 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.notify).not.toHaveBeenCalled();
     const result = await f.grading().start(ids.runId);
     expect(result.rows).toMatchObject([{ unitId, grade: null, code: E.GRADE_REVIEW }]);
-    expect(f.notify).toHaveBeenCalledExactlyOnceWith("Grading incomplete: " + unitId, expect.stringContaining("review"), "warning");
+    expect(choice!.printedUnitId).toBe("1");
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith("Grading incomplete: 1",
+      "Your answer is saved. No unique, verified answer key for this question. Open “View / fix answer scheme” to check the key.", "warning");
     expect(f.requests).toHaveLength(0);
   });
+  it.each([undefined, null, "   "])("uses a generic title for a missing printed label (%j)", label => {
+    expect(gradingNoticeTitle(label)).toBe("Grading incomplete");
+    expect(gradingNoticeTitle("  4  ")).toBe("Grading incomplete: 4");
+    expect(gradingReviewNotice()).not.toMatch(/grader|check the key/i);
+  });
+
+  it("reports a stale MCQ selection without sending the student to repair a verified key", async () => {
+    const f = await durableSetup();
+    const unitId = await seedVerifiedUnit(f, "objective", { keyed: true });
+    const [choice] = await f.service().readUnits(ids.subjectId, ids.sessionId);
+    const voice = f.service().voice(ids.subjectId, ids.sessionId);
+    await voice.saveChoice({ identity: {}, live: () => true, send: vi.fn() },
+      { ...ids, unitId, choice: "B", structureRevision: choice!.structureRevision!, expectedRevision: 0, submissionId: "mcq-stale" });
+    await f.harness.commit(async tx => {
+      const address = { ...ids, unitId };
+      const doc = await tx.doc(AnswerDoc, answerKey(address), address);
+      if (!doc.current) throw new Error("Missing fixture answer");
+      doc.current = { ...doc.current, choiceRevision: "stale-fixture-revision" };
+    }, ctx);
+    f.notify.mockClear();
+    expect((await f.grading().start(ids.runId)).rows[0]?.grade).toBeNull();
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith("Grading incomplete: 1",
+      "Your answer is saved. Check your selection against the current question.", "warning");
+    expect(f.requests).toHaveLength(0);
+  });
+
   it("passes verified full pages without crop or trim through the raster broker", async () => {
     const f = await durableSetup();
     const target = await seedVerifiedUnit(f, "subjective");
