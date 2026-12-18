@@ -118,10 +118,16 @@ export class Calculator {
       return;
     }
     if (this.setup) {
+      const page = this.setup.page;
       const action = this.setup.press(face, this.prefs);
       if (action !== "open") this.setup = undefined;
-      if (action === "save") void this.save();
-      else this.render();
+      if (action === "save") {
+        if (page !== "Angle") {
+          this.override = "";
+          this.decimal = false;
+        }
+        void this.save();
+      } else this.render();
       return;
     }
     if (face === "SHIFT" || face === "ALPHA") {

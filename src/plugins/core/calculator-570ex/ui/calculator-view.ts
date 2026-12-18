@@ -65,6 +65,10 @@ export function calculatorKey(event: KeyboardEvent) {
   return keyboard[event.key] ?? (/^[0-9+().,%!=]$/.test(event.key) ? event.key : undefined);
 }
 
+export function keepActionFocus(detail: number, button: Element, focusInside: boolean) {
+  return detail === 0 && focusInside && !!button.closest(".ex-actions");
+}
+
 function keyFace(face: string) {
   const cap = element("span", "ex-face", face === "." ? "•" : face);
   if (face === "□/□") {
@@ -83,11 +87,13 @@ export function mountCalculator(calc: Calculator): Mount {
     root.tabIndex = 0;
     const shell = element("div", "ex-shell"), front = element("div", "ex-front");
     const badge = element("div", "ex-badge");
-    badge.append(element("strong", "", "CASIO"), element("i", "", "fx-570EX"), element("span", "", "CLASSWIZ"));
+    badge.append(element("strong", "", "YAPEXAM"), element("i", "", "570EX"), element("span", "", "SCIENTIFIC"));
     const bezel = element("div", "ex-bezel"), lcd = element("div", "ex-lcd");
     const status = element("div", "ex-status"), input = element("div", "ex-input"), output = element("output", "ex-output");
     const actions = element("div", "ex-actions"), message = element("div", "ex-message");
     message.setAttribute("role", "status");
+    const unit = element("b", ""), indicator = element("span", ""), mode = element("span", "");
+    status.append(unit, indicator, message, mode);
     lcd.append(status, input, output);
     bezel.append(lcd);
     const copy = button("Copy", async () => {
@@ -133,7 +139,10 @@ export function mountCalculator(calc: Calculator): Mount {
       calc.press([action]);
     };
     root.onclick = event => {
-      if ((event.target as Element).closest("button")) root.focus({ preventScroll: true });
+      const button = (event.target as Element).closest("button");
+      if (button && !keepActionFocus(event.detail, button, root.contains(document.activeElement))) {
+        root.focus({ preventScroll: true });
+      }
     };
     const dispose = calc.subscribe(() => {
       const layer = calc.editor.layer;
@@ -146,15 +155,20 @@ export function mountCalculator(calc: Calculator): Mount {
       menu.hidden = !calc.menu;
       fn.inert = num.inert = !!calc.menu;
       menu.replaceChildren();
+      lcd.querySelector(".ex-screen")?.remove();
+      status.hidden = input.hidden = output.hidden = !!calc.setup;
       if (calc.setup) {
-        lcd.replaceChildren(setupScreen(calc, calc.setup));
+        lcd.append(setupScreen(calc, calc.setup));
         return;
       }
-      if (!lcd.contains(input)) lcd.replaceChildren(status, input, output);
       const { angle, display, digits } = calc.prefs;
-      message.textContent = calc.status;
-      status.replaceChildren(element("b", "", angle[0]), layer ?? "", calc.memory.M?.value ? " M" : "", message,
-        "Math  " + display + (display.startsWith("Norm") ? "" : digits));
+      unit.textContent = angle[0]!;
+      const modifier = layer === "SHIFT" ? "S" : layer === "ALPHA" ? "A" : layer;
+      indicator.textContent = [modifier, calc.memory.M?.value ? "M" : ""].filter(Boolean).join(" ");
+      indicator.hidden = !!calc.status || !indicator.textContent;
+      mode.textContent = "Math  " + display + (display.startsWith("Norm") ? "" : digits);
+      unit.hidden = mode.hidden = !!calc.status;
+      if (message.textContent !== calc.status) message.textContent = calc.status;
       const empty = !calc.editor.tree.length;
       input.replaceChildren(empty && calc.result ? "" : expression(calc.editor.tree, calc.result ? undefined : calc.editor));
       output.replaceChildren(calc.result || empty ? resultLine(calc.output || "0") : "");

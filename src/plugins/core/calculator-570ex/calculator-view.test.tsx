@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { PluginContext } from "@shared/plugin-sdk.js";
 import calculator from "./index.js";
 import { manifest } from "./manifest.js";
-import { calculatorKey } from "./ui/calculator-view.js";
+import { calculatorKey, keepActionFocus } from "./ui/calculator-view.js";
 import { Calculator } from "./calculator.js";
 import { functions, numbers, type Key } from "./ui/keypad.js";
 
@@ -22,6 +23,37 @@ function fixture() {
   return { api, calc, ctx, press };
 }
 describe("570EX keypad", () => {
+  it("uses the neutral calculator badge", () => {
+    const source = readFileSync(new URL("./ui/calculator-view.ts", import.meta.url), "utf8");
+    expect(source).toMatch(/badge.append.*YAPEXAM.*570EX.*SCIENTIFIC/);
+    expect(source).not.toMatch(/casio|classwiz|fx-570ex/i);
+  });
+  it("retains keyboard focus only for mounted Copy and History actions", () => {
+    const button = (parent: string) => ({ closest: (selector: string) => selector === parent }) as unknown as Element;
+    expect(keepActionFocus(0, button(".ex-actions"), true)).toBe(true);
+    expect(keepActionFocus(1, button(".ex-actions"), true)).toBe(false);
+    expect(keepActionFocus(0, button(".ex-actions"), false)).toBe(false);
+    for (const parent of [".ex-key", ".ex-screen", ".ex-menu"]) {
+      expect(keepActionFocus(0, button(parent), true)).toBe(false);
+    }
+  });
+  it.each([
+    ["ENG", ["2", "3", "2"], "2.33"],
+    ["° ′ ″", ["2", "4", "2"], "2.33e+0"],
+    ["ENG", ["3", "2"], "2 1/3"],
+    ["° ′ ″", ["3", "2"], "2 1/3"],
+  ] as const)("updates %s immediately after saving %j", (override, choices, expected) => {
+    const { calc, press } = fixture();
+    press("7", "÷", "3", "=", "S⇔D", override);
+    const previous = calc.output;
+    expect(previous).toContain(override === "ENG" ? "×10" : "°");
+    press("SETUP", "1", "2");
+    expect(calc.output).toBe(previous);
+    expect(calc.decimal).toBe(true);
+    press("SETUP", ...choices);
+    expect(calc.decimal).toBe(false);
+    expect(calc.output).toBe(expected);
+  });
   it("registers only public surfaces and the paper command", async () => {
     const { api, ctx } = fixture();
     expect(manifest.capabilities).toEqual(["ui", "storage", "commands"]);

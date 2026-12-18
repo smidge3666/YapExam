@@ -98,6 +98,7 @@
   overflow: hidden;
 }
 .ex-status {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 1.2cqw;
@@ -105,7 +106,8 @@
   white-space: pre;
 }
 .ex-status b { background: #222c26; color: #e1e6df; padding: 0 .25em; border-radius: 2px; }
-.ex-message { flex: 1; white-space: normal; text-align: center; }
+.ex-lcd > [hidden] { display: none; }
+.ex-message { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
 .ex-input, .ex-output { display: block; overflow: auto; white-space: nowrap; scrollbar-width: none; }
 .ex-input { margin-block: .7cqw; padding-inline-end: 2px; }
 .ex-output { font-size: 1.15em; text-align: right; }
@@ -278,6 +280,12 @@
 .ex-setup button[aria-pressed=true] { outline: 2px solid var(--accent); }
 .ex-menu .ex-history { display: block; width: 100%; text-align: left; font-size: 16px; padding: 9px; margin-top: 6px; overflow: auto; white-space: nowrap; }
 
+:root[data-mobile=true] .ex-calculator { width: min(100%, 396px); }
+:root[data-mobile=true] .ex-lcd:has(.ex-screen) { height: auto; min-height: max(102px, 32.5cqw); }
+:root[data-mobile=true] .ex-screen { grid-template-rows: auto 1fr; }
+:root[data-mobile=true] .ex-screen-title,
+:root[data-mobile=true] .ex-screen-title button,
+:root[data-mobile=true] .ex-choices button { min-height: 44px; }
 :root[data-mobile=true] .ex-functions { grid-template-rows: max(48px, 16cqw) max(44px, 15.5cqw); grid-auto-rows: max(44px, 12.3cqw); }
 :root[data-mobile=true] .ex-numbers { grid-auto-rows: max(44px, 15cqw); }
 :root[data-mobile=true] .ex-actions button { min-height: 44px; }
@@ -287,7 +295,7 @@
   .ex-bezel { padding-block: 2.7cqw; }
 }
 @media (max-height: 808px) {
-  .ex-numbers { grid-auto-rows: 39px; }
+  .ex-numbers { grid-auto-rows: 42px; }
   .ex-functions { grid-template-rows: 43px 39px repeat(3, 35px); }
   .ex-badge { height: 18cqw; }
   .ex-front { padding-bottom: 3.6cqw; }
