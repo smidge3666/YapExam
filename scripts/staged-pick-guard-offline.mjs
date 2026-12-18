@@ -1,7 +1,7 @@
 // Open a real focused paper and prove a draft-confirmation dismissal abandons
 // the opaque pick before session:setPdf can get anywhere near the working PDF.
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loopbackMainEntry, pageHelpers, seedVoicePaper, voiceFixturePdf } from "./smoke/harness.mjs";
 import { connectTestPage, eventually, freePort, withTestElectron } from "./test-electron.mjs";
@@ -13,11 +13,11 @@ await withTestElectron("yapexam-pick-guard-", async (profile, launch) => {
     version:1, id:address.subjectId, name:"Guard subject",createdAt:new Date().toISOString(),sessionCount:1,
     settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]},
   }));
-  const trace = join(profile,"pick-trace"), entry = await loopbackMainEntry(profile);
+  const trace = join(profile,"pick-trace"), gate=join(profile,"hold-pick"), entry = await loopbackMainEntry(profile);
   await writeFile(trace,"");
   const main=await readFile(entry,"utf8");
-  await writeFile(entry,`import {dialog,ipcMain} from "electron";import {appendFileSync} from "node:fs";
-    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[${JSON.stringify(resolve("fixtures/40-text.pdf"))}]});
+  await writeFile(entry,`import {dialog,ipcMain} from "electron";import {appendFileSync,existsSync} from "node:fs";
+    dialog.showOpenDialog=async()=>{ while(existsSync(${JSON.stringify(gate)}))await new Promise(r=>setTimeout(r,20)); return {canceled:false,filePaths:[${JSON.stringify(resolve("fixtures/40-text.pdf"))}]}; };
     const register=ipcMain.handle.bind(ipcMain);
     ipcMain.handle=(channel,fn)=>register(channel,async(event,request)=>{
       const result=await fn(event,request);
@@ -29,13 +29,37 @@ await withTestElectron("yapexam-pick-guard-", async (profile, launch) => {
   const {evaluate:ev,send,poll,openPaper}=pageHelpers(page);
   const modal=".draft-invalidate-dialog";
   try {
+    const dump=async()=> (await readFile(trace,"utf8")).trim().split("\n").filter(Boolean).map(JSON.parse);
+    const importDialog = "dialog.paper-operation-modal[open]";
+    await poll("!!document.querySelector('.home-new-session-tile')","Home import tile");
+    await ev("document.querySelector('.home-new-session-tile').click()");
+    await poll(`!!document.querySelector('${importDialog} .pdf-slot')`,"paired import dialog");
+    const pick = () => ev(`document.querySelector('${importDialog} .pdf-slot').click()`);
+    await pick(); await eventually(async()=> (await dump()).length===1,"initial pick");
+    await pick(); await eventually(async()=> (await dump()).length===3,"superseded pick released");
+    await ev(`document.querySelector('${importDialog} .modal-actions .secondary-button').click()`);
+    await eventually(async()=> (await dump()).length===4,"cancel releases selected pick");
+    assert.deepEqual((await dump()).filter(e=>e.channel==="session:pickPdf").map(e=>e.token),
+      (await dump()).filter(e=>e.channel==="session:discardPdfPick").map(e=>e.token));
+    await ev("document.querySelector('.home-new-session-tile').click()");
+    await poll(`!!document.querySelector('${importDialog} .pdf-slot')`,"reopened import dialog");
+    await writeFile(gate,"hold");
+    await pick();
+    await ev(`document.querySelector('${importDialog} .modal-actions .secondary-button').click()`);
+    await poll(`!document.querySelector('${importDialog}')`,"origin dialog unmounted while picker is open");
+    await rm(gate);
+    await eventually(async()=> (await dump()).length===6,"late pick released after unmount");
+    const late=(await dump()).slice(-2);
+    assert.equal(late[0].token,late[1].token);
+    await writeFile(trace,"");
+    console.log("PASS actual import supersede, Cancel and unmount with a held picker abandon only the unused tokens");
     await openPaper("Guard paper");
     await poll("!!document.querySelector('.pdf-overlay-box')","existing question");
     await ev("document.querySelector('.pdf-overlay-box').click()");
     await poll("!!document.querySelector('.answer-editor textarea:not([readonly])')","editable answer");
     await ev("document.querySelector('.answer-editor textarea').focus()");
     await send("Input.insertText",{text:"Synthetic unsaved answer"});
-    const dump=async()=> (await readFile(trace,"utf8")).trim().split("\n").filter(Boolean).map(JSON.parse);
+
     for(const [index, cancel] of ["button","Escape"].entries()) {
       await ev("document.querySelector('.analysis-slot:first-child .secondary-button').click()");
       await poll(`!!document.querySelector('${modal}')`,"draft invalidation must ask before replacing");
