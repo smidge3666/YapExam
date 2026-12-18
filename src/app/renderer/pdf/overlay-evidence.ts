@@ -119,6 +119,86 @@ function overlaps(a: Box, b: Box): boolean {
     Math.min(a[1] + a[3], b[1] + b[3]) > Math.max(a[1], b[1]);
 }
 
+function unionBox(boxes: readonly Box[]): Box {
+  const left = Math.min(...boxes.map(b => b[0]));
+  const top = Math.min(...boxes.map(b => b[1]));
+  const right = Math.max(...boxes.map(b => b[0] + b[2]));
+  const bottom = Math.max(...boxes.map(b => b[1] + b[3]));
+  return [left, top, right - left, bottom - top];
+}
+
+/** Split same-page option fragments across a column wrap so disjoint columns stay separate. */
+function splitOptionColumns(boxes: readonly OverlayBox[]): OverlayBox[][] {
+  if (boxes.length < 2) return [boxes.slice()];
+  const ordered = [...boxes].sort((a, b) => a.box[0] - b.box[0]);
+  for (const right of ordered) {
+    const splitX = right.box[0];
+    const leftColumn = boxes.filter(item => item.box[0] + item.box[2] <= splitX);
+    if (!leftColumn.length) continue;
+    const rightColumn = boxes.filter(item => item.box[0] >= splitX);
+    if (leftColumn.length + rightColumn.length !== boxes.length) continue;
+    const leftMinTop = Math.min(...leftColumn.map(item => item.box[1]));
+    const rightMaxBottom = Math.max(...rightColumn.map(item => item.box[1] + item.box[3]));
+    if (leftMinTop >= rightMaxBottom + .15) {
+      return [...splitOptionColumns(leftColumn), ...splitOptionColumns(rightColumn)];
+    }
+  }
+  return [boxes.slice()];
+}
+
+/** Merge contiguous same-page MCQ option boxes of one unit into a single overlay box
+ * when Vision split individual A–D options into separate fragments. */
+function coalesceChoiceOptions(list: OverlayBox[]): OverlayBox[] {
+  const groups = new Map<string, OverlayBox[]>();
+  for (const box of list) {
+    if (!box.isChoiceOption || !box.unitId) continue;
+    const group = groups.get(box.unitId) ?? [];
+    group.push(box);
+    groups.set(box.unitId, group);
+  }
+  if (![...groups.values()].some(group => group.length > 1)) return list;
+  const merged = new Set<OverlayBox>();
+  const replacements: OverlayBox[] = [];
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const groupSet = new Set(group);
+    const others = list.filter(box => !groupSet.has(box));
+    for (const column of splitOptionColumns(group)) {
+      if (column.length < 2) continue;
+      const ordered = [...column].sort((a, b) =>
+        (a.sourceOrder ?? Infinity) - (b.sourceOrder ?? Infinity) ||
+        a.box[1] - b.box[1] || a.box[0] - b.box[0] || a.id.localeCompare(b.id));
+      let cluster: OverlayBox[] = [ordered[0]!];
+      const flush = () => {
+        if (cluster.length < 2) return;
+        for (const item of cluster) merged.add(item);
+        const first = cluster[0]!;
+        const orders = cluster.flatMap(item => item.sourceOrder !== undefined ? [item.sourceOrder] : []);
+        const { sourceId: _sourceId, ...base } = first;
+        replacements.push({
+          ...base,
+          id: cluster.map(item => item.id).join("+"),
+          box: unionBox(cluster.map(item => item.box)),
+          ...(orders.length ? { sourceOrder: Math.min(...orders) } : {}),
+        });
+      };
+      for (const next of ordered.slice(1)) {
+        const candidate = unionBox([...cluster.map(item => item.box), next.box]);
+        if (others.some(other => overlaps(candidate, other.box)) ||
+            replacements.some(other => overlaps(candidate, other.box))) {
+          flush();
+          cluster = [next];
+        } else {
+          cluster.push(next);
+        }
+      }
+      flush();
+    }
+  }
+  if (!merged.size) return list;
+  return [...list.filter(box => !merged.has(box)), ...replacements];
+}
+
 /**
  * Why the overlay is currently empty. Each value is a distinct user-visible state, because
  * "nothing appeared" and "the evidence is out of date" are different messages.
@@ -215,8 +295,10 @@ export function boxesByPage(
   }
 
   // Stable order so a re-render cannot reshuffle a keyboard user's tab sequence.
-  for (const list of index.values()) {
-    list.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0] || a.unitId.localeCompare(b.unitId));
+  for (const [page, list] of index) {
+    const coalesced = coalesceChoiceOptions(list);
+    coalesced.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0] || a.unitId.localeCompare(b.unitId));
+    index.set(page, coalesced);
   }
   return index;
 }

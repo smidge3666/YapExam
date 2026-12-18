@@ -47,12 +47,29 @@ export function objectiveScore(unit: GradableUnit, hasMarkEvidence: boolean): vo
 const clean = (s: string) => s.trim().replace(/[*_\x60]/g, "").replace(/[.:)]$/, "").replace(/^\(/, "").trim();
 export const printedLabel = (s: string) => clean(s).toLowerCase();
 
-export const correctedPair = (line: string) => line.trim().match(/^(\d+)[.:)]?\s+~~[A-D]~~\s+([A-D])$/);
+const unreadableCell = (cell: string) => /^\[unreadable\]$/i.test(cell);
+const struckOutToken = (token: string) =>
+  /^~~(?:[A-D]|\[unreadable\])~~$/.test(token.replace(/\[unreadable\]/i, "[unreadable]"));
+export const correctedPair = (line: string): readonly [string, string, Choice] | null => {
+  const m = line.trim().replace(/^\||\|$/g, "").trim()
+    .match(/^(\d+)[.:)]?(?:\s*\|\s*|\s+)(~~[^\s]+~~)\s+([A-D])$/);
+  return m && struckOutToken(m[2]!) && isChoice(m[3]) ? [m[0], m[1]!, m[3]] as const : null;
+};
 
 type KeyEntry = { label: string; id: Choice | null };
 const slashAlternatives = (cell: string) => /^[A-D](?:\s*\/\s*[A-D])+$/.test(cell);
 const labelCell = (cell: string) => /^[a-zA-Z]*\d+[a-zA-Z]*(?:\([a-zA-Z0-9]+\))*$/.test(cell);
-const answerCell = (cell: string) => !cell || isChoice(cell) || slashAlternatives(cell);
+const answerCell = (cell: string) => !cell || isChoice(cell) || slashAlternatives(cell) || unreadableCell(cell);
+
+function splitKeyCells(line: string): string[] {
+  return line.includes("|") ? line.trim().replace(/^\||\x7c$/g, "").split("|").map(clean)
+    : line.trim()
+      .replace(/\s*\/\s*/g, "/")
+      .replace(/\[unreadable\]/gi, "[UNREADABLE]")
+      .replace(/([A-D]|\[UNREADABLE\])\s*[,;]\s*(?=\d)/g, "$1 ")
+      .replace(/(\d)\s*[-–]\s*(?=(?:[A-D]\b|\[UNREADABLE\]))/g, "$1 ")
+      .split(/\s+|(?<=\d)[.:)](?=(?:[A-D]\b|\[UNREADABLE\]))/).map(clean);
+}
 
 /** Recognize positions in complete alternating pairs or aligned rows only.
  * Null is evidence of a disputed cell, never a key. Keep blanks in place
@@ -70,7 +87,7 @@ function observedKeys(markdown: string, printed: string | null, objective: boole
   let previous: string[] | undefined;
   const text = markdown.trim();
   const cell = clean(text);
-  if (printed && (isChoice(cell) || slashAlternatives(cell)))
+  if (printed && (isChoice(cell) || slashAlternatives(cell) || unreadableCell(cell)))
     return [{ label: printedLabel(printed), id: isChoice(cell) ? cell : null }];
   for (const line of text.split(/\r?\n/)) {
     const correction = correctedPair(line);
@@ -79,12 +96,7 @@ function observedKeys(markdown: string, printed: string | null, objective: boole
       previous = undefined;
       continue;
     }
-    const cells = line.includes("|") ? line.trim().replace(/^\||\x7c$/g, "").split("|").map(clean)
-      : line.trim()
-        .replace(/\s*\/\s*/g, "/")
-        .replace(/([A-D])\s*[,;]\s*(?=\d)/g, "$1 ")
-        .replace(/(\d)\s*[-–]\s*(?=[A-D]\b)/g, "$1 ")
-        .split(/\s+|(?<=\d)[.:)](?=[A-D]\b)/).map(clean);
+    const cells = splitKeyCells(line);
     if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
     if (cells.length >= 2 && cells.length % 2 === 0 && cells.every((c,i) => i % 2 ? answerCell(c) : labelCell(c))) {
       addRow(cells.filter((_,i) => i % 2 === 0), cells.filter((_,i) => i % 2 === 1));
@@ -97,6 +109,42 @@ function observedKeys(markdown: string, printed: string | null, objective: boole
     previous = cells;
   }
   return entries;
+}
+
+/** A shared answer-key fragment stays complete for one verified question when
+ * every [UNREADABLE] token belongs strictly to another question's recognized
+ * key entry, or to an accepted struck-out correction in Objective mode. */
+export function choiceKeySourceComplete(markdown: string, targetLabel: string, objective: boolean): boolean {
+  if (!/\[unreadable\]/i.test(markdown)) return true;
+  const target = printedLabel(targetLabel);
+  let previous: string[] | undefined;
+  for (const line of markdown.trim().split(/\r?\n/)) {
+    const hasUnreadable = /\[unreadable\]/i.test(line);
+    const correction = correctedPair(line);
+    if (correction) {
+      if (hasUnreadable && !objective && printedLabel(correction[1]) === target) return false;
+      previous = undefined;
+      continue;
+    }
+    const cells = splitKeyCells(line);
+    if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
+    if (hasUnreadable) {
+      if (cells.length >= 2 && cells.length % 2 === 0 && cells.every((c, i) => i % 2 ? answerCell(c) : labelCell(c))) {
+        if (!cells.every((c, i) => !/\[unreadable\]/i.test(c) || (i % 2 === 1 && printedLabel(cells[i - 1]!) !== target)))
+          return false;
+      } else if (previous && previous.length === cells.length && cells.length >= 2) {
+        const offset = labelCell(previous[0]!) ? 0 : 1;
+        const aligned = (!offset || (!isChoice(cells[0]) && !labelCell(cells[0]!) && !/\[unreadable\]/i.test(cells[0]!))) &&
+          previous.slice(offset).every(labelCell) && cells.slice(offset).every(answerCell);
+        if (!aligned || !cells.slice(offset).every((c, i) => !/\[unreadable\]/i.test(c) || printedLabel(previous![offset + i]!) !== target))
+          return false;
+      } else {
+        return false;
+      }
+    }
+    previous = cells;
+  }
+  return true;
 }
 
 export function keyEntries(markdown: string, printed: string | null, objective = false): { label: string; id: Choice }[] {

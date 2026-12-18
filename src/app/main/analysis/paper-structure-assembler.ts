@@ -1,5 +1,5 @@
 import { defaultMarksFor } from "@shared/mark-policy.js";
-import { keyMatcher, printedLabel } from "./choice-evidence.js";
+import { choiceKeySourceComplete, keyMatcher, printedLabel } from "./choice-evidence.js";
 import { createHash } from "node:crypto";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { Box, MaximumResolution } from "@shared/analysis.js";
@@ -76,6 +76,10 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
         const observed = f.printedLabel || f.markdown.trim().replace(/^#{1,6}\s+/, "").split(/\s+/, 1)[0]!;
         return printedLabel(observed) === printedLabel(proposed.label);
       });
+    const rubricComplete = rubrics.length > 0 && !!schemeText.trim() && rubrics.every(s =>
+      !/\[unreadable\]/i.test(s.observation.markdown) ||
+      (!!verifiedKey && idOf(s) === key!.source &&
+        choiceKeySourceComplete(s.observation.markdown, proposed.label, objective)));
     const unit: GradableUnit = {
       ...(proposed.choice ? { choice: { options: proposed.choice.options, ...(verifiedKey ? { key } : {}) } } : {}),
       unitId, runId: snapshot.runId, printedUnitId: proposed.label, sectionTag: "unspecified",
@@ -86,7 +90,7 @@ export function assembleStructure(snapshot: StructureSnapshot, verified: Verifie
       fragments: tasks.map(region),
       ...(answerSpaces.length ? { answerSpaces: answerSpaces.map(s => ({ ...region(s), requiresVisualGrading: s.observation.requiresVisualGrading })) } : {}),
       rubric: { contractVersion: 4, unitId, schemeText,
-        fragments: rubrics.map(reference), completeness: rubrics.length && schemeText.trim() && !/\[unreadable\]/i.test(schemeText) ? "complete" : "incomplete", marks: { ...marks } },
+        fragments: rubrics.map(reference), completeness: rubricComplete ? "complete" : "incomplete", marks: { ...marks } },
       schemeRegions: rubrics.map(region), schemePages: [...new Set(rubrics.map(s => s.pageNumber))],
       stimulusSources: stimuli.map(region), parentGroupId: null, duplicateSources: [],
       figureSources: [...questionFigures, ...schemeFigures].map(s => ({ ...region(s), slot: s.slot })),

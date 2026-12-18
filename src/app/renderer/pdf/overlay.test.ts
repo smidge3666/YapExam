@@ -98,6 +98,92 @@ describe("verified v4 question structure", () => {
     expect(tagged({...mcq,runId:"stale"})).toEqual([]);
     expect(tagged({...mcq,manualQuestion:{revision:"r",unitId:mcq.unitId,originalUnitId:mcq.unitId,content:{printedUnitId:"5",questionText:"Choose.",questionMarks:2},regions:[{pageNumber:3,box:top}],stimulusRegions:[],contextComplete:true,requiresVisualGrading:false}})).toEqual([]);
   });
+  it("coalesces contiguous same-page MCQ option fragments into one box without merging across column wraps or obstacles", () => {
+    const splitOptions: GradableUnit = {
+      ...structured, unitId: "q3", printedUnitId: "3", stimulusSources: [], duplicateSources: [], figureSources: [],
+      fragments: [
+        { pageKey: "q:02", partIndex: 0, box: [.10, .08, .60, .04], fragmentId: "q3:stem" },
+        { pageKey: "q:02", partIndex: 1, box: [.15, .46, .20, .035], fragmentId: "q3:a" },
+        { pageKey: "q:02", partIndex: 2, box: [.15, .50, .27, .035], fragmentId: "q3:b" },
+        { pageKey: "q:02", partIndex: 3, box: [.15, .54, .30, .035], fragmentId: "q3:c" },
+        { pageKey: "q:02", partIndex: 4, box: [.15, .58, .28, .035], fragmentId: "q3:d" },
+      ],
+      choice: { options: [
+        { id: "A", sources: ["q3:a"] }, { id: "B", sources: ["q3:b"] },
+        { id: "C", sources: ["q3:c"] }, { id: "D", sources: ["q3:d"] },
+      ] },
+    };
+    const page2 = boxesByPage([splitOptions], options).get(2)!;
+    expect(page2).toHaveLength(2);
+    expect(page2[0]).toMatchObject({ id: "q3:stem", unitId: "q3", box: [.10, .08, .60, .04] });
+    expect(page2[0]!.isChoiceOption).toBeUndefined();
+    expect(page2[1]).toMatchObject({
+      id: "q3:a+q3:b+q3:c+q3:d", unitId: "q3", isChoiceOption: true, sourceOrder: 1,
+    });
+    expect(page2[1]!.sourceId).toBeUndefined();
+    expect(page2[1]!.box[0]).toBeCloseTo(.15);
+    expect(page2[1]!.box[1]).toBeCloseTo(.46);
+    expect(page2[1]!.box[2]).toBeCloseTo(.30);
+    expect(page2[1]!.box[3]).toBeCloseTo(.155);
+
+    // 2x2 option grid merges into one box.
+    const grid: GradableUnit = {
+      ...splitOptions, unitId: "grid",
+      fragments: [
+        { pageKey: "q:02", partIndex: 0, box: [.10, .10, .80, .05], fragmentId: "g:stem" },
+        { pageKey: "q:02", partIndex: 1, box: [.15, .20, .30, .05], fragmentId: "g:a" },
+        { pageKey: "q:02", partIndex: 2, box: [.55, .20, .30, .05], fragmentId: "g:b" },
+        { pageKey: "q:02", partIndex: 3, box: [.15, .27, .30, .05], fragmentId: "g:c" },
+        { pageKey: "q:02", partIndex: 4, box: [.55, .27, .30, .05], fragmentId: "g:d" },
+      ],
+      choice: { options: [
+        { id: "A", sources: ["g:a"] }, { id: "B", sources: ["g:b"] },
+        { id: "C", sources: ["g:c"] }, { id: "D", sources: ["g:d"] },
+      ] },
+    };
+    const gridOpts = boxesByPage([grid], options).get(2)!.filter(b => b.isChoiceOption);
+    expect(gridOpts).toHaveLength(1);
+    expect(gridOpts[0]!.box.map(n => Number(n.toFixed(3)))).toEqual([.15, .2, .7, .12]);
+
+    // Column-wrapped options (bottom-left to top-right) stay two boxes, one per column.
+    const wrapped: GradableUnit = {
+      ...splitOptions, unitId: "wrap",
+      fragments: [
+        { pageKey: "q:02", partIndex: 0, box: [.08, .60, .38, .08], fragmentId: "w:stem" },
+        { pageKey: "q:02", partIndex: 1, box: [.08, .72, .35, .04], fragmentId: "w:a" },
+        { pageKey: "q:02", partIndex: 2, box: [.08, .78, .35, .04], fragmentId: "w:b" },
+        { pageKey: "q:02", partIndex: 3, box: [.54, .08, .35, .04], fragmentId: "w:c" },
+        { pageKey: "q:02", partIndex: 4, box: [.54, .14, .35, .04], fragmentId: "w:d" },
+      ],
+      choice: { options: [
+        { id: "A", sources: ["w:a"] }, { id: "B", sources: ["w:b"] },
+        { id: "C", sources: ["w:c"] }, { id: "D", sources: ["w:d"] },
+      ] },
+    };
+    const wrappedOpts = boxesByPage([wrapped], options).get(2)!.filter(b => b.isChoiceOption);
+    expect(wrappedOpts).toHaveLength(2);
+    expect(wrappedOpts.map(b => b.id)).toEqual(["w:c+w:d", "w:a+w:b"]);
+
+    // An intervening stimulus box prevents merging options across the diagram.
+    const withObstacle: GradableUnit = {
+      ...splitOptions, unitId: "obs",
+      stimulusSources: [{ pageKey: "q:02", partIndex: 5, box: [.15, .50, .40, .06], fragmentId: "obs:fig" }],
+      fragments: [
+        { pageKey: "q:02", partIndex: 0, box: [.10, .10, .60, .04], fragmentId: "obs:stem" },
+        { pageKey: "q:02", partIndex: 1, box: [.15, .40, .20, .035], fragmentId: "obs:a" },
+        { pageKey: "q:02", partIndex: 2, box: [.15, .44, .20, .035], fragmentId: "obs:b" },
+        { pageKey: "q:02", partIndex: 3, box: [.15, .60, .20, .035], fragmentId: "obs:c" },
+        { pageKey: "q:02", partIndex: 4, box: [.15, .64, .20, .035], fragmentId: "obs:d" },
+      ],
+      choice: { options: [
+        { id: "A", sources: ["obs:a"] }, { id: "B", sources: ["obs:b"] },
+        { id: "C", sources: ["obs:c"] }, { id: "D", sources: ["obs:d"] },
+      ] },
+    };
+    const obsOpts = boxesByPage([withObstacle], options).get(2)!.filter(b => b.isChoiceOption);
+    expect(obsOpts).toHaveLength(2);
+    expect(obsOpts.map(b => b.id)).toEqual(["obs:a+obs:b", "obs:c+obs:d"]);
+  });
   it("uses host fragment keys and the same answer address across continuation and bilingual regions", () => {
     const index = boxesByPage([structured], options);
     expect([...index.values()].flat().filter(box => box.unitId).map(box => [box.id,box.unitId])).toEqual([

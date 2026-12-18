@@ -124,6 +124,61 @@ describe("MCQ grounding", () => {
     expect(project("|1|2|\n||B|")[0]?.key).toBeUndefined();
     expect(project("1 B 2 C", "auto","1 D").map(c=>c?.key?.id)).toEqual([undefined,"C",undefined]);
   });
+  it("isolates [UNREADABLE] rows in a shared answer-key table without poisoning verified siblings", () => {
+    const run = (table: string, mode: "auto" | "objective" = "objective", extraScheme?: string) => {
+      const q1 = source("question", 1, 0, "1. Pick one: A 1 B 2 C 3 D 4");
+      const q9 = source("question", 1, 1, "9. Pick one: A 1 B 2 C 3 D 4");
+      const q10 = source("question", 1, 2, "10. Pick one: A 1 B 2 C 3 D 4");
+      const scheme = source("scheme", 1, 0, table);
+      const extra = extraScheme !== undefined ? source("scheme", 1, 1, extraScheme) : null;
+      const snap = snapshot([q1, q9, q10, scheme, ...(extra ? [extra] : [])]);
+      snap.input.paperType = mode;
+      const schemeRefs = extra ? [scheme.alias, extra.alias] : [scheme.alias];
+      const rows = [
+        { label: "1", q: q1, key: "C" },
+        { label: "9", q: q9, key: "B" },
+        { label: "10", q: q10, key: "D" },
+      ].map(({ label, q, key }) => ({
+        label, marks: null, question: [q.alias], scheme: schemeRefs,
+        choice: { options: ["A","B","C","D"].map(id => ({ id, sources: [q.alias] })), key: { source: scheme.alias, id: key } },
+      }));
+      const result = verifyStructure(snap, JSON.stringify({ version: 5, inputDigest: "digest", units: rows }));
+      expect(result.errors).toEqual([]);
+      return assembleStructure(snap, result.verified);
+    };
+    for (const table of [
+      "1. C\n9. [UNREADABLE]\n10. D",
+      "| 1 | C | 9 | [UNREADABLE] |\n| 10 | D |",
+      "| Q | 1 | 9 | 10 |\n|---|---|---|---|\n| Answer | C | [UNREADABLE] | D |",
+    ]) {
+      const assembled = run(table);
+      expect(assembled.units.map(u => [u.printedUnitId, u.choice?.key?.id, u.rubric?.completeness])).toEqual([
+        ["1", "C", "complete"],
+        ["9", undefined, "incomplete"],
+        ["10", "D", "complete"],
+      ]);
+      expect(assembled.pairing).toBe("suspicious");
+    }
+    // Fail closed when an [UNREADABLE] line is unlabelled or appears in another linked fragment.
+    for (const bad of [run("1. C\n[UNREADABLE]\n10. D"), run("1. C\nNote: [UNREADABLE]\n10. D"), run("1. C\n10. D", "objective", "[UNREADABLE]")]) {
+      expect(bad.units.every(u => u.rubric?.completeness === "incomplete")).toBe(true);
+    }
+    // An unreadable entry on another fragment still disputes a conflicting key for that question.
+    const disputed = run("1. C\n9. B\n10. D", "objective", "9. [UNREADABLE]");
+    expect(disputed.units.map(u => [u.printedUnitId, u.choice?.key?.id])).toEqual([["1", "C"], ["9", undefined], ["10", "D"]]);
+    // Obscured struck-out correction matches only in Objective mode and stays complete there.
+    for (const line of ["1. C\n9. ~~[UNREADABLE]~~ B\n10. D", "| 1 | C |\n| 9 | ~~[UNREADABLE]~~ B |\n| 10 | D |"]) {
+      const obj = run(line, "objective");
+      expect(obj.units.map(u => [u.printedUnitId, u.choice?.key?.id, u.rubric?.completeness])).toEqual([
+        ["1", "C", "complete"], ["9", "B", "complete"], ["10", "D", "complete"],
+      ]);
+      expect(obj.pairing).toBe("paired");
+      const auto = run(line, "auto");
+      expect(auto.units.map(u => [u.printedUnitId, u.choice?.key?.id, u.rubric?.completeness])).toEqual([
+        ["1", "C", "complete"], ["9", undefined, "incomplete"], ["10", "D", "complete"],
+      ]);
+    }
+  });
 });
 
 describe("verified paper structure assembly", () => {
