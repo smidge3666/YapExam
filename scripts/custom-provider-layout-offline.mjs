@@ -27,7 +27,7 @@ await withTestElectron("yapexam-provider-layout-", async (profile, launch) => {
   const css = (await Promise.all(["mobile.css","mobile-pdf-controls.css","mobile-session-panels.css"].map(f => readFile("src/app/renderer/ui/"+f,"utf8")))).join("\n");
   await send("Page.enable");
   try {
-    for (const [width,height,mobile] of [[940,600,false],[1024,540,false],[1440,900,false],[1920,1080,false],
+    for (const [width,height,mobile] of [[800,600,false],[940,600,false],[1024,540,false],[1440,900,false],[1920,1080,false],
       [320,568,true],[360,640,true],[640,360,true],[844,390,true],[960,600,true],[1024,768,true]]) {
       if (mobile && width === 320) await send("Page.addScriptToEvaluateOnNewDocument",{source:`
         document.addEventListener("readystatechange",()=>{ if(document.readyState!=="interactive")return;
@@ -47,9 +47,9 @@ await withTestElectron("yapexam-provider-layout-", async (profile, launch) => {
           return r.width>0 && r.top>=0 && r.bottom<=innerHeight && r.right<=innerWidth+1 &&
             e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
         };
-        return {key:show(key),footer:show(d.querySelector('.modal-actions .primary-button'))};
+        return {key:show(key),keyHeight:key.getBoundingClientRect().height,footer:show(d.querySelector('.modal-actions .primary-button'))};
       })()`);
-      assert.ok(features.key && features.footer, JSON.stringify({width,height,features}));
+      assert.ok(features.key && features.footer && (!mobile || features.keyHeight >= 44), JSON.stringify({width,height,features}));
       await fill(form+' input[placeholder="e.g. OpenRouter"]',"Offline fixture");
       await fill(form+' input[placeholder="https://api.example.com/v1"]',"https://example.invalid/v1");
       for (let i=1;i<=5;i++) {
@@ -65,12 +65,17 @@ await withTestElectron("yapexam-provider-layout-", async (profile, launch) => {
         const footer=d.querySelector('.modal-actions .primary-button');
         status.scrollIntoView({block:"nearest"});
         const s=status.getBoundingClientRect(),r=footer.getBoundingClientRect();
-        return {status:s.top>=0 && s.bottom<=innerHeight && status.contains(document.elementFromPoint(s.x+s.width/2,s.y+s.height/2)),
+        const visibleBottom=innerHeight-parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--mobile-keyboard-inset")||"0");
+        const targets=[...d.querySelectorAll('input:not([type=checkbox]),button')].filter(el=>el.getClientRects().length).map(el=>{
+          const {width,height}=el.getBoundingClientRect();
+          return [el.tagName,el.className,width,height];
+        }).filter(([, ,w,h])=>w<44||h<44);
+        return {targets,bounded:r.bottom<=visibleBottom+1,status:s.top>=0 && s.bottom<=innerHeight && status.contains(document.elementFromPoint(s.x+s.width/2,s.y+s.height/2)),
           footer:footer.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
           target:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML.slice(0,220), rect:r.toJSON(), dialog:d.getBoundingClientRect().toJSON(), models:d.querySelectorAll('.provider-model-list .line-row').length,
           overflow:body.scrollWidth>body.clientWidth+1, footHeight:r.height};
       })()`);
-      assert.ok(after.status && after.footer && after.models===5 && !after.overflow && (!mobile || after.footHeight>=44), JSON.stringify({width,height,after}));
+      assert.ok(after.status && after.footer && after.models===5 && !after.overflow && (!mobile || (after.bounded && after.targets.length===0)), JSON.stringify({width,height,after}));
       console.log("PASS Custom Provider scroll, input, error and footer " + width + "×" + height);
     }
   } finally { page.close(); }
