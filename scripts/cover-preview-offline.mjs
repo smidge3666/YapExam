@@ -183,9 +183,11 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
         const page=viewer.querySelector('.pdf-page').getBoundingClientRect();
         const toolbar=viewer.querySelector('.mobile-writing-toolbar') ?? document.querySelector('.mobile-writing-toolbar');
         const x=Math.round(page.left+page.width*.25), y=Math.round(Math.max(page.top,toolbar.getBoundingClientRect().bottom)+50);
-        return {x,y,width:page.width,inside:[x,x+40].every(px=>viewer.querySelector('.pdf-scroll').contains(document.elementFromPoint(px,y)))};
+        // A canvas can be replaced between touchstart and touchmove during a Fill repaint.
+        const host=viewer.querySelector('.pdf-page-inner');
+        return {x,y,width:page.width,stableTargets:host && [x,x+40].every(px=>document.elementFromPoint(px,y)===host)};
       })()`);
-      assert.ok(fill.inside, JSON.stringify({width,height,fill}));
+      assert.ok(fill.stableTargets, JSON.stringify({width,height,fill}));
       const first={x:fill.x,y:fill.y,id:1},second={...first,x:first.x+40,id:2};
       await touch("touchStart",[first,second]);
       await touch("touchMove",[{...first,x:first.x-20,y:first.y-10},{...second,x:second.x+20,y:second.y-10}]);
