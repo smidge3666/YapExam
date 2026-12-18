@@ -88,6 +88,8 @@
 .pdf-page .pdf-handwriting-ink{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none;z-index:1}
 .pdf-viewer[data-writing="true"] .pdf-overlay-box{cursor:crosshair;user-select:none}
 html[data-mobile="true"] .pdf-scroll{touch-action:pan-x pan-y}
+/* Keep touches on the page host while PDF.js replaces its canvas. */
+html[data-mobile="true"] .pdf-page-inner > canvas{pointer-events:none}
 html[data-mobile="true"] .answer-sheet-canvas{touch-action:pan-x pan-y}
 html[data-mobile="true"] .answer-sheet-canvas[data-finger-draw="true"],
 html[data-mobile="true"] .pdf-viewer[data-cover-finger-draw="true"] .pdf-page[data-page="1"] .pdf-page-inner,
