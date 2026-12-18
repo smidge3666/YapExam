@@ -26,6 +26,8 @@
     "src/app/renderer/**/*.ts",
     "src/app/renderer/**/*.tsx",
     "src/app/renderer/**/*.d.ts",
+    "src/plugins/**/*.ts",
+    "src/plugins/**/*.tsx",
     "src/shared/**/*.ts"
   ]
 }
