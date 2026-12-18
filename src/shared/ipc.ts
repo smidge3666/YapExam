@@ -135,6 +135,7 @@ export interface IpcContract {
     request: { slot: PdfSlot };
     response: { selectionId: string; fileName: string; bytes: number } | null;
   };
+  "session:discardPdfPick": { request: { selectionId: string }; response: void };
   "session:create": { request: CreateSessionInput; response: SessionSummary };
   "session:rename": { request: { subjectId: string; sessionId: string; name: string }; response: SessionSummary };
   "session:getCoverPreview": { request: CoverAddress; response: CoverPreview };
@@ -493,6 +494,7 @@ export const INVOKABLE_CHANNELS = [
   "practice:voiceStart", "practice:voiceChunk", "practice:voiceStop", "practice:normalize",
   "session:list",
   "session:pickPdf",
+  "session:discardPdfPick",
   "session:create",
   "session:rename",
   "session:getCoverPreview",

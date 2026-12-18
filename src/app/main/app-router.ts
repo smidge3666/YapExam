@@ -742,6 +742,8 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     return sessions.pickPdf(slot as PdfSlot, () => host.pickPdfFile(slot as PdfSlot, peer));
   });
 
+  handle("session:discardPdfPick", ({ selectionId }) => sessions.discardPdfPick(selectionId));
+
   handle("session:create", async (input: CreateSessionInput) => {
     const created = await sessions.create(input);
     // The two import slots are authoritative. Do not guess from filenames or

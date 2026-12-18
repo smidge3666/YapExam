@@ -1064,6 +1064,10 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: (su
   </PaperOperationDialog>;
 }
 
+function discardPdfPick(selectionId?: string) {
+  if (selectionId) void window.harness["session:discardPdfPick"]({ selectionId }).catch(() => undefined);
+}
+
 function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: string; subjects?: readonly Subject[]; close: () => void; onCreated: () => Promise<void> }) {
   const [chosenSubjectId, setChosenSubjectId] = useState(subjectId);
   const [name, setName] = useState("");
@@ -1073,9 +1077,22 @@ function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: s
   const [scheme, setScheme] = useState<{ selectionId: string; fileName: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const pendingPicks = useRef<Partial<Record<PdfSlot, string>>>({});
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      Object.values(pendingPicks.current).forEach(discardPdfPick);
+      pendingPicks.current = {};
+    };
+  }, []);
   const choose = async (slot: "question" | "scheme") => {
     const result = await window.harness["session:pickPdf"]({ slot });
     if (result.ok && result.value) {
+      if (!mounted.current) { discardPdfPick(result.value.selectionId); return; }
+      discardPdfPick(pendingPicks.current[slot]);
+      pendingPicks.current[slot] = result.value.selectionId;
       if (slot === "question") {
         setQuestion(result.value);
         if (!customName.current) setName(result.value.fileName.replace(/\.pdf$/i, ""));
@@ -2036,18 +2053,29 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const coverInk = getCoverInkController(session);
   const coverText = COVER_PREVIEW_STRINGS[currentAppLanguage()];
   const [coverLoss, setCoverLoss] = useState<{ selectionId?: string } | null>(null);
+  const pendingCoverPick = useRef<string | undefined>(undefined);
+  const cancelCoverLoss = () => {
+    discardPdfPick(pendingCoverPick.current);
+    pendingCoverPick.current = undefined;
+    setCoverLoss(null);
+  };
   useSyncExternalStore(coverInk?.subscribe ?? emptyCoverSubscribe, coverInk?.getSnapshot ?? emptyCoverSnapshot, coverInk?.getSnapshot ?? emptyCoverSnapshot);
 
   useLayoutEffect(() => {
     slotVisit.current = leaving ? null : {};
     setCoverLoss(null);
-    return () => { slotVisit.current = null; };
+    return () => {
+      slotVisit.current = null;
+      discardPdfPick(pendingCoverPick.current);
+      pendingCoverPick.current = undefined;
+    };
   }, [session.subjectId, session.id, session.questionPdf?.sha256, leaving]);
 
   const mutateSlot = async (slot: PdfSlot, selectionId?: string, allowCoverLoss = false) => {
     const visit = slotVisit.current;
-    if (removal.current || !visit) return;
+    if (removal.current || !visit) { discardPdfPick(selectionId); return; }
     removal.current = true;
+    let awaitingConfirmation = false;
     setCheckingSlot(slot);
     setActionError(null);
     try {
@@ -2063,6 +2091,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         if (!saved) { setActionError(coverText.saveFailed); return; }
       }
       if (slot === "question" && coverInk?.ink?.strokes.length && !allowCoverLoss) {
+        discardPdfPick(pendingCoverPick.current);
+        pendingCoverPick.current = selectionId;
+        awaitingConfirmation = true;
         setCoverLoss({ selectionId });
         return;
       }
@@ -2090,6 +2121,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       setActionError(message);
       reportPdfError("worker_failure", message);
     } finally {
+      // The slot UI picks a new file for another attempt. Only the cover
+      // confirmation still owns this token; the pair dialog has its own retry.
+      if (!awaitingConfirmation) discardPdfPick(selectionId);
       removal.current = false;
       setCheckingSlot(null);
       setRemovingSlot(null);
@@ -2846,14 +2880,15 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         />
       </div>
     </div>
-    {coverLoss && <PaperOperationDialog small alert initialFocus="[data-mobile-back]" onClose={() => setCoverLoss(null)}>{titleId =>
+    {coverLoss && <PaperOperationDialog small alert initialFocus="[data-mobile-back]" onClose={cancelCoverLoss}>{titleId =>
       <>
         <div className="modal-header"><h2 id={titleId} tabIndex={-1}>{coverLoss.selectionId ? coverText.replaceTitle : coverText.removeTitle}</h2></div>
         <p className="hint" id={titleId + "-body"}>{coverText.clearWarning}</p>
         <div className="modal-actions">
-          <button type="button" data-mobile-back className="secondary-button" onClick={() => setCoverLoss(null)}>{coverText.cancel}</button>
+          <button type="button" data-mobile-back className="secondary-button" onClick={cancelCoverLoss}>{coverText.cancel}</button>
           <button type="button" className="danger-link" onClick={() => {
             const { selectionId } = coverLoss;
+            pendingCoverPick.current = undefined;
             setCoverLoss(null);
             void mutateSlot("question", selectionId, true);
           }}>{coverLoss.selectionId ? coverText.replace : coverText.remove}</button>

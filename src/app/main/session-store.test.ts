@@ -427,3 +427,35 @@ describe("session cover preview", () => {
     expect(await store.covers.get(request)).toEqual({ ink: null, thumb: null });
   });
 });
+
+it("does not discard a staged PDF while its import is copying", async () => {
+  const qPath = await choose("in-flight.pdf");
+  const release = vi.fn(async () => { await rm(qPath); });
+  const question = await store.pickPdf("question", async () => ({ path: qPath, fileName: "Q.pdf", release }));
+  const scheme = await chooseFor("scheme", "untouched.pdf");
+  const real = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let resume!: () => void;
+  let entered!: () => void;
+  const held = new Promise<void>(resolve => { resume = resolve; });
+  const copying = new Promise<void>(resolve => { entered = resolve; });
+  vi.mocked(copyFile).mockImplementation(async (from, to, flags) => {
+    if (from === qPath) { entered(); await held; }
+    return real.copyFile(from, to, flags);
+  });
+
+  const importing = store.create({ subjectId, name: "Reserved pick", pdfs: [
+    { slot: "question", selectionId: question!.selectionId },
+    { slot: "scheme", selectionId: scheme!.selectionId },
+  ] });
+  try {
+    await copying;
+    await store.discardPdfPick(question!.selectionId);
+    expect(release).not.toHaveBeenCalled();
+    expect(await readFile(qPath)).toEqual(PDF);
+  } finally { resume(); }
+  const saved = await importing;
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(await readFile(join(root, "subjects", subjectId, "sessions", saved.id, "question.pdf"))).toEqual(PDF);
+  await expect(readFile(qPath)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(join(root, "untouched.pdf"))).toEqual(PDF);
+});

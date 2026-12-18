@@ -314,7 +314,7 @@ export function createCapacitorNativePlugin(bridge: CapacitorBridge): YapExamNat
       if (typeof path !== "string" || !/^\/__yapexam_data__\/\.staged-picks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf$/.test(path)) {
         throw new Error("Invalid staged PDF path");
       }
-      return { path, fileName: sanitizePdfDisplayName(displayName, slot + ".pdf") };
+      return { path, fileName: sanitizePdfDisplayName(displayName, slot + ".pdf"), release: () => bridge.fsRm({ path, recursive: false }) };
     },
     async beginLogShare(defaultName) {
       const filename = sanitizeJsonFilename(defaultName);
