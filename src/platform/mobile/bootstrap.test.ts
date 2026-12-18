@@ -239,6 +239,38 @@ describe("headless mobile boot", () => {
     }
   });
 
+  it("saves, reopens and rotates a protected custom provider through the mobile router", async () => {
+    const fs = new MemoryMobileFsBackend(), native = nativeFixture();
+    native.credentials.encrypt = async () => ({ blob: Buffer.from([7, 8, 9]) });
+    native.credentials.decrypt = async () => ({ plaintext: "synthetic-test", shouldReEncrypt: false });
+    const indexedDB = new IDBFactory();
+    const open = () => bootstrapMobileApp({ native, fs, window: windowFixture(), indexedDB,
+      openPracticeDb: async () => openNodeSqlDatabase(":memory:"), appVersion: "headless-test" });
+    let boot = await open();
+    const input = { id: null, label: "Fixture endpoint", baseUrl: "https://example.invalid/v1", apiKey: "synthetic-test" };
+    try {
+      const saved = await boot.harness["provider:save"](input);
+      if (!saved.ok) throw new Error(saved.error.message);
+      const id = saved.value.id;
+      const path = root + "/keys/" + id + ".bin";
+      expect((await fs.stat(path)).mode & 0o777).toBe(0o600);
+      expect(await readFile(root + "/providers.json", "utf8")).not.toContain("synthetic-test");
+      await boot.dispose();
+      boot = await open();
+      expect(await boot.harness["provider:list"](undefined)).toMatchObject({ ok: true, value: [expect.objectContaining({ id, hasKey: true })] });
+      native.credentials.encrypt = async () => ({ blob: Buffer.from([6, 5, 4]) });
+      expect((await boot.harness["provider:save"]({ ...input, id, apiKey: "synthetic-rotation" })).ok).toBe(true);
+      expect([...(await fs.readFile(path))]).toEqual([6, 5, 4]);
+      expect((await boot.harness["provider:save"]({ ...input, id, label: "Blank edit", apiKey: null })).ok).toBe(true);
+      expect([...(await fs.readFile(path))]).toEqual([6, 5, 4]);
+      native.credentials.encrypt = async () => ({ blob: Buffer.from([1, 2, 3]) });
+      vi.spyOn(fs, "rename").mockImplementationOnce(() => { throw new Error("injected rename failure"); });
+      expect((await boot.harness["provider:save"]({ ...input, id })).ok).toBe(false);
+      expect([...(await fs.readFile(path))]).toEqual([6, 5, 4]);
+      expect(await readFile(root + "/providers.json", "utf8")).toContain("Blank edit");
+    } finally { await boot.dispose(); }
+  });
+
   it("initializes the workspace on a backend without a pre-created mount", async () => {
     const backend = new MemoryMobileFsBackend(false);
     setMobileFsBackend(backend);
