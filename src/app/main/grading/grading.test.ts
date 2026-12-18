@@ -1714,7 +1714,9 @@ describe("5b pinned SQLite grading lifecycle", () => {
     expect(f.notify).not.toHaveBeenCalled();
     const result = await f.grading().start(ids.runId);
     expect(result.rows).toMatchObject([{ unitId, grade: null, code: E.GRADE_REVIEW }]);
-    expect(f.notify).toHaveBeenCalledExactlyOnceWith("Grading incomplete: " + unitId, expect.stringContaining("review"), "warning");
+    expect(choice!.printedUnitId).toBe("1");
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith("Grading incomplete: 1",
+      "Your answer is saved. No unique, verified answer key for this question. Open “View / fix answer scheme” to check the key.", "warning");
     expect(f.requests).toHaveLength(0);
   });
   it("passes verified full pages without crop or trim through the raster broker", async () => {
