@@ -1,4 +1,4 @@
-name: Android Debug APK
+name: Build Packages
 
 on:
   workflow_dispatch:
@@ -11,9 +11,14 @@ on:
       - "scripts/**"
       - "capacitor.config.ts"
       - "vite.mobile.config.ts"
+      - "electron.vite.config.ts"
+      - "electron-builder.yml"
+      - "tsconfig.node.json"
+      - "tsconfig.web.json"
+      - "tsconfig.mobile.json"
       - "package.json"
       - "package-lock.json"
-      - ".github/workflows/android-apk.yml"
+      - ".github/workflows/build-packages.yml"
   pull_request:
     branches: [main]
     paths:
@@ -23,12 +28,21 @@ on:
       - "scripts/**"
       - "capacitor.config.ts"
       - "vite.mobile.config.ts"
+      - "electron.vite.config.ts"
+      - "electron-builder.yml"
+      - "tsconfig.node.json"
+      - "tsconfig.web.json"
+      - "tsconfig.mobile.json"
       - "package.json"
       - "package-lock.json"
-      - ".github/workflows/android-apk.yml"
+      - ".github/workflows/build-packages.yml"
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-apk:
@@ -72,5 +86,42 @@ jobs:
         with:
           name: yapexam-android-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Linux .deb and .AppImage
+        run: npm run dist:linux
+
+      - name: Check Linux launcher icons
+        run: node scripts/check-linux-icons.mjs dist/*.deb dist/*.AppImage
+
+      - name: Upload Linux .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: yapexam-linux-deb
+          path: dist/*.deb
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload Linux .AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: yapexam-linux-appimage
+          path: dist/*.AppImage
           retention-days: 14
           if-no-files-found: error
