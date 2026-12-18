@@ -443,8 +443,8 @@ try {
           const first=current[0], objectiveRun={...address,runId:state.runId};
           assert.equal(first.marks.source,schemaId ? "schema" : "unknown");
           assert.equal(first.marks.schemeMaximum,null);
-          const label=schemaId ? "Schema default" : "Correctness only";
-          await poll("document.querySelector('.choice-composer')?.textContent.includes("+JSON.stringify(label)+")","allocation label");
+          if(schemaId) await poll("document.querySelector('.choice-composer')?.textContent.includes('Schema default')","allocation label");
+          else await poll("Boolean(document.querySelector('.choice-composer')) && !document.querySelector('.choice-composer').textContent.includes('Correctness only')","no correctness-only label");
           await value("answer:choice",{...objectiveRun,unitId:first.unitId,structureRevision:first.structureRevision,
             submissionId:randomUUID(),choice:"A",expectedRevision:0});
           await value("grading:start",objectiveRun);

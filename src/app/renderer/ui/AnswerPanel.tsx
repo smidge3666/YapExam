@@ -993,7 +993,6 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       {priorWritten ? <span role="alert">{ms ? "Kosongkan jawapan terdahulu sebelum memilih jawapan." : "Clear the previous answer before selecting a choice."}{saved?.text && ` ${saved.text}`}</span>
         : changed && <span role="alert">{ms ? "Soalan berubah. Semak jawapan." : "Question changed. Check the saved answer."} {saved?.text}</span>}
       {(unit.marks?.source === "practice" || unit.marks?.source === "schema") && <small>{allocationLine(unit.marks, currentAppLanguage())}</small>}
-      {correctnessOnly(unit) && !grade && <small>{ms ? "Semak jawapan tanpa markah" : "Correctness only · no marks"}</small>}
       {(!unit.choice.key || reviewReason) && <small>{GRADING_STRINGS[currentAppLanguage()].needsReview} · {ms ? "Semak skema dan markah" : "Check the key and marks"}</small>}
       {grade && result && <small role="status" className="choice-feedback">{result.selected === result.correct ? ms ? "Betul" : "Correct" : ms ? "Salah" : "Incorrect"}{grade.finalMarks !== null && " · " + savedScore(grade)} · {ms ? "Skema" : "Key"} {result.correct}</small>}
     </section>;
