@@ -92,11 +92,17 @@ export async function countPdfPages(path: string, { requireFirstPage = false } =
       disableAutoFetch: true,
       disableStream: true,
     });
-    const document = await Promise.race([task.promise, failure]);
+    const opened = task.promise;
+    void opened.catch(() => undefined);
+    const document = await Promise.race([opened, failure]);
     const { numPages } = document;
     // Slot replacement needs a readable opening page, not merely a catalogue
     // claiming a positive page count. Do not rasterize or scan the full paper.
-    if (requireFirstPage && numPages > 0) await Promise.race([document.getPage(1), failure]);
+    if (requireFirstPage && numPages > 0) {
+      const firstPage = document.getPage(1);
+      void firstPage.catch(() => undefined);
+      await Promise.race([firstPage, failure]);
+    }
     if (readFailed) throw new Error("PDF range unavailable");
     const after = await stat(path);
     if (before.dev !== after.dev || before.ino !== after.ino || size !== after.size ||

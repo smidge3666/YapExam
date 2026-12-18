@@ -15,7 +15,7 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
   const pdf = (await readFile(original)).toString("latin1");
   await writeFile(alternate, pdf.replace("Question 1", "Exercise 1"), "latin1");
   await writeFile(scheme, pdf.replace("Question 1", "Mark key 1"), "latin1");
-  const gate = join(root, "release");
+  const gate = join(root, "release"), forcedPick = join(root, "forced-pick");
   const entry = await loopbackMainEntry(profile);
   await writeFile(entry, `
     import { dialog, ipcMain } from "electron";
@@ -24,7 +24,7 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
     let questionPicks = 0;
     dialog.showOpenDialog = async (_window, opts) => ({
       canceled: false,
-      filePaths: [opts.title.includes("question") ? (++questionPicks === 1 ? ${JSON.stringify(original)} : questionPicks === 2 ? ${JSON.stringify(damaged)} : ${JSON.stringify(alternate)}) : ${JSON.stringify(scheme)}],
+      filePaths: [(await readFile(${JSON.stringify(forcedPick)}, "utf8").catch(() => "")) || (opts.title.includes("question") ? (++questionPicks === 1 ? ${JSON.stringify(original)} : questionPicks === 2 ? ${JSON.stringify(damaged)} : ${JSON.stringify(alternate)}) : ${JSON.stringify(scheme)})],
     });
     // Hold creation at its real IPC boundary so the tests can try dismissal while busy.
     const register = ipcMain.handle.bind(ipcMain);
@@ -201,6 +201,45 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
     await eventually(() => exists(names.scheme), "scheme restored for page map");
     console.log("PASS cover ink: cancel and unreadable replacement preserve PDF and notes, scheme removal leaves notes, confirmed replacement and removal clear them, empty cover does not warn");
 
+    await drawCover();
+    const expectedQuestion = await readFile(names.question), expectedScheme = await readFile(names.scheme);
+    const locked = join(root, "locked.pdf");
+    await writeFile(locked, Buffer.from(await readFile("src/app/main/test-support/locked-empty-page.pdf.base64", "utf8"), "base64"));
+    const verifyRejectedReplacement = async (width, height, mobile) => {
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
+      await send("Page.reload");
+      await enterPaper("replacement viewport " + width + "×" + height);
+      await sleep(430);
+      await writeFile(forcedPick, damaged);
+      await click(replace);
+      await poll(`${selector(modal)}?.innerText.includes('Replace and clear notes')`, "replacement confirmation");
+      const actions = await ev(`[...document.querySelectorAll('${modal} .modal-actions button')].map(b => {
+        const r=b.getBoundingClientRect();
+        return { rect:r.toJSON(), visible: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+          b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)) };
+      })`);
+      assert.equal(actions.length, 2);
+      assert.ok(actions.every(a=>a.visible && (!mobile || a.rect.width >= 44 && a.rect.height >= 44)), JSON.stringify({width,height,actions}));
+      await click(modal + " .danger-link");
+      const errorOwner = `[...document.querySelectorAll('.banner.error')].find(e => e.textContent.includes('This PDF could not be opened'))`;
+      await poll(`!!(${errorOwner})`, "staged PDF rejected");
+      await sleep(430); // allow the narrow drawer to close before hit testing the banner
+      const banner = await ev(`(()=>{const e=${errorOwner}, r=e.getBoundingClientRect();
+        return {wrap: e.scrollWidth <= e.clientWidth+1, clear: e.contains(document.elementFromPoint(r.left+12,r.top+r.height/2)),
+          target:document.elementFromPoint(r.left+12,r.top+r.height/2)?.outerHTML.slice(0,220),r:r.toJSON(),visible:r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth};})()`);
+      assert.ok(banner.wrap && banner.clear && banner.visible, JSON.stringify({width,height,banner}));
+      await poll("!!document.querySelector('.question-pane .pdf-page[data-page=\"1\"] canvas')", "working question canvas");
+      await writeFile(forcedPick, locked);
+      await click(schemeImport);
+      await poll(`!!(${errorOwner})`, "locked scheme rejected");
+      assert.deepEqual(await readFile(names.question), expectedQuestion);
+      assert.deepEqual(await readFile(names.scheme), expectedScheme);
+      assert.equal(await strokes(), 1);
+      console.log("PASS replacement confirmation, visible error, intact cover and previous PDF at " + width + "×" + height + (mobile ? " mobile" : " desktop"));
+    };
+    // Native desktop windows cannot be made narrower than 940 CSS px.
+    for (const [width,height] of [[940,600],[1024,540],[1440,900],[1920,1080]]) await verifyRejectedReplacement(width,height,false);
+    await writeFile(forcedPick, "");
     const css = (await Promise.all(["mobile.css", "mobile-pdf-controls.css", "mobile-session-panels.css"].map(file => readFile("src/app/renderer/ui/" + file, "utf8")))).join("\n");
     await send("Page.enable");
     await send("Emulation.setTouchEmulationEnabled", { enabled: true });
@@ -240,6 +279,7 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
       await click("#session-tab-analysis");
       await poll("document.querySelector('.page-map-slot:nth-of-type(2) button[data-page=\"3\"]')?.innerText === '3'", "scheme map numbered");
     }
+    for (const [width,height] of [[320,568],[360,640],[640,360],[844,390],[960,600],[1024,768]]) await verifyRejectedReplacement(width,height,true);
     console.log("PASS 320px and 360px touch-emulated page maps: larger targets, visible numbers, off-center tap goes to the intended page");
   } finally { page.close(); }
 });

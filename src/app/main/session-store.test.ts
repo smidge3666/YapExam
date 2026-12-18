@@ -16,6 +16,7 @@ vi.mock("node:fs/promises", async importOriginal => {
 const { appPaths } = await import("./paths.js");
 const { SessionStore } = await import("./session-store.js");
 const { SubjectStore } = await import("./subject-store.js");
+const { countPdfPages } = await import("./analysis/pdf-page-count.js");
 
 // Small real one-page PDF. Replacement now exercises the actual page tree.
 const pdfObjects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >>"];
@@ -380,7 +381,7 @@ describe("session cover preview", () => {
   });
 
   it.each([
-    ["question", "damaged"], ["scheme", "damaged"], ["question", "locked"], ["scheme", "locked"],
+    ["question", "damaged"], ["scheme", "damaged"], ["question", "locked"], ["scheme", "locked"], ["question", "broken first page"], ["scheme", "broken first page"],
   ] as const)("rejects a %s replacement that is %s without changing either slot, metadata or cover notes", async (slot, kind) => {
     const request = await seed();
     const ink = await store.covers.saveInk(request);
@@ -391,8 +392,15 @@ describe("session cover preview", () => {
     const before = (await readdir(dir)).sort();
     const candidate = join(root, "candidate.pdf");
     const bytes = kind === "damaged" ? "%PDF-1.4\nAn interrupted PDF export."
+      : kind === "broken first page" ? pdfText.replace(pdfObjects[2]!, "42".padEnd(pdfObjects[2]!.length))
       : Buffer.from(await readFile(new URL("./test-support/locked-empty-page.pdf.base64", import.meta.url), "utf8"), "base64");
     await writeFile(candidate, bytes);
+    if (kind === "broken first page") {
+      // Keep the xref offsets valid. PDF.js opens a one-page catalogue but
+      // cannot load the referenced integer as a page.
+      expect(await countPdfPages(candidate)).toBe(1);
+      expect(await countPdfPages(candidate, { requireFirstPage: true })).toBeNull();
+    }
     const picked = await store.pickPdf(slot, async () => candidate);
     await expect(store.setPdf({ ...request, slot, selectionId: picked!.selectionId }))
       .rejects.toMatchObject({ code: E.INVALID, message: expect.stringContaining("could not be opened") });

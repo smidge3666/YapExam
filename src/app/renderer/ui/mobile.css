@@ -823,3 +823,5 @@
 :root[data-mobile="true"] .mobile-pdf-menu button:disabled { opacity: .5; }
 :root[data-mobile="true"] .mobile-pdf-menu button:focus-visible { outline: 2px solid var(--accent); }
 :root[data-mobile="true"] .mobile-pdf-menu .pdf-review-actions { display: block; }
+
+:root[data-mobile="true"] .paper-operation-modal .modal-actions button { min-width: 44px; min-height: 44px; }
