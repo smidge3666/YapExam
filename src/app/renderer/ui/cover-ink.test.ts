@@ -4,6 +4,7 @@ import { CoverInkController, COVER_UNIT_ID, coverFragment } from "./cover-ink.js
 import { HandwritingController } from "./handwriting.js";
 import { DEFAULT_PEN_PREFERENCES } from "./pen-preferences.js";
 import { bindPaperHandwriting } from "./paper-handwriting.js";
+import { TestDomEventTarget } from "./test-dom-event-target.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 
 const address = { subjectId: "subject", sessionId: "paper", sha256: "hash" };
@@ -59,7 +60,7 @@ describe("cover ink", () => {
       addEventListener: (type: string, listener: (event: PointerEvent) => void) => listeners.set(type, listener),
       removeEventListener: (type: string) => listeners.delete(type),
     } as unknown as HTMLElement;
-    const win = new EventTarget();
+    const win = new TestDomEventTarget();
     const pointer = (type: string, target: HitElement, x: number, y: number, pointerType = "mouse", pointerId = 1) => {
       const event = Object.assign(new Event(type), { pointerId, pointerType, isPrimary: pointerId === 1, button: 0, buttons: 1, clientX: x * page.width, clientY: y * page.height, hit: target, stopPropagation: vi.fn(), preventDefault: vi.fn() });
       win.dispatchEvent(event);
