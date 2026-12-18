@@ -207,6 +207,7 @@ export class PdfViewerController {
   #disposed = false;
   #disposePromise: Promise<void> | null = null;
   #pumpScheduled = false;
+  #wheelTimer: ReturnType<typeof setTimeout> | null = null;
   #lastMetrics: ViewerMetrics | null = null;
   #cleaning = false;
   #resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -718,7 +719,14 @@ export class PdfViewerController {
     // Remember a selection made while PDF.js is still reading the document geometry.
     if (this.#pages.size === 0) return;
     this.#cancelScrollAnimation?.();
-    const anchor = this.captureAnchor();
+    // Keep geometry and ink synchronous. A continuous wheel gesture otherwise
+    // starts new PDF.js jobs on every frame only to cancel them on the next.
+    if (this.#wheelTimer) clearTimeout(this.#wheelTimer);
+    this.#wheelTimer = cursor ? setTimeout(() => {
+      this.#wheelTimer = null;
+      this.#schedule();
+    }, 90) : null;
+    const anchor = cursor ? null : this.captureAnchor();
     const oldPage = cursor?.page.getBoundingClientRect();
     this.#invalidateRenders();
     this.#measure();
@@ -856,7 +864,7 @@ export class PdfViewerController {
   }
 
   async #pump(): Promise<void> {
-    if (this.#disposed || this.#cleaning) return;
+    if (this.#disposed || this.#cleaning || this.#wheelTimer) return;
     if (this.#warmRecord && warmBlocked()) this.#stopWarm();
     if (!cacheEncodingBusy()) {
       const deferred = this.#deferredEncodes.entries().next().value;
@@ -1329,6 +1337,7 @@ export class PdfViewerController {
   dispose(): Promise<void> {
     if (this.#disposePromise) return this.#disposePromise;
     this.#disposed = true;
+    if (this.#wheelTimer) clearTimeout(this.#wheelTimer);
     this.#unsubscribeCache?.();
     this.#unregisterCache?.();
     document.removeEventListener("visibilitychange", this.#visibilityChanged);

@@ -536,6 +536,35 @@ async function main(userData, launch, stop, loop) {
       await page.send("Input.dispatchKeyEvent", {type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
       await closeFeedback();
       check("replacement score control still closes via Escape with no other requests", !loop.other && !loop.errors.length && !runtimeErrors.length && loop.requests.length === 1);
+      for (const [width, height] of [[800,600], [1024,540], [1440,900], [1920,1080]]) {
+        await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+        await sleep(300);
+        for (const zoom of [0.5, 2]) {
+          await evaluate(`document.querySelector(${JSON.stringify(feedbackButton())}).scrollIntoView({block:"center",inline:"center"})`);
+          await openFeedback();
+          const result = await evaluate(`(async () => {
+            const viewer = document.querySelector(".question-pane .pdf-viewer");
+            const badge = () => viewer.querySelector(".pdf-overlay-score-control:not([hidden])");
+            const anchor = badge().getBoundingClientRect();
+            const point = {clientX:anchor.x+5, clientY:anchor.y+5};
+            for (let i=0; i<15; i++) badge().dispatchEvent(new WheelEvent("wheel", {
+              bubbles:true, cancelable:true, ctrlKey:true, deltaY:${zoom === 2 ? -100 : 100}, ...point
+            }));
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const box = viewer.querySelector('.pdf-overlay-box[aria-pressed=true]').getBoundingClientRect();
+            const score = badge().getBoundingClientRect(), popup = document.querySelector('.pdf-feedback')?.getBoundingClientRect();
+            const pane = viewer.querySelector('.pdf-scroll').getBoundingClientRect();
+            return { zoom: Number(viewer.querySelector('select').value),
+              aligned: Math.abs(box.left-score.left)<2 && Math.abs(box.top-score.top)<2,
+              clamped: popup ? popup.left>=pane.left && popup.right<=Math.min(innerWidth,pane.right)+1 &&
+                popup.top>=pane.top && popup.bottom<=pane.bottom+1 : badge().getAttribute("aria-expanded")==="false",
+              box:box.toJSON(), score:score.toJSON(), popup:popup?.toJSON() };
+          })()`);
+          assert.ok(result.zoom === zoom && result.aligned && result.clamped, JSON.stringify({width,height,result}));
+          await evaluate("document.querySelector('.pdf-overlay-score-control[aria-expanded=true]')?.click()");
+        }
+        console.log("PASS question badge and feedback at both wheel limits", width, height);
+      }
       return;
     }
     if (clearGradeGate) {

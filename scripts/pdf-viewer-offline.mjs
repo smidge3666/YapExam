@@ -231,7 +231,7 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
         await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
         await new Promise(resolve => setTimeout(resolve, 250));
         for (const pane of [".question-pane", ".scheme-pane"]) {
-          const state = await evaluate(`(() => {
+          const state = await evaluate(`(async () => {
             const root = document.querySelector('${pane} .pdf-viewer');
             const select = root.querySelector('select'), rect = select.getBoundingClientRect();
             const scroll = root.querySelector('.pdf-scroll'), stack = scroll.querySelector('.pdf-page-stack');
@@ -241,23 +241,40 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
             const wheel = (target, x, y, deltaY) => target.dispatchEvent(new WheelEvent("wheel", {bubbles:true,cancelable:true,ctrlKey:true,clientX:x,clientY:y,deltaY}));
             const visible = rect.top >= 0 && rect.bottom <= innerHeight && select.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
             const presets = [...select.options].map(o=>o.textContent);
+            set("1.25");
+            const view = scroll.getBoundingClientRect();
+            wheel(first,view.left+60,view.top+60,-100);
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const label = select.selectedOptions[0]?.textContent;
             set("1.5");
             scroll.scrollLeft=0;
+            scroll.scrollTop = first.offsetTop + first.offsetHeight - view.height*.45;
             const old = first.getBoundingClientRect();
             const y = (old.bottom+second.getBoundingClientRect().top)/2;
             const x = old.left+old.width*.18;
-            const handled = !wheel(stack,x,y,-100);
+            const target = document.elementFromPoint(x,y);
+            const handled = target === stack && !wheel(target,x,y,-100);
             const next=first.getBoundingClientRect();
             const drift=Math.abs(next.left+next.width*.18-x);
             const started=performance.now();
             for(let i=0;i<100;i++) wheel(stack,x,y,-.5);
             const burstMs=performance.now()-started;
+            const slot = root.closest(".question-pane") ? "question" : "scheme";
+            const before = window.viewerProbe.last[slot];
+            for(let i=0;i<12;i++) {
+              await new Promise(requestAnimationFrame);
+              wheel(stack,x,y,-10);
+            }
+            await new Promise(r=>setTimeout(r,200));
+            const after = window.viewerProbe.last[slot];
             set(original);
-            return {visible,presets,handled,drift,burstMs};
+            scroll.scrollTop=0;
+            return {visible,presets,handled,drift,burstMs,label, cancelled:after.cancelledRenders-before.cancelledRenders,
+              renders:after.renderedPages-before.renderedPages, target:target?.className};
           })()`);
-          assert.ok(state.visible && state.presets.includes("50%") && state.presets.includes("Fill") && state.handled && state.drift <= 2,
+          assert.ok(state.visible && state.label === "135%" && state.presets.includes("50%") && state.presets.includes("Fill") && state.handled && state.drift <= 2,
             JSON.stringify({width,height,pane,...state}));
-          console.log("PASS Ctrl+wheel near page gap and toolbar in " + pane, JSON.stringify({width,height,burstMs:state.burstMs}));
+          console.log("PASS Ctrl+wheel near page gap and toolbar in " + pane, JSON.stringify({width,height,burstMs:state.burstMs,cancelled:state.cancelled,renders:state.renders}));
         }
       }
       await page.send("Emulation.clearDeviceMetricsOverride");

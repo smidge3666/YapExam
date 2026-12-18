@@ -204,6 +204,20 @@ try {
       check("custom pen hotkey selects Pen", await toolPressed("Pen"));
       const stylusStart = await draw(0, true);
       await poll("document.querySelector('.pdf-handwriting-ink')", "initial stylus ink rendered");
+      const inkPosition = () => evaluate(`(() => {
+        const path = document.querySelector(".pdf-handwriting-ink path");
+        const box = document.querySelector('.pdf-overlay-box[aria-pressed=true]').getBoundingClientRect();
+        const ink = path.getBoundingClientRect();
+        return [(ink.x-box.x)/box.width, (ink.y-box.y)/box.height, ink.width/box.width, ink.height/box.height];
+      })()`);
+      const initialInk = await inkPosition();
+      const zoomSelector = ".question-pane .pdf-toolbar select";
+      const originalZoom = await evaluate(`document.querySelector('${zoomSelector}').value`);
+      const setZoom = value => evaluate(`(() => {
+        const select = document.querySelector('${zoomSelector}');
+        select.value = '${value}';
+        select.dispatchEvent(new Event('change', {bubbles:true}));
+      })()`);
       const samples = await evaluate(`(() => {
         const svg=document.querySelector(".pdf-handwriting-ink"), r=svg.getBoundingClientRect(), path=svg.querySelector("path");
         const vb=svg.viewBox.baseVal, scale=1600/Math.max(vb.width,vb.height);
@@ -216,9 +230,24 @@ try {
         return {vector:svg instanceof SVGSVGElement && path.getAttribute("fill")==="#cc2222" && !!path.getAttribute("clip-path"),color:sample(x+36,y+14),thin:count(x,y),thick:count(x+36,y+14)};
       })()`);
       check("native stylus events render vector ink in chosen color and variable width", samples.vector && samples.color[0]===204 && samples.color[1]===34 && samples.color[2]===34 && samples.thick>samples.thin+3);
+      for (const [width,height] of [[800,600],[1024,540],[1440,900],[1920,1080]]) {
+        await send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:false});
+        await evaluate("new Promise(r=>setTimeout(r,300))");
+        for (const zoom of ["0.5","2"]) {
+          await setZoom(zoom);
+          await poll(`document.querySelector('${zoomSelector}').value === '${zoom}'`, "zoom applied");
+          const ink = await inkPosition();
+          assert.ok(ink.every((v,i)=>Math.abs(v-initialInk[i])<.002), JSON.stringify({width,height,zoom,initialInk,ink}));
+        }
+        console.log("PASS SVG ink alignment at 50% and 200%", width, height);
+      }
+      await send("Emulation.clearDeviceMetricsOverride");
+      await setZoom(originalZoom);
+      await evaluate("new Promise(r=>setTimeout(r,300))");
       await key("z", 2);
       await poll("!document.querySelector('.pdf-handwriting-ink')", "Ctrl+Z removes only stroke");
       check("Ctrl+Z undoes drawing without provider requests", requests.length === 0);
+      await eventually(async () => (await value("answer:draftGet", address)).ink.length === 0, "undo persisted after zoom checks");
       await draw(0);
       check("pen lift sends no requests", requests.length === 0);
       // No click or wait for the 250 ms autosave: the second pointer-down
