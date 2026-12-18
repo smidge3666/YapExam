@@ -1074,6 +1074,8 @@ describe("5b pinned SQLite grading lifecycle", () => {
     f.setRaw(JSON.stringify({status:"needs_review",reason:"PRIVATE_REVIEW_REASON"}));
     const result=await f.grading().startUnit(ids.runId,"1(a)",1);
     expect(result.rows[0]).toMatchObject({state:"failed",code:E.GRADE_REVIEW,grade:null,reviewReason:"PRIVATE_REVIEW_REASON"});
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Grading incomplete/),
+      "Your answer is saved. The marking scheme and answer need review before marks can be awarded.", "warning");
     await f.reopen();
     expect((await f.grading().state(ids.runId)).rows[0]).toMatchObject({state:"failed",code:E.GRADE_REVIEW,grade:null,reviewReason:"PRIVATE_REVIEW_REASON"});
     expect(f.requests).toHaveLength(1);
@@ -1796,7 +1798,7 @@ async function crashChildCode() {
     import { writeSync } from "node:fs";
     import { join } from "node:path";
     import { appPaths, sessionDir } from "./src/app/main/paths.ts";
-    import { SessionAnalysisService, gradingNoticeTitle, gradingReviewNotice } from "./src/app/main/analysis/session-analysis.ts";
+    import { SessionAnalysisService } from "./src/app/main/analysis/session-analysis.ts";
     import { createGrader } from "./src/app/main/grading/grader.ts";
     const [userData, url, cut] = process.argv.slice(2);
     const ids = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "run" };
