@@ -1,34 +1,114 @@
-.plugin-core-calculator-570ex {
-  container-type: inline-size;
-  --ex-gold: #edbc60;
-  --ex-pink: #ff93b3;
-  --ex-cap: #333940;
-}
+/* Fit the case below the paper tabs. On short screens let the panel scroll. */
 .ex-calculator {
+  container-type: inline-size;
+  width: min(100%, clamp(272px, 47dvh - 107px, 396px));
   margin: auto;
-  max-width: 420px;
-  padding: 9px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface), #191d22 88%);
-  box-shadow: inset 0 1px 0 #ffffff1f;
-  color: #f5f6fc;
-  font: 500 13px/1.2 system-ui, sans-serif;
+  font: 500 14px/1.15 Arial, sans-serif;
   user-select: none;
+  --ex-gold: #f0cd89;
+  --ex-pink: #ff9caa;
 }
-.ex-calculator:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.ex-calculator:focus-visible { outline: none; }
+.ex-calculator:focus-visible .ex-lcd { outline: 2px solid #fff9; }
+.ex-calculator button {
+  appearance: none;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.ex-calculator button:focus-visible { outline: 2px solid currentColor; outline-offset: -1px; }
+
+/* Silver back shell and moulded graphite face. Measurements follow the case width. */
+.ex-shell {
+  padding: 1.1cqw .55cqw 4.2cqw;
+  border-radius: 17% 17% 12% 12% / 7% 7% 6% 6%;
+  background:
+    linear-gradient(90deg, #76777b, #ddd 5%, transparent 13% 86%, #e8e8e8 95%, #737479),
+    linear-gradient(#efefef, #858589 4%, #95969a 96%, #dfdfe2 98%, #99999d);
+  box-shadow: 0 3px 4px #0007, 0 8px 16px #0003, inset 0 1px 1px white;
+}
+.ex-front {
+  padding: 0 4.1cqw 5.3cqw;
+  border-radius: 16% 16% 12% 12% / 7% 7% 5% 5%;
+  color: #f4f4f4;
+  background:
+    linear-gradient(105deg, #ffffff08, transparent 40%, #0002),
+    linear-gradient(#1010133d, #1e1e213d 43%, #26262985 78%, #27272aab),
+    url("./weave.svg?inline") #2b2b2d;
+  box-shadow: inset 0 0 0 1px #0c0c0d, inset 0 3px 1px #ffffff24,
+    inset 0 0 5px 3px #0008, inset 0 -3px 2px #161618, 0 2px 1px #0008;
+}
+.ex-badge {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  height: 26cqw;
+  padding: 5cqw 6% 0;
+  color: #e5e5e5;
+  text-shadow: 0 1px 1px #000a;
+}
+.ex-badge strong {
+  justify-self: start;
+  font: 1000 5.9cqw/1 Arial, sans-serif;
+  letter-spacing: .02em;
+  -webkit-text-stroke: .19cqw;
+  transform-origin: left;
+  transform: scaleX(1.18);
+}
+.ex-badge i { justify-self: end; font: italic bold 4.1cqw/1 Arial, sans-serif; }
+.ex-badge span {
+  grid-column: span 2;
+  justify-self: center;
+  color: #bc9197;
+  font: 600 4.6cqw/1 Georgia, serif;
+  letter-spacing: .14em;
+  transform: scaleX(1.07);
+}
+
+/* Recessed, four-sided bevel around the LCD. */
+.ex-bezel {
+  margin-inline: .55cqw;
+  padding: 4cqw 4.3cqw 4.5cqw;
+  border-radius: 3.5cqw;
+  background: conic-gradient(from 0deg, #08080a, #09090a 64deg, #242427 65deg, #49494c 115deg,
+    #242426 116deg, #474748 177deg, #363638 244deg, #5d5d60 245deg, #28282a 295deg, #111113 296deg, #08080a);
+  box-shadow: inset 0 1px 3px #000a, inset 0 -1px 2px #ffffff29, 0 2px 2px #0004;
+}
 .ex-lcd {
-  padding: 5px 9px 7px;
-  border-radius: 7px;
-  color: #1b3026;
-  background: #dbe6d6;
-  box-shadow: inset 0 2px 5px #1d291d52;
-  font: 21px/1.15 "Cambria Math", "DejaVu Serif", serif;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: max(102px, 32.5cqw);
+  padding: 1.6cqw 2.25cqw;
+  border-radius: 2cqw;
+  color: #151c19;
+  background:
+    repeating-linear-gradient(0deg, #31463905 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, #31463905 0 1px, transparent 1px 3px),
+    linear-gradient(140deg, #d2d9d5, #eef2eb 52%, #d5dbd4);
+  box-shadow: 0 0 0 2px #0c0c0d, 0 1px 3px 2px #0008, inset 0 2px 4px #121a1673;
+  font: 600 clamp(16px, 5.7cqw, 23px)/1.15 "Cambria Math", "DejaVu Serif", serif;
   font-variant-numeric: tabular-nums;
   user-select: text;
+  overflow: hidden;
 }
-.ex-status { font: bold 10px/1.2 monospace; white-space: pre; border-bottom: 1px solid #1b302622; }
-.ex-input, .ex-output { display: block; overflow: auto; white-space: nowrap; min-height: 39px; max-height: 104px; scrollbar-width: thin; }
-.ex-output { font-size: 23px; text-align: right; min-height: 30px; }
+.ex-status {
+  display: flex;
+  align-items: center;
+  gap: 1.2cqw;
+  font: bold clamp(10px, 3cqw, 12px)/1.2 monospace;
+  white-space: pre;
+}
+.ex-status b { background: #222c26; color: #e1e6df; padding: 0 .25em; border-radius: 2px; }
+.ex-message { flex: 1; white-space: normal; text-align: center; }
+.ex-input, .ex-output { display: block; overflow: auto; white-space: nowrap; scrollbar-width: none; }
+.ex-input { margin-block: .7cqw; padding-inline-end: 2px; }
+.ex-output { font-size: 1.15em; text-align: right; }
 .ex-math, .ex-root { display: inline-flex; align-items: center; vertical-align: middle; min-height: 1.18em; }
 .ex-math sup, .ex-math sub { font-size: .72em; align-self: flex-start; margin: -.05em .04em .6em; }
 .ex-math sub { align-self: flex-end; margin: .6em 0 0; }
@@ -39,55 +119,176 @@
 .ex-root svg { align-self: stretch; width: .62em; height: auto; min-height: 1.2em; }
 .ex-caret { display: inline-block; border-left: 2px solid; height: 1.1em; }
 .ex-placeholder { opacity: .55; }
-.ex-actions, .ex-top, .ex-pad, .ex-functions, .ex-numbers { display: grid; gap: clamp(3px, 1.4cqw, 7px); }
-.ex-actions { grid-template-columns: 1.9fr .8fr 1fr; margin-top: 6px; }
-.ex-calculator button, .plugin-core-calculator-570ex .ex-setup button {
-  appearance: none;
-  color: inherit;
-  font: inherit;
-  background: var(--ex-cap);
-  border: 0;
-  border-radius: 6px;
-  padding: 3px;
-  min-width: 0;
-  cursor: pointer;
-  touch-action: manipulation;
-  box-shadow: inset 0 1px 0 #ffffff22, 0 2px 0 #0009;
+
+.ex-screen {
+  grid-row: 1 / -1;
+  display: grid;
+  grid-template-rows: 23% 1fr;
+  font: bold clamp(12px, 4cqw, 16px)/1 monospace;
+  user-select: none;
 }
-.ex-calculator button:hover { filter: brightness(1.22); }
-.ex-calculator button:active { transform: translateY(1px); box-shadow: inset 0 1px 4px #0008; }
-.ex-actions button { font-size: clamp(10px, 3.5cqw, 13px); min-height: 30px; }
-.ex-actions button:first-child { color: #dcfaf6; background: #275753; }
-.ex-message { font-size: 11px; line-height: 19px; min-height: 19px; color: #d1dedc; }
-.ex-body { position: relative; }
-.ex-top { grid-template-columns: 1fr 1fr 2.6fr 1fr 1fr; align-items: center; }
-.ex-top button { font-size: clamp(9px, 3.1cqw, 12px); min-height: 33px; border-radius: 20px; }
-.ex-pad { grid-template-columns: 1fr 1.15fr 1fr; gap: 2px; align-items: center; }
-.ex-pad button { font-size: 12px; min-height: 28px; }
-.ex-pad button:first-child, .ex-pad button:last-child { grid-row: 1 / 3; height: 80%; }
-.ex-pad button:last-child { grid-column: 3; }
-.ex-top [data-key=SHIFT], .ex-legend span:first-child { color: var(--ex-gold); }
-.ex-top [data-key=ALPHA], .ex-legend span:last-child { color: var(--ex-pink); }
-.ex-calculator[data-layer=SHIFT] [data-key=SHIFT], .ex-calculator[data-layer=ALPHA] [data-key=ALPHA] { outline: 2px solid; }
-.ex-functions { grid-template-columns: repeat(6, 1fr); margin: 6px 0 10px; }
-.ex-key { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.ex-functions .ex-key { min-height: clamp(38px, 12.8cqw, 47px); font-size: clamp(12px, 4.1cqw, 16px); }
-.ex-legend { display: flex; width: 100%; justify-content: space-between; font-size: clamp(9px, 2.9cqw, 11px); line-height: 1.1; }
-.ex-numbers { grid-template-columns: repeat(5, 1fr); }
-.ex-numbers .ex-key { min-height: clamp(40px, 13cqw, 52px); background: #555e6a; font-size: clamp(16px, 5.6cqw, 20px); }
-.ex-numbers [data-key=AC], .ex-numbers [data-key=DEL] { background: #934a34; font-size: 15px; }
-.ex-numbers [data-key="="] { background: #29756c; }
-.ex-menu { position: absolute; inset: 0; padding: 12px; overflow: auto; background: #20242a; border-radius: 8px; }
-.ex-menu .ex-key { display: inline-flex; min-width: 28%; margin: 4px; height: 40px; }
+.ex-screen-title, .ex-choices button { display: flex; align-items: center; justify-content: space-between; padding-inline: .4em; }
+.ex-screen-title { border-bottom: 1px solid; }
+.ex-screen-title button { font-size: .9em; height: 100%; padding-left: 1em; }
+.ex-choices { display: grid; }
+.ex-choices button { white-space: pre; }
+.ex-choices:has(:nth-child(4)) button { justify-content: center; }
+.ex-choices [aria-current], .ex-screen button:active { color: #e3e9e1; background: #171e1c; }
+
+/* The hit area includes the printed second functions above each key cap. */
+.ex-body { position: relative; margin-top: 5.3cqw; }
+.ex-functions, .ex-numbers { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.ex-functions { grid-template-rows: max(43px, 16cqw) max(39px, 15.5cqw) repeat(3, max(35px, 12.3cqw)); }
+.ex-numbers { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: max(39px, 15cqw); margin-top: .65cqw; }
+.ex-key {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: end;
+  border-radius: 6px;
+}
+.ex-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  width: 92%;
+  height: max(12px, 4.4cqw);
+  font: bold clamp(9px, 2.9cqw, 12px)/1 Arial, sans-serif;
+  color: var(--ex-gold);
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+}
+.ex-legend span:empty { display: none; }
+.ex-legend span:last-child, .ex-round[data-key=ALPHA] { color: var(--ex-pink); }
+.ex-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 84%;
+  height: max(21px, 7.05cqw);
+  border-radius: 17% / 25%;
+  margin-bottom: .85cqw;
+  color: #f8f8fa;
+  background: linear-gradient(175deg, #47474a, #323235 60%, #353537);
+  box-shadow: inset 0 1px 1px #ffffff40, inset 1px 0 1px #ffffff21, inset -1px -1px 2px #0006,
+    0 1.5px #171719, 0 1px 1px 2px #101012, 0 3px 2px 1px #0009, 0 4px 1px #ffffff38;
+  font: 600 clamp(11px, 3.95cqw, 16px)/1 Arial, sans-serif;
+  text-shadow: 0 1px 2px #111;
+  white-space: nowrap;
+}
+.ex-key:is([data-key="√"],[data-key="x²"],[data-key="π"],[data-key="x^□"]) .ex-face { font-size: max(13px, 4.7cqw); }
+.ex-face sup { align-self: flex-start; padding-top: .3em; font-size: .7em; }
+.ex-face .ex-fraction { font-size: .75em; line-height: .85; }
+.ex-face .ex-fraction > span { padding: 0 .25em; }
+.ex-key:is([data-key=OPTN], [data-key=CALC], [data-key="S⇔D"]) .ex-face { font-size: clamp(10px, 3.5cqw, 14px); }
+.ex-numbers .ex-face {
+  height: max(27px, 10.3cqw);
+  width: 85%;
+  border-radius: 12% / 18%;
+  background: linear-gradient(155deg, #fff, #eeedef 65%, #e2e1e3);
+  box-shadow: inset 0 1px 2px #fff, inset 2px 0 1px #fffc, inset -2px -2px 2px #0003,
+    0 2px #939297, 0 1px 1px 2px #141415, 0 4px 3px 1px #0009;
+  color: #18171a;
+  font: 500 clamp(21px, 8.1cqw, 32px)/1 Arial, sans-serif;
+  -webkit-text-stroke: .18cqw;
+  text-shadow: 0 1px #fff;
+}
+.ex-numbers :is([data-key=DEL], [data-key=AC]) .ex-face {
+  font-size: max(14px, 5.3cqw);
+  color: #eff4fc;
+  background: linear-gradient(145deg, #52647c, #2d3e56 65%, #253448);
+  box-shadow: inset 0 1px 1px #ffffff70, inset 1px 0 1px #ffffff36, inset -1px -2px 2px #0004,
+    0 2px #162131, 0 1px 1px 2px #141415, 0 4px 3px 1px #0009;
+  text-shadow: 0 1px 2px #111;
+}
+.ex-numbers [data-key=Ans] .ex-face { font-size: max(14px, 5.6cqw); }
+.ex-numbers [data-key="×10ˣ"] .ex-face { font-size: max(13px, 5.1cqw); }
+.ex-numbers [data-key="."] .ex-face { font-size: 7.3cqw; }
+
+.ex-round { justify-content: start; }
+.ex-round .ex-legend { color: inherit; height: max(14px, 5cqw); }
+.ex-round[data-key=SHIFT], .ex-round[data-key=SETUP] { color: var(--ex-gold); }
+.ex-round .ex-face {
+  width: max(26px, 8.6cqw);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: repeating-radial-gradient(transparent 0 .6px, #0002 1px),
+    conic-gradient(from 10deg, #a9a9ab, #fff 12%, #88898b 22%, #363638 29%, #b5b6ba 40%, #fcfcfc 48%,
+      #909092 57%, #444446 67%, #aaa 74%, #fff 84%, #a9a9ab);
+  box-shadow: inset 0 1px 1px #fffd, inset 0 -1px 1px #000a, 0 2px #121214, 0 1px 1px 2px #121214, 0 3px 3px 1px #000a;
+}
+.ex-round[aria-pressed=true] .ex-face { color: inherit; outline: 2px solid; }
+.ex-pad {
+  grid-area: 1 / 3 / 3 / 5;
+  display: grid;
+  grid-template-columns: 28% 44% 28%;
+  grid-template-rows: 1fr 1fr;
+  height: 78%;
+  align-self: center;
+  background: url("./rocker.svg?inline") center / 100% 100% no-repeat;
+  filter: drop-shadow(0 2px 2px #000b);
+}
+.ex-pad .ex-key { justify-content: center; }
+.ex-pad .ex-key:first-child, .ex-pad .ex-key:last-child { grid-row: 1 / -1; }
+.ex-pad .ex-key:last-child { grid-column: 3; }
+.ex-pad .ex-face {
+  width: auto;
+  height: auto;
+  margin: 0;
+  background: none;
+  box-shadow: none;
+  color: #17171a;
+  font-size: max(9px, 2.8cqw);
+  text-shadow: 0 1px 1px #fffa;
+}
+@media (hover: hover) {
+  .ex-key:hover .ex-face { filter: brightness(1.16); }
+  .ex-pad .ex-key:hover .ex-face { color: white; }
+  .ex-screen button:hover { box-shadow: inset 0 0 0 1px; }
+}
+.ex-key:active .ex-face { transform: translateY(1.5px); filter: brightness(.84); }
+.ex-pad .ex-key:active .ex-face { color: white; }
+
+/* App actions and plugin preferences */
+.ex-actions { display: flex; justify-content: center; gap: 6px; margin-top: 8px; }
+.ex-actions button, .ex-menu button, .plugin-core-calculator-570ex .ex-setup button {
+  background: var(--raised);
+  color: var(--text);
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.ex-actions button { flex: 1; font: 500 13px/1.2 system-ui, sans-serif; }
+.ex-actions button:hover, .ex-menu button:hover { border-color: var(--accent); }
+.ex-menu {
+  position: absolute;
+  inset: 0;
+  padding: 10px;
+  overflow: auto;
+  color: var(--text);
+  background: var(--panel);
+  border-radius: 9px;
+}
+.ex-menu .ex-key { display: inline-flex; min-width: 28%; margin: 4px; height: 42px; }
+.ex-menu .ex-face { width: 100%; box-shadow: none; background: none; color: inherit; text-shadow: none; }
 .ex-options { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
 .ex-options > strong, .ex-options > small { margin-right: auto; }
-.ex-setup button, .ex-menu button { padding: 7px; }
-.plugin-core-calculator-570ex .ex-setup button { color: white; padding: 8px; margin-right: 3px; }
+.ex-setup button { margin-right: 3px; }
 .ex-setup button[aria-pressed=true] { outline: 2px solid var(--accent); }
 .ex-menu .ex-history { display: block; width: 100%; text-align: left; font-size: 16px; padding: 9px; margin-top: 6px; overflow: auto; white-space: nowrap; }
-:root[data-mobile=true] .ex-functions .ex-key, :root[data-mobile=true] .ex-numbers .ex-key { min-height: 44px; }
-@container (max-width: 290px) {
-  .ex-calculator { padding: 5px; }
-  .ex-top { grid-template-columns: 1fr 1fr 2.25fr 1fr .8fr; }
-  .ex-functions, .ex-numbers, .ex-top { gap: 3px; }
+
+:root[data-mobile=true] .ex-functions { grid-template-rows: max(48px, 16cqw) max(44px, 15.5cqw); grid-auto-rows: max(44px, 12.3cqw); }
+:root[data-mobile=true] .ex-numbers { grid-auto-rows: max(44px, 15cqw); }
+:root[data-mobile=true] .ex-actions button { min-height: 44px; }
+@media (max-height: 890px) {
+  .ex-badge { height: 21cqw; padding-top: 3cqw; }
+  .ex-body { margin-top: 3cqw; }
+  .ex-bezel { padding-block: 2.7cqw; }
+}
+@media (max-height: 808px) {
+  .ex-numbers { grid-auto-rows: 39px; }
+  .ex-functions { grid-template-rows: 43px 39px repeat(3, 35px); }
+  .ex-badge { height: 18cqw; }
+  .ex-front { padding-bottom: 3.6cqw; }
 }

@@ -1,15 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PluginContext } from "@shared/plugin-sdk.js";
 import calculator from "./index.js";
+import { manifest } from "./manifest.js";
 import { calculatorKey } from "./ui/calculator-view.js";
 import { Calculator } from "./calculator.js";
 import { functions, numbers, type Key } from "./ui/keypad.js";
 
 function fixture() {
   let saved: unknown;
-  const insertDraftText = vi.fn(() => ({ ok: true } as const));
   const ctx = {
-    paper: { insertDraftText, toggleTab: vi.fn() },
+    paper: { toggleTab: vi.fn() },
     storage: { load: async () => saved, save: vi.fn(async data => { saved = structuredClone(data); }) },
     ui: { registerPaperTab: vi.fn(), registerSettingsPane: vi.fn() },
     commands: { registerCommand: vi.fn() },
@@ -24,6 +24,7 @@ function fixture() {
 describe("570EX keypad", () => {
   it("registers only public surfaces and the paper command", async () => {
     const { api, ctx } = fixture();
+    expect(manifest.capabilities).toEqual(["ui", "storage", "commands"]);
     await calculator.onload(api);
     expect(ctx.ui.registerPaperTab).toHaveBeenCalledWith(expect.objectContaining({ id: "calculator", label: "Calculator" }));
     expect(ctx.ui.registerSettingsPane).toHaveBeenCalledOnce();
@@ -113,25 +114,66 @@ describe("570EX keypad", () => {
     expect(calculatorKey({ ...event, key: " " } as unknown as KeyboardEvent)).toBeUndefined();
     expect(calculatorKey({ ...event, target: currentTarget } as KeyboardEvent)).toBe("=");
   });
-  it("uses one-shot SHIFT functions and inserts only when asked", () => {
-    const { calc, ctx, press } = fixture();
+  it("uses one-shot SHIFT functions and exposes the displayed text for copying", () => {
+    const { calc, press } = fixture();
     press("SHIFT", "sin", "1", ")", "=");
     expect(calc.output).toBe("90");
     press("AC", "SHIFT", "□/□", "2", "▶", "1", "▶", "2", "=");
     expect(calc.output).toBe("5/2");
     press("S⇔D");
     expect(calc.output).toBe("2.5");
-    expect(ctx.paper.insertDraftText).not.toHaveBeenCalled();
-    calc.insert();
-    expect(ctx.paper.insertDraftText).toHaveBeenCalledWith("2.5", "append");
+    expect(calc.text).toBe("2.5");
   });
-  it("keeps refusal feedback inline and unmounts subscriptions", () => {
+  it("keeps base logs, combinations and the C register on the split top rows", () => {
+    const { calc, press } = fixture();
+    press("SHIFT", "CALC", "2", "▶", "8", "=");
+    expect(calc.output).toBe("3");
+    press("STO", "x⁻¹", "AC", "5", "SHIFT", "÷", "ALPHA", "x⁻¹", "=");
+    expect(calc.output).toBe("10");
+  });
+  it("changes settings with numbered keys without adding to the calculation or history", async () => {
     const { api, calc, press } = fixture();
-    api.paper.insertDraftText = () => ({ ok: false, reason: "mcq-unit" });
+    press("7", "÷", "3", "=", "SETUP", "3", "2");
+    expect(calc.setup).toBeUndefined();
+    expect(calc.output).toBe("2 1/3");
+    press("SETUP", "2", "3", "0");
+    expect(calc.output).toBe("2");
+    press("SETUP", "2", "4", "2");
+    expect(calc.output).toBe("2.33e+0");
+    expect(calc.history).toHaveLength(1);
+    const next = new Calculator(api);
+    await next.restore();
+    expect(next.prefs).toEqual({ angle: "Deg", mixed: true, display: "Sci", digits: 2 });
+  });
+  it("uses arrows and equals to choose options and resumes at the same template field", () => {
+    const { calc, press } = fixture();
+    press("1", "□/□", "SETUP", "▶", "▼", "=");
+    expect(calc.prefs.angle).toBe("Rad");
+    press("2", "=", "SETUP", "▼", "=", "▶", "=");
+    expect(calc.prefs.display).toBe("Norm2");
+    expect(calc.output).toBe("1/2");
+  });
+  it("cancels incomplete setup without saving, clearing input or triggering replay", () => {
+    const { calc, ctx, press } = fixture();
+    press("4", "+", "SETUP", "9", "SHIFT", "sin", "2", "3");
+    expect(calc.setup?.page).toBe("Fix");
+    press("DEL");
+    expect(calc.setup?.page).toBe("Display");
+    press("DEL", "AC");
+    expect(calc.setup).toBeUndefined();
+    press("SETUP", "2", "4", "SETUP");
+    expect(calc.text).toBe("4+");
+    expect(calc.prefs.display).toBe("Norm1");
+    expect(ctx.storage.save).not.toHaveBeenCalled();
+    press("SETUP", "History");
+    expect(calc.setup).toBeUndefined();
+    expect(calc.menu).toBe("History");
+  });
+  it("unmounts subscriptions", () => {
+    const { calc, press } = fixture();
     const draw = vi.fn(), off = calc.subscribe(draw);
     press("2", "x²", "=");
-    calc.insert();
-    expect(calc.status).toContain("written");
+    expect(draw).toHaveBeenCalled();
     off();
     draw.mockClear();
     press("AC");

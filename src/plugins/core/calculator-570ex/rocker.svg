@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="84" viewBox="0 0 120 84" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#050507"/>
+      <stop offset=".7" stop-color="#1f1e20"/>
+      <stop offset="1" stop-color="#666465"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#aeadad"/>
+      <stop offset=".5" stop-color="#4d4b4c"/>
+      <stop offset="1" stop-color="#111113"/>
+    </linearGradient>
+    <linearGradient id="silver" x2=".9" y2=".35">
+      <stop stop-color="#37373b"/>
+      <stop offset=".12" stop-color="#7f7e80"/>
+      <stop offset=".25" stop-color="#e1e1e2"/>
+      <stop offset=".38" stop-color="#939397"/>
+      <stop offset=".65" stop-color="#57565a"/>
+      <stop offset="1" stop-color="#212125"/>
+    </linearGradient>
+    <linearGradient id="side" x1=".1" x2=".7" y2="1">
+      <stop stop-color="#29292c"/>
+      <stop offset=".24" stop-color="#8b8b8d"/>
+      <stop offset=".33" stop-color="#59595b"/>
+      <stop offset=".8" stop-color="#353538"/>
+      <stop offset="1" stop-color="#151516"/>
+    </linearGradient>
+    <path id="top" d="M31 14Q60 -6 89 14L75 33Q60 22 45 33Z"/>
+    <path id="left" d="M26 17L41 36Q35 42 41 48L26 67Q-17 42 26 17Z"/>
+  </defs>
+  <path fill="#131315" stroke="url(#edge)" stroke-width="4" d="M14 24Q60 -19 106 24Q131 42 106 60Q60 103 14 60Q-11 42 14 24Z"/>
+  <g stroke="url(#rim)" stroke-width="1.6" stroke-linejoin="round">
+    <use href="#top" fill="url(#silver)"/>
+    <use href="#left" fill="url(#side)"/>
+    <g transform="rotate(180 60 42)">
+      <use href="#top" fill="url(#silver)"/>
+      <use href="#left" fill="url(#silver)"/>
+    </g>
+  </g>
+  <path d="M34 15Q60 -2 85 15M8 41Q9 32 25 23M79 66l-4 -7M84 51l6 8" fill="none" stroke="#fff" stroke-opacity=".32"/>
+  <ellipse cx="60" cy="42" rx="18" ry="11" fill="#1b1b1d" stroke="url(#rim)" stroke-opacity=".4"/>
+</svg>
