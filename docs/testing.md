@@ -38,7 +38,7 @@ npm run build
 YAPEXAM_TEST_HEADLESS=1 node scripts/session-usability-offline.mjs
 ```
 
-It uses a disposable Electron profile, synthetic PDFs and no external providers. It checks create/import keyboard focus and dismissal, cover-note protection during PDF changes, grading guidance, and touch-emulated page-map controls at 320px and 360px. It does not replace native Android QA.
+It uses a disposable Electron profile, synthetic PDFs and no external providers. It rejects a damaged question PDF after confirmation without changing the existing paper or its notes, then verifies that a valid replacement still requires confirmation. It checks create/import keyboard focus and dismissal, cover-note protection during PDF changes, grading guidance, and touch-emulated page-map controls at 320px and 360px. It does not replace native Android QA.
 
 ## Offline paper performance
 

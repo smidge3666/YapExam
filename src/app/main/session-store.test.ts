@@ -17,7 +17,18 @@ const { appPaths } = await import("./paths.js");
 const { SessionStore } = await import("./session-store.js");
 const { SubjectStore } = await import("./subject-store.js");
 
-const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+// Small real one-page PDF. Replacement now exercises the actual page tree.
+const pdfObjects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >>"];
+let pdfText = "%PDF-1.4\n";
+const offsets = pdfObjects.map((body, index) => {
+  const offset = pdfText.length;
+  pdfText += `${index + 1} 0 obj\n${body}\nendobj\n`;
+  return offset;
+});
+const xref = pdfText.length;
+pdfText += "xref\n0 4\n0000000000 65535 f \n" + offsets.map(offset => String(offset).padStart(10, "0") + " 00000 n \n").join("");
+pdfText += `trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+const PDF = Buffer.from(pdfText);
 
 let root: string;
 let store: InstanceType<typeof SessionStore>;
@@ -366,6 +377,31 @@ describe("session cover preview", () => {
     const writes = await Promise.allSettled([store.covers.saveInk(request), store.covers.saveInk(request)]);
     expect(writes.map(r => r.status)).toEqual(["fulfilled", "rejected"]);
     expect((await store.covers.get(request)).ink?.revision).toBe(1);
+  });
+
+  it.each([
+    ["question", "damaged"], ["scheme", "damaged"], ["question", "locked"], ["scheme", "locked"],
+  ] as const)("rejects a %s replacement that is %s without changing either slot, metadata or cover notes", async (slot, kind) => {
+    const request = await seed();
+    const ink = await store.covers.saveInk(request);
+    const thumb = png();
+    await store.covers.saveThumb({ ...request, bytes: thumb });
+    const dir = join(root, "subjects", subjectId, "sessions", request.sessionId);
+    const manifest = await readFile(join(dir, "session.json"));
+    const before = (await readdir(dir)).sort();
+    const candidate = join(root, "candidate.pdf");
+    const bytes = kind === "damaged" ? "%PDF-1.4\nAn interrupted PDF export."
+      : Buffer.from(await readFile(new URL("./test-support/locked-empty-page.pdf.base64", import.meta.url), "utf8"), "base64");
+    await writeFile(candidate, bytes);
+    const picked = await store.pickPdf(slot, async () => candidate);
+    await expect(store.setPdf({ ...request, slot, selectionId: picked!.selectionId }))
+      .rejects.toMatchObject({ code: E.INVALID, message: expect.stringContaining("could not be opened") });
+    expect(await readFile(join(dir, "session.json"))).toEqual(manifest);
+    expect(await readFile(join(dir, "question.pdf"))).toEqual(PDF);
+    expect(await readFile(join(dir, "scheme.pdf"))).toEqual(PDF);
+    expect((await readdir(dir)).sort()).toEqual(before);
+    const reopened = new SessionStore(appPaths(root), subjects);
+    expect(await reopened.covers.get(request)).toEqual({ ink, thumb });
   });
 
   it("preserves cover across scheme changes and rejects stale writes after question replacement or removal", async () => {

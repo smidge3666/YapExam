@@ -77,7 +77,7 @@ export async function pdfInfo(path: string) {
 
 /** Native copy reopens the path. Check it against the same import-time
  * fingerprint used to distinguish the two slots before publishing. */
-export async function copyPdfAtomic(source: Awaited<ReturnType<typeof pdfInfo>>, destination: string) {
+export async function copyPdfAtomic(source: Awaited<ReturnType<typeof pdfInfo>>, destination: string, validateCopy?: (path: string) => Promise<void>) {
   const temp = `${destination}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     await copyFile(source.path, temp);
@@ -87,6 +87,7 @@ export async function copyPdfAtomic(source: Awaited<ReturnType<typeof pdfInfo>>,
         source.mtimeMs !== after.mtimeMs || source.ctimeMs !== after.ctimeMs ||
         source.bytes !== after.size || source.bytes !== bytes)
       throw Object.assign(new Error("PDF changed during import. Choose it again."), { code: "E_INVALID" });
+    await validateCopy?.(temp);
     const sha256 = await sha256File(temp);
     await rename(temp, destination);
     return { bytes, sha256 };

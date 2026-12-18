@@ -9,7 +9,8 @@ import { loopbackMainEntry, pageHelpers } from "./smoke/harness.mjs";
 await withTestElectron("yapexam-session-usability-", async (profile, launch) => {
   const original = resolve("fixtures/40-text.pdf");
   const root = dirname(profile);
-  const alternate = join(root, "replacement.pdf"), scheme = join(root, "scheme.pdf");
+  const alternate = join(root, "replacement.pdf"), scheme = join(root, "scheme.pdf"), damaged = join(root, "damaged.pdf");
+  await writeFile(damaged, "%PDF-1.4\nAn interrupted PDF export.");
   // Same-length text substitution preserves the PDF stream lengths and xref offsets.
   const pdf = (await readFile(original)).toString("latin1");
   await writeFile(alternate, pdf.replace("Question 1", "Exercise 1"), "latin1");
@@ -23,7 +24,7 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
     let questionPicks = 0;
     dialog.showOpenDialog = async (_window, opts) => ({
       canceled: false,
-      filePaths: [opts.title.includes("question") ? (++questionPicks > 1 ? ${JSON.stringify(alternate)} : ${JSON.stringify(original)}) : ${JSON.stringify(scheme)}],
+      filePaths: [opts.title.includes("question") ? (++questionPicks === 1 ? ${JSON.stringify(original)} : questionPicks === 2 ? ${JSON.stringify(damaged)} : ${JSON.stringify(alternate)}) : ${JSON.stringify(scheme)}],
     });
     // Hold creation at its real IPC boundary so the tests can try dismissal while busy.
     const register = ipcMain.handle.bind(ipcMain);
@@ -173,6 +174,13 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
     await poll(`${selector(modal)}?.innerText.includes('Replace and clear notes')`, "replace warns before mutation");
     assert.deepEqual(await readFile(names.question), await readFile(original));
     await click(modal + " .danger-link");
+    await poll("document.body.innerText.includes('This PDF could not be opened')", "unreadable replacement explained");
+    assert.deepEqual(await readFile(names.question), await readFile(original));
+    assert.equal(await strokes(), 1);
+    await poll("!!document.querySelector('.question-pane .pdf-page[data-page=\"1\"] canvas')", "previous question PDF readable after rejected replacement");
+    await click(replace);
+    await poll(`${selector(modal)}?.innerText.includes('Replace and clear notes')`, "valid replacement still requires confirmation");
+    await click(modal + " .danger-link");
     await eventually(async () => !await exists(names.ink) && (await readFile(names.question)).equals(await readFile(alternate)), "confirmed replacement resets cover");
     await click(removeQuestion);
     await eventually(async () => !await exists(names.question), "unannotated removal is immediate");
@@ -191,7 +199,7 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
     const schemeImport = ".analysis-slot:last-child .secondary-button";
     await click(schemeImport);
     await eventually(() => exists(names.scheme), "scheme restored for page map");
-    console.log("PASS cover ink: cancel preserves PDF and notes, scheme removal leaves notes, confirmed replacement and removal clear them, empty cover does not warn");
+    console.log("PASS cover ink: cancel and unreadable replacement preserve PDF and notes, scheme removal leaves notes, confirmed replacement and removal clear them, empty cover does not warn");
 
     const css = (await Promise.all(["mobile.css", "mobile-pdf-controls.css", "mobile-session-panels.css"].map(file => readFile("src/app/renderer/ui/" + file, "utf8")))).join("\n");
     await send("Page.enable");
