@@ -92,10 +92,9 @@ describe("benchmark extraction contracts", () => {
 
 describe("Vision prompt / figure validation contract", () => {
   it("documents shared links, non-shared placement, and page-local IDs", () => {
-    expect(prompt).toContain("sharedAcrossUnits: true");
-    expect(prompt).toContain("A shared figure reference does not require a duplicate inline placeholder");
-    expect(prompt).toContain("non-shared figure references must have an inline placeholder");
-    expect(prompt).toContain("Every inline placeholder must use an existing page figure ID also listed in that unit's `figureRefs`");
+    expect(prompt).toContain("sharedAcrossUnits");
+    expect(prompt).toContain('Non-shared figures need `<figure id="..."/>`');
+    expect(prompt).toContain("every inline tag must match a page figure listed in `figureRefs`");
   });
 
   it("accepts a shared figure placed in 3(a) and linked without a duplicate tag in 3(c)", () => {
@@ -180,8 +179,8 @@ describe("v3 scheme continuation total contract", () => {
     expect(parseVisionPage("null", "scheme")).toMatchObject({ ok: false, code: "empty_model_result" });
   });
 
-  it("documents objective-only exclusion and accepts an empty scheme envelope without fabricating rows", () => {
-    expect(prompt).toContain("Exclude objective multiple-choice answer keys explicitly identified as belonging to a different paper");
+  it("accepts an empty scheme envelope without fabricating rows", () => {
+    expect(prompt).toContain("cover_or_blank");
     const blank = { pageKind: "cover_or_blank", sectionHeading: null, openUnitAtPageEnd: null, units: [], parentTotals: [], confidence: 0.95 };
     expect(parseVisionPage(JSON.stringify(blank), "scheme")).toMatchObject({ ok: true, value: { units: [], parentTotals: [] } });
     const structured = visionPage("scheme", { unitId: "4(b)", schemeText: "A [1]" });
@@ -189,8 +188,9 @@ describe("v3 scheme continuation total contract", () => {
   });
   it("documents only the six unit fields and page-level root totals", () => {
     expect(prompt).not.toContain("trailingParentTotal");
-    expect(prompt).toContain("Each scheme unit must contain exactly six fields: `unitId`, `isContinuation`, `schemeMaxMarks`, `schemeText`, `box`, and `requiresVisualGrading`");
-    expect(prompt).toContain("Whole-family totals belong only in the page-level `parentTotals` array");
+    for (const field of ["unitId", "isContinuation", "schemeMaxMarks", "schemeText", "box", "requiresVisualGrading", "parentTotals"]) {
+      expect(prompt).toContain(field);
+    }
   });
   it.each([["6(b)", "6", 3, 9], ["10(b)", "10", 2, 20]] as const)("accepts continued %s with separate root total", (unitId, root, maximum, total) => {
     const prior = visionPage("scheme", { unitId });

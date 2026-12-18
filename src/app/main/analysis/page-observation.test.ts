@@ -145,9 +145,9 @@ describe("versioned Vision prompt", () => {
     const v4 = await loadPagePrompt(paths,resources,"vision",4);
     expect(v3).toMatchObject({text:legacy,promptHash:sha256(legacy!)});
     expect(v4).toMatchObject({text:physical,promptHash:sha256(physical!)});
-    expect(v3.text).toContain("Gradable Parent Granularity");
+    expect(v3.text).toContain("pageKind");
     expect(v4.text).toContain("Keep coarse boxes");
-    expect(v4.text).not.toContain("Gradable Parent Granularity");
+    expect(v4.text).not.toContain("pageKind");
     expect(v4.text).not.toContain("previousOpenUnitId");
     expect(v4.text).not.toContain("stimulusOnly");
     expect(extractionVersionOf({})).toBe(3);
