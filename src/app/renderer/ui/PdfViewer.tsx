@@ -31,6 +31,8 @@ import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
 
+import { createWheelZoom, MIN_WHEEL_ZOOM } from "./pdf-wheel-zoom.js";
+
 /** A small in-memory bookmark, independent of the lifetime of the PDF reader. */
 export interface PdfReadingPosition {
   zoom: number;
@@ -199,7 +201,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     const close = pdfSlotReaders.register(documentKey, () => controller.dispose());
     if (!close) return;
     controllerRef.current = controller;
-    if (document.documentElement?.dataset.mobile === "true") controller.setZoom(zoomRef.current);
+    controller.setZoom(zoomRef.current);
     const forceCleanup = () => { void controller.forceCleanup(); };
     window.addEventListener("pdf-viewer-force-cleanup", forceCleanup);
     void controller.open(url);
@@ -214,10 +216,33 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   useLayoutEffect(() => { controllerRef.current?.setBackgroundPaused(backgroundPaused); }, [backgroundPaused, documentKey, url, session.id, sourceHash, onError]);
   useLayoutEffect(() => {
-    if (document.documentElement?.dataset.mobile !== "true") return;
     const scroll = hostRef.current?.querySelector<HTMLElement>(".pdf-scroll");
     const stack = scroll?.querySelector<HTMLElement>(".pdf-page-stack");
     if (!scroll || !stack) return;
+    if (document.documentElement?.dataset.mobile !== "true") {
+      const wheelZoom = createWheelZoom();
+      const onWheel = (event: WheelEvent) => {
+        if (!event.ctrlKey) return;
+        event.preventDefault();
+        const next = wheelZoom(zoomRef.current, event, scroll.clientHeight);
+        if (next === zoomRef.current) return;
+        let page = event.target instanceof Element ? event.target.closest<HTMLElement>(".pdf-page") : null;
+        if (!page) {
+          let nearest = Infinity;
+          for (const candidate of stack.querySelectorAll<HTMLElement>(".pdf-page")) {
+            const { top, bottom } = candidate.getBoundingClientRect();
+            const distance = Math.max(0, top - event.clientY, event.clientY - bottom);
+            if (distance < nearest) { nearest = distance; page = candidate; }
+            if (!distance || top > event.clientY) break;
+          }
+        }
+        zoomRef.current = next;
+        setZoom(next);
+        controllerRef.current?.setZoom(next, page ? { x: event.clientX, y: event.clientY, page } : undefined);
+      };
+      scroll.addEventListener("wheel", onWheel, { passive: false });
+      return () => scroll.removeEventListener("wheel", onWheel);
+    }
     return bindPdfPinch(scroll, stack, () => zoomRef.current, next => {
       zoomRef.current = next; setZoom(next); controllerRef.current?.setZoom(next);
     });
@@ -354,9 +379,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const onScroll = () => controllerRef.current?.onScroll();
 
   const writing = drawingAllowed && (coverInk?.drawing.enabled ?? handwriting?.enabled ?? false);
-  const zoomOptions: readonly number[] = (C.zoomSteps as readonly number[]).includes(zoom)
-    ? C.zoomSteps : [...C.zoomSteps, zoom].sort((a, b) => a - b);
   const mobile = typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
+  const zoomOptions = [...new Set([...(mobile ? [] : [MIN_WHEEL_ZOOM]), ...C.zoomSteps, zoom])].sort((a, b) => a - b);
   const controls = <div className="pdf-toolbar" data-compact={mobile || undefined}>{mobile && mobileStartActions && <div className="pdf-mobile-sidebar">{mobileStartActions}</div>}<div className="pdf-toolbar-start"><span className="pdf-page-indicator" aria-hidden="true" title={S.pageOf(current, pages.length || null)}>{current}/{pages.length || "…"}</span><span className="sr-only">{S.pageOf(current, pages.length || null)}</span><select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{zoomOptions.map((step) => <option key={step} value={step} aria-label={step === 1 ? (currentAppLanguage() === "ms" ? "Isi lebar (100%)" : "Fill width (100%)") : undefined}>{step === 1 ? (currentAppLanguage() === "ms" ? "Isi lebar" : "Fill") : Math.round(step * 100) + "%"}</option>)}</select>{actions}{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>;
 
   return <div className="pdf-viewer" ref={hostRef} data-writing={writing || undefined} data-finger-draw={writing && handwriting?.enabled && penPreferences.fingerDraw || undefined} data-cover-drawing={coverInk?.ready || undefined} data-cover-finger-draw={drawingAllowed && coverInk?.ready && coverInk.drawing.enabled && penPreferences.fingerDraw || undefined} data-pdf-inverted={displayPreferences.invert || undefined} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>

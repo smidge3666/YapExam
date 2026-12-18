@@ -171,6 +171,48 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       new MutationObserver(() => { if (document.querySelector('.pdf-loading-document[role=status]')) window.viewerProbe.loadingSeen = true; }).observe(document.body, {childList:true, subtree:true});
     })()`);
     const q = await open(paperName + " question", ".question-pane", questionPages, () => evaluate(openSessionByName(paperName)));
+    if (!baseline) {
+      const wheelZoom = await evaluate(`(() => {
+        const pane = document.querySelector('.question-pane .pdf-viewer');
+        const select = pane.querySelector('select');
+        const scroll = pane.querySelector('.pdf-scroll');
+        const page = scroll.querySelector('.pdf-page');
+        const original = select.value;
+        const set = value => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); };
+        const option50 = [...select.options].some(option => option.value === '0.5' && option.textContent === '50%');
+        set('1.25');
+        const rect = page.getBoundingClientRect(), viewport = scroll.getBoundingClientRect();
+        const x = viewport.left + viewport.width * 0.55, y = viewport.top + viewport.height * 0.45;
+        const pageX = (x - rect.left) / rect.width, pageY = (y - rect.top) / rect.height;
+        const wheel = (target, ctrlKey, deltaY) => target.dispatchEvent(new WheelEvent('wheel', {
+          bubbles: true, cancelable: true, ctrlKey, deltaY, clientX: x, clientY: y
+        }));
+        const normal = wheel(page, false, 100);
+        const outside = wheel(pane.querySelector('.pdf-toolbar'), true, -100);
+        const handled = !wheel(page, true, -100);
+        const after = page.getBoundingClientRect();
+        const xDrift = Math.abs(after.left + after.width * pageX - x);
+        const yDrift = Math.abs(after.top + after.height * pageY - y);
+        const increments = after.width / rect.width;
+        for (let i = 0; i < 20; i++) wheel(page, true, -100);
+        const max = page.clientWidth;
+        for (let i = 0; i < 25; i++) wheel(page, true, 100);
+        const min = page.clientWidth;
+        const stillHandledAtMin = !wheel(page, true, 100);
+        set('1');
+        const fill = page.clientWidth;
+        set('0.5');
+        const preset50 = page.clientWidth;
+        set(original);
+        scroll.scrollTop = 0;
+        return { option50, normal, outside, handled, xDrift, yDrift, increments, max, min, fill, preset50, stillHandledAtMin };
+      })()`);
+      assert.equal(wheelZoom.option50 && wheelZoom.normal && wheelZoom.outside && wheelZoom.handled && wheelZoom.stillHandledAtMin, true);
+      assert.ok(Math.abs(wheelZoom.increments - 1.35 / 1.25) < 0.01, JSON.stringify(wheelZoom));
+      assert.ok(wheelZoom.xDrift <= 2 && wheelZoom.yDrift <= 2, JSON.stringify(wheelZoom));
+      assert.ok(Math.abs(wheelZoom.max - 2 * wheelZoom.fill) < 2 && Math.abs(wheelZoom.min - 0.5 * wheelZoom.fill) < 2 && wheelZoom.preset50 === wheelZoom.min, JSON.stringify(wheelZoom));
+      console.log("PASS desktop Ctrl+wheel is local to the PDF, cursor-anchored and bounded; 50% preset and Fill");
+    }
     const q2 = await visit(".question-pane", 2);
     if (all) for (let n = 3; n < questionPages; n++) assert.ok((await visit(".question-pane", n)).ink > 10, "question page " + n + " rendered no source content");
     const q28 = await visit(".question-pane", questionPages);
@@ -178,11 +220,66 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       const pane = document.querySelector('.question-pane'), scroll = pane.querySelector('.pdf-scroll'), paper = pane.querySelector('.pdf-page');
       return { width: pane.clientWidth, pageWidth: paper.clientWidth, pageHeight: paper.clientHeight, scrollTop: scroll.scrollTop, scrollLeft: scroll.scrollLeft };
     })()`);
-    const beforeScheme = await questionGeometry();
+    let beforeScheme = await questionGeometry();
     const s = await open(paperName + " scheme", ".scheme-pane", schemePages, () => evaluate("document.querySelector('.paper-scheme-toggle, .pdf-pane-actions button').click()"));
     if (!baseline) {
       assert.deepEqual(await questionGeometry(), beforeScheme, "overlay must not resize or reposition question paper");
       assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).position === 'absolute' && !!document.querySelector('.scheme-pane[data-open=true] .pdf-toolbar .paper-scheme-close') && !document.querySelector('.scheme-panel-navigation')"), true);
+    }
+    if (!baseline) {
+      for (const [width,height] of [[800,600],[1024,540],[1440,900],[1920,1080]]) {
+        await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+        await new Promise(resolve => setTimeout(resolve, 250));
+        for (const pane of [".question-pane", ".scheme-pane"]) {
+          const state = await evaluate(`(async () => {
+            const root = document.querySelector('${pane} .pdf-viewer');
+            const select = root.querySelector('select'), rect = select.getBoundingClientRect();
+            const scroll = root.querySelector('.pdf-scroll'), stack = scroll.querySelector('.pdf-page-stack');
+            const [first, second] = stack.querySelectorAll('.pdf-page');
+            const original = select.value;
+            const set = value => { select.value=value; select.dispatchEvent(new Event('change',{bubbles:true})); };
+            const wheel = (target, x, y, deltaY) => target.dispatchEvent(new WheelEvent("wheel", {bubbles:true,cancelable:true,ctrlKey:true,clientX:x,clientY:y,deltaY}));
+            const visible = rect.top >= 0 && rect.bottom <= innerHeight && select.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+            const presets = [...select.options].map(o=>o.textContent);
+            set("1.25");
+            const view = scroll.getBoundingClientRect();
+            wheel(first,view.left+60,view.top+60,-100);
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const label = select.selectedOptions[0]?.textContent;
+            set("1.5");
+            scroll.scrollLeft=0;
+            scroll.scrollTop = first.offsetTop + first.offsetHeight - view.height*.45;
+            const old = first.getBoundingClientRect();
+            const y = (old.bottom+second.getBoundingClientRect().top)/2;
+            const x = old.left+old.width*.18;
+            const target = document.elementFromPoint(x,y);
+            const handled = target === stack && !wheel(target,x,y,-100);
+            const next=first.getBoundingClientRect();
+            const drift=Math.abs(next.left+next.width*.18-x);
+            const started=performance.now();
+            for(let i=0;i<100;i++) wheel(stack,x,y,-.5);
+            const burstMs=performance.now()-started;
+            const slot = root.closest(".question-pane") ? "question" : "scheme";
+            const before = window.viewerProbe.last[slot];
+            for(let i=0;i<12;i++) {
+              await new Promise(requestAnimationFrame);
+              wheel(stack,x,y,-10);
+            }
+            await new Promise(r=>setTimeout(r,200));
+            const after = window.viewerProbe.last[slot];
+            set(original);
+            scroll.scrollTop=0;
+            return {visible,presets,handled,drift,burstMs,label, cancelled:after.cancelledRenders-before.cancelledRenders,
+              renders:after.renderedPages-before.renderedPages, target:target?.className};
+          })()`);
+          assert.ok(state.visible && state.label === "135%" && state.presets.includes("50%") && state.presets.includes("Fill") && state.handled && state.drift <= 2,
+            JSON.stringify({width,height,pane,...state}));
+          console.log("PASS Ctrl+wheel near page gap and toolbar in " + pane, JSON.stringify({width,height,burstMs:state.burstMs,cancelled:state.cancelled,renders:state.renders}));
+        }
+      }
+      await page.send("Emulation.clearDeviceMetricsOverride");
+      await new Promise(resolve => setTimeout(resolve, 250));
+      beforeScheme = await questionGeometry();
     }
     const s2 = await visit(".scheme-pane", 2);
     if (!baseline) {
@@ -292,6 +389,38 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
     assert.equal(probe.stalePaints, 0);
     if (!baseline) assert.equal(probe.loadingSeen, true, "loading feedback never appeared");
     console.log("Viewer metrics:", JSON.stringify(probe));
+    if (!baseline) {
+      const css = (await Promise.all(["mobile.css","mobile-pdf-controls.css","mobile-session-panels.css"].map(f=>readFile("src/app/renderer/ui/"+f,"utf8")))).join("\n");
+      await page.send("Page.enable");
+      await page.send("Emulation.setTouchEmulationEnabled", {enabled:true});
+      await page.send("Page.addScriptToEvaluateOnNewDocument",{source:`
+        document.addEventListener("readystatechange",()=>{
+          if(document.readyState!=="interactive")return;
+          document.documentElement.dataset.mobile="true";
+          const s=document.createElement("style");s.textContent=${JSON.stringify(css)};document.head.append(s);
+        });`});
+      for(const [width,height] of [[320,568],[360,640],[640,360],[844,390],[960,600],[1024,768]]) {
+        await page.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:true});
+        await page.send("Page.reload");
+        await open("Mobile Zoom", ".question-pane", 40, () => evaluate(openSessionByName("Digital control")));
+        await evaluate("document.querySelector('.paper-panel-close')?.click()");
+        await new Promise(resolve=>setTimeout(resolve,400));
+        const geometry = await evaluate(`(()=>{
+          const root=document.querySelector('.question-pane .pdf-viewer');
+          const scroll=root.querySelector('.pdf-scroll'), r=scroll.getBoundingClientRect();
+          return { preset:[...root.querySelectorAll('select option')].some(o=>o.textContent==='50%'),
+            x:Math.round(r.left+r.width*.44), y:Math.round(r.top+r.height*.4),
+            width:root.querySelector('.pdf-page').clientWidth };
+        })()`);
+        assert.equal(geometry.preset,false);
+        const a={x:geometry.x-25,y:geometry.y,id:1},b={x:geometry.x+25,y:geometry.y,id:2};
+        await page.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[a,b]});
+        await page.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...a,x:a.x-18},{...b,x:b.x+18}]});
+        await page.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+        await eventually(()=>evaluate(`document.querySelector('.question-pane .pdf-page').clientWidth>${geometry.width}`),"mobile pinch at "+width+"×"+height);
+        console.log("PASS Android renderer has pinch and no desktop 50% preset at "+width+"×"+height);
+      }
+    }
     assert.equal(await readFile(blocked,"utf8"), "", "network attempted");
     console.log("PASS offline viewer checks (zero network attempts)");
   } finally { page.close(); }
