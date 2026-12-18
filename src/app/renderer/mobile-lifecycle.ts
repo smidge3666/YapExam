@@ -8,6 +8,7 @@ export const isMobileDrawer = () => isMobile() && window.matchMedia("(max-width:
 
 type BackHandlers = {
   closeDialog: () => boolean;
+  closeFloatingTool?: () => boolean;
   closePanel: () => boolean;
   closeDrawerOrSettings: () => boolean;
   closePracticeDetail: () => boolean;
@@ -18,13 +19,13 @@ type BackHandlers = {
 
 /** Consume exactly one layer; a busy layer can consume Back without dismissing. */
 export function unwindMobileBack(handlers: BackHandlers) {
-  if (handlers.closeDialog() || handlers.closeDrawerOrSettings() || handlers.closePanel() ||
+  if (handlers.closeDialog() || handlers.closeFloatingTool?.() || handlers.closeDrawerOrSettings() || handlers.closePanel() ||
       handlers.closePracticeDetail() || handlers.leaveSession() || handlers.goHome()) return;
   handlers.minimize();
 }
 
 type ShellHandlers = Pick<BackHandlers, "closeDrawerOrSettings" | "leaveSession" | "goHome">;
-type PaperHandlers = Pick<BackHandlers, "closePanel"> & { pause: () => void | Promise<void> };
+type PaperHandlers = Pick<BackHandlers, "closePanel" | "closeFloatingTool"> & { pause: () => void | Promise<void> };
 let shell: ShellHandlers | undefined;
 let paper: PaperHandlers | undefined;
 let practiceBack: ((id: null) => void) | undefined;
@@ -105,6 +106,7 @@ export function installMobileLifecycle(
     if (disposed || !shell) return;
     unwindMobileBack({
       closeDialog: () => dismissMobileDialog(document),
+      closeFloatingTool: () => paper?.closeFloatingTool?.() ?? false,
       closePanel: () => paper?.closePanel() ?? false,
       closePracticeDetail: () => {
         if (!practiceBack || !window.matchMedia("(max-width: 767px)").matches) return false;

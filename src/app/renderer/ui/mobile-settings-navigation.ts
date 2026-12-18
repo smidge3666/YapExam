@@ -1,8 +1,8 @@
 import { bindInteractiveSwipe, shouldCommitSwipe, type SwipeDirection, type SwipeResult } from "./useInteractiveSwipe.js";
-export const SETTINGS_TABS = ["general", "appearance", "models", "providers", "agents", "schemas", "debug"] as const;
+export const SETTINGS_TABS = ["general", "appearance", "models", "providers", "agents", "schemas", "plugins", "debug"] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 
-const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], .cm-editor, .model-picker-menu, .settings-help';
+const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], .cm-editor, .model-picker-menu, .settings-help, [data-gesture-exclude]';
 const MODAL = 'dialog[open], .modal-backdrop:not(.settings-backdrop), .schema-discard-dialog, [data-settings-help-open]';
 
 

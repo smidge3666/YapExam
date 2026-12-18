@@ -47,8 +47,8 @@ function fixture() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("mobile Settings navigation", () => {
-  it("visits all seven adjacent tabs without wrapping past either end", () => {
-    expect(SETTINGS_TABS).toEqual(["general", "appearance", "models", "providers", "agents", "schemas", "debug"]);
+  it("visits all eight adjacent tabs without wrapping past either end", () => {
+    expect(SETTINGS_TABS).toEqual(["general", "appearance", "models", "providers", "agents", "schemas", "plugins", "debug"]);
     SETTINGS_TABS.forEach((tab, index) => {
       expect(adjacentSettingsTab(tab, 1)).toBe(SETTINGS_TABS[index + 1]);
       expect(adjacentSettingsTab(tab, -1)).toBe(SETTINGS_TABS[index - 1]);

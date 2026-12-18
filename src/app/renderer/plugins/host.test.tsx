@@ -1,0 +1,139 @@
+import { afterEach, expect, it, vi } from "vitest";
+import type { PluginContext, PluginModule } from "@shared/plugin-sdk.js";
+import type { PluginsHostSnapshot } from "@shared/plugin-ipc.js";
+import { PluginHost, pluginUrl } from "./host.js";
+import { insertDraft } from "./draft.js";
+import { dispatchCommand } from "./shortcuts.js";
+import { unwindMobileBack } from "../mobile-lifecycle.js";
+
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+const manifest = { id: "example", name: "Example", description: "", entry: "main.js",
+  version: "0.1.0", minAppVersion: "0.1.0", apiVersion: 1, capabilities: ["ui", "commands", "paper.read", "paper.draft"] as const };
+function config(): PluginsHostSnapshot {
+  return { safeMode: false, thirdPartyEnabled: true, enabled: { example: true }, plugins: [manifest],
+    shortcutOverrides: {}, crashDisabled: {}, warnings: [] };
+}
+function setup(module: PluginModule) {
+  const state = config();
+  const crash = vi.fn(async ({ id }) => {
+    state.enabled[id] = false;
+    state.crashDisabled[id] = "Startup failed";
+    return { ok: true, value: state };
+  });
+  vi.stubGlobal("window", { harness: { "plugins:recordBootCrash": crash } });
+  const load = vi.fn(async () => ({ plugin: module }));
+  const host = new PluginHost("0.1.0", false, [], load);
+  return { state, crash, host, load, apply: (reload = false) => host.apply(async () => state, reload) };
+}
+it("disposes surfaces, commands, subscriptions, modals and stale actions on reload and Safe Mode", async () => {
+  const listener = vi.fn(), cleanup = vi.fn(), onunload = vi.fn();
+  let old!: PluginContext;
+  const { host, apply, state, load } = setup({ onunload, onload(ctx) {
+    old ??= ctx;
+    const def = { id: "sample", label: "Sample", mount: () => {} };
+    ctx.ui.registerPaperTab(def);
+    ctx.ui.registerFloatingTool(def);
+    ctx.ui.registerSidebarView(def);
+    ctx.ui.registerSettingsPane(def);
+    ctx.ui.openModal({ title: "Sample", mount: def.mount });
+    ctx.commands.registerCommand({ id: "run", title: "Run", run() {} });
+    ctx.app.subscribe(listener);
+    ctx.onCleanup(cleanup);
+    expect(ctx.paper.insertDraftText("x")).toEqual({ ok: false, reason: "no-paper" });
+  } });
+  await apply();
+  expect(host.snapshot().paperTabs).toHaveLength(1);
+  await apply(true);
+  expect(load.mock.calls[0]).not.toEqual(load.mock.calls[1]);
+  expect(() => old.paper.insertDraftText("x")).toThrow();
+  expect(cleanup).toHaveBeenCalledOnce();
+  state.safeMode = true;
+  await apply();
+  for (const key of ["commands", "activeModals", "floatingTools", "paperTabs", "sidebarViews", "settingsPanes"] as const)
+    expect(host.snapshot()[key]).toHaveLength(0);
+  host.setApp({ view: "welcome", subjectId: null, sessionId: null }, { name: "day", dark: false }, true);
+  expect(listener).not.toHaveBeenCalled();
+  expect(onunload).toHaveBeenCalledTimes(2);
+  state.safeMode = false;
+  state.thirdPartyEnabled = false;
+  await apply();
+  expect(load).toHaveBeenCalledTimes(2);
+});
+it("boots core independently and removes its tracked style when disabled", async () => {
+  const remove = vi.fn(), style = { dataset: {}, remove };
+  vi.stubGlobal("document", { createElement: () => style, head: { appendChild: vi.fn() } });
+  const state = { ...config(), thirdPartyEnabled: false, safeMode: true };
+  const onload = vi.fn();
+  const host = new PluginHost("0.1.0", true, [{ manifest, defaultEnabled: false, load: async () => ({ default: { onload }, styles: ".example{}" }) }]);
+  await host.apply(async () => state);
+  expect(onload).toHaveBeenCalledOnce();
+  expect(style.dataset).toEqual({ pluginId: "example" });
+  await host.stop();
+  expect(remove).toHaveBeenCalledOnce();
+  expect(pluginUrl("example", "assets/a b.js", true, 12)).toBe("https://localhost/_yapexam_plugin/example/assets/a%20b.js?rev=12");
+});
+it.each([true, false])("isolates interrupted boots (timeout=%s)", async timeout => {
+  vi.useFakeTimers();
+  const dispose = vi.fn();
+  const { host, apply, crash } = setup({ async onload(ctx) {
+    ctx.onCleanup(dispose);
+    if (timeout) await new Promise(() => {});
+    throw Error("private");
+  } });
+  const boot = apply();
+  await vi.advanceTimersByTimeAsync(9000);
+  await boot;
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(crash).toHaveBeenCalledWith({ id: "example", message: "Startup failed" });
+  expect(host.snapshot().config?.enabled.example).toBe(false);
+});
+it("gives app shortcuts, dialogs, editors and disabled bindings priority", async () => {
+  const run = vi.fn();
+  const { host, apply, state } = setup({ onload(ctx) {
+    ctx.commands.registerCommand({ id: "go", title: "Go", defaultShortcut: "Alt+C", run });
+  } });
+  await apply();
+  class Target { constructor(readonly editing: boolean) {} closest() { return this.editing; } }
+  vi.stubGlobal("Element", Target);
+  let dialog = false;
+  vi.stubGlobal("document", { querySelector: () => dialog });
+  const prefs = { shortcut: { key: "c", altKey: true, metaKey: false, shiftKey: false, ctrlKey: false },
+    questionShortcuts: { previous: "w", next: "s" }, drawingShortcuts: { pen: "p", eraser: "e" } };
+  const press = (key: string, editing = false) => dispatchCommand(host, prefs, {
+    ...prefs.shortcut, key, altKey: key === "c", preventDefault() {}, getModifierState: () => false, target: new Target(editing),
+  } as unknown as KeyboardEvent);
+  press("c");
+  prefs.shortcut.key = "v";
+  dialog = true;
+  press("c");
+  dialog = false;
+  press("c", true);
+  for (const key of ["s", "p"]) { state.shortcutOverrides["example:go"] = key; press(key); }
+  state.shortcutOverrides["example:go"] = null;
+  press("c");
+  expect(run).not.toHaveBeenCalled();
+  state.shortcutOverrides["example:go"] = "Alt+C";
+  press("c");
+  expect(run).toHaveBeenCalledOnce();
+});
+it("inserts into unsent wording only when the composer allows edits", () => {
+  const edit = vi.fn();
+  const state = { choice: false, review: false, ready: true, voice: false, current: "abc" };
+  for (const [patch, reason] of [[{ choice: true }, "mcq-unit"], [{ review: true }, "structure-review"],
+    [{ ready: false }, "read-error"], [{ voice: true }, "voice-active"]] as const)
+    expect(insertDraft("1", { ...state, ...patch }, edit)).toEqual({ ok: false, reason });
+  expect(insertDraft("", state, edit).ok).toBe(false);
+  expect(edit).not.toHaveBeenCalled();
+  insertDraft("1", state, edit);
+  expect(edit).toHaveBeenCalledWith("abc1");
+  insertDraft("2", { ...state, selection: { selectionStart: 1, selectionEnd: 2 } }, edit);
+  expect(edit).toHaveBeenCalledWith("a2c");
+});
+it("unwinds dialogs before tools and tools before drawers", () => {
+  const calls: string[] = [];
+  const skip = () => { throw Error(); };
+  unwindMobileBack({ closeDialog: () => { calls.push("dialog"); return false; },
+    closeFloatingTool: () => { calls.push("tool"); return true; }, closePanel: skip, closeDrawerOrSettings: skip,
+    closePracticeDetail: skip, leaveSession: skip, goHome: skip, minimize: skip });
+  expect(calls).toEqual(["dialog", "tool"]);
+});
