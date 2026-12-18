@@ -1,3 +1,4 @@
+import { TestDomEventTarget } from "./test-dom-event-target.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindPdfPinch, pinchZoom } from "./pdf-pinch.js";
 
@@ -13,7 +14,7 @@ describe("mobile PDF pinch", () => {
   it("allows one-finger scroll, scales the preview only during the pinch and commits once on release", () => {
     class FakeNode {}
     const target = new FakeNode();
-    const events = new EventTarget();
+    const events = new TestDomEventTarget();
     vi.stubGlobal("Node", FakeNode);
     vi.stubGlobal("window", events);
     const scroll = { contains: (node: FakeNode) => node === target };
