@@ -508,5 +508,9 @@ it("leaves the existing PDF and an explicit discard releases only the rejected s
   await store.discardPdfPick(pick.selectionId);
   await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readFile(join(root, "subjects", subjectId, "sessions", session.id, "question.pdf"))).toEqual(PDF);
-  expect(await readFile(join(root, "q-original.pdf"))).toEqual(PDF);
+  const original = join(root, "q-original.pdf");
+  const desktop = await store.pickPdf("question", async () => original);
+  await store.setPdf({ subjectId, sessionId: session.id, slot: "question", selectionId: desktop!.selectionId });
+  await store.discardPdfPick(desktop!.selectionId);
+  expect(await readFile(original)).toEqual(PDF);
 });
