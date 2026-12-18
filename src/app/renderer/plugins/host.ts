@@ -226,6 +226,11 @@ export class PluginHost extends Registry {
       },
       onCleanup: track,
     };
-    return ctx;
+    Object.freeze(ctx.app);
+    Object.freeze(ctx.paper);
+    Object.freeze(ctx.ui);
+    Object.freeze(ctx.storage);
+    Object.freeze(ctx.commands);
+    return Object.freeze(ctx);
   }
 }

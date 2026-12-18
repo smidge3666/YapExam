@@ -93,6 +93,7 @@ export function parsePluginZip(bytes: Uint8Array, appVersion: string) {
   if (offset !== end) throw invalid();
   if (!files.has("manifest.json")) {
     const first = files.keys().next().value?.split("/")[0] + "/";
+    if ([...seen].some(path => path !== first.slice(0, -1).toLowerCase() && !path.startsWith(first.toLowerCase()))) throw invalid();
     for (const [path, data] of [...files]) {
       if (!path.startsWith(first)) throw invalid();
       files.delete(path);

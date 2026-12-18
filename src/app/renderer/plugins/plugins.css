@@ -10,17 +10,17 @@
 .plugin-settings input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
 .plugin-settings input[readonly] { width: 9em; }
 .plugin-settings code { background: var(--raised); padding: 4px 7px; border-radius: 5px; font-size: 12px; }
-.plugin-settings button, .plugin-tool header button, .plugin-tools button, .plugin-notice button, .plugin-overlay button {
+.plugin-settings button, .plugin-tool header button, .plugin-tools button, .plugin-notice button {
   padding: 7px 10px; cursor: pointer; background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 7px;
 }
 .plugin-settings button:hover, .plugin-tools button:hover { border-color: var(--accent); }
-.plugin-overlay.modal-backdrop { z-index: 10000; position: fixed; inset: 0; }
 .plugin-notice { z-index: 11000; position: fixed; top: 44px; left: 50%; transform: translateX(-50%); background: var(--raised); color: var(--text); padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
-.plugin-notice.recovery { top: auto; bottom: 12px; }
+.plugin-notice.recovery { top: auto; bottom: 12px; width: max-content; max-width: 94vw; display: flex; align-items: center; gap: 8px; }
 .paper-side-navigation.with-plugins { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
-.paper-side-navigation.with-plugins button { flex: 1 0 auto; font-size: 13px; padding-inline: 6px; }
+.paper-side-navigation.with-plugins button { flex: 1 0 auto; font-size: 13px; padding-inline: 4px; }
+.paper-side-navigation.with-plugins .paper-scheme-toggle { white-space: normal; flex-basis: min-content; }
 .plugin-tools { position: relative; }
-.plugin-tools [role=menu] { position: absolute; right: 0; top: 100%; display: grid; gap: 5px; min-width: 140px; background: var(--panel); padding: 8px; z-index: 12; border: 1px solid var(--line); border-radius: 9px; }
+.plugin-tool-menu { position: fixed; display: grid; gap: 5px; min-width: 140px; max-height: 60vh; overflow: auto; background: var(--panel); padding: 8px; z-index: 100; border: 1px solid var(--line); border-radius: 9px; }
 .plugin-layer { position: absolute; inset: 46px 0 0; pointer-events: none; z-index: 18; overflow: hidden; }
 .plugin-tool { pointer-events: auto; position: absolute; display: flex; flex-direction: column; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 30px #0003; }
 .plugin-tool header { cursor: move; touch-action: none; display: flex; gap: 8px; align-items: center; padding: 5px 10px; border-bottom: 1px solid var(--line); }

@@ -756,7 +756,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     insertDraftText: (text, mode) => insertDraft(text, {
       choice: !!unit.choice, review: !!unit.structureReview,
       voice: !!sessionVoice?.isStreaming || capturePhase.current !== "idle" || pipelineBusy,
-      ready: live.current && loaded && draftLoaded && !draftReadFailed && !answerReadFailed &&
+      ready: live.current && loaded && draftLoaded && !draftReadFailed && !answerReadFailed && !drafts?.hasErrorFor(address) &&
         !lock.current && !pendingNavRef.current && !discard && !inkAttempt.current && !operation,
       current: draftRef.current?.text ?? "",
       selection: mode === "insert" ? editorRef.current : null,

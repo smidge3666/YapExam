@@ -31,7 +31,8 @@ function validate(config: PluginsConfig) {
         value !== null && (typeof value !== "string" || value.length > 80)) throw invalid();
   }
   if (Buffer.byteLength(JSON.stringify(config, null, 2)) >= DATA_LIMIT) throw invalid();
-  return config;
+  const { thirdPartyEnabled, safeMode, enabled, shortcutOverrides, crashDisabled } = config;
+  return { thirdPartyEnabled, safeMode, enabled, shortcutOverrides, crashDisabled };
 }
 
 async function bounded(path: string, limit: number) {
@@ -146,7 +147,9 @@ export class PluginStore {
   }
   async asset(id: string, relative: string) {
     if (!this.isAssetServingAllowed(id)) throw Error("Disabled.");
-    return bounded(await pluginAssetPath(this.paths, id, relative), ASSET_LIMIT);
+    const bytes = await bounded(await pluginAssetPath(this.paths, id, relative), ASSET_LIMIT);
+    if (!this.isAssetServingAllowed(id)) throw Error("Disabled.");
+    return bytes;
   }
 
   private async directory(id: string) {

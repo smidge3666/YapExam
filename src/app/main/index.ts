@@ -7,6 +7,7 @@
  * documents no cross-process storage locking (§4A.7).
  */
 
+import { version } from "../../../package.json";
 import { app, BrowserWindow, dialog, protocol, session, shell } from "electron";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -98,7 +99,9 @@ async function start(): Promise<void> {
   const paths = appPaths(app.getPath("userData"));
   await mkdir(paths.userData, { recursive: true });
   await attachFileSink(paths.mainLogFile);
-  log.info("app.start", "Starting", { version: app.getVersion() });
+  // Electron launched with a direct entry file reports 0.0 instead of the app semver.
+  const appVersion = app.isPackaged ? app.getVersion() : version;
+  log.info("app.start", "Starting", { version: appVersion });
 
   // Load Pi Durable through its single dynamic-import boundary at startup, so a
   // broken install fails loudly here rather than at first use.
@@ -117,9 +120,9 @@ async function start(): Promise<void> {
   const sessions = new SessionStore(paths, subjects);
 
   const { registerIpc } = await import("./ipc-handlers.js");
-  const plugins = new PluginStore(paths, app.getVersion());
+  const plugins = new PluginStore(paths, appVersion);
   registerPluginProtocol(protocol, plugins);
-  analysis = await registerIpc({ paths, plugins, providers, subjects, sessions, settings, resourcesDir,
+  analysis = await registerIpc({ paths, plugins, appVersion, providers, subjects, sessions, settings, resourcesDir,
     acknowledgeDraftFlush: (window, id, status) => { draftClose.acknowledge(window, id, status); },
     trustedWindow: (window, url) => window === mainWindow && url === rendererUrl });
   registerQuestionProtocol(paths);

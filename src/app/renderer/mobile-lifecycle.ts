@@ -61,6 +61,8 @@ export function dismissMobileDialog(doc: Document): boolean {
   const picker = top(".model-picker-trigger[aria-expanded='true']");
   if (picker && (!dialog || dialog.contains(picker))) { picker.click(); return true; }
   if (!dialog) {
+    const tools = top(".plugin-tool-menu");
+    if (tools) { (doc.activeElement as HTMLElement | null)?.blur(); return true; }
     const sessionMenu = top(".mobile-pdf-menu-toggle[aria-expanded='true']") ?? top(".subject-session-menu-toggle[aria-expanded='true']");
     if (sessionMenu) { sessionMenu.click(); return true; }
     return dismissSettingsHelp(doc);

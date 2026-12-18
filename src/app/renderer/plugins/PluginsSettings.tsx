@@ -1,3 +1,4 @@
+import { PaperOperationDialog } from "../ui/PaperOperationDialog.js";
 import { useState } from "react";
 import type { PluginManifest } from "@shared/plugin-sdk.js";
 import { PluginMount, usePlugins } from "./PluginMount.js";
@@ -20,7 +21,7 @@ export function PluginsSettings({ preview }: { preview: boolean }) {
   const card = (plugin: PluginManifest, core: boolean) => {
     const { id } = plugin;
     const panes = settingsPanes.filter(p => p.ctx.manifest.id === id);
-    const error = config.crashDisabled[id] || status[id]?.error;
+    const error = Object.hasOwn(config.crashDisabled, id) ? config.crashDisabled[id] : status[id]?.error;
     const enabled = config.enabled[id] === true;
     return <article className="plugin-card" key={id}>
       <div className="plugin-row">
@@ -74,20 +75,18 @@ export function PluginsSettings({ preview }: { preview: boolean }) {
       {config.warnings.map(warning => <p key={warning} role="alert">{warning}</p>)}
       {config.plugins.map(plugin => card(plugin, false))}
     </fieldset>
-    {prompt && <div className="modal-backdrop plugin-overlay" onKeyDown={event => {
-      if (event.key === "Escape") { event.stopPropagation(); setPrompt(null); }
-    }}>
-      <div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label="Confirm plugin change">
-        <h2>{prompt === "trust" ? "Trust third-party code?" : "Uninstall " + prompt.name + "?"}</h2>
-        <p>{prompt === "trust" ? "Plugins run without isolation. They can read and change your papers, answers and app data. On Android they share the WebView and can access native services, including credentials and network requests. Only enable code you trust." : "Keep saved settings and data for a future reinstall, or permanently delete them."}</p>
+    {prompt && <PaperOperationDialog alert small initialFocus="[data-mobile-back]" onClose={() => setPrompt(null)}>{titleId =>
+      <>
+        <h2 id={titleId} tabIndex={-1}>{prompt === "trust" ? "Trust third-party code?" : "Uninstall " + prompt.name + "?"}</h2>
+        <p id={titleId + "-body"}>{prompt === "trust" ? "Plugins run without isolation. They can read and change your papers, answers and app data. On Android they share the WebView and can access native services, including credentials and network requests. Only enable code you trust." : "Keep saved settings and data for a future reinstall, or permanently delete them."}</p>
         <div className="modal-actions">
-          <button type="button" autoFocus data-mobile-back onClick={() => setPrompt(null)}>Cancel</button>
+          <button type="button" data-mobile-back onClick={() => setPrompt(null)}>Cancel</button>
           {prompt === "trust" ? <button type="button" onClick={() => run(() => host.configure({ thirdPartyEnabled: true }))}>I trust these plugins</button> : <>
             <button type="button" onClick={() => remove(prompt.id, false)}>Keep data</button>
             <button type="button" onClick={() => remove(prompt.id, true)}>Delete data</button>
           </>}
         </div>
-      </div>
-    </div>}
+      </>
+    }</PaperOperationDialog>}
   </section>;
 }

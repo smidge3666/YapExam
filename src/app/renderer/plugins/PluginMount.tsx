@@ -1,4 +1,5 @@
 import { Component, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { PaperOperationDialog } from "../ui/PaperOperationDialog.js";
 import type { Registration } from "./registry.js";
 import type { PluginHost } from "./host.js";
 import { dispatchCommand } from "./shortcuts.js";
@@ -38,6 +39,7 @@ function Feedback() {
   const { host, activeModals, config, notice } = usePlugins();
   const [dismissed, setDismissed] = useState("");
   const crashes = Object.keys(config?.crashDisabled ?? {}).join(", ");
+  useEffect(() => { if (!crashes) setDismissed(""); }, [crashes]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => host.update({ notice: undefined }), 4500);
@@ -47,13 +49,12 @@ function Feedback() {
     {notice && <div className="plugin-notice" role="status" data-tone={notice.tone}>{notice.message}</div>}
     {crashes && crashes !== dismissed && <div className="plugin-notice recovery" role="alert">Disabled after startup failure — {crashes}. Review in Settings → Plugins.
       <button type="button" aria-label="Dismiss" onClick={() => setDismissed(crashes)}>×</button></div>}
-    {activeModals.map(item => <div key={item.key} className="modal-backdrop plugin-overlay">
-      <section className="modal" role="dialog" aria-modal="true" aria-label={item.def.label}
-        onKeyDown={event => { if (event.key === "Escape") item.close(); }}>
-        <div className="modal-header"><h2>{item.def.label}</h2><button type="button" data-mobile-back autoFocus onClick={item.close}>Close</button></div>
-        <PluginMount item={item} />
-      </section>
-    </div>)}
+    {activeModals.map(item => <PaperOperationDialog key={item.key} onClose={item.close}>{titleId => <>
+      <div className="modal-header"><h2 id={titleId} tabIndex={-1}>{item.def.label}</h2>
+        <button type="button" className="secondary-button" data-mobile-back onClick={item.close}>Close</button>
+      </div>
+      <PluginMount item={item} />
+    </>}</PaperOperationDialog>)}
   </>;
 }
 

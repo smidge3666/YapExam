@@ -1,27 +1,37 @@
+import { createPortal } from "react-dom";
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { PluginMount, usePlugins } from "./PluginMount.js";
 import type { Registration, ToolWindow } from "./registry.js";
 
 export function ToolsButton({ narrow }: { narrow: boolean }) {
   const { host, floatingTools, windows, activeMobileToolId } = usePlugins();
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState<{ top: number; right: number } | null>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLDivElement>(null);
   if (!floatingTools.length) return null;
   const open = (key: string) => narrow ? key === activeMobileToolId : !!windows[key]?.open;
   const toggle = (key: string) => {
-    setMenu(false);
+    setMenu(null);
     if (narrow) host.update({ activeMobileToolId: open(key) ? null : key });
     else host.window(key, { open: !open(key), zIndex: Date.now() });
   };
   const single = floatingTools.length === 1 ? floatingTools[0] : null;
   return <div className="plugin-tools" ref={ref} data-gesture-exclude="true"
-    onBlur={event => { if (!ref.current?.contains(event.relatedTarget)) setMenu(false); }}
-    onKeyDown={event => { if (event.key === "Escape") setMenu(false); }}>
-    <button type="button" aria-expanded={single ? open(single.key) : menu}
-      onClick={() => single ? toggle(single.key) : setMenu(!menu)}>Tools</button>
-    {menu && <div role="menu">{floatingTools.map(item =>
-      <button key={item.key} type="button" role="menuitemcheckbox" aria-checked={open(item.key)}
-        onClick={() => toggle(item.key)}>{item.def.label}</button>)}</div>}
+    onBlur={event => {
+      if (!ref.current?.contains(event.relatedTarget) && !popup.current?.contains(event.relatedTarget)) setMenu(null);
+    }}
+    onKeyDown={event => { if (event.key === "Escape") setMenu(null); }}>
+    <button type="button" aria-expanded={single ? open(single.key) : !!menu}
+      onClick={event => {
+        if (single) return toggle(single.key);
+        const box = event.currentTarget.getBoundingClientRect();
+        setMenu(menu ? null : { top: box.bottom, right: Math.max(4, window.innerWidth - box.right) });
+      }}>Tools</button>
+    {menu && createPortal(<div ref={popup} className="plugin-tools plugin-tool-menu" role="menu" style={menu} data-gesture-exclude="true">
+      {floatingTools.map((item, index) =>
+        <button key={item.key} type="button" role="menuitemcheckbox" aria-checked={open(item.key)} autoFocus={index === 0}
+          onClick={() => toggle(item.key)}>{item.def.label}</button>)}
+    </div>, document.body)}
   </div>;
 }
 

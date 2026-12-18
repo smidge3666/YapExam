@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { zipSync, strToU8 } from "fflate";
-import { appPaths, pluginDataFile, pluginDir } from "./paths.js";
+import { appPaths, pluginBackup, pluginDataFile, pluginDir } from "./paths.js";
 import { PluginStore } from "./plugin-store.js";
 import { parsePluginZip, ZIP_LIMIT } from "./plugin-zip.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
@@ -33,6 +33,15 @@ it("imports wrapped and flat bundles, preserving data through updates and option
   await expect(readFile(pluginDataFile(paths, id))).rejects.toMatchObject({ code: "ENOENT" });
   await expect(store.uninstall("core-calculator-570ex", true)).rejects.toThrow();
   await expect(store.uninstall(id, true)).rejects.toThrow();
+});
+it("recovers the old installation when interrupted between publication renames", async () => {
+  const { store, paths, path } = await fixture();
+  await store.install(path);
+  await store.writeData(id, "retained");
+  await rename(pluginDir(paths, id), pluginBackup(paths, id));
+  const recovered = new PluginStore(paths, version);
+  expect((await recovered.state()).plugins.map(p => p.id)).toEqual([id]);
+  expect(await recovered.readData(id)).toEqual({ data: "retained" });
 });
 it.each(["../evil", "/absolute", "a//b", "x/./test", "C:/drive", "a\\bad", "a\0b", "data.json", "assets/DATA.JSON"])("rejects %s", key => {
   expect(() => parsePluginZip(zipSync({ ...files, [key]: new Uint8Array() }), version)).toThrow();

@@ -11,6 +11,7 @@ import { describeSafeStorage, encryptKey, decryptKey } from "./safe-storage.js";
 import { openNodeSqlDatabase } from "./sql-database-node.js";
 
 interface Services extends CoreServices {
+  readonly appVersion: string;
   readonly resourcesDir: string;
   readonly acknowledgeDraftFlush: (window: BrowserWindow, requestId: string, status: DraftFlushStatus) => void;
   readonly trustedWindow: (window: BrowserWindow, frameUrl: string) => boolean;
@@ -92,7 +93,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   });
 
   const host: ShellHost = {
-    appVersion: app.getVersion(),
+    appVersion: services.appVersion,
     resourcesDir: services.resourcesDir,
     credentials: { describe: describeSafeStorage, encrypt: encryptKey, decrypt: decryptKey },
     openPracticeDb: openNodeSqlDatabase,

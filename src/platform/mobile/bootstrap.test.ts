@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { zipSync, strToU8 } from "fflate";
 import { IDBFactory } from "fake-indexeddb";
 import type { HarnessApi } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
@@ -84,6 +85,29 @@ const marker = root + "/workspace-version";
 afterEach(() => { setMobileFsBackend(undefined); vi.unstubAllGlobals(); });
 
 describe("headless mobile boot", () => {
+  it("imports and updates staged plugins through the mobile filesystem and releases each pick", async () => {
+    const native = nativeFixture(), path = root + "/fixture.zip";
+    const release = vi.fn(async () => {});
+    native.pickZipFile = async () => ({ path, release });
+    const boot = await bootstrapMobileApp({
+      native, fs: new MemoryMobileFsBackend(), window: windowFixture(), indexedDB: new IDBFactory(),
+      openPracticeDb: async () => openNodeSqlDatabase(":memory:"), appVersion: "0.1.0",
+    });
+    const api = boot.harness, id = "mobile-tools";
+    try {
+      const manifest = { id, name: "Tools", description: "", version: "1.0.0", apiVersion: 1, minAppVersion: "0.1.0", capabilities: ["ui"] };
+      await writeFile(path, zipSync({ "manifest.json": strToU8(JSON.stringify(manifest)), "main.js": strToU8("export default {}") }));
+      expect(await api["plugins:importZip"](undefined)).toMatchObject({ ok: true, value: { status: "installed" } });
+      expect(await api["plugins:writeData"]({ id, data: { last: 7 } })).toMatchObject({ ok: true });
+      expect(await api["plugins:importZip"](undefined)).toMatchObject({ ok: true, value: { status: "updated" } });
+      expect(await api["plugins:readData"]({ id })).toEqual({ ok: true, value: { data: { last: 7 } } });
+      expect(await api["plugins:openFolder"](undefined)).toEqual({ ok: true, value: { opened: false } });
+      await writeFile(path, "invalid");
+      expect(await api["plugins:importZip"](undefined)).toMatchObject({ ok: false });
+      expect(release).toHaveBeenCalledTimes(3);
+    } finally { await boot.dispose(); }
+  });
+
   it("waits for a cancelled OpenAI reconnect to restore the previous inventory before dismissal refreshes it", async () => {
     const native = nativeFixture();
     const boot = await bootstrapMobileApp({

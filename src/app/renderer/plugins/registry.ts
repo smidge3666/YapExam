@@ -40,10 +40,11 @@ export class Registry {
   register(type: Surface | "commands", ctx: PluginContext, definition: PaperTabDefinition | CommandDefinition) {
     const key = ctx.manifest.id + ":" + definition.id;
     const command = type === "commands";
-    if (!/^[a-z0-9-]{1,64}$/.test(definition.id) || this.value[type].some(r => r.key === key) ||
-        (command ? !("run" in definition && typeof definition.run === "function" && typeof definition.title === "string")
+    if (typeof definition.id !== "string" || !/^[a-z0-9-]{1,64}$/.test(definition.id) || this.value[type].some(r => r.key === key) ||
+        (command ? !("run" in definition && typeof definition.run === "function" && typeof definition.title === "string" &&
+          (definition.defaultShortcut === undefined || typeof definition.defaultShortcut === "string"))
           : !("mount" in definition && typeof definition.mount === "function" && typeof definition.label === "string" &&
-              (!definition.icon || typeof definition.icon === "string")))) throw Error("Invalid plugin registration.");
+              (definition.icon === undefined || typeof definition.icon === "string")))) throw Error("Invalid plugin registration.");
     const item = { key, ctx, def: Object.freeze({ ...definition }), close: () => {
       if (type === "floatingTools") {
         const windows = { ...this.value.windows };
