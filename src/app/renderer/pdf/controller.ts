@@ -724,8 +724,10 @@ export class PdfViewerController {
     this.#measure();
     if (cursor && oldPage?.width && oldPage.height) {
       const page = cursor.page.getBoundingClientRect();
-      this.#scroll.scrollLeft += page.left + page.width * (cursor.x - oldPage.left) / oldPage.width - cursor.x;
-      this.#scroll.scrollTop += page.top + page.height * (cursor.y - oldPage.top) / oldPage.height - cursor.y;
+      const x = Math.max(0, Math.min(1, (cursor.x - oldPage.left) / oldPage.width));
+      const y = Math.max(0, Math.min(1, (cursor.y - oldPage.top) / oldPage.height));
+      this.#scroll.scrollLeft += page.left - oldPage.left + (page.width - oldPage.width) * x;
+      this.#scroll.scrollTop += page.top - oldPage.top + (page.height - oldPage.height) * y;
     } else {
       this.#restoreAnchor(anchor);
       this.#centerHorizontally();

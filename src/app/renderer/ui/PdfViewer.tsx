@@ -31,8 +31,7 @@ import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
 
-const MIN_WHEEL_ZOOM = 0.5;
-const MAX_WHEEL_ZOOM = C.zoomSteps[C.zoomSteps.length - 1]!;
+import { createWheelZoom, MIN_WHEEL_ZOOM } from "./pdf-wheel-zoom.js";
 
 /** A small in-memory bookmark, independent of the lifetime of the PDF reader. */
 export interface PdfReadingPosition {
@@ -221,16 +220,22 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     const stack = scroll?.querySelector<HTMLElement>(".pdf-page-stack");
     if (!scroll || !stack) return;
     if (document.documentElement?.dataset.mobile !== "true") {
+      const wheelZoom = createWheelZoom();
       const onWheel = (event: WheelEvent) => {
         if (!event.ctrlKey) return;
         event.preventDefault();
-        const mode = event.deltaMode;
-        const delta = event.deltaY * (mode === 1 ? 16 : mode === 2 ? scroll.clientHeight : 1);
-        if (!Number.isFinite(delta) || delta === 0) return;
-        const step = Math.max(1, Math.min(15, Math.round(Math.abs(delta) / 10)));
-        const next = Math.max(MIN_WHEEL_ZOOM, Math.min(MAX_WHEEL_ZOOM, (Math.round(zoomRef.current * 100) - Math.sign(delta) * step) / 100));
+        const next = wheelZoom(zoomRef.current, event, scroll.clientHeight);
         if (next === zoomRef.current) return;
-        const page = event.target instanceof Element ? event.target.closest<HTMLElement>(".pdf-page") : null;
+        let page = event.target instanceof Element ? event.target.closest<HTMLElement>(".pdf-page") : null;
+        if (!page) {
+          let nearest = Infinity;
+          for (const candidate of stack.querySelectorAll<HTMLElement>(".pdf-page")) {
+            const { top, bottom } = candidate.getBoundingClientRect();
+            const distance = Math.max(0, top - event.clientY, event.clientY - bottom);
+            if (distance < nearest) { nearest = distance; page = candidate; }
+            if (!distance || top > event.clientY) break;
+          }
+        }
         zoomRef.current = next;
         setZoom(next);
         controllerRef.current?.setZoom(next, page ? { x: event.clientX, y: event.clientY, page } : undefined);
