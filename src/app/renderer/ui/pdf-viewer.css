@@ -161,6 +161,7 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-overlay-box:i
 .pdf-overlay-box[data-review="true"]{border:1px dotted #888;background:#8080800c;box-shadow:none;cursor:pointer}
 .pdf-viewer[data-writing="true"] .pdf-overlay-box[data-review="true"]{cursor:pointer}
 .pdf-overlay-box[data-review-disabled="true"]{pointer-events:none;cursor:default}
+html[data-mobile="true"] .pdf-viewer[data-cover-finger-draw="true"] .pdf-page[data-page="1"] .pdf-overlay-box[data-review-disabled="true"]{pointer-events:auto;touch-action:pan-x pan-y}
 .pdf-overlay-box[data-mark="full"]{
   --box-border:var(--grade-full-border,#166534);--box-fill:var(--grade-full-fill,#dcfce7);
   --box-border-opacity:var(--grade-full-border-opacity,100%);--box-fill-opacity:var(--grade-full-fill-opacity,15%);

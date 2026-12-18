@@ -58,7 +58,7 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
     assert.deepEqual(await readFile(join(dir, "cover-thumb.png")), thumb);
     console.log("PASS pre-analysis drawing, live SVG preview, autosave and unchanged clean PDF/thumbnail");
     const css = (await Promise.all(["mobile.css", "mobile-pdf-controls.css", "mobile-session-panels.css"].map(file => readFile("src/app/renderer/ui/" + file, "utf8")))).join("\n");
-    await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 720, deviceScaleFactor: 1, mobile: true });
+    await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 568, deviceScaleFactor: 1, mobile: true });
     await send("Emulation.setTouchEmulationEnabled", { enabled: true });
     await send("Page.enable");
     await send("Page.addScriptToEvaluateOnNewDocument", { source: `
@@ -108,5 +108,26 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
     await poll('document.querySelectorAll(".question-pane .pdf-handwriting-ink path").length === 2', "two saved strokes after reopen, not the unfinished pinch stroke");
     assert.equal(await inkCount(), 2);
     console.log("PASS mobile cover finger opt-in, pinch rollback and persisted strokes at 320px");
+    for (const [width,height] of [[320,568],[360,640],[640,360],[844,390],[960,600],[1024,768]]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+      await send("Page.reload"); await openPaper(name);
+      await poll(`document.querySelector(${JSON.stringify(coverPage + " canvas")})`, "cover canvas");
+      await evaluate('document.querySelector(".paper-panel-close")?.click()');
+      await evaluate('document.querySelector(".question-pane .write-mode").click()');
+      await setFinger(true);
+      const geometry = await evaluate(`(() => {
+        const toolbar = document.querySelector('.mobile-writing-toolbar');
+        const finger = toolbar.querySelector('button[aria-label="Finger draw"]');
+        const r=finger.getBoundingClientRect(), t=toolbar.getBoundingClientRect();
+        const page = document.querySelector('.question-pane .pdf-page[data-page="1"]').getBoundingClientRect();
+        return { hit: finger.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
+          width:r.width,height:r.height,label:toolbar.textContent.includes("Cover page"),inside:t.left>=-1 && t.right<=innerWidth+1 && t.bottom<=innerHeight,
+          available: Math.min(page.bottom,innerHeight) - Math.max(page.top,t.bottom),
+          overflow:toolbar.scrollWidth > toolbar.clientWidth+1 };
+      })()`);
+      assert.ok(geometry.hit && geometry.label && geometry.inside && !geometry.overflow && geometry.width>=44 && geometry.height>=44 && geometry.available>32,
+        JSON.stringify({width,height,geometry}));
+      console.log("PASS cover controls visible " + width + "×" + height, JSON.stringify(geometry));
+    }
   } finally { page.close(); }
 });

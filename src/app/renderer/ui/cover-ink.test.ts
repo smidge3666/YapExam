@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CoverInk, CoverInkSave } from "@shared/cover-preview.js";
 import { CoverInkController, COVER_UNIT_ID, coverFragment } from "./cover-ink.js";
 import { HandwritingController } from "./handwriting.js";
+import { DEFAULT_PEN_PREFERENCES } from "./pen-preferences.js";
 import { bindPaperHandwriting } from "./paper-handwriting.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 
@@ -23,7 +24,7 @@ function fixture() {
 }
 
 describe("cover ink", () => {
-  it("admits Page 1 background pointers before and after analysis but gives question boxes priority", async () => {
+  it.each([false, true])("admits Page 1 background pointers and gives question boxes priority (mobile=%s)", async mobile => {
     const { open } = fixture();
     const cover = open(), answers = new HandwritingController();
     cover.drawing.setEnabled(true); answers.setEnabled(true);
@@ -58,14 +59,20 @@ describe("cover ink", () => {
       addEventListener: (type: string, listener: (event: PointerEvent) => void) => listeners.set(type, listener),
       removeEventListener: (type: string) => listeners.delete(type),
     } as unknown as HTMLElement;
-    const hit = (target: HitElement, x: number, y: number) => {
-      const event = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, clientX: x * page.width, clientY: y * page.height, target, preventDefault: vi.fn(), stopPropagation: vi.fn() };
-      listeners.get("pointerdown")!({ ...event, type: "pointerdown" } as unknown as PointerEvent);
-      listeners.get("pointerup")!({ ...event, type: "pointerup" } as unknown as PointerEvent);
+    const win = new EventTarget();
+    const pointer = (type: string, target: HitElement, x: number, y: number, pointerType = "mouse", pointerId = 1) => {
+      const event = Object.assign(new Event(type), { pointerId, pointerType, isPrimary: pointerId === 1, button: 0, buttons: 1, clientX: x * page.width, clientY: y * page.height, hit: target, stopPropagation: vi.fn(), preventDefault: vi.fn() });
+      win.dispatchEvent(event);
+      listeners.get(type)!({ ...event, type, target } as unknown as PointerEvent);
+    };
+    const hit = (target: HitElement, x: number, y: number, pointerType = "mouse") => {
+      pointer("pointerdown", target, x, y, pointerType);
+      pointer("pointerup", target, x, y, pointerType);
     };
     vi.stubGlobal("Element", HitElement);
     vi.stubGlobal("HTMLElement", HitElement);
-    vi.stubGlobal("document", { activeElement: null });
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("document", { activeElement: null, documentElement: { dataset: { mobile: String(mobile) } } });
     vi.stubGlobal("requestAnimationFrame", () => 1);
     vi.stubGlobal("cancelAnimationFrame", () => {});
     const binding = bindPaperHandwriting(host, [page, { ...page, pageNumber: 2 }], answers, () => ({ selectedUnitId, boxes }), select, false, cover, onTarget);
@@ -90,6 +97,42 @@ describe("cover ink", () => {
       hit(background, .7, .8); // Page 1 is still drawable outside the question.
       expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(2);
       expect(onTarget.mock.calls.map(([target]) => target)).toEqual(["cover", "question", "cover"]);
+      if (mobile) {
+        hit(background, .7, .8, "touch");
+        expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(2);
+        cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
+        answers.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
+        hit(background, .7, .8, "touch");
+        hit(otherPage, .7, .8, "touch");
+        selectedUnitId = null;
+        hit(question, .2, .3, "touch");
+        expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(3);
+        expect(answers.draftStrokes(box.unitId)).toHaveLength(1);
+        selectedUnitId = box.unitId;
+        hit(question, .2, .3, "touch");
+        expect(answers.draftStrokes(box.unitId)).toHaveLength(2);
+
+        binding.dispose();
+        const coverOnly = bindPaperHandwriting(host, [page], undefined, () => ({ selectedUnitId: null, boxes: new Map() }), select, false, cover);
+        try {
+          hit(background, .9, .9, "touch");
+          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(4);
+          pointer("pointerdown", background, .8, .1, "touch");
+          pointer("pointermove", background, .85, .15, "touch");
+          pointer("pointerdown", background, .9, .2, "touch", 2);
+          pointer("pointerup", background, .8, .1, "touch");
+          pointer("pointerup", background, .9, .2, "touch", 2);
+          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(4);
+          pointer("pointerdown", background, .8, .1, "touch");
+          cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: false });
+          pointer("pointerup", background, .8, .1, "touch");
+          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(4);
+          cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
+          cover.drawing.setTool("eraser");
+          hit(background, .9, .9, "touch");
+          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(3);
+        } finally { coverOnly.dispose(); }
+      }
     } finally {
       binding.dispose(); cover.dispose(); vi.unstubAllGlobals();
     }
