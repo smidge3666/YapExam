@@ -24,7 +24,11 @@ import { loadDurable } from "./durable.js";
 import { DraftCloseHandshake } from "./draft-close-handshake.js";
 import { registerQuestionProtocol } from "./question-protocol.js";
 
+import { PluginStore } from "./plugin-store.js";
+import { registerPluginProtocol } from "./plugin-protocol.js";
+
 protocol.registerSchemesAsPrivileged([
+  { scheme: "yapexam-plugin", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
   { scheme: "question", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
@@ -113,7 +117,9 @@ async function start(): Promise<void> {
   const sessions = new SessionStore(paths, subjects);
 
   const { registerIpc } = await import("./ipc-handlers.js");
-  analysis = await registerIpc({ paths, providers, subjects, sessions, settings, resourcesDir,
+  const plugins = new PluginStore(paths, app.getVersion());
+  registerPluginProtocol(protocol, plugins);
+  analysis = await registerIpc({ paths, plugins, providers, subjects, sessions, settings, resourcesDir,
     acknowledgeDraftFlush: (window, id, status) => { draftClose.acknowledge(window, id, status); },
     trustedWindow: (window, url) => window === mainWindow && url === rendererUrl });
   registerQuestionProtocol(paths);
@@ -131,8 +137,8 @@ function installSecurityPolicy(): void {
   // its HMR WebSocket during `npm run dev`. Production stays strict; dev gets
   // only the narrowly scoped localhost allowances required by the dev server.
   const contentSecurityPolicy = isDev
-    ? "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; connect-src 'self' question: http://localhost:5173 ws://localhost:5173; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-    : "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' question:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    ? "default-src 'self'; script-src 'self' yapexam-plugin: 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' yapexam-plugin: 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' yapexam-plugin: data: blob:; connect-src 'self' yapexam-plugin: question: http://localhost:5173 ws://localhost:5173; font-src 'self' yapexam-plugin: https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    : "default-src 'self'; script-src 'self' yapexam-plugin: 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' yapexam-plugin: 'unsafe-inline'; img-src 'self' yapexam-plugin: data: blob:; connect-src 'self' yapexam-plugin: question:; font-src 'self' yapexam-plugin:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
   // Permission handlers are installed with the capture lease in registerIpc before any renderer loads.
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {

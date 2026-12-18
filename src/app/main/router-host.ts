@@ -39,6 +39,8 @@ export interface ShellHost {
   readonly fetcher?: typeof fetch;
   readonly openSpeechSocket?: OpenSpeechSocket;
   readonly openPracticeDb: (dbPath: string) => Promise<SqlDatabase>;
+  pickPluginZipFile?(peer: ClientPeer): Promise<{ path: string; release?: () => Promise<void> } | null>;
+  openPluginsFolder?(): Promise<boolean>;
   pickPdfFile(slot: PdfSlot, peer: ClientPeer): Promise<PickedPdfFile | null>;
   /** The analysis service validates and writes the chosen export path itself. */
   pickJsonFile?(defaultName: string, peer: ClientPeer): Promise<string | null>;

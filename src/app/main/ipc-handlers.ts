@@ -96,6 +96,13 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     resourcesDir: services.resourcesDir,
     credentials: { describe: describeSafeStorage, encrypt: encryptKey, decrypt: decryptKey },
     openPracticeDb: openNodeSqlDatabase,
+    async pickPluginZipFile(peer) {
+      const result = await dialog.showOpenDialog(windowFor(peer), {
+        title: "Import plugin", properties: ["openFile"], filters: [{ name: "Plugin archives", extensions: ["zip"] }],
+      });
+      return result.canceled || result.filePaths.length !== 1 ? null : { path: result.filePaths[0]! };
+    },
+    openPluginsFolder: async () => !await shell.openPath(services.paths.pluginsDir),
     async pickPdfFile(slot, peer) {
       const result = await dialog.showOpenDialog(windowFor(peer), {
         title: slot === "question" ? "Choose question paper PDF" : "Choose answer scheme PDF",

@@ -77,6 +77,7 @@ export function createMobileShellHost(options: {
     fetcher: globalThis.fetch,
     openSpeechSocket: createOpenSpeechSocket(native),
     openPracticeDb,
+    pickPluginZipFile: async () => await native.pickZipFile?.() ?? null,
     pickPdfFile: (slot, _peer) => native.pickPdfFile(slot),
     beginLogShare: (name, _peer) => native.beginLogShare(name),
     automaticOpenAiOAuth: true,

@@ -188,7 +188,19 @@ class YapExamNativePlugin : Plugin() {
 
     @ActivityCallback
     fun pdfPicked(call: PluginCall?, result: ActivityResult) {
-        pickers.finishPdf(call, result)
+        pickers.finishDocument(call, result)
+    }
+
+    @PluginMethod
+    fun pickZipFile(call: PluginCall) {
+        bridge.executeOnMainThread {
+            pickers.pickZipFile(call) { intent -> startActivityForResult(call, intent, "zipPicked") }
+        }
+    }
+
+    @ActivityCallback
+    fun zipPicked(call: PluginCall?, result: ActivityResult) {
+        pickers.finishDocument(call, result, zip = true)
     }
 
     override fun handleOnResume() {

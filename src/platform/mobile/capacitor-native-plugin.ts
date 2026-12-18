@@ -308,6 +308,14 @@ export function createCapacitorNativePlugin(bridge: CapacitorBridge): YapExamNat
       },
       decrypt: blob => bridge.keystoreDecrypt({ blob: encodeBase64(blob) }),
     },
+    async pickZipFile() {
+      const { path } = await bridge.pickZipFile();
+      if (path === null) return null;
+      if (typeof path !== "string" || !/^\/__yapexam_data__\/\.staged-picks\/[0-9a-f-]{36}\.zip$/.test(path)) {
+        throw Error("Invalid staged plugin.");
+      }
+      return { path, release: () => bridge.fsRm({ path, recursive: false }) };
+    },
     async pickPdfFile(slot) {
       const { path, displayName } = await bridge.pickPdfFile({ slot });
       if (path === null) return null;

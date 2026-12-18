@@ -48,6 +48,7 @@ function fixture(overrides: Partial<CapacitorBridge> = {}) {
     keystoreDescribe: vi.fn(async () => ({ available: true, weak: false, backend: "not_linux" as const })),
     keystoreEncrypt: vi.fn(async () => ({ blob: base64 })),
     keystoreDecrypt: vi.fn(async () => ({ plaintext: "synthetic", shouldReEncrypt: false })),
+    pickZipFile: vi.fn(async () => ({ path: null })),
     pickPdfFile: vi.fn(async () => ({ path: MOBILE_DATA_ROOT + "/.staged-picks/00000000-0000-4000-8000-000000000000.pdf", displayName: "Kertas Percubaan 化学.PDF" })),
     logShareBegin: vi.fn(async (_options: { defaultName: string }) => ({ id: "log-share" })),
     logShareWrite: vi.fn(async (_options: { id: string; base64: string }) => {}),
