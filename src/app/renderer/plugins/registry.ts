@@ -20,6 +20,7 @@ interface State extends Record<Surface, Registration[]> {
 }
 
 export class Registry {
+  private nextZ = 0;
   private listeners = new Set<Dispose>();
   private value: State = {
     config: null, commands: [], paperTabs: [], floatingTools: [], sidebarViews: [], settingsPanes: [],
@@ -61,14 +62,21 @@ export class Registry {
   private restoreWindow(key: string) {
     try {
       const data: ToolWindow = JSON.parse(localStorage.getItem("plugin-tool:" + key) ?? "null");
-      if (data && [data.x, data.y, data.width, data.height, data.zIndex].every(Number.isFinite)) {
-        this.update({ windows: { ...this.value.windows, [key]: data } });
+      if (data && [data.x, data.y, data.width, data.height].every(Number.isFinite)) {
+        // Stacking is session-local. Ignore legacy timestamp z-indices.
+        const box = { ...data, open: data.open === true, zIndex: ++this.nextZ };
+        this.update({ windows: { ...this.value.windows, [key]: box } });
       }
     } catch { /* No saved window. */ }
   }
-  window(key: string, patch: Partial<ToolWindow>) {
+  focusWindow(key: string) {
+    const current = this.value.windows[key];
+    if (!current?.open || current.zIndex === this.nextZ) return;
+    this.update({ windows: { ...this.value.windows, [key]: { ...current, zIndex: ++this.nextZ } } });
+  }
+  window(key: string, patch: Partial<Omit<ToolWindow, "zIndex">>) {
     const current = this.value.windows[key] ?? { x: 18, y: 18, width: 320, height: 340, open: false, zIndex: 1 };
-    const next = { ...current, ...patch };
+    const next = { ...current, ...patch, zIndex: patch.open ? ++this.nextZ : current.zIndex };
     this.update({ windows: { ...this.value.windows, [key]: next } });
     try { localStorage.setItem("plugin-tool:" + key, JSON.stringify(next)); } catch { /* Storage unavailable. */ }
   }

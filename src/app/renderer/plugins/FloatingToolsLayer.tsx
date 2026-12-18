@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { PluginMount, usePlugins } from "./PluginMount.js";
 import type { Registration, ToolWindow } from "./registry.js";
 
@@ -7,21 +7,39 @@ export function ToolsButton({ narrow }: { narrow: boolean }) {
   const { host, floatingTools, windows, activeMobileToolId } = usePlugins();
   const [menu, setMenu] = useState<{ top: number; right: number } | null>(null);
   const popup = useRef<HTMLDivElement>(null);
-  const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    if (floatingTools.length < 2) { setMenu(null); return; }
+    const outside = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node;
+      if (!trigger.current?.contains(target) && !popup.current?.contains(target)) setMenu(null);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMenu(null);
+      trigger.current?.focus();
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [menu, floatingTools.length]);
   if (!floatingTools.length) return null;
   const open = (key: string) => narrow ? key === activeMobileToolId : !!windows[key]?.open;
   const toggle = (key: string) => {
     setMenu(null);
     if (narrow) host.update({ activeMobileToolId: open(key) ? null : key });
-    else host.window(key, { open: !open(key), zIndex: Date.now() });
+    else host.window(key, { open: !open(key) });
   };
   const single = floatingTools.length === 1 ? floatingTools[0] : null;
-  return <div className="plugin-tools" ref={ref} data-gesture-exclude="true"
-    onBlur={event => {
-      if (!ref.current?.contains(event.relatedTarget) && !popup.current?.contains(event.relatedTarget)) setMenu(null);
-    }}
-    onKeyDown={event => { if (event.key === "Escape") setMenu(null); }}>
-    <button type="button" aria-expanded={single ? open(single.key) : !!menu}
+  return <div className="plugin-tools" data-gesture-exclude="true">
+    <button type="button" ref={trigger} className={single ? undefined : "plugin-tool-menu-toggle"}
+      aria-expanded={single ? open(single.key) : !!menu}
       onClick={event => {
         if (single) return toggle(single.key);
         const box = event.currentTarget.getBoundingClientRect();
@@ -33,6 +51,17 @@ export function ToolsButton({ narrow }: { narrow: boolean }) {
           onClick={() => toggle(item.key)}>{item.def.label}</button>)}
     </div>, document.body)}
   </div>;
+}
+
+type Geometry = Pick<ToolWindow, "x" | "y" | "width" | "height">;
+type Drag = { pointerId: number; clientX: number; clientY: number; resize: boolean; start: Geometry };
+
+export function clampTool(box: Geometry, bounds: Pick<Geometry, "width" | "height">): Geometry {
+  const width = Math.min(bounds.width, Math.max(180, box.width));
+  const height = Math.min(bounds.height, Math.max(120, box.height));
+  const x = Math.max(0, Math.min(bounds.width - width, box.x));
+  const y = Math.max(0, Math.min(bounds.height - height, box.y));
+  return { x, y, width, height };
 }
 
 function Tool({ item, box, narrow }: { item: Registration; box?: ToolWindow; narrow: boolean }) {
@@ -49,25 +78,34 @@ function Tool({ item, box, narrow }: { item: Registration; box?: ToolWindow; nar
     observer.observe(parent);
     return () => observer.disconnect();
   }, []);
-  const width = Math.min(bounds.width, Math.max(180, box?.width ?? 0));
-  const height = Math.min(bounds.height, Math.max(120, box?.height ?? 0));
-  const left = Math.max(0, Math.min(bounds.width - width, box?.x ?? 0));
-  const top = Math.max(0, Math.min(bounds.height - height, box?.y ?? 0));
+  const active = useRef<Drag | null>(null);
+  const [preview, setPreview] = useState<Geometry | null>(null);
+  const geometry = clampTool(preview ?? box ?? { x: 0, y: 0, ...bounds }, bounds);
   const drag = (e: PointerEvent<HTMLElement>, resize: boolean) => {
-    if (narrow || e.button !== 0 || (e.target as Element).closest("button")) return;
-    const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
-    const move = (event: globalThis.PointerEvent) => {
-      const dx = event.clientX - e.clientX, dy = event.clientY - e.clientY;
-      host.window(key, resize ? { width: Math.min(bounds.width - left, width + dx), height: Math.min(bounds.height - top, height + dy) }
-        : { x: left + dx, y: top + dy });
-    };
-    target.addEventListener("pointermove", move);
-    target.addEventListener("lostpointercapture", () => target.removeEventListener("pointermove", move), { once: true });
+    if (narrow || active.current || e.button !== 0 || (e.target as Element).closest("button")) return;
+    const { pointerId, clientX, clientY } = e;
+    e.currentTarget.setPointerCapture(pointerId);
+    active.current = { pointerId, clientX, clientY, resize, start: geometry };
+  };
+  const move = (e: PointerEvent) => {
+    const current = active.current;
+    if (!current || current.pointerId !== e.pointerId) return;
+    const { start, clientX, clientY, resize } = current;
+    const dx = e.clientX - clientX, dy = e.clientY - clientY;
+    setPreview(resize ? { ...start, width: Math.min(bounds.width - start.x, start.width + dx),
+      height: Math.min(bounds.height - start.y, start.height + dy) } : { ...start, x: start.x + dx, y: start.y + dy });
+  };
+  const finish = (e: PointerEvent) => {
+    if (active.current?.pointerId !== e.pointerId) return;
+    active.current = null;
+    if (preview) host.window(key, geometry);
+    setPreview(null);
   };
   return <section ref={panel} className="plugin-tool" data-gesture-exclude="true" aria-label={item.def.label}
-    style={narrow ? { bottom: 0, width: "100%", height: expanded ? "82%" : "50%" } : { width, height, left, top, zIndex: box?.zIndex }}
-    onPointerDownCapture={() => { if (!narrow) host.window(key, { zIndex: Date.now() }); }}>
+    style={narrow ? { bottom: 0, width: "100%", height: expanded ? "82%" : "50%" } :
+      { width: geometry.width, height: geometry.height, left: geometry.x, top: geometry.y, zIndex: box?.zIndex }}
+    onPointerDownCapture={() => { if (!narrow) host.focusWindow(key); }}
+    onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
     <header onPointerDown={event => drag(event, false)}>
       {narrow && <button type="button" aria-label={expanded ? "Collapse tool" : "Expand tool"} onClick={() => setExpanded(!expanded)}>{expanded ? "⌄" : "⌃"}</button>}
       <strong>{item.def.label}</strong>
@@ -82,6 +120,5 @@ export function FloatingToolsLayer({ narrow }: { narrow: boolean }) {
   const { floatingTools, windows, activeMobileToolId } = usePlugins();
   if (!floatingTools.length) return null;
   const open = floatingTools.filter(t => narrow ? t.key === activeMobileToolId : windows[t.key]?.open);
-  return <div className="plugin-layer">{open.sort((a, b) => (windows[a.key]?.zIndex ?? 0) - (windows[b.key]?.zIndex ?? 0))
-    .map(item => <Tool key={item.key} item={item} box={windows[item.key]} narrow={narrow} />)}</div>;
+  return <div className="plugin-layer">{open.map(item => <Tool key={item.key} item={item} box={windows[item.key]} narrow={narrow} />)}</div>;
 }
