@@ -1,5 +1,5 @@
 import { defaultMarksFor } from "@shared/mark-policy.js";
-import { correctedPair, keyMatcher, objectiveScore, printedLabel } from "./choice-evidence.js";
+import { choiceKeySourceComplete, correctedPair, keyMatcher, objectiveScore, printedLabel } from "./choice-evidence.js";
 import { PaperStructureDoc, paperStructureKey } from "./paper-structure-task.js";
 import { createHash } from "node:crypto";
 import type { Harness, Tx } from "@earendil-works/pi-durable";
@@ -331,6 +331,18 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
       delete base.rubric;delete base.marks;delete base.schemeRegions;
     }
     if(invalidAnswerSpace)delete base.answerSpaces;
+    // Older projections marked every MCQ sharing an answer-key table incomplete
+    // when another row was [UNREADABLE]. Re-evaluate verified choice keys here.
+    if (!base.structureReview && base.choice?.key && base.rubric?.completeness === "incomplete" &&
+        base.rubric.schemeText.trim() && base.rubric.fragments.length > 0 &&
+        base.rubric.fragments.every(f => {
+          const source = pageMap.get(f.pageKey)?.observation?.fragments[f.partIndex!];
+          return !!source && (!/\[unreadable\]/i.test(source.markdown) ||
+            (source.fragmentId === base.choice!.key!.source &&
+              choiceKeySourceComplete(source.markdown, base.printedUnitId ?? "", objective)));
+        })) {
+      base.rubric.completeness = "complete";
+    }
     if (base.marks?.status === "unknown" &&
         [...base.fragments, ...base.stimulusSources ?? [], ...base.answerSpaces ?? [], ...base.schemeRegions ?? []]
           .some(ref => {

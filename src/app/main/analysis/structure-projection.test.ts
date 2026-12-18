@@ -129,6 +129,22 @@ describe("Objective answer tables", () => {
     expect(reopened[0]!.choice?.key).toBeUndefined();
     expect(reopened[3]!.choice?.key?.id).toBe("C");
   });
+  it("recovers completeness on reopen for verified MCQs sharing a table with an [UNREADABLE] sibling", async () => {
+    const f = table("objective", { extra: "\n9. [UNREADABLE]" });
+    // Simulate an older persisted projection that marked every row in the shared table incomplete.
+    for (const u of f.projection.units) u.rubric!.completeness = "incomplete";
+    const reopened = (await projectCommittedUnits(f.current, f.pages, f.harness, ctx)).units;
+    expect(reopened.map(u => [u.printedUnitId, u.choice?.key?.id, u.rubric?.completeness])).toEqual([
+      ["8.", "A", "complete"],
+      ["10.", undefined, "incomplete"],
+      ["15.", "B", "complete"],
+      ["16.", "C", "complete"],
+    ]);
+    // Unlabelled [UNREADABLE] in the table still fails closed on reopen.
+    f.pages[1]!.observation!.fragments[0]!.markdown += "\n[UNREADABLE]";
+    const unlabelled = (await projectCommittedUnits(f.current, f.pages, f.harness, ctx)).units;
+    expect(unlabelled.every(u => u.rubric?.completeness === "incomplete")).toBe(true);
+  });
   it.each([
     { mode: "auto", questionMarks: { text: "[? marks]", amounts: [] }, schemeMarks: null, expected: null },
     { mode: "objective", questionMarks: null, schemeMarks: { text: "[1 or 3 marks]", amounts: [1, 3] }, expected: null },

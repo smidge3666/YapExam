@@ -44,6 +44,6 @@ Each fragment has 7 fields:
 `figures` entries are `{"id":"f1","caption":null,"box":[x,y,w,h]}` with local IDs matching `[A-Za-z0-9_.:-]+`. Place `<figure id="f1"/>` in Markdown at most once per page and list its ID in `figureRefs`.
 
 Guidelines:
-- Keep coarse boxes for contiguous regions; split at distinct labels, rubric entries, detached or shared answer spaces (`answer_space`), or disjoint physical regions. On question pages, keep a multiple-choice stem separate from its contiguous options.
+- Keep coarse boxes for contiguous regions; split at distinct question/subquestion labels, rubric entries, detached or shared answer spaces (`answer_space`), or disjoint physical regions. On question pages, keep a multiple-choice stem separate from its options, and group contiguous A–D options (including option diagrams and tables) into one fragment rather than splitting each option letter; split options only across physically disjoint regions such as pages or columns.
 - Preserve all printed languages, headings, instructions, and writing areas; exclude obvious page furniture (page numbers, watermarks, repeated headers/footers, promotional banners).
 - A nonblank page must return at least one fragment. If given `validationFeedback`, fix the reported shape error on this page and return the full observation.

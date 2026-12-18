@@ -147,6 +147,7 @@ describe("versioned Vision prompt", () => {
     expect(v4).toMatchObject({text:physical,promptHash:sha256(physical!)});
     expect(v3.text).toContain("pageKind");
     expect(v4.text).toContain("Keep coarse boxes");
+    expect(v4.text).toContain("group contiguous A–D options");
     expect(v4.text).not.toContain("pageKind");
     expect(v4.text).not.toContain("previousOpenUnitId");
     expect(v4.text).not.toContain("stimulusOnly");
