@@ -21,7 +21,7 @@ export interface CredentialStorageAdapter {
 }
 
 /** Mobile staging paths are private UUIDs; a separately supplied filename is display only. */
-export type PickedPdfFile = string | { readonly path: string; readonly fileName: string };
+export type PickedPdfFile = string | { readonly path: string; readonly fileName: string; readonly release?: () => Promise<void> };
 
 /** Host-owned, private log snapshot. The renderer never chooses a path. */
 export interface LogShareSink {

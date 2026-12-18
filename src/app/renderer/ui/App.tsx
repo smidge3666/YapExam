@@ -1064,6 +1064,10 @@ function SubjectDialog({ close, onCreated }: { close: () => void; onCreated: (su
   </PaperOperationDialog>;
 }
 
+function discardPdfPick(selectionId?: string) {
+  if (selectionId) void window.harness["session:discardPdfPick"]({ selectionId }).catch(() => undefined);
+}
+
 function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: string; subjects?: readonly Subject[]; close: () => void; onCreated: () => Promise<void> }) {
   const [chosenSubjectId, setChosenSubjectId] = useState(subjectId);
   const [name, setName] = useState("");
@@ -1073,9 +1077,22 @@ function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: s
   const [scheme, setScheme] = useState<{ selectionId: string; fileName: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const pendingPicks = useRef<Partial<Record<PdfSlot, string>>>({});
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      Object.values(pendingPicks.current).forEach(discardPdfPick);
+      pendingPicks.current = {};
+    };
+  }, []);
   const choose = async (slot: "question" | "scheme") => {
     const result = await window.harness["session:pickPdf"]({ slot });
     if (result.ok && result.value) {
+      if (!mounted.current) { discardPdfPick(result.value.selectionId); return; }
+      discardPdfPick(pendingPicks.current[slot]);
+      pendingPicks.current[slot] = result.value.selectionId;
       if (slot === "question") {
         setQuestion(result.value);
         if (!customName.current) setName(result.value.fileName.replace(/\.pdf$/i, ""));
@@ -1088,7 +1105,7 @@ function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: s
     setBusy(true);
     try {
       const result = await window.harness["session:create"]({ subjectId: chosenSubjectId, name, paperType, pdfs: [{ slot: "question", selectionId: question.selectionId }, { slot: "scheme", selectionId: scheme.selectionId }] });
-      if (result.ok) await onCreated();
+      if (result.ok) { pendingPicks.current = {}; await onCreated(); }
       else setError(result.error.message);
     } finally { setBusy(false); }
   };
@@ -2036,18 +2053,29 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const coverInk = getCoverInkController(session);
   const coverText = COVER_PREVIEW_STRINGS[currentAppLanguage()];
   const [coverLoss, setCoverLoss] = useState<{ selectionId?: string } | null>(null);
+  const pendingCoverPick = useRef<string | undefined>(undefined);
+  const cancelCoverLoss = () => {
+    discardPdfPick(pendingCoverPick.current);
+    pendingCoverPick.current = undefined;
+    setCoverLoss(null);
+  };
   useSyncExternalStore(coverInk?.subscribe ?? emptyCoverSubscribe, coverInk?.getSnapshot ?? emptyCoverSnapshot, coverInk?.getSnapshot ?? emptyCoverSnapshot);
 
   useLayoutEffect(() => {
     slotVisit.current = leaving ? null : {};
     setCoverLoss(null);
-    return () => { slotVisit.current = null; };
+    return () => {
+      slotVisit.current = null;
+      discardPdfPick(pendingCoverPick.current);
+      pendingCoverPick.current = undefined;
+    };
   }, [session.subjectId, session.id, session.questionPdf?.sha256, leaving]);
 
   const mutateSlot = async (slot: PdfSlot, selectionId?: string, allowCoverLoss = false) => {
     const visit = slotVisit.current;
-    if (removal.current || !visit) return;
+    if (removal.current || !visit) { discardPdfPick(selectionId); return; }
     removal.current = true;
+    let awaitingConfirmation = false;
     setCheckingSlot(slot);
     setActionError(null);
     try {
@@ -2063,6 +2091,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         if (!saved) { setActionError(coverText.saveFailed); return; }
       }
       if (slot === "question" && coverInk?.ink?.strokes.length && !allowCoverLoss) {
+        discardPdfPick(pendingCoverPick.current);
+        pendingCoverPick.current = selectionId;
+        awaitingConfirmation = true;
         setCoverLoss({ selectionId });
         return;
       }
@@ -2090,6 +2121,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       setActionError(message);
       reportPdfError("worker_failure", message);
     } finally {
+      // The slot UI picks a new file for another attempt. Only the cover
+      // confirmation still owns this token; the pair dialog has its own retry.
+      if (!awaitingConfirmation) discardPdfPick(selectionId);
       removal.current = false;
       setCheckingSlot(null);
       setRemovingSlot(null);
@@ -2158,8 +2192,10 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     void drafts.preload({ subjectId: session.subjectId, sessionId: session.id, runId }, () => active);
     return () => { active = false; };
   }, [drafts, session.subjectId, session.id, session.questionPdf?.sha256, runId, structureBlocked, analysis.units, structure]);
-  const [draftDeparture, setDraftDeparture] = useState<{ after: () => void; retry?: () => void } | null>(null);
-  const [draftInvalidate, setDraftInvalidate] = useState<{ after: () => void } | null>(null);
+  const [draftDeparture, setDraftDeparture] = useState<{ after: () => void; retry?: () => void; onCancel?: () => void } | null>(null);
+  const [draftInvalidate, setDraftInvalidate] = useState<{ after: () => void; onCancel?: () => void } | null>(null);
+  const abandonedGuard = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => () => { abandonedGuard.current?.(); abandonedGuard.current = undefined; }, []);
   const flushingDeparture = useRef(false);
   const flushDrafts = async () => {
     handwriting.finishGesture();
@@ -2167,23 +2203,32 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     const [answersSaved, coverSaved] = await Promise.all([drafts.flushAll(), coverInk?.flush() ?? true]);
     return answersSaved && coverSaved;
   };
-  const guardInk = (after: () => void, retry = false) => {
-    if (answerPanel.current?.savingInk() || flushingDeparture.current || (!retry && draftDeparture) || draftInvalidate) return;
+  const guardInk = (after: () => void, retry = false, onCancel?: () => void) => {
+    if (answerPanel.current?.savingInk() || flushingDeparture.current || (!retry && draftDeparture) || draftInvalidate) {
+      if (abandonedGuard.current === onCancel) abandonedGuard.current = undefined;
+      onCancel?.();
+      return;
+    }
+    abandonedGuard.current = onCancel;
     answerPanel.current?.cancelReading();
     flushingDeparture.current = true;
     void flushDrafts().then(ok => {
-      if (ok) after();
-      else setDraftDeparture({ after });
+      if (onCancel && abandonedGuard.current !== onCancel) return;
+      if (ok) { abandonedGuard.current = undefined; after(); }
+      else setDraftDeparture({ after, onCancel });
+    }).catch(() => {
+      if (!onCancel || abandonedGuard.current === onCancel) setDraftDeparture({ after, onCancel });
     }).finally(() => { flushingDeparture.current = false; });
   };
-  const guardInvalidate = (after: () => void) => {
-    if (answerPanel.current?.savingInk() || flushingDeparture.current || draftDeparture || draftInvalidate) return;
+  const guardInvalidate = (after: () => void, onCancel?: () => void) => {
+    if (answerPanel.current?.savingInk() || flushingDeparture.current || draftDeparture || draftInvalidate) { onCancel?.(); return; }
     answerPanel.current?.cancelReading();
     handwriting.finishGesture();
     if (handwriting.hasAnyInk() || drafts.hasAnyDraft || answerPanel.current?.hasDraftText()) {
-      setDraftInvalidate({ after });
+      abandonedGuard.current = onCancel;
+      setDraftInvalidate({ after, onCancel });
     } else {
-      guardInk(after);
+      guardInk(after, false, onCancel);
     }
   };
   const draftT = DRAFT_STRINGS[currentAppLanguage()];
@@ -2809,7 +2854,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
               hasProvider={true}
               removingSlot={removingSlot ?? checkingSlot}
               onRemoveSlot={async slot => guardInvalidate(() => void mutateSlot(slot))}
-              onSetSlot={async (slot, selectionId) => guardInvalidate(() => void mutateSlot(slot, selectionId))}
+              onSetSlot={async (slot, selectionId) => guardInvalidate(() => void mutateSlot(slot, selectionId), () => discardPdfPick(selectionId))}
               beforeInvalidate={guardInvalidate}
               onSelectReviewUnit={unitId => {
                 if (!overlay || structureBlocked) return;
@@ -2846,35 +2891,36 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         />
       </div>
     </div>
-    {coverLoss && <PaperOperationDialog small alert initialFocus="[data-mobile-back]" onClose={() => setCoverLoss(null)}>{titleId =>
+    {coverLoss && <PaperOperationDialog small alert initialFocus="[data-mobile-back]" onClose={cancelCoverLoss}>{titleId =>
       <>
         <div className="modal-header"><h2 id={titleId} tabIndex={-1}>{coverLoss.selectionId ? coverText.replaceTitle : coverText.removeTitle}</h2></div>
         <p className="hint" id={titleId + "-body"}>{coverText.clearWarning}</p>
         <div className="modal-actions">
-          <button type="button" data-mobile-back className="secondary-button" onClick={() => setCoverLoss(null)}>{coverText.cancel}</button>
+          <button type="button" data-mobile-back className="secondary-button" onClick={cancelCoverLoss}>{coverText.cancel}</button>
           <button type="button" className="danger-link" onClick={() => {
             const { selectionId } = coverLoss;
+            pendingCoverPick.current = undefined;
             setCoverLoss(null);
             void mutateSlot("question", selectionId, true);
           }}>{coverLoss.selectionId ? coverText.replace : coverText.remove}</button>
         </div>
       </>}
     </PaperOperationDialog>}
-    {draftDeparture && <div className="modal-backdrop"><div className="modal small-modal draft-departure-dialog" role="alertdialog" aria-modal="true" aria-labelledby="draft-departure-title" aria-describedby="draft-departure-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setDraftDeparture(null); } }}>
+    {draftDeparture && <div className="modal-backdrop"><div className="modal small-modal draft-departure-dialog" role="alertdialog" aria-modal="true" aria-labelledby="draft-departure-title" aria-describedby="draft-departure-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); draftDeparture.onCancel?.(); abandonedGuard.current = undefined; setDraftDeparture(null); } }}>
       <div className="modal-header"><h2 id="draft-departure-title">{draftT.leaveTitle}</h2></div>
       <p id="draft-departure-message">{draftT.leaveMessage}</p>
       <div className="modal-actions">
-        <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDraftDeparture(null)}>{draftT.cancel}</button>
-        {pendingChoice?.error !== "reload" && <button type="button" className="secondary-button" onClick={() => { const { after, retry } = draftDeparture; setDraftDeparture(null); if (retry) retry(); else guardInk(after, true); }}>{draftT.retry}</button>}
-        <button type="button" className="danger-link" onClick={() => { const after = draftDeparture.after; drafts.discardFailedChoices(); setDraftDeparture(null); after(); }}>{draftT.leaveAnyway}</button>
+        <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => { draftDeparture.onCancel?.(); abandonedGuard.current = undefined; setDraftDeparture(null); }}>{draftT.cancel}</button>
+        {pendingChoice?.error !== "reload" && <button type="button" className="secondary-button" onClick={() => { const { after, retry, onCancel } = draftDeparture; setDraftDeparture(null); if (retry) retry(); else guardInk(after, true, onCancel); }}>{draftT.retry}</button>}
+        <button type="button" className="danger-link" onClick={() => { const after = draftDeparture.after; abandonedGuard.current = undefined; drafts.discardFailedChoices(); setDraftDeparture(null); after(); }}>{draftT.leaveAnyway}</button>
       </div>
     </div></div>}
-    {draftInvalidate && <div className="modal-backdrop"><div className="modal small-modal draft-invalidate-dialog" role="alertdialog" aria-modal="true" aria-labelledby="draft-invalidate-title" aria-describedby="draft-invalidate-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setDraftInvalidate(null); } }}>
+    {draftInvalidate && <div className="modal-backdrop"><div className="modal small-modal draft-invalidate-dialog" role="alertdialog" aria-modal="true" aria-labelledby="draft-invalidate-title" aria-describedby="draft-invalidate-message" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); draftInvalidate.onCancel?.(); abandonedGuard.current = undefined; setDraftInvalidate(null); } }}>
       <div className="modal-header"><h2 id="draft-invalidate-title">{draftT.invalidateTitle}</h2></div>
       <p id="draft-invalidate-message">{draftT.invalidateMessage}</p>
       <div className="modal-actions">
-        <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => setDraftInvalidate(null)}>{draftT.cancel}</button>
-        <button type="button" className="danger-link" onClick={() => { const after = draftInvalidate.after; setDraftInvalidate(null); after(); }}>{draftT.invalidateConfirm}</button>
+        <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={() => { draftInvalidate.onCancel?.(); abandonedGuard.current = undefined; setDraftInvalidate(null); }}>{draftT.cancel}</button>
+        <button type="button" className="danger-link" onClick={() => { const after = draftInvalidate.after; abandonedGuard.current = undefined; setDraftInvalidate(null); after(); }}>{draftT.invalidateConfirm}</button>
       </div>
     </div></div>}
     {practiceMenu && <div className="modal-backdrop"><div className="modal small-modal" role="dialog" aria-modal="true" aria-label={practiceT.saved} onKeyDown={event => { if (event.key === "Escape") setPracticeMenu(null); }}>

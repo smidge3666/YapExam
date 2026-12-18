@@ -23,12 +23,14 @@ interface PendingSelection {
   readonly path: string;
   readonly fileName: string;
   readonly createdAt: number;
+  readonly release?: () => Promise<void>;
 }
 
 const SELECTION_TTL_MS = 10 * 60 * 1000;
 
 export class SessionStore {
   readonly #pending = new Map<string, PendingSelection>();
+  readonly #inUse = new Set<string>();
   readonly covers: CoverPreviewStore;
   constructor(private readonly paths: AppPaths, private readonly subjects: SubjectStore) {
     this.covers = new CoverPreviewStore(paths);
@@ -38,12 +40,18 @@ export class SessionStore {
     const picked = await pickFile();
     if (picked === null) return null;
     const path = typeof picked === "string" ? picked : picked.path;
-    const info = await pdfInfo(path);
-    const fileName = typeof picked === "string" ? info.fileName : picked.fileName.trim() || info.fileName;
-    const selectionId = randomBytes(18).toString("hex");
-    this.#pending.set(selectionId, { slot, path, fileName, createdAt: Date.now() });
-    this.prune();
-    return { selectionId, fileName, bytes: info.bytes };
+    const release = typeof picked === "string" ? undefined : picked.release;
+    try {
+      const info = await pdfInfo(path);
+      const fileName = typeof picked === "string" ? info.fileName : picked.fileName.trim() || info.fileName;
+      const selectionId = randomBytes(18).toString("hex");
+      this.#pending.set(selectionId, { slot, path, fileName, createdAt: Date.now(), ...(release ? { release } : {}) });
+      this.#prune();
+      return { selectionId, fileName, bytes: info.bytes };
+    } catch (error) {
+      try { await release?.(); } catch {}
+      throw error;
+    }
   }
 
   async list(subjectId: string): Promise<readonly SessionSummary[]> {
@@ -66,6 +74,10 @@ export class SessionStore {
   }
 
   async create(input: CreateSessionInput): Promise<SessionSummary> {
+    return this.#usePicks(input.pdfs.map(pdf => pdf.selectionId), () => this.#create(input));
+  }
+
+  async #create(input: CreateSessionInput): Promise<SessionSummary> {
     const subject = await this.subjects.get(input.subjectId);
     if (!subject) throw Object.assign(new Error("Subject not found"), { code: "E_NOT_FOUND" });
     if (input.paperType !== undefined && !isPaperType(input.paperType))
@@ -124,8 +136,6 @@ export class SessionStore {
       };
       await writeJsonAtomic(sessionFile(this.paths, input.subjectId, id), session);
       await this.subjects.update(input.subjectId, { sessionCount: subject.sessionCount + 1 });
-      this.#pending.delete(input.pdfs[0]!.selectionId);
-      this.#pending.delete(input.pdfs[1]!.selectionId);
       return session;
     } catch (error) {
       await import("node:fs/promises").then(({ rm }) => rm(destination, { recursive: true, force: true }));
@@ -193,7 +203,7 @@ export class SessionStore {
     const info = await pdfInfo(path);
     const selectionId = randomBytes(18).toString("hex");
     this.#pending.set(selectionId, { slot, path, fileName: info.fileName, createdAt: Date.now() });
-    this.prune();
+    this.#prune();
     return selectionId;
   }
 
@@ -210,7 +220,7 @@ export class SessionStore {
    * working session rather than a session with no paper in it.
    */
   async setPdf(input: { subjectId: string; sessionId: string; slot: PdfSlot; selectionId: string }): Promise<SessionSummary> {
-    return this.covers.mutate(() => this.#setPdf(input));
+    return this.covers.mutate(() => this.#usePicks([input.selectionId], () => this.#setPdf(input)));
   }
 
   async #setPdf(input: { subjectId: string; sessionId: string; slot: PdfSlot; selectionId: string }): Promise<SessionSummary> {
@@ -246,7 +256,6 @@ export class SessionStore {
       ? { ...session, questionPdf: ref }
       : { ...session, schemePdf: ref };
     await writeJsonAtomic(path, updated);
-    this.#pending.delete(input.selectionId);
     return updated;
   }
 
@@ -337,8 +346,36 @@ export class SessionStore {
     return updated;
   }
 
-  prune(): void {
+  async discardPdfPick(selectionId: string): Promise<void> {
+    if (!this.#inUse.has(selectionId)) await this.#releasePick(selectionId);
+  }
+
+  async #releasePick(selectionId: string): Promise<void> {
+    const pick = this.#pending.get(selectionId);
+    if (!pick) return;
+    this.#pending.delete(selectionId);
+    // Cleanup is best-effort; a failure cannot undo a successful import.
+    // Only Android stages a private copy. Never unlink a desktop source.
+    try { await pick.release?.(); } catch {}
+  }
+
+  async #usePicks<T>(ids: readonly string[], copy: () => Promise<T>): Promise<T> {
+    if (ids.some(id => this.#inUse.has(id))) {
+      throw Object.assign(new Error("This PDF selection is already being imported."), { code: "E_BUSY" });
+    }
+    for (const id of ids) this.#inUse.add(id);
+    try {
+      const result = await copy();
+      await Promise.all(ids.map(id => this.#releasePick(id)));
+      return result;
+    } finally {
+      // Failed writes leave the original picker tokens available for a retry.
+      for (const id of ids) this.#inUse.delete(id);
+    }
+  }
+
+  #prune(): void {
     const now = Date.now();
-    for (const [id, value] of this.#pending) if (now - value.createdAt > SELECTION_TTL_MS) this.#pending.delete(id);
+    for (const [id, value] of this.#pending) if (now - value.createdAt > SELECTION_TTL_MS) void this.discardPdfPick(id);
   }
 }

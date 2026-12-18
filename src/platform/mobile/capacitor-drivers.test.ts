@@ -538,7 +538,12 @@ describe("Capacitor native credentials and pickers", () => {
     expect(f.rpc.logShareFinish).not.toHaveBeenCalled();
     expect(await sink.finish()).toBe("shared");
     expect(f.rpc.logShareFinish).toHaveBeenCalledWith({ id: "log-share" });
-    expect(await native.pickPdfFile("question")).toEqual({ path: MOBILE_DATA_ROOT + "/.staged-picks/00000000-0000-4000-8000-000000000000.pdf", fileName: "Kertas Percubaan 化学.PDF" });
+    const picked = await native.pickPdfFile("question");
+    const path = MOBILE_DATA_ROOT + "/.staged-picks/00000000-0000-4000-8000-000000000000.pdf";
+    expect(picked).toEqual({ path, fileName: "Kertas Percubaan 化学.PDF", release: expect.any(Function) });
+    if (!picked || typeof picked === "string") throw new Error("Expected a private pick");
+    await picked.release?.();
+    expect(f.rpc.fsRm).toHaveBeenCalledExactlyOnceWith({ path, recursive: false });
     const unsafe = createCapacitorNativePlugin(fixture({ pickPdfFile: async () => ({ path: "/escape", displayName: "valid.pdf" }) }).bridge);
     await expect(unsafe.pickPdfFile("scheme")).rejects.toThrow();
     await native.copyText("synthetic");
@@ -559,7 +564,7 @@ describe("Capacitor native credentials and pickers", () => {
       ["📝".repeat(150) + ".pdf", "📝".repeat(120) + ".pdf"],
     ] as const) {
       const native = createCapacitorNativePlugin(fixture({ pickPdfFile: async () => ({ path, displayName }) }).bridge);
-      await expect(native.pickPdfFile("scheme")).resolves.toEqual({ path, fileName });
+      await expect(native.pickPdfFile("scheme")).resolves.toEqual({ path, fileName, release: expect.any(Function) });
     }
     const cancelled = createCapacitorNativePlugin(fixture({ pickPdfFile: async () => ({ path: null, displayName: null }) }).bridge);
     await expect(cancelled.pickPdfFile("scheme")).resolves.toBeNull();

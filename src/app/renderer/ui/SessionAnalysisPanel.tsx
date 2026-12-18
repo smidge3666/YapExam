@@ -189,9 +189,15 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   const disabledReason = retryReason ?? formatterReason ?? estimateReason;
 
   // --- slot mutation -------------------------------------------------------
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const chooseSlot = useCallback(
     async (slot: PdfSlot) => {
       const picked = await window.harness["session:pickPdf"]({ slot });
+      if (!mounted.current) {
+        if (picked.ok && picked.value) void window.harness["session:discardPdfPick"]({ selectionId: picked.value.selectionId }).catch(() => undefined);
+        return;
+      }
       if (!picked.ok) {
         props.onError(picked.error.message);
         return;

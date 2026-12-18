@@ -192,13 +192,17 @@ describe("headless mobile boot", () => {
     await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOSYS" });
   });
 
-  it("preserves picked PDF names through the mobile router and copies into fixed session slots", async () => {
+  it("preserves names and releases only discarded or committed mobile PDF picks", async () => {
     const native = nativeFixture(), fs = new MemoryMobileFsBackend(), window = windowFixture();
     const questionPath = root + "/.staged-picks/00000000-0000-4000-8000-000000000001.pdf";
     const schemePath = root + "/.staged-picks/00000000-0000-4000-8000-000000000002.pdf";
-    native.pickPdfFile = async slot => slot === "question"
-      ? { path: questionPath, fileName: "Kertas Percubaan 化学.PDF" }
-      : { path: schemePath, fileName: "Skema Jawapan.pdf" };
+    const discardedPath = root + "/.staged-picks/00000000-0000-4000-8000-000000000003.pdf";
+    const release = (path: string) => async () => { fs.rm(path, false); };
+    let questionPicks = 0;
+    native.pickPdfFile = async slot => {
+      const path = slot === "scheme" ? schemePath : ++questionPicks === 1 ? discardedPath : questionPath;
+      return { path, fileName: slot === "question" ? "Kertas Percubaan 化学.PDF" : "Skema Jawapan.pdf", release: release(path) };
+    };
     const webFetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Failed to fetch"));
     vi.stubGlobal("fetch", webFetch);
     const boot = await bootstrapMobileApp({ native, fs, window, indexedDB: new IDBFactory(),
@@ -208,16 +212,28 @@ describe("headless mobile boot", () => {
       await mkdir(root + "/.staged-picks");
       await writeFile(questionPath, "%PDF-1.4\nquestion\n");
       await writeFile(schemePath, "%PDF-1.4\nscheme\n");
+      await writeFile(discardedPath, "%PDF-1.4\nunneeded\n");
       const subject = await boot.harness["subject:create"]({ name: "Chemistry", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
+      const discarded = await boot.harness["session:pickPdf"]({ slot: "question" });
+      if (!discarded.ok || !discarded.value) throw new Error("Could not pick discard fixture");
       const question = await boot.harness["session:pickPdf"]({ slot: "question" });
       const scheme = await boot.harness["session:pickPdf"]({ slot: "scheme" });
       if (!subject.ok || !question.ok || !question.value || !scheme.ok || !scheme.value) throw new Error("Could not pick fixture PDFs");
       expect(question.value).toEqual({ fileName: "Kertas Percubaan 化学.PDF", selectionId: expect.any(String), bytes: expect.any(Number) });
       expect(scheme.value.fileName).toBe("Skema Jawapan.pdf");
-      const session = await boot.harness["session:create"]({
+      expect((await boot.harness["session:discardPdfPick"]({ selectionId: discarded.value.selectionId })).ok).toBe(true);
+      await expect(readFile(discardedPath)).rejects.toMatchObject({ code: "ENOENT" });
+      const request = {
         subjectId: subject.value.id, name: question.value.fileName.replace(/\.pdf$/i, ""),
         pdfs: [{ slot: "question", selectionId: question.value.selectionId }, { slot: "scheme", selectionId: scheme.value.selectionId }],
-      });
+      } as const;
+      // A failed attempt must be able to use the exact same still-staged picks.
+      expect((await boot.harness["session:create"]({ ...request, name: "" })).ok).toBe(false);
+      expect(await readFile(questionPath, "utf8")).toBe("%PDF-1.4\nquestion\n");
+      expect(await readFile(schemePath, "utf8")).toBe("%PDF-1.4\nscheme\n");
+      const session = await boot.harness["session:create"](request);
+      await expect(readFile(questionPath)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(readFile(schemePath)).rejects.toMatchObject({ code: "ENOENT" });
       if (!session.ok) throw new Error(session.error.message);
       expect(session.value.name).toBe("Kertas Percubaan 化学");
       expect(session.value.questionPdf?.fileName).toBe("question.pdf");
