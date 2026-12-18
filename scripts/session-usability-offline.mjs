@@ -224,21 +224,27 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
       const errorOwner = `[...document.querySelectorAll('.banner.error')].find(e => e.textContent.includes('This PDF could not be opened'))`;
       await poll(`!!(${errorOwner})`, "staged PDF rejected");
       await sleep(430); // allow the narrow drawer to close before hit testing the banner
-      const banner = await ev(`(()=>{const e=${errorOwner}, r=e.getBoundingClientRect();
+      const readBanner = () => ev(`(()=>{const e=${errorOwner}, r=e.getBoundingClientRect();
         return {wrap: e.scrollWidth <= e.clientWidth+1, clear: e.contains(document.elementFromPoint(r.left+12,r.top+r.height/2)),
           target:document.elementFromPoint(r.left+12,r.top+r.height/2)?.outerHTML.slice(0,220),r:r.toJSON(),visible:r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth};})()`);
+      const banner = await readBanner();
       assert.ok(banner.wrap && banner.clear && banner.visible, JSON.stringify({width,height,banner}));
       await poll("!!document.querySelector('.question-pane .pdf-page[data-page=\"1\"] canvas')", "working question canvas");
       await writeFile(forcedPick, locked);
+      await ev(`window.previousBanner = ${errorOwner}; true`);
       await click(schemeImport);
-      await poll(`!!(${errorOwner})`, "locked scheme rejected");
+      await poll(`!window.previousBanner.isConnected && !!(${errorOwner})`, "locked scheme rejected");
+      await sleep(430);
+      const schemeBanner = await readBanner();
+      assert.ok(schemeBanner.wrap && schemeBanner.clear && schemeBanner.visible, JSON.stringify({width,height,schemeBanner}));
+      await poll("!!document.querySelector('.question-pane .pdf-page canvas') && !!document.querySelector('.question-pane .pdf-handwriting-ink path')", "previous PDF and ink restored");
       assert.deepEqual(await readFile(names.question), expectedQuestion);
       assert.deepEqual(await readFile(names.scheme), expectedScheme);
       assert.equal(await strokes(), 1);
       console.log("PASS replacement confirmation, visible error, intact cover and previous PDF at " + width + "×" + height + (mobile ? " mobile" : " desktop"));
     };
-    // Native desktop windows cannot be made narrower than 940 CSS px.
-    for (const [width,height] of [[940,600],[1024,540],[1440,900],[1920,1080]]) await verifyRejectedReplacement(width,height,false);
+    // Include the native minimum and a narrower renderer override.
+    for (const [width,height] of [[800,600],[940,600],[1024,540],[1440,900],[1920,1080]]) await verifyRejectedReplacement(width,height,false);
     await writeFile(forcedPick, "");
     const css = (await Promise.all(["mobile.css", "mobile-pdf-controls.css", "mobile-session-panels.css"].map(file => readFile("src/app/renderer/ui/" + file, "utf8")))).join("\n");
     await send("Page.enable");

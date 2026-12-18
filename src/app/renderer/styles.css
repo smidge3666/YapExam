@@ -589,6 +589,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .banner{margin:0 12px 8px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--themed-panel, #171717);color:var(--themed-text, #b5b5b5);font-size:12px;line-height:1.5}
 .banner.quiet{color:var(--themed-muted, #8d8d8d)}
+.question-paper-page > .banner.error{max-width:calc(100vw - 24px);overflow-wrap:anywhere}
 .banner.error{border-color:var(--themed-danger-line, #5a3a3a);background:var(--themed-danger-surface, #332121);color:var(--themed-danger, #f0a5a5)}
 
 .analysis-panel{overflow:auto;max-height:100%}
