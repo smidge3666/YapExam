@@ -23,7 +23,7 @@ import "./pdf-display-filter.css";
 import { usePdfPreloadPages } from "./pdf-preload-preference.js";
 import { pdfMetricsPreference } from "../storage.js";
 import { paintInk, exportInk, isAnswerSheetFragment, type HandwritingController } from "./handwriting.js";
-import { bindPaperHandwriting, visiblePaperInk } from "./paper-handwriting.js";
+import { bindPaperHandwriting, captureUnitStrokes } from "./paper-handwriting.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { bindPdfPinch } from "./pdf-pinch.js";
 import { COVER_UNIT_ID, type CoverInkController } from "./cover-ink.js";
@@ -86,7 +86,6 @@ interface PdfViewerProps {
   readonly handwriting?: HandwritingController;
   readonly coverInk?: CoverInkController;
   readonly drawingAllowed?: boolean;
-  readonly onDrawTarget?: (target: "cover" | "question") => void;
   readonly onCurrentPage?: (page: number) => void;
   /**
    * When provided, the page indicator and zoom control are published here (the
@@ -104,7 +103,7 @@ interface PdfViewerProps {
 }
 
 /** One generic, instance-scoped PDF viewer. Question and scheme never share controller state. */
-export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, mobileStartActions, centerActions, overlay, handwriting, coverInk, drawingAllowed = true, onDrawTarget, onCurrentPage, endActions, schemeSelection, readingPosition, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ documentKey, url, label, session, onError, actions, mobileStartActions, centerActions, overlay, handwriting, coverInk, drawingAllowed = true, onCurrentPage, endActions, schemeSelection, readingPosition, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
@@ -120,7 +119,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const inkRefresh = useRef<(() => void) | null>(null);
   const inkInversion = useRef<((value: boolean) => void) | null>(null);
   const onPageCountRef = useRef(onPageCount);
-  const onDrawTargetRef = useRef(onDrawTarget);
   const onCurrentPageRef = useRef(onCurrentPage);
   const [feedback, setFeedback] = useState<FeedbackTarget | null>(null);
   const [pages, setPages] = useState<readonly PageGeometry[]>([]);
@@ -143,7 +141,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   useImperativeHandle(ref, () => ({ scrollToPage: (page, top, topOffset, smoothDurationMs, region) => controllerRef.current?.scrollToPage(page, top, topOffset, smoothDurationMs, region) ?? false }), []);
   useLayoutEffect(() => { onPageCountRef.current = onPageCount; }, [onPageCount]);
-  useLayoutEffect(() => { onDrawTargetRef.current = onDrawTarget; onCurrentPageRef.current = onCurrentPage; }, [onDrawTarget, onCurrentPage]);
+  useLayoutEffect(() => { onCurrentPageRef.current = onCurrentPage; }, [onCurrentPage]);
   useSchemeSelection(hostRef, schemeSelection, pages);
   useLayoutEffect(() => {
     const controller = controllerRef.current;
@@ -333,9 +331,21 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     inkRefresh.current?.();
   }, [units, runId, status, structure, selectedUnitId, slot]);
   useLayoutEffect(() => {
-    if (!hostRef.current || slot !== "question" || (!handwriting && !coverInk) || !pages.length) return;
-    const binding = bindPaperHandwriting(hostRef.current, pages, handwriting, () => inkSelection.current,
-      unitId => onDrawSelectRef.current?.(unitId) ?? false, false, coverInk, target => onDrawTargetRef.current?.(target), drawingAllowed);
+    if (slot !== "question" || !handwriting || !coverInk) return;
+    const update = () => {
+      const { selectedUnitId, boxes } = inkSelection.current;
+      const first = pages[0];
+      handwriting.setPaperCapture(selectedUnitId && first && coverInk.matches(first)
+        ? captureUnitStrokes(selectedUnitId, coverInk.drawing.draftStrokes(COVER_UNIT_ID), boxes) : []);
+    };
+    update();
+    return coverInk.drawing.subscribe(update);
+  }, [handwriting, coverInk, pages, units, runId, status, structure, selectedUnitId, slot]);
+  useLayoutEffect(() => () => handwriting?.setPaperCapture([]), [handwriting, coverInk, slot]);
+  useLayoutEffect(() => {
+    if (!hostRef.current || slot !== "question" || !coverInk || !pages.length) return;
+    const binding = bindPaperHandwriting(hostRef.current, pages, coverInk, () => inkSelection.current,
+      unitId => onDrawSelectRef.current?.(unitId) ?? false, false, drawingAllowed);
     inkRefresh.current = binding.refresh;
     inkInversion.current = binding.setInverted;
     return () => { inkRefresh.current = null; inkInversion.current = null; binding.dispose(); };
@@ -350,10 +360,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       if (!source) return;
       coverInk.takeThumb(); // Discard any pre-capture bytes retained during ink hydration.
       captureCoverThumb(coverInk.address, source, pdfDisplayFilterCss(displayPreferences), ctx => {
-        const cover = current === 1 && pages[0] && coverInk.matches(pages[0]) ? coverInk.drawing.draftStrokes(COVER_UNIT_ID) : [];
-        const answers = visiblePaperInk(handwriting?.strokes() ?? [], inkSelection.current)
-          .filter(stroke => stroke.fragment.pageNumber === current);
-        paintInk(ctx, [...cover, ...answers], ctx.canvas.width, ctx.canvas.height, displayPreferences.invert ? "inverted" : "normal");
+        const strokes = pages[0] && coverInk.matches(pages[0])
+          ? coverInk.drawing.draftStrokes(COVER_UNIT_ID).filter(stroke => stroke.fragment.pageNumber === current)
+          : [];
+        paintInk(ctx, strokes, ctx.canvas.width, ctx.canvas.height, displayPreferences.invert ? "inverted" : "normal");
       });
     };
     const schedule = () => {
@@ -362,7 +372,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     };
     previewRefresh.current = page => { if (page === current) schedule(); };
     const stopCover = coverInk.drawing.subscribeInk(schedule);
-    const stopAnswers = handwriting?.subscribeInk(schedule);
     coverInk.flushPreview = () => {
       if (timer !== undefined) capture();
       return drainCoverThumb(coverInk.address);
@@ -371,18 +380,17 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     return () => {
       clearTimeout(timer);
       stopCover();
-      stopAnswers?.();
       previewRefresh.current = null;
       coverInk.flushPreview = undefined;
     };
-  }, [coverInk, coverInk?.ready, current, displayPreferences, drawingAllowed, handwriting, pages, selectedUnitId, slot, units, structure, status]);
+  }, [coverInk, coverInk?.ready, current, displayPreferences, drawingAllowed, pages, slot]);
   useLayoutEffect(() => { inkInversion.current?.(displayPreferences.invert); }, [handwriting, coverInk, drawingAllowed, pages, slot, documentKey, url, displayPreferences.invert]);
   useLayoutEffect(() => {
     if (slot !== "question" || !handwriting || !sourceHash) return;
     let alive = true;
     const unregister = handwriting.registerExporter(async (strokes, unitId) => {
       const admitted = () => alive && inkSelection.current.selectedUnitId === unitId &&
-        [...inkSelection.current.boxes.values()].some(boxes => boxes.some(box => box.unitId === unitId && !box.reviewRegion)) &&
+        [...inkSelection.current.boxes.values()].some(boxes => boxes.some(box => box.unitId === unitId && !box.isChoice && !box.reviewRegion)) &&
         strokes.every(({ fragment }) =>
           fragment.unitId === unitId && (isAnswerSheetFragment(fragment) || inkSelection.current.boxes.get(fragment.pageNumber)?.some(box =>
             admitsStoredInk(box, fragment))));
@@ -418,7 +426,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const zoomOptions = [...new Set([...(mobile ? [] : [MIN_WHEEL_ZOOM]), ...C.zoomSteps, zoom])].sort((a, b) => a - b);
   const controls = <div className="pdf-toolbar" data-compact={mobile || undefined}>{mobile && mobileStartActions && <div className="pdf-mobile-sidebar">{mobileStartActions}</div>}<div className="pdf-toolbar-start"><span className="pdf-page-indicator" aria-hidden="true" title={S.pageOf(current, pages.length || null)}>{current}/{pages.length || "…"}</span><span className="sr-only">{S.pageOf(current, pages.length || null)}</span><select value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} aria-label={S.zoom}>{zoomOptions.map((step) => <option key={step} value={step} aria-label={step === 1 ? (currentAppLanguage() === "ms" ? "Isi lebar (100%)" : "Fill width (100%)") : undefined}>{step === 1 ? (currentAppLanguage() === "ms" ? "Isi lebar" : "Fill") : Math.round(step * 100) + "%"}</option>)}</select>{actions}{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>;
 
-  return <div className="pdf-viewer" ref={hostRef} data-writing={writing || undefined} data-finger-draw={writing && handwriting?.enabled && penPreferences.fingerDraw || undefined} data-cover-drawing={coverInk?.ready || undefined} data-cover-finger-draw={drawingAllowed && coverInk?.ready && coverInk.drawing.enabled && penPreferences.fingerDraw || undefined} data-pdf-inverted={displayPreferences.invert || undefined} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
+  return <div className="pdf-viewer" ref={hostRef} data-writing={writing || undefined} data-finger-draw={writing && coverInk?.ready && penPreferences.fingerDraw || undefined} data-pdf-inverted={displayPreferences.invert || undefined} style={{ "--pdf-loading-label": JSON.stringify(S.loadingPage), "--pdf-display-filter": pdfDisplayFilterCss(displayPreferences) } as React.CSSProperties}>
     {controls}
     {feedback && feedback.unitId === selectedUnitId && createPortal(
       feedback.kind === "grade" ? <GradeReview row={gradeRows?.find(row => row.unitId === feedback.unitId)} revision={feedback.revision} language={currentAppLanguage()} />

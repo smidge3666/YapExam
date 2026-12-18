@@ -3,7 +3,7 @@ import { answerSheetFragment, inkPageSize, isAnswerSheetFragment, paintInk, type
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { TouchInkGuard } from "./touch-ink.js";
 
-/** A blank virtual page shares the same draft, undo history and pen admission as paper ink. */
+/** Each written unit has its own virtual sheet draft and undo history. */
 export function AnswerSheet({ unitId, label, handwriting, language, onClose }: {
   unitId: string; label: string; handwriting: HandwritingController; language: "en" | "ms"; onClose: () => void;
 }) {

@@ -30,15 +30,15 @@ import { readStored, STORAGE_KEYS, writeStored } from "./storage.js";
 export type AppLanguage = "en" | "ms";
 
 export const COVER_PREVIEW_STRINGS = {
-  en: { coverPage: "Cover page", preview: "Paper preview", loading: "Loading preview…", unavailable: "No preview", saveFailed: "Cover drawing could not be saved.",
-    checkFailed: "Could not check for cover notes. Try again before changing the question paper.",
+  en: { preview: "Paper preview", loading: "Loading preview…", unavailable: "No preview", saveFailed: "Paper drawings could not be saved.",
+    checkFailed: "Could not check for paper drawings. Try again before changing the question paper.",
     replaceTitle: "Replace question paper?", removeTitle: "Remove question paper?",
-    clearWarning: "This clears your saved notes on page 1. Your original PDF is unchanged.",
+    clearWarning: "This clears your saved drawings on all pages. Your original PDF is unchanged.",
     cancel: "Cancel", replace: "Replace and clear notes", remove: "Remove and clear notes" },
-  ms: { coverPage: "Halaman muka", preview: "Pratonton kertas", loading: "Memuatkan pratonton…", unavailable: "Tiada pratonton", saveFailed: "Lukisan muka depan tidak dapat disimpan.",
-    checkFailed: "Nota muka depan tidak dapat disemak. Cuba lagi sebelum menukar kertas soalan.",
+  ms: { preview: "Pratonton kertas", loading: "Memuatkan pratonton…", unavailable: "Tiada pratonton", saveFailed: "Lukisan pada kertas soalan tidak dapat disimpan.",
+    checkFailed: "Lukisan pada kertas soalan tidak dapat disemak. Cuba lagi sebelum menukar kertas soalan.",
     replaceTitle: "Gantikan kertas soalan?", removeTitle: "Buang kertas soalan?",
-    clearWarning: "Ini memadamkan nota anda yang tersimpan pada halaman 1. PDF asal tidak berubah.",
+    clearWarning: "Ini memadamkan lukisan anda yang tersimpan pada semua halaman. PDF asal tidak berubah.",
     cancel: "Batal", replace: "Gantikan dan padam nota", remove: "Buang dan padam nota" },
 } as const;
 
@@ -716,7 +716,6 @@ const HANDWRITING_EN = {
   replaceTitle: "Replace existing answer?", replaceNotice: "Submitting your handwriting will replace your saved answer.",
   replaceMessage: "This question already has a saved answer. Submitting your handwriting will replace it, not add to it. Your existing grade will no longer apply.",
   replaceGrade: "Replace & grade", replaceSave: "Replace answer",
-  drawReplaceMessage: "This question already has a saved answer. Your handwriting will replace it when graded or saved. Continue drawing? Your current answer and grade remain until then.", continueDrawing: "Continue drawing",
 };
 export const HANDWRITING_STRINGS: Readonly<Record<AppLanguage, typeof HANDWRITING_EN>> = {
   en: HANDWRITING_EN,
@@ -730,7 +729,6 @@ export const HANDWRITING_STRINGS: Readonly<Record<AppLanguage, typeof HANDWRITIN
     replaceTitle: "Gantikan jawapan sedia ada?", replaceNotice: "Penghantaran tulisan tangan akan menggantikan jawapan yang disimpan.",
     replaceMessage: "Soalan ini sudah mempunyai jawapan yang disimpan. Penghantaran tulisan tangan akan menggantikannya, bukan menambah kepadanya. Markah sedia ada tidak lagi terpakai.",
     replaceGrade: "Ganti & markah", replaceSave: "Gantikan jawapan",
-    drawReplaceMessage: "Soalan ini sudah mempunyai jawapan yang disimpan. Tulisan tangan anda akan menggantikannya apabila dimarkah atau disimpan. Teruskan menulis? Jawapan dan markah semasa kekal sehingga itu.", continueDrawing: "Teruskan menulis",
   },
 };
 

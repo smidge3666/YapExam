@@ -63,6 +63,7 @@ function savedMark(row: GradeRow, labels: MarkLabels): OverlayMark | null {
 
 /** One drawable box on one page of the question paper. */
 export interface OverlayBox {
+  readonly isChoice?: boolean;
   /** Run-scoped fragment identity independent of neighboring boxes and sort order. */
   readonly id: string;
   /** The stitched unit this box belongs to, e.g. `1(c)`. */
@@ -88,7 +89,7 @@ export interface OverlayBox {
 }
 
 export function admitsInk(box: OverlayBox, unitId: string): boolean {
-  return !!unitId && !box.reviewRegion && (box.stimulusUnitIds ? box.stimulusUnitIds.includes(unitId) : box.unitId === unitId);
+  return !!unitId && !box.isChoice && !box.reviewRegion && (box.stimulusUnitIds ? box.stimulusUnitIds.includes(unitId) : box.unitId === unitId);
 }
 
 export function admitsStoredInk(box: OverlayBox, fragment: {unitId: string; box: Box; sourceId?: string}): boolean {
@@ -236,7 +237,7 @@ export function boxesByPage(
     if (v4 && !unit.manualQuestion && (!unit.fragments.length || unit.fragments.some(fragment => !fragment.fragmentId || !isValidUnitBox(fragment.box)))) continue;
     for (const region of unitManualStimulusRegions(unit, v4)) {
       const list = index.get(region.pageNumber) ?? [];
-      list.push({ id: region.id, ...(region.sourceId ? { sourceId: region.sourceId } : {}), box: region.box, unitId: "", stimulusUnitIds: [unit.unitId], questionMarks: null, schemeMaxMarks: null, sectionTag: "", drift: [], mark: null });
+      list.push({ id: region.id, ...(region.sourceId ? { sourceId: region.sourceId } : {}), box: region.box, unitId: "", stimulusUnitIds: [unit.unitId], isChoice: Boolean(unit.choice), questionMarks: null, schemeMaxMarks: null, sectionTag: "", drift: [], mark: null });
       index.set(region.pageNumber, list);
     }
     for (const stimulus of unitAutoStimulusRegions(unit, v4)) {
@@ -248,7 +249,7 @@ export function boxesByPage(
     }
     for (const space of unitAnswerSpaceRegions(unit, v4)) {
       const list = index.get(space.pageNumber) ?? [];
-      list.push({ id: space.id, sourceId: space.sourceId, box: space.box, unitId: unit.unitId, isAnswerSpace: true, requiresVisualGrading: space.requiresVisualGrading,
+      list.push({ id: space.id, sourceId: space.sourceId, box: space.box, unitId: unit.unitId, isChoice: Boolean(unit.choice), isAnswerSpace: true, requiresVisualGrading: space.requiresVisualGrading,
         questionMarks: null, schemeMaxMarks: null, sectionTag: "", drift: [], mark: null });
       index.set(space.pageNumber, list);
     }
@@ -262,7 +263,7 @@ export function boxesByPage(
         ...(v4 && !unit.manualQuestion && region.partIndex !== undefined ? { sourceOrder: region.partIndex } : {}),
         box: region.box,
         ...(region.sourceId && optionSourceIds?.has(region.sourceId) ? { isChoiceOption: true } : {}),
-        unitId: unit.unitId,
+        unitId: unit.unitId, isChoice: Boolean(unit.choice),
         questionMarks: unit.questionMarks,
         schemeMaxMarks: unit.marks?.schemeMaximum ?? null,
         sectionTag: unit.sectionTag,
