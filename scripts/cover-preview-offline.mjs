@@ -57,5 +57,56 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
     assert.deepEqual(await readFile(join(dir, "question.pdf")), pdf);
     assert.deepEqual(await readFile(join(dir, "cover-thumb.png")), thumb);
     console.log("PASS pre-analysis drawing, live SVG preview, autosave and unchanged clean PDF/thumbnail");
+    const css = (await Promise.all(["mobile.css", "mobile-pdf-controls.css", "mobile-session-panels.css"].map(file => readFile("src/app/renderer/ui/" + file, "utf8")))).join("\n");
+    await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 720, deviceScaleFactor: 1, mobile: true });
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await send("Page.enable");
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+      document.addEventListener("readystatechange", () => {
+        if (document.readyState !== "interactive") return;
+        document.documentElement.dataset.mobile = "true";
+        const style = document.createElement("style"); style.textContent = ${JSON.stringify(css)}; document.head.append(style);
+      });` });
+    await send("Page.reload");
+    await openPaper(name);
+    const coverPage = `.question-pane .pdf-page[data-page="1"]`;
+    await poll(`document.querySelector(${JSON.stringify(coverPage + " canvas")})`, "mobile cover is rendered");
+    await evaluate('document.querySelector(".paper-panel-close")?.click()');
+    await evaluate('document.querySelector(".question-pane .write-mode").click()');
+    const finger = 'button[aria-label="Finger draw"]';
+    const setFinger = enabled => poll(`document.querySelector(${JSON.stringify(finger)})?.getAttribute("aria-pressed") === "${enabled}"`, "finger setting " + enabled);
+    await setFinger(false);
+    const startPoint = () => evaluate(`(() => {
+      const r = document.querySelector(${JSON.stringify(coverPage)}).getBoundingClientRect();
+      return { x: Math.round(r.left + r.width * .4), y: Math.round(r.top + r.height * .25), id: 1 };
+    })()`);
+    const touch = (type, touchPoints) => send("Input.dispatchTouchEvent", { type, touchPoints });
+    const stroke = async () => {
+      const p = await startPoint();
+      await touch("touchStart", [p]);
+      await touch("touchMove", [{ ...p, x: p.x + 18, y: p.y + 35 }]);
+      await touch("touchEnd", []);
+    };
+    const inkCount = async () => JSON.parse(await readFile(join(dir, "cover-ink.json"), "utf8")).strokes.length;
+    await stroke();
+    assert.equal(await inkCount(), 1, "ordinary touch with Finger draw off does not add ink");
+    await evaluate(`document.querySelector(${JSON.stringify(finger)}).click(); document.querySelector(".question-pane .pdf-scroll").scrollTop = 0`);
+    await setFinger(true);
+    await stroke();
+    await eventually(async () => (await inkCount()) === 2, "opt-in finger stroke persists on cover");
+    const p = await startPoint(), q = { ...p, id: 2, x: p.x + 30 };
+    const width = () => evaluate(`document.querySelector(${JSON.stringify(coverPage)}).clientWidth`);
+    const beforePinch = await width();
+    await touch("touchStart", [p]);
+    await touch("touchMove", [{ ...p, x: p.x - 8 }]);
+    await touch("touchStart", [p, q]);
+    await touch("touchMove", [{ ...p, x: p.x - 24 }, { ...q, x: q.x + 42 }]);
+    await touch("touchEnd", []);
+    await eventually(async () => (await width()) > beforePinch, "cover pinch still zooms");
+    await send("Page.reload");
+    await openPaper(name);
+    await poll('document.querySelectorAll(".question-pane .pdf-handwriting-ink path").length === 2', "two saved strokes after reopen, not the unfinished pinch stroke");
+    assert.equal(await inkCount(), 2);
+    console.log("PASS mobile cover finger opt-in, pinch rollback and persisted strokes at 320px");
   } finally { page.close(); }
 });
