@@ -224,6 +224,16 @@ interface SessionExtras {
 
 const legacySchemeRevision = (unit: GradableUnit) => createHash("sha256").update(JSON.stringify(unit)).digest("hex");
 
+export function gradingNoticeTitle(printedLabel?: string | null): string {
+  const label = printedLabel?.trim();
+  return label ? `Grading incomplete: ${label}` : "Grading incomplete";
+}
+
+export function gradingReviewNotice(localChoiceReview?: string): string {
+  return localChoiceReview ? `Your answer is saved. ${localChoiceReview}`
+    : "Your answer is saved. The marking scheme and answer need review before marks can be awarded.";
+}
+
 export class SessionAnalysisService {
   /** Extras keyed like the guard. The guard owns the handle; this owns the run state. */
   readonly #sessions = new Map<string, SessionExtras>();
@@ -1395,7 +1405,7 @@ export class SessionAnalysisService {
               (!manifest.selectedRangesSaved || JSON.stringify(manifest.selectedRanges) === JSON.stringify(manifest.pageRanges));
           },
           resolve: (runId, links, signal) => this.#gradeBitmaps(extras, input.subjectId, input.sessionId, runId, links, signal),
-          notify: (code, uncertain, printedLabel, localChoiceReview) => this.#notify?.(printedLabel ? `Grading incomplete: ${printedLabel}` : "Grading incomplete", uncertain ?
+          notify: (code, uncertain, printedLabel, localChoiceReview) => this.#notify?.(gradingNoticeTitle(printedLabel), uncertain ?
             (code === E.GRADE_RESPONSE ? "Check provider usage allowance and rate limits. This attempt may already have been charged; retry explicitly to mark it again." :
               "This attempt may already have been charged. Retry explicitly to mark it again.") : code === E.GRADE_ROUTE ?
             "Check the grading provider connection, account model access and thinking setting in Providers." : code === E.GRADE_SCHEMA ?
@@ -1408,8 +1418,7 @@ export class SessionAnalysisService {
             "Your answer is saved. The choice of subparts is not supported for automatic grading." : code === E.GRADE_RUBRIC ?
             "Your answer is saved. The grader could not use the complete marking scheme. Open “View / fix answer scheme” to review the transcription." : code === E.GRADE_MAXIMUM ?
             "Your answer is saved. The printed maximum is unknown or conflicting. Review the marking scheme and confirm the maximum." : code === E.GRADE_REVIEW ?
-            (localChoiceReview ? `Your answer is saved. ${localChoiceReview} Open “View / fix answer scheme” to check the key.` :
-              "Your answer is saved. The marking scheme and answer need review before marks can be awarded.") :
+            gradingReviewNotice(localChoiceReview) :
             "The answer was not marked (" + code + "). Check the configuration or evidence and retry.", "warning"),
         });
         if (this.#departures.has(key)) extras.grading.latchDeparture();

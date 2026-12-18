@@ -97,6 +97,7 @@
 :root[data-mobile="true"] .deepgram-profile-option:has(input:checked) { border-color: var(--accent); }
 :root[data-mobile="true"] .deepgram-profile-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 :root[data-mobile="true"] .deepgram-profile-option:has(input:disabled) { opacity: .6; }
+:root[data-mobile="true"] .toast button { min-height: 44px; min-width: 44px; }
 :root[data-mobile="true"] .toasts { top: calc(env(safe-area-inset-top) + var(--chrome-height) + 8px); }
 
 /* Equal portrait previews, including on wider mobile layouts. */
@@ -322,7 +323,7 @@
   :root[data-mobile="true"] .sidebar-footer button,
   :root[data-mobile="true"] .provider-add-options button,
   :root[data-mobile="true"] .paper-session-options button,
-  :root[data-mobile="true"] .toast button { min-height: 44px; }
+
   :root[data-mobile="true"] .brand-button { min-height: 44px; }
   :root[data-mobile="true"] .link-button,
   :root[data-mobile="true"] .subject-settings-toggle,

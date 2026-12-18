@@ -53,6 +53,8 @@ async function settleFailure(tx: Tx, input: GradeAttempt, code: GradeCode, revie
   cell.reviewReason = code === E.GRADE_REVIEW ? reviewReason ?? null : null;
   return { status: uncertain ? "uncertain" : "failed", code };
 }
+const MISSING_CHOICE_KEY = "No unique, verified answer key for this question.";
+
 type Candidate = { identity: GradeIdentity; links: DiagramLink[]; pageKeys: string[] } &
   ({ plan: PreparedGrading; local?: never } | { local: Omit<StoredGrade, "committedAt">; plan?: never });
 type Live = {
@@ -556,7 +558,7 @@ export class GradeService {
           !choice.options.every(o => isChoice(o.id) && o.sources.length) ||
           (!isDirectChoiceKey(unit) && (unit.manualScheme || unit.manualQuestion || !choice.options.length ||
             !unit.schemeRegions?.some(r => r.fragmentId === choice.key!.source))))
-        throw new GradeFault(E.GRADE_REVIEW, undefined, "No unique, verified answer key for this question.");
+        throw new GradeFault(E.GRADE_REVIEW, undefined, MISSING_CHOICE_KEY);
       if (answer.inputBasis !== "choice" || answer.choiceRevision !== choiceAnswerRevision(unit) ||
           !isChoice(answer.finalText) || !availableChoices(choice).includes(answer.finalText))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "Check your selection against the current question.");
@@ -730,7 +732,9 @@ export class GradeService {
           if (error.code !== E.GRADE_UNCONFIRMED) {
             // Local MCQ rejection has no grader response. Report its existing
             // deterministic review reason rather than attributing it to a model.
-            this.#notice(error.code, false, unit, error.code === E.GRADE_REVIEW ? error.reviewReason : undefined);
+            const reason = error.code === E.GRADE_REVIEW ? error.reviewReason : undefined;
+            this.#notice(error.code, false, unit, reason === MISSING_CHOICE_KEY
+              ? `${reason} Open “View / fix answer scheme” to check the key.` : reason);
           }
           continue;
         }

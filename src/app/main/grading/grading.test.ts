@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { SessionAnalysisService } from "../analysis/session-analysis.js";
+import { SessionAnalysisService, gradingNoticeTitle, gradingReviewNotice } from "../analysis/session-analysis.js";
 import { AnalysisManifestDoc, PageAnalysisDoc } from "../analysis/analysis-docs.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
 import { pageDocKey } from "../analysis/run-manifest.js";
@@ -1719,6 +1719,32 @@ describe("5b pinned SQLite grading lifecycle", () => {
       "Your answer is saved. No unique, verified answer key for this question. Open “View / fix answer scheme” to check the key.", "warning");
     expect(f.requests).toHaveLength(0);
   });
+  it.each([undefined, null, "   "])("uses a generic title for a missing printed label (%j)", label => {
+    expect(gradingNoticeTitle(label)).toBe("Grading incomplete");
+    expect(gradingNoticeTitle("  4  ")).toBe("Grading incomplete: 4");
+    expect(gradingReviewNotice()).not.toMatch(/grader|check the key/i);
+  });
+
+  it("reports a stale MCQ selection without sending the student to repair a verified key", async () => {
+    const f = await durableSetup();
+    const unitId = await seedVerifiedUnit(f, "objective", { keyed: true });
+    const [choice] = await f.service().readUnits(ids.subjectId, ids.sessionId);
+    const voice = f.service().voice(ids.subjectId, ids.sessionId);
+    await voice.saveChoice({ identity: {}, live: () => true, send: vi.fn() },
+      { ...ids, unitId, choice: "B", structureRevision: choice!.structureRevision!, expectedRevision: 0, submissionId: "mcq-stale" });
+    await f.harness.commit(async tx => {
+      const address = { ...ids, unitId };
+      const doc = await tx.doc(AnswerDoc, answerKey(address), address);
+      if (!doc.current) throw new Error("Missing fixture answer");
+      doc.current = { ...doc.current, choiceRevision: "stale-fixture-revision" };
+    }, ctx);
+    f.notify.mockClear();
+    expect((await f.grading().start(ids.runId)).rows[0]?.grade).toBeNull();
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith("Grading incomplete: 1",
+      "Your answer is saved. Check your selection against the current question.", "warning");
+    expect(f.requests).toHaveLength(0);
+  });
+
   it("passes verified full pages without crop or trim through the raster broker", async () => {
     const f = await durableSetup();
     const target = await seedVerifiedUnit(f, "subjective");
@@ -1770,7 +1796,7 @@ async function crashChildCode() {
     import { writeSync } from "node:fs";
     import { join } from "node:path";
     import { appPaths, sessionDir } from "./src/app/main/paths.ts";
-    import { SessionAnalysisService } from "./src/app/main/analysis/session-analysis.ts";
+    import { SessionAnalysisService, gradingNoticeTitle, gradingReviewNotice } from "./src/app/main/analysis/session-analysis.ts";
     import { createGrader } from "./src/app/main/grading/grader.ts";
     const [userData, url, cut] = process.argv.slice(2);
     const ids = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "run" };
