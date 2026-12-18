@@ -14,7 +14,8 @@ type Transport = Pick<Window["harness"], "session:getCoverPreview" | "session:sa
 export class CoverInkController {
   readonly drawing = new HandwritingController();
   ink: CoverInk | null = null;
-  thumb: ArrayBuffer | null = null;
+  thumb: Omit<CoverPreview, "ink"> | null = null;
+  flushPreview?: () => Promise<void>;
   ready = false;
   hasSaveError = false;
   #version = 0;
@@ -39,7 +40,7 @@ export class CoverInkController {
   get idle(): boolean { return this.#listeners.size === 0 && !this.#loading && !this.#pending && !this.#saving; }
   getSnapshot = () => this.#version;
   get geometry(): PageGeometry | undefined { return this.#geometry ?? (this.ink ? { pageNumber: 1, width: this.ink.pageWidth, height: this.ink.pageHeight, rotation: this.ink.rotation } : undefined); }
-  takeThumb = (): ArrayBuffer | null => { const thumb = this.thumb; this.thumb = null; return thumb; };
+  takeThumb = () => { const thumb = this.thumb; this.thumb = null; return thumb; };
   #notify() { this.#version++; for (const listener of this.#listeners) listener(); }
   load = (): Promise<boolean> => {
     if (this.#disposed) return Promise.resolve(false);
@@ -47,7 +48,7 @@ export class CoverInkController {
     if (this.#loading) return this.#loading;
     const task = Promise.resolve().then(() => this.api["session:getCoverPreview"](this.address)).then(result => {
       if (!result.ok || this.#disposed) return false;
-      const { ink, thumb }: CoverPreview = result.value;
+      const { ink, ...thumb }: CoverPreview = result.value;
       this.ink = ink; this.thumb = thumb;
       if (ink) this.drawing.syncDraft(COVER_UNIT_ID, ink.strokes);
       this.ready = true; this.#notify();

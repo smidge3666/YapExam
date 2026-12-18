@@ -39,8 +39,8 @@ userData/
       question.pdf
       scheme.pdf
       cover-ink.json            session-level Page-1 annotation
-      cover-thumb.png           disposable Page-1 display thumbnail
-      cover-thumb.json          thumbnail source hash
+      cover-thumb.png           disposable last-page preview or Page-1 fallback
+      cover-thumb.json          thumbnail source hash and composition flag
       analysis-v5.sqlite        run, question, answer and grade documents
       agent-log.jsonl
       session-log.jsonl
@@ -68,7 +68,7 @@ For detached analysis canvases only, the [build transform](../scripts/pdf-raster
 
 Page-1 cover ink is a bounded, revision-checked vector record tied to the question PDF hash, stored independently of the Analysis database. It is drawn only outside question-box hit targets and is never rasterised into model evidence, saved answers or Practice cards. Cover edits are debounced and pending writes are flushed with answer drafts on paper departure and application close. Replacing or removing the question PDF invalidates cover ink and thumbnails; session and subject deletion remove their files.
 
-Home, the sidebar and the subject session cards share a separate disposable small Page-1 PNG and live vector overlay. Visible previews request the same hash-keyed thumbnail without opening a Harness; cache misses are rendered serially with a transient PDF.js reader registered with the same question-slot reader barrier as the viewer. Local thumbnail blob URLs are bounded and revoked; the CSP permits blob images without widening script or network access. Clearing the PDF cache also removes derived thumbnails, not cover ink.
+Home, the sidebar and subject session cards share a disposable PNG (360 px maximum long edge). The question viewer copies the current full page into a separate canvas, applies the display filter to the PDF and paints visible ink on top. It coalesces changes for 250 ms and flushes pending captures with drafts. The composition flag prevents duplicate cover ink on saved previews. Legacy and fallback Page-1 images still use a separate cover ink overlay. Visible previews request the same hash-keyed thumbnail without opening a Harness; cache misses are rendered serially with a transient PDF.js reader registered with the same question-slot reader barrier as the viewer. Local thumbnail blob URLs are bounded and revoked; the CSP permits blob images without widening script or network access. Clearing the PDF cache also removes derived thumbnails, not cover ink.
 
 Source: [PDF controller](../src/app/renderer/pdf/controller.ts), [preload window](../src/app/renderer/pdf/preload-window.ts), [renderer cache](../src/app/renderer/pdf/render-cache.ts), [main cache](../src/app/main/pdf-render-cache.ts), [viewer configuration](../src/app/renderer/pdf-viewer-config.ts).
 

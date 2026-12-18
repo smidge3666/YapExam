@@ -11,7 +11,7 @@ import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOv
 import { admitsStoredInk, boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
 import type { RegionFraming } from "../pdf/region-framing.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
-import { captureCoverThumb } from "../pdf/cover-thumb-queue.js";
+import { captureCoverThumb, drainCoverThumb } from "../pdf/cover-thumb-queue.js";
 import { APP_STRINGS, DEBUG_STRINGS, currentAppLanguage, GRADING_STRINGS, VOICE_STRINGS } from "../i18n.js";
 import { overlayBoxLabel, overlayDriftTooltip } from "./session-status.js";
 import { allocationLine, reviewCode } from "./mark-display.js";
@@ -22,11 +22,11 @@ import { pdfDisplayFilterCss, usePdfDisplayPreferences } from "./pdf-display-fil
 import "./pdf-display-filter.css";
 import { usePdfPreloadPages } from "./pdf-preload-preference.js";
 import { pdfMetricsPreference } from "../storage.js";
-import { exportInk, isAnswerSheetFragment, type HandwritingController } from "./handwriting.js";
-import { bindPaperHandwriting } from "./paper-handwriting.js";
+import { paintInk, exportInk, isAnswerSheetFragment, type HandwritingController } from "./handwriting.js";
+import { bindPaperHandwriting, visiblePaperInk } from "./paper-handwriting.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { bindPdfPinch } from "./pdf-pinch.js";
-import type { CoverInkController } from "./cover-ink.js";
+import { COVER_UNIT_ID, type CoverInkController } from "./cover-ink.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
@@ -116,6 +116,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const onRemoveQuestionRef = useRef<ViewerOverlayInput["onRemoveQuestion"]>(undefined);
   const practiceBookmarkRef = useRef<ViewerOverlayInput["practiceBookmark"]>(undefined);
   const inkSelection = useRef<{ selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> }>({ selectedUnitId: null, boxes: new Map() });
+  const previewRefresh = useRef<((page: number) => void) | null>(null);
   const inkRefresh = useRef<(() => void) | null>(null);
   const inkInversion = useRef<((value: boolean) => void) | null>(null);
   const onPageCountRef = useRef(onPageCount);
@@ -177,9 +178,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       },
       onScale: setScale,
       onCurrentPage: page => { setCurrent(page); onCurrentPageRef.current?.(page); },
-      onPagePainted: (page, canvas) => {
-        if (slot === "question" && page === 1 && sourceHash) captureCoverThumb({ subjectId: session.subjectId, sessionId: session.id, sha256: sourceHash }, canvas);
-      },
+      onPagePainted: page => previewRefresh.current?.(page),
       onMetrics: setMetrics,
       // A box activation is select/highlight only (contract §12): nothing here can start a model
       // call or write an answer.
@@ -341,6 +340,42 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     inkInversion.current = binding.setInverted;
     return () => { inkRefresh.current = null; inkInversion.current = null; binding.dispose(); };
   }, [handwriting, coverInk, drawingAllowed, pages, slot, documentKey, url]);
+  useLayoutEffect(() => {
+    if (slot !== "question" || !coverInk?.ready || !pages.length || !drawingAllowed) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const capture = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      const source = hostRef.current?.querySelector<HTMLCanvasElement>(`.pdf-page-inner > canvas[data-page="${current}"]`);
+      if (!source) return;
+      coverInk.takeThumb(); // Discard any pre-capture bytes retained during ink hydration.
+      captureCoverThumb(coverInk.address, source, pdfDisplayFilterCss(displayPreferences), ctx => {
+        const cover = current === 1 && pages[0] && coverInk.matches(pages[0]) ? coverInk.drawing.draftStrokes(COVER_UNIT_ID) : [];
+        const answers = visiblePaperInk(handwriting?.strokes() ?? [], inkSelection.current)
+          .filter(stroke => stroke.fragment.pageNumber === current);
+        paintInk(ctx, [...cover, ...answers], ctx.canvas.width, ctx.canvas.height, displayPreferences.invert ? "inverted" : "normal");
+      });
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(capture, 250);
+    };
+    previewRefresh.current = page => { if (page === current) schedule(); };
+    const stopCover = coverInk.drawing.subscribeInk(schedule);
+    const stopAnswers = handwriting?.subscribeInk(schedule);
+    coverInk.flushPreview = () => {
+      if (timer !== undefined) capture();
+      return drainCoverThumb(coverInk.address);
+    };
+    schedule();
+    return () => {
+      clearTimeout(timer);
+      stopCover();
+      stopAnswers?.();
+      previewRefresh.current = null;
+      coverInk.flushPreview = undefined;
+    };
+  }, [coverInk, coverInk?.ready, current, displayPreferences, drawingAllowed, handwriting, pages, selectedUnitId, slot, units, structure, status]);
   useLayoutEffect(() => { inkInversion.current?.(displayPreferences.invert); }, [handwriting, coverInk, drawingAllowed, pages, slot, documentKey, url, displayPreferences.invert]);
   useLayoutEffect(() => {
     if (slot !== "question" || !handwriting || !sourceHash) return;

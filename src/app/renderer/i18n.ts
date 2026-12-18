@@ -30,12 +30,12 @@ import { readStored, STORAGE_KEYS, writeStored } from "./storage.js";
 export type AppLanguage = "en" | "ms";
 
 export const COVER_PREVIEW_STRINGS = {
-  en: { coverPage: "Cover page", loading: "Loading cover…", unavailable: "No preview", saveFailed: "Cover drawing could not be saved.",
+  en: { coverPage: "Cover page", preview: "Paper preview", loading: "Loading preview…", unavailable: "No preview", saveFailed: "Cover drawing could not be saved.",
     checkFailed: "Could not check for cover notes. Try again before changing the question paper.",
     replaceTitle: "Replace question paper?", removeTitle: "Remove question paper?",
     clearWarning: "This clears your saved notes on page 1. Your original PDF is unchanged.",
     cancel: "Cancel", replace: "Replace and clear notes", remove: "Remove and clear notes" },
-  ms: { coverPage: "Halaman muka", loading: "Memuatkan muka depan…", unavailable: "Tiada pratonton", saveFailed: "Lukisan muka depan tidak dapat disimpan.",
+  ms: { coverPage: "Halaman muka", preview: "Pratonton kertas", loading: "Memuatkan pratonton…", unavailable: "Tiada pratonton", saveFailed: "Lukisan muka depan tidak dapat disimpan.",
     checkFailed: "Nota muka depan tidak dapat disemak. Cuba lagi sebelum menukar kertas soalan.",
     replaceTitle: "Gantikan kertas soalan?", removeTitle: "Buang kertas soalan?",
     clearWarning: "Ini memadamkan nota anda yang tersimpan pada halaman 1. PDF asal tidak berubah.",

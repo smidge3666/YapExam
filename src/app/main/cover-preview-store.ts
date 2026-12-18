@@ -93,24 +93,25 @@ export class CoverPreviewStore {
     return value;
   }
 
-  async #thumb(address: CoverAddress): Promise<ArrayBuffer | null> {
+  async #thumb(address: CoverAddress): Promise<Omit<CoverPreview, "ink">> {
     const { subjectId, sessionId, sha256 } = address;
     try {
-      const identity = await readJson<{ sha256: string } | null>(coverThumbIdentityFile(this.paths, subjectId, sessionId), null);
-      if (identity?.sha256 !== sha256) return null;
+      const identity = await readJson<{ sha256: string; composed?: boolean } | null>(coverThumbIdentityFile(this.paths, subjectId, sessionId), null);
+      if (identity?.sha256 !== sha256) return { thumb: null };
       const path = coverThumbFile(this.paths, subjectId, sessionId);
       const info = await stat(path);
-      if (!info.isFile() || info.size > MAX_THUMB_BYTES) return null;
+      if (!info.isFile() || info.size > MAX_THUMB_BYTES) return { thumb: null };
       const bytes = new Uint8Array(await readFile(path)).buffer;
-      return validThumb(bytes) ? bytes : null;
-    } catch { return null; } // A thumbnail is disposable; regenerate a cache miss.
+      if (!validThumb(bytes)) return { thumb: null };
+      return identity.composed === true ? { thumb: bytes, composed: true } : { thumb: bytes };
+    } catch { return { thumb: null }; } // A thumbnail is disposable; regenerate a cache miss.
   }
 
   get(request: CoverAddress): Promise<CoverPreview> {
     if (!validAddress(request)) return Promise.resolve(empty());
     return this.mutate(async () => {
       if (!await this.#matches(request)) return empty();
-      return { ink: await this.#ink(request), thumb: await this.#thumb(request) };
+      return { ink: await this.#ink(request), ...await this.#thumb(request) };
     });
   }
 
@@ -138,7 +139,7 @@ export class CoverPreviewStore {
       // Remove the old identity first: an interrupted replacement is a cache miss.
       await rm(identity, { force: true });
       await atomic(coverThumbFile(this.paths, subjectId, sessionId), Buffer.from(request.bytes));
-      await atomic(identity, JSON.stringify({ sha256 }));
+      await atomic(identity, JSON.stringify({ sha256, composed: request.composed === true }));
       return true;
     });
   }
