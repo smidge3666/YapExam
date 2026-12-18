@@ -1,3 +1,4 @@
+import { TestDomEventTarget } from "./test-dom-event-target.js";
 import { describe, expect, it, vi } from "vitest";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { answerSheetFragment, boundaryPoint, exportInk, HandwritingController, insideBox, paintInk, pressureWidth, type InkFragment, type InkPoint } from "./handwriting.js";
@@ -216,7 +217,7 @@ describe("paper handwriting", () => {
   });
 
   it.each(["blur", "yapexam:mobile-pause"])("recovers from a missed touch release on %s without committing partial ink", (eventName) => {
-    const win = new EventTarget();
+    const win = new TestDomEventTarget();
     vi.stubGlobal("window", win);
     const store = new HandwritingController();
     const box = fragment();

@@ -1,3 +1,4 @@
+import { TestDomEventTarget } from "./test-dom-event-target.js";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { emptyUnit } from "@shared/gradable-unit.js";
@@ -8,7 +9,7 @@ import type { VoicePipelineEvent } from "@shared/voice.js";
 
 describe("answer composer loading", () => {
   it("dismisses discard on Escape, consumes the key and removes its listener on cleanup", () => {
-    const events = new EventTarget();
+    const events = new TestDomEventTarget();
     vi.stubGlobal("window", events);
     const dismiss = vi.fn();
     const otherShortcut = vi.fn();
