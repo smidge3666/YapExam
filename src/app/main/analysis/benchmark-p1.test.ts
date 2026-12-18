@@ -29,7 +29,7 @@ function project(pages: PageAnalysis[], selectedQ?: string[]) {
 describe("P1 source-layout contracts", () => {
   it("documents the independent evidence needed from the question image", () => {
     const prompt = readFileSync("resources/agents/vision.md", "utf8");
-    for (const term of ["(b)(i), (b)(ii)", "stimulusOnly: true", "sectionQuestionCount"]) expect(prompt).toContain(term);
+    for (const term of ["questionScope", "stimulusOnly: true", "sectionQuestionCount"]) expect(prompt).toContain(term);
   });
   it("N9 q:05 qualifies 2(a)(ii) and groups separately boxed (b)(i)/(b)(ii) without losing marks", () => {
     const prior = extract(4,[printed("2(a)","2(a)(i) Identify the bacteria.",1)]);
