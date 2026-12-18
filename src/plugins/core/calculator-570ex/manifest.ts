@@ -6,6 +6,6 @@ export const manifest = {
   version: "1.0.0",
   apiVersion: 1,
   minAppVersion: "0.1.0",
-  description: "Calculate fractions, roots and trigonometry beside the paper. Insert a result into a written draft.",
-  capabilities: ["ui", "storage", "paper.read", "paper.draft", "commands"],
+  description: "Calculate fractions, roots and trigonometry beside the paper. Copy results and recall recent calculations.",
+  capabilities: ["ui", "storage", "commands"],
 } as const satisfies PluginManifest;

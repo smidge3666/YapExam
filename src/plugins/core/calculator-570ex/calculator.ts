@@ -1,10 +1,10 @@
 import type { PluginContext } from "@shared/plugin-sdk.js";
 import { Editor, serialize, validHistory, type History, type Row, type Structure } from "./engine/editor.js";
-import { evaluate, registers, remember, type Angle, type Memory, type Register } from "./engine/evaluator.js";
-import { defaultFormat, dms, format, integer, rational, type Format, type Value } from "./engine/rational.js";
+import { evaluate, registers, remember, type Memory, type Register } from "./engine/evaluator.js";
+import { defaultFormat, dms, format, integer, rational, type Value } from "./engine/rational.js";
 import type { Key } from "./ui/keypad.js";
+import { angles, formats, Setup, type Preferences } from "./ui/setup.js";
 
-type Preferences = Format & { angle: Angle };
 type Saved = { prefs: Preferences; history: History[]; memory: string };
 const templates = new Map<string, Structure>([
   ["□/□", "fraction"], ["a b/c", "mixed"], ["√", "sqrt"], ["∛", "cbrt"], ["ⁿ√", "root"],
@@ -45,6 +45,7 @@ export class Calculator {
   decimal = false;
   status = "";
   menu = "";
+  setup?: Setup;
   private override = "";
   private listeners = new Set<() => void>();
 
@@ -55,8 +56,8 @@ export class Calculator {
     const prefs = saved?.prefs;
     this.prefs = { ...defaultFormat, angle: "Deg" };
     if (prefs) {
-      if (["Deg", "Rad", "Grad"].includes(prefs.angle)) this.prefs.angle = prefs.angle;
-      if (["Norm1", "Norm2", "Fix", "Sci"].includes(prefs.display)) this.prefs.display = prefs.display;
+      if (angles.includes(prefs.angle)) this.prefs.angle = prefs.angle;
+      if (formats.includes(prefs.display)) this.prefs.display = prefs.display;
       if (Number.isInteger(prefs.digits) && prefs.digits >= 0 && prefs.digits <= 9) this.prefs.digits = prefs.digits;
       if (typeof prefs.mixed === "boolean") this.prefs.mixed = prefs.mixed;
     }
@@ -105,21 +106,30 @@ export class Calculator {
     this.override = this.status = this.menu = "";
     this.render();
   }
-  insert() {
-    const response = this.ctx.paper.insertDraftText(this.text, "append");
-    this.status = response.ok ? "Inserted in draft." : ({
-      "no-paper": "Open a paper first.", "no-selection": "Select a written question.",
-      "voice-active": "Finish dictation first.", "mcq-unit": "Choose a written question.",
-      "structure-review": "Question needs review.", "read-error": "Draft unavailable. Try again.",
-      "empty-text": "Enter a calculation first.",
-    })[response.reason];
-    this.render();
-  }
   press([face, shifted, alpha]: Key) {
     this.status = "";
     const editor = this.editor;
     const layer = editor.layer;
     editor.layer = null;
+    if (face === "SETUP" || face === "History") {
+      this.setup = face === "SETUP" && !this.setup ? new Setup() : undefined;
+      this.menu = face === "History" && this.menu !== "History" ? "History" : "";
+      this.render();
+      return;
+    }
+    if (this.setup) {
+      const page = this.setup.page;
+      const action = this.setup.press(face, this.prefs);
+      if (action !== "open") this.setup = undefined;
+      if (action === "save") {
+        if (page !== "Angle") {
+          this.override = "";
+          this.decimal = false;
+        }
+        void this.save();
+      } else this.render();
+      return;
+    }
     if (face === "SHIFT" || face === "ALPHA") {
       editor.layer = face === layer ? null : face;
       this.render();
@@ -136,7 +146,7 @@ export class Calculator {
         editor.layer = key;
         this.status = "Choose A–F, x, y or M.";
         this.menu = "";
-      } else if (["History", "SETUP", "OPTN", "hyp"].includes(key)) {
+      } else if (key === "OPTN" || key === "hyp") {
         this.menu = this.menu === key ? "" : key;
       } else {
         this.menu = "";

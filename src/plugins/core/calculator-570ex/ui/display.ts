@@ -56,7 +56,7 @@ export function expression(row: Row, editor?: Editor): HTMLElement {
     }
   });
   caret(row.length);
-  if (!row.length) group.append(element("span", "ex-placeholder", "□"));
+  if (!row.length && row !== editor?.tree) group.append(element("span", "ex-placeholder", "□"));
   return group;
 }
 
