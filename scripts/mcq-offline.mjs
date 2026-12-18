@@ -175,8 +175,24 @@ try {
       await poll("document.querySelector('.pdf-overlay-box[data-unit-id=\""+shared.unitId+"\"]')?.getAttribute('aria-pressed')==='true' || document.querySelector('.choice-row')?.innerText.includes('1M')","latest rapid navigation target");
       console.log("PASS desktop option-focused W/S including final-page and rapid navigation");
       assert.equal(await evaluate("document.querySelector('.question-pane .pdf-toolbar option[value=\"1\"]')?.textContent"),"Fill");
+      await click("Draw mode");
+      await poll("document.querySelector('.pdf-writing-toolbar')", "drawing toolbar");
+      assert.equal(await evaluate("[...document.querySelectorAll('.pdf-writing-toolbar button')].find(b=>b.textContent==='Answer sheet')?.disabled"), true);
+      const point = await evaluate(`(() => {
+        const box = document.querySelectorAll('.pdf-overlay-box[aria-pressed="true"]')[1];
+        const r = box.getBoundingClientRect();
+        return { x:r.left+r.width*.35, y:r.top+r.height*.5 };
+      })()`);
+      for (const type of ["mousePressed","mouseReleased"]) await send("Input.dispatchMouseEvent", {
+        type, button:"left", buttons:type==="mousePressed"?1:0, clickCount:1, ...point
+      });
+      await poll("document.querySelector('.pdf-handwriting-ink path')", "MCQ drawing");
+      assert.equal(await evaluate("!!document.querySelector('.handwriting-actions')"),false);
+      assert.equal(await answer(shared),null);
       for(const type of ["keyDown","keyUp"])await dispatchKey(type,"2","Digit2",50);
       await eventually(async()=> (await answer(shared))?.finalText==="B","keyboard B");
+      await click("Draw mode");
+      console.log("PASS visual-only MCQ drawing with keyboard letter selection");
       await click("Clear",".choice-row");
       await eventually(async()=> (await answer(shared))?.answered===false,"clear");
       const stale={...addr(shared),structureRevision:shared.structureRevision,submissionId:randomUUID(),choice:"C",expectedRevision:1};

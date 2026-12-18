@@ -14,7 +14,8 @@ const stroke: InkStroke = {
 
 describe("sidebar cover ink", () => {
   it("uses the original landscape page geometry and the same compiled stroke as the viewer", () => {
-    const markup = renderToStaticMarkup(<CoverInkOverlay width={800} height={500} strokes={[stroke]} />);
+    const markup = renderToStaticMarkup(<CoverInkOverlay width={800} height={500} strokes={[stroke, { ...stroke, fragment: { ...stroke.fragment, pageNumber: 2 } }]} />);
+    expect(markup.match(/<path/g)).toHaveLength(1);
     expect(markup).toContain('viewBox="0 0 800 500"');
     expect(markup).toContain(`d="${toSvgPathData(compileStroke(stroke))}"`);
     expect(markup).toContain('stroke="#dd2222"');

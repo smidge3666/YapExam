@@ -227,7 +227,7 @@ try {
         const sample=(x,y)=>{const [cx,cy]=point(x,y);return [...ctx.getImageData(Math.floor(cx),Math.floor(cy),1,1).data]};
         const count=(x,y)=>{const [cx,cy]=point(x,y);const pixels=ctx.getImageData(Math.round(cx),Math.round(cy)-40,1,81).data;return [...pixels].filter((v,i)=>i%4===3&&v>128).length};
         const x=${stylusStart.x}, y=${stylusStart.y};
-        return {vector:svg instanceof SVGSVGElement && path.getAttribute("fill")==="#cc2222" && !!path.getAttribute("clip-path"),color:sample(x+36,y+14),thin:count(x,y),thick:count(x+36,y+14)};
+        return {vector:svg instanceof SVGSVGElement && path.getAttribute("fill")==="#cc2222" && !path.hasAttribute("clip-path"),color:sample(x+36,y+14),thin:count(x,y),thick:count(x+36,y+14)};
       })()`);
       check("native stylus events render vector ink in chosen color and variable width", samples.vector && samples.color[0]===204 && samples.color[1]===34 && samples.color[2]===34 && samples.thick>samples.thin+3);
       for (const [width,height] of [[800,600],[1024,540],[1440,900],[1920,1080]]) {
@@ -254,12 +254,15 @@ try {
       // must select the other unit and admit its very first stroke.
       await draw(1);
       check("first stroke on the next question selects it synchronously", await evaluate(`document.querySelector('.pdf-overlay-box[aria-pressed="true"]')?.dataset.unitId === ${JSON.stringify(other.unitId)}`));
-      await eventually(async () => (await value("answer:draftGet", address)).ink.length === 1, "first vector draft persisted");
-      await eventually(async () => (await value("answer:draftGet", other)).ink.length === 1, "immediate second vector draft persisted");
+      const paperInk = async () => (await value("session:getCoverPreview", {
+        subjectId: address.subjectId, sessionId: address.sessionId, sha256: createHash("sha256").update(bytes).digest("hex")
+      })).ink?.strokes ?? [];
+      await eventually(async () => (await paperInk()).length === 2, "both first strokes persisted");
+      for (const unit of [address, other]) assert.deepEqual((await value("answer:draftGet", unit)).ink, []);
       check("rapid drawing across questions preserves both first strokes", requests.length === 0);
-      await button("Clear", ".pdf-writing-toolbar");
-      await eventually(async () => (await value("answer:draftGet", other)).ink.length === 0, "second vector draft cleared");
-      const unsentInk = (await value("answer:draftGet", address)).ink;
+      await button("Undo", ".pdf-writing-toolbar");
+      await eventually(async () => (await paperInk()).length === 1, "second stroke undone");
+      const unsentInk = await paperInk();
       await select(1);
       check("other unit remains uncommitted", (await value("answer:get", other)).answer === null);
       await evaluate(`(() => { const e=document.querySelector('.answer-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, 'unsent typed draft'); e.dispatchEvent(new Event('input', {bubbles:true})); })()`);
@@ -272,7 +275,7 @@ try {
       await poll("!!document.querySelector('.pdf-handwriting-ink')", "reopened paper vector ink visible before selecting question");
       await select(1);
       await poll("document.querySelector('.answer-editor textarea')?.value === 'unsent typed draft'", "typed draft restored from disk");
-      assert.deepEqual((await value("answer:draftGet", address)).ink, unsentInk);
+      assert.deepEqual(await paperInk(), unsentInk);
       check("typing and vector ink survive switching and closing/reopening the paper without submissions or provider calls", requests.length === 0 && (await value("answer:get", address)).answer === null && (await value("answer:get", other)).answer === null);
       await evaluate(`(() => { const e=document.querySelector('.answer-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, ''); e.dispatchEvent(new Event('input', {bubbles:true})); })()`);
       await select(0);
@@ -309,18 +312,14 @@ try {
       check("composited answer contains printed black context and red ink; clean crops contain no ink",
         composited.black>0 && composited.red>0 && clean.every(c=>c.black>0&&c.red===0));
       await draw(0);
-      await poll("!!document.querySelector('.handwriting-replace-dialog')", "first pen gesture replacement warning");
+      check("submitted ink remains visible and editing is immediate", await evaluate("document.querySelectorAll('.pdf-handwriting-ink path').length === 2"));
+      await button("Grade", ".handwriting-actions");
       await button("Cancel", ".handwriting-replace-dialog");
-      check("cancel first stroke preserves saved answer and grade", requests.length===1 && (await value("answer:get",address)).answer.revision===1 &&
-        (await value("grading:state",address)).rows.some(r=>r.unitId===address.unitId&&r.revision===1&&r.state==="committed") &&
-        !await evaluate("!!document.querySelector('.pdf-handwriting-ink')"));
-      await draw(0);
-      await button("Continue drawing", ".handwriting-replace-dialog");
-      check("confirmation alone commits no image or grade", requests.length===1 && (await value("answer:get",address)).answer.revision===1);
-      await draw(0); await draw(0);
-      check("later strokes do not prompt for same revision", !await evaluate("!!document.querySelector('.handwriting-replace-dialog')") && await evaluate("!!document.querySelector('.pdf-handwriting-ink')"));
+      check("cancel preserves saved answer and grade", requests.length===1 && (await value("answer:get",address)).answer.revision===1 &&
+        (await value("grading:state",address)).rows.some(r=>r.unitId===address.unitId&&r.revision===1&&r.state==="committed"));
       review=true;
       await button("Grade", ".handwriting-actions");
+      await button("Replace & grade", ".handwriting-replace-dialog");
       await eventually(async () => (await value("answer:get",address)).answer?.revision===2 && requests.length===2, "replacement saved before visual review");
       await poll("!document.querySelector('.handwriting-actions[role=status]') && !!document.querySelector('.handwriting-review img')", "saved image after review");
       const replacement = (await value("answer:get",address)).answer;
@@ -336,22 +335,18 @@ try {
       await eventually(async () => (await value("answer:get",other)).answer?.finalText==="typed original", "saved typed answer", 15000);
       await poll("!document.querySelector('.answer-editor textarea')?.readOnly", "typed submission settled");
       await draw(1);
-      await poll("!!document.querySelector('.handwriting-replace-dialog')", "typed answer first-stroke warning");
-      await button("Cancel", ".handwriting-replace-dialog");
-      check("typed answer survives cancelled drawing", requests.length===3 && (await value("answer:get",other)).answer.finalText==="typed original" &&
-        !await evaluate("!!document.querySelector('.pdf-handwriting-ink')"));
-      await draw(1);
-      await button("Continue drawing", ".handwriting-replace-dialog");
-      await draw(1);
       await button("Save without grading", ".handwriting-actions");
+      await button("Cancel", ".handwriting-replace-dialog");
+      check("typed answer survives cancelled replacement", requests.length===3 && (await value("answer:get",other)).answer.finalText==="typed original");
+      await button("Save without grading", ".handwriting-actions");
+      await button("Replace answer", ".handwriting-replace-dialog");
       await eventually(async () => (await value("answer:get",other)).answer?.revision===2, "save-only replacement", 15000);
       const otherSaved = (await value("answer:get",other)).answer;
       check("save without grading replaces typed answer with exact image and makes zero requests", requests.length===3 &&
         otherSaved.finalText==="" && !!otherSaved.handwritingImage?.pngBase64);
       await select(0);
       await draw(0);
-      await button("Continue drawing", ".handwriting-replace-dialog");
-      await draw(0);
+
       const preserved = await value("answer:get", address);
       const ink = await evaluate("document.querySelector('.pdf-handwriting-ink')?.outerHTML");
       assert.ok(ink, "unsaved ink is visible before clearing");
@@ -363,9 +358,12 @@ try {
       check("Clear grade preserves exact saved handwriting image and visible unsaved ink, with zero extra provider calls", requests.length===3);
       // A compact paper without a printed answer area still needs a drawable
       // answer surface. Use the real toolbar and pointer input, not a save IPC shortcut.
+      const pageClear = '.pdf-writing-toolbar button[aria-label="Clear page 1"][title="Clear page 1"]';
+      assert.equal(await evaluate(`!!document.querySelector('${pageClear}')`), true);
       await button("Clear", ".pdf-writing-toolbar");
       await button("Answer sheet", "body");
       await poll("!!document.querySelector('.answer-sheet-canvas')", "per-unit answer sheet opens");
+      assert.equal(await evaluate(`!!document.querySelector('${pageClear}')`), false);
       const drawSheet = async () => {
         const pt = await evaluate(`(() => { const c=document.querySelector('.answer-sheet-canvas'); c.scrollIntoView({block:'start'}); const r=c.getBoundingClientRect(); return {x:r.left+r.width*.3,y:r.top+Math.min(80,r.height*.2)}; })()`);
         await send("Input.dispatchMouseEvent", {type:"mousePressed",button:"left",buttons:1,clickCount:1,...pt});
@@ -378,11 +376,7 @@ try {
         await send("Input.dispatchMouseEvent", {type:"mouseReleased",button:"left",buttons:0,clickCount:1,x:pt.x+36,y:pt.y+14});
         return live;
       };
-      let sheetLive = await drawSheet();
-      if (await evaluate("!!document.querySelector('.handwriting-replace-dialog')")) {
-        await button("Continue drawing", ".handwriting-replace-dialog");
-        sheetLive = await drawSheet();
-      }
+      const sheetLive = await drawSheet();
       check("virtual sheet redraws the moving stroke before pointer release", sheetLive);
       await eventually(async()=> { const { ink } = await value("answer:draftGet",address); return ink.length===1 && ink[0].fragment.sourceId === "answer-sheet"; }, "virtual sheet draft autosaved");
       const sheetDraft = (await value("answer:draftGet",address)).ink;
@@ -393,6 +387,7 @@ try {
       assert.deepEqual((await value("answer:draftGet",address)).ink,sheetDraft);
 
       await button("Save without grading", ".handwriting-actions");
+      await button("Replace answer", ".handwriting-replace-dialog");
       await eventually(async () => (await value("answer:get",address)).answer?.revision === 3, "virtual sheet saved", 15000);
       const sheetSaved = (await value("answer:get",address)).answer;
       const sheetPng = Buffer.from(sheetSaved.handwritingImage.pngBase64,"base64");

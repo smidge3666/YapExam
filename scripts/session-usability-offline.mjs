@@ -145,7 +145,7 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
     const drawCover = async () => {
       await poll("!!document.querySelector('.question-pane .pdf-page[data-page=\"1\"] canvas')", "page 1 ready for drawing");
       if (!await ev("document.querySelector('.pdf-draw-toggle')?.getAttribute('aria-pressed') === 'true'")) await click(".pdf-draw-toggle");
-      await poll("document.querySelector('.pdf-writing-toolbar')?.textContent.includes('Cover page')", "cover mode");
+      await poll("!!document.querySelector('.pdf-writing-toolbar')", "cover mode");
       const point = await ev(`(() => {
         const r = document.querySelector('.question-pane .pdf-page[data-page="1"]').getBoundingClientRect();
         return { x: r.left + r.width * .35, y: r.top + r.height * .14 };
@@ -159,7 +159,7 @@ await withTestElectron("yapexam-session-usability-", async (profile, launch) => 
     const removeQuestion = 'button[aria-label="Remove: Question paper"]';
     const removeScheme = 'button[aria-label="Remove: Marking scheme"]';
     await click(removeQuestion);
-    await poll(`${selector(modal)}?.innerText.includes('This clears your saved notes on page 1.')`, "explicit loss warning");
+    await poll(`${selector(modal)}?.innerText.includes('This clears your saved drawings on all pages.')`, "explicit loss warning");
     await key("Escape");
     await poll(isFocused(removeQuestion), "cover cancellation returns focus");
     assert.ok(await exists(names.question));
