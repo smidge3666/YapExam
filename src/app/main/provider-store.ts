@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { keyFile } from "./paths.js";
-import { ensureDir, readJson, writeJsonAtomic } from "./fs.js";
+import { ensureDir, newId, readJson, writeJsonAtomic } from "./fs.js";
 import type { CredentialStorageAdapter } from "./router-host.js";
 
 import type {
@@ -166,7 +166,16 @@ export class ProviderStore {
 }
 
 async function writeFileMode600(path: string, data: Uint8Array): Promise<void> {
-  const { writeFile, chmod } = await import("node:fs/promises");
-  await writeFile(path, data, { mode: 0o600 });
-  await chmod(path, 0o600);
+  // Set private permissions on an exclusive new file, then publish it.
+  // The mode is guaranteed at creation even when replacing an existing key;
+  // Android's supported filesystem bridge does not need a separate chmod.
+  const { rename, rm, writeFile } = await import("node:fs/promises");
+  const temporary = `${path}.${newId()}.tmp`;
+  try {
+    await writeFile(temporary, data, { mode: 0o600, flag: "wx" });
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
