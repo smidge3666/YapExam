@@ -6,6 +6,6 @@ export type CoverInk = {
   version: 1; sha256: string; revision: number;
   pageWidth: number; pageHeight: number; rotation: number; strokes: DraftInkStroke[];
 };
-export type CoverPreview = { ink: CoverInk | null; thumb: ArrayBuffer | null };
+export type CoverPreview = { ink: CoverInk | null; thumb: ArrayBuffer | null; composed?: boolean };
 export type CoverInkSave = CoverAddress & Pick<CoverInk, "pageWidth" | "pageHeight" | "rotation" | "strokes"> & { expectedRevision: number };
-export type CoverThumbSave = CoverAddress & { bytes: ArrayBuffer };
+export type CoverThumbSave = CoverAddress & { bytes: ArrayBuffer; composed?: boolean };

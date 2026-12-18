@@ -1,4 +1,4 @@
-import type { CoverAddress } from "@shared/cover-preview.js";
+import type { CoverAddress, CoverPreview } from "@shared/cover-preview.js";
 import { questionPdfUrl } from "@shared/pdf-viewer.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG as C } from "../analysis-renderer-config.js";
@@ -7,22 +7,25 @@ import { pdfSlotReaders, type SlotReaders } from "./slot-readers.js";
 const LONG_EDGE = 360;
 const URL_LIMIT = 32;
 type Snapshot = string | null | undefined; // ready, unavailable, loading
-type Listener = (snapshot: Snapshot) => void;
+type ReadResult = Omit<CoverPreview, "ink"> | null;
+type Listener = (snapshot: Snapshot, composed?: boolean) => void;
 type Entry = {
   address: CoverAddress;
   listeners: Set<Listener>;
   snapshot: Snapshot;
   generation: number;
-  pending: boolean;
-  read?: () => Promise<ArrayBuffer | null>;
+  pending?: Promise<void>;
+  composed?: boolean;
+  next?: HTMLCanvasElement;
+  read?: () => Promise<ReadResult>;
 };
 
 // A failed destroy must remain registered with SlotReaders, just like a viewer.
 class UnreleasedCoverReader extends Error {}
 type Dependencies = {
-  read(address: CoverAddress): Promise<ArrayBuffer | null>;
+  read(address: CoverAddress): Promise<ReadResult>;
   render(address: CoverAddress): Promise<ArrayBuffer>;
-  save(address: CoverAddress, bytes: ArrayBuffer): Promise<boolean>;
+  save(address: CoverAddress, bytes: ArrayBuffer, composed: boolean): Promise<boolean>;
   url(bytes: ArrayBuffer): string;
   revoke(url: string): void;
   slots: SlotReaders;
@@ -35,14 +38,17 @@ export class CoverThumbQueue {
   #entries = new Map<string, Entry>();
   #tail: Promise<void> = Promise.resolve();
   #suspended = false;
-  #queued = 0;
+  async drain(address: CoverAddress): Promise<void> {
+    const entry = this.#entries.get(keyOf(address));
+    while (entry?.pending) await entry.pending;
+  }
   constructor(private readonly deps: Dependencies, private readonly limit = URL_LIMIT) {}
 
-  watch(address: CoverAddress, listener: Listener, read?: () => Promise<ArrayBuffer | null>): () => void {
+  watch(address: CoverAddress, listener: Listener, read?: () => Promise<ReadResult>): () => void {
     const entry = this.#entry(address);
     entry.listeners.add(listener);
     if (read) entry.read = read;
-    listener(entry.snapshot);
+    listener(entry.snapshot, !!entry.composed);
     if (entry.snapshot === undefined) this.#schedule(entry);
     return () => {
       entry.listeners.delete(listener);
@@ -53,10 +59,9 @@ export class CoverThumbQueue {
   }
 
   /** Capture an already-rendered original page while the viewer still owns its canvas. */
-  capture(address: CoverAddress, source: HTMLCanvasElement): void {
-    if (this.#suspended || this.#queued || !source.width || !source.height || this.deps.slots.isBlocked(slotOf(address))) return;
+  capture(address: CoverAddress, source: HTMLCanvasElement, filter: string, paint: (ctx: CanvasRenderingContext2D) => void): void {
+    if (this.#suspended || !source.width || !source.height || this.deps.slots.isBlocked(slotOf(address))) return;
     const entry = this.#entry(address);
-    if (entry.pending || typeof entry.snapshot === "string") return;
     const scale = Math.min(1, LONG_EDGE / Math.max(source.width, source.height));
     let canvas: HTMLCanvasElement | undefined;
     try {
@@ -67,10 +72,16 @@ export class CoverThumbQueue {
       if (!context) { this.#prune(entry); return; }
       context.fillStyle = "white";
       context.fillRect(0, 0, canvas.width, canvas.height);
+      context.filter = filter;
       context.drawImage(source, 0, 0, canvas.width, canvas.height);
-      this.#schedule(entry, canvas);
+      context.filter = "none";
+      paint(context);
+      if (entry.next) entry.next.width = entry.next.height = 0;
+      entry.next = canvas;
+      canvas = undefined;
+      this.#schedule(entry);
     } catch { this.#prune(entry); }
-    finally { if (canvas && !entry.pending) canvas.width = canvas.height = 0; }
+    finally { if (canvas) canvas.width = canvas.height = 0; }
   }
 
   forget(subjectId: string, sessionId?: string): void {
@@ -78,6 +89,8 @@ export class CoverThumbQueue {
       if (entry.address.subjectId !== subjectId || (sessionId !== undefined && entry.address.sessionId !== sessionId)) continue;
       this.#entries.delete(key);
       entry.generation++;
+      if (entry.next) entry.next.width = entry.next.height = 0;
+      entry.next = undefined;
       this.#set(entry, null);
     }
   }
@@ -87,9 +100,11 @@ export class CoverThumbQueue {
     this.#suspended = true;
     for (const entry of this.#entries.values()) {
       entry.generation++;
+      if (entry.next) entry.next.width = entry.next.height = 0;
+      entry.next = undefined;
       this.#set(entry, undefined);
     }
-    await this.#tail;
+    await Promise.all([this.#tail, ...Array.from(this.#entries.values(), entry => entry.pending)]);
   }
   resume(): void {
     this.#suspended = false;
@@ -101,16 +116,17 @@ export class CoverThumbQueue {
 
   #entry(address: CoverAddress): Entry {
     const key = keyOf(address);
-    const entry = this.#entries.get(key) ?? { address, listeners: new Set(), snapshot: undefined, generation: 0, pending: false };
+    const entry = this.#entries.get(key) ?? { address, listeners: new Set(), snapshot: undefined, generation: 0 };
     // Map insertion order is LRU. Visible entries remain pinned until unobserved.
     this.#entries.delete(key);
     this.#entries.set(key, entry);
     return entry;
   }
-  #set(entry: Entry, snapshot: Snapshot): void {
+  #set(entry: Entry, snapshot: Snapshot, composed = false): void {
     if (typeof entry.snapshot === "string" && entry.snapshot !== snapshot) this.deps.revoke(entry.snapshot);
     entry.snapshot = snapshot;
-    for (const listener of entry.listeners) listener(snapshot);
+    entry.composed = composed;
+    for (const listener of entry.listeners) listener(snapshot, composed);
   }
   #prune(entry: Entry): void {
     const key = keyOf(entry.address);
@@ -126,15 +142,18 @@ export class CoverThumbQueue {
       count--;
     }
   }
-  #schedule(entry: Entry, canvas?: HTMLCanvasElement): void {
+  #schedule(entry: Entry): void {
     if (this.#suspended || entry.pending) return;
-    entry.pending = true;
-    this.#queued++;
+    let canvas: HTMLCanvasElement | undefined;
     const generation = ++entry.generation;
     let closing = false;
     const current = () => !closing && !this.#suspended && generation === entry.generation &&
       this.#entries.get(keyOf(entry.address)) === entry && (!!canvas || entry.listeners.size > 0);
-    const run = this.#tail.then(async () => {
+    // Captures already have pixels. Only PDF reader jobs need the global queue.
+    const start = entry.next ? Promise.resolve() : this.#tail;
+    const run = start.then(async () => {
+      canvas = entry.next;
+      entry.next = undefined;
       // Give an opening/visible viewer a chance to paint first.
       if (!canvas) await new Promise<void>(resolve => setTimeout(resolve, 25));
       if (!current()) return;
@@ -154,30 +173,31 @@ export class CoverThumbQueue {
         return;
       }
       work = Promise.resolve().then(async () => {
-        let bytes = await (entry.read?.() ?? this.deps.read(entry.address));
+        const cached = canvas ? null : await (entry.read?.() ?? this.deps.read(entry.address));
+        let bytes = cached?.thumb;
         if (!current()) return;
         if (!bytes) {
           bytes = canvas ? await encode(canvas) : await this.deps.render(entry.address);
           if (!current()) return;
-          if (!await this.deps.save(entry.address, bytes)) throw new Error("cover thumbnail unavailable");
+          if (!await this.deps.save(entry.address, bytes, !!canvas)) throw new Error("cover thumbnail unavailable");
         }
-        if (current()) this.#set(entry, this.deps.url(bytes));
+        if (current() && !entry.next) this.#set(entry, this.deps.url(bytes), !!canvas || !!(cached?.thumb && cached.composed));
       });
       try { await work; }
       finally { await close(); }
     }).catch(() => {
-      if (generation === entry.generation) this.#set(entry, null);
+      if (generation === entry.generation && !entry.snapshot) this.#set(entry, null);
     }).finally(() => {
       if (canvas) canvas.width = canvas.height = 0;
-      this.#queued--;
-      entry.pending = false;
+      entry.pending = undefined;
       // A row can return while an interrupted job is finishing.
-      if (entry.listeners.size && entry.snapshot === undefined && !this.#suspended &&
+      if ((entry.next || (entry.listeners.size && entry.snapshot === undefined)) && !this.#suspended &&
           this.#entries.get(keyOf(entry.address)) === entry) this.#schedule(entry);
       this.#prune(entry);
       this.#trim();
     });
-    this.#tail = run;
+    entry.pending = run;
+    if (!entry.next) this.#tail = run;
   }
 }
 
@@ -206,25 +226,26 @@ async function render(address: CoverAddress): Promise<ArrayBuffer> {
   }
 }
 
-export async function readCoverThumb(address: CoverAddress): Promise<ArrayBuffer | null> {
+export async function readCoverThumb(address: CoverAddress): Promise<ReadResult> {
   const result = await window.harness["session:getCoverPreview"](address);
   if (!result.ok) throw new Error("cover preview unavailable");
-  return result.value.thumb;
+  return result.value;
 }
 
 const queue = new CoverThumbQueue({
   slots: pdfSlotReaders,
   read: readCoverThumb,
   render,
-  save: async (address, bytes) => {
-    const result = await window.harness["session:saveCoverThumb"]({ ...address, bytes });
+  save: async (address, bytes, composed) => {
+    const result = await window.harness["session:saveCoverThumb"]({ ...address, bytes, composed });
     return result.ok && result.value;
   },
   url: bytes => URL.createObjectURL(new Blob([bytes], { type: "image/png" })),
   revoke: url => URL.revokeObjectURL(url),
 });
-export const watchCoverThumb = (address: CoverAddress, listener: Listener, read?: () => Promise<ArrayBuffer | null>) => queue.watch(address, listener, read);
-export const captureCoverThumb = (address: CoverAddress, canvas: HTMLCanvasElement) => queue.capture(address, canvas);
+export const watchCoverThumb = (address: CoverAddress, listener: Listener, read?: () => Promise<ReadResult>) => queue.watch(address, listener, read);
+export const captureCoverThumb = queue.capture.bind(queue);
+export const drainCoverThumb = queue.drain.bind(queue);
 export const forgetCoverThumb = (subjectId: string, sessionId?: string) => queue.forget(subjectId, sessionId);
 export const suspendCoverThumbs = () => queue.suspend();
 export const clearCoverThumbs = () => queue.resume();

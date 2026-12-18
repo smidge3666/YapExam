@@ -49,13 +49,13 @@ export function SessionCoverPreview({ session, paused = false }: { session: Sess
   // Resolve on every visible render: replacement can dispose a controller even
   // when the new PDF happens to have exactly the same hash.
   const controller = visible && !paused && sha256 ? getCoverInkController(session) : undefined;
-  const [preview, setPreview] = useState<{ controller: typeof controller; src: string | null | undefined }>({ controller: undefined, src: undefined });
+  const [preview, setPreview] = useState<{ controller: typeof controller; src: string | null | undefined; composed?: boolean }>({ controller: undefined, src: undefined });
   useSyncExternalStore(controller?.subscribe ?? idleSubscribe, controller?.getSnapshot ?? zero, zero);
   useSyncExternalStore(controller?.drawing.subscribeInk ?? idleSubscribe, () => controller?.drawing.revision(COVER_UNIT_ID) ?? 0, zero);
   useEffect(() => {
     if (!controller) return;
-    const unwatch = watchCoverThumb(controller.address, src => {
-      setPreview({ controller, src });
+    const unwatch = watchCoverThumb(controller.address, (src, composed) => {
+      setPreview({ controller, src, composed });
       // A cached or captured PNG doesn't imply the ink controller is hydrated.
       if (src !== undefined) void controller.load().then(() => { controller.takeThumb(); });
     }, async () => {
@@ -72,14 +72,14 @@ export function SessionCoverPreview({ session, paused = false }: { session: Sess
   const src = preview.controller === controller ? preview.src : undefined;
   const geometry = controller?.geometry;
   const strokes = controller?.drawing.draftStrokes(COVER_UNIT_ID) ?? [];
-  return <span ref={host} className="session-cover-preview" aria-hidden="true" title={strings.coverPage}>
+  return <span ref={host} className="session-cover-preview" aria-hidden="true" title={strings.preview}>
     {src && visible ? <span className="session-cover-paper" style={{ aspectRatio: ratio ?? "210 / 297", "--cover-ratio": ratio ?? 210 / 297 } as CSSProperties}>
       <img className="session-cover-image" src={src} alt="" draggable={false} onError={() => setPreview({ controller, src: null })}
         onLoad={event => {
           const { naturalWidth, naturalHeight } = event.currentTarget;
           if (sha256 && naturalWidth > 0 && naturalHeight > 0) setNaturalRatio({ sha256, ratio: naturalWidth / naturalHeight });
         }} />
-      {geometry && <CoverInkOverlay width={geometry.width} height={geometry.height} strokes={strokes} />}
+      {!preview.composed && geometry && <CoverInkOverlay width={geometry.width} height={geometry.height} strokes={strokes} />}
     </span> : <span className={`session-cover-placeholder${sha256 && src === undefined ? " session-cover-loading" : ""}`} style={{ aspectRatio: ratio, "--cover-ratio": ratio ?? 210 / 297 } as CSSProperties}
       title={sha256 && src === undefined ? strings.loading : strings.unavailable}>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
