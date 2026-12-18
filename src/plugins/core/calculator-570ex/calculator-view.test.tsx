@@ -93,12 +93,16 @@ describe("570EX keypad", () => {
   });
   it("keeps exponential keys separate and groups the mantissa before division", () => {
     const { calc, press } = fixture();
-    press("2", "SHIFT", "log", "3", "=");
+    press("2", "SHIFT", "log", "3");
+    expect(calc.text).toBe("2(10)^(3)");
+    press("=");
     expect(calc.output).toBe("2000");
     press("AC", "2", "SHIFT", "ln", "3", "=");
     expect(calc.result?.value).toBeCloseTo(2 * Math.E ** 3);
     press("AC", "1", "÷", "2", "×10ˣ", "3", "=");
     expect(calc.output).toBe("1/2000");
+    press("AC", "1", "÷", "2", "×", "1", "0", "x^□", "3", "=");
+    expect(calc.output).toBe("500");
     press("AC", "1", "2", "° ′ ″", "3", "0", "° ′ ″", "=");
     expect(calc.output).toBe("25/2");
   });

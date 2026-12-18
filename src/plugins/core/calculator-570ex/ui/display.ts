@@ -1,4 +1,4 @@
-import type { Editor, Row } from "../engine/editor.js";
+import { tokenText, type Editor, type Row } from "../engine/editor.js";
 
 export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = "") {
   const node = document.createElement(tag);
@@ -38,7 +38,7 @@ export function expression(row: Row, editor?: Editor): HTMLElement {
   };
   row.forEach((node, i) => {
     caret(i);
-    if (typeof node === "string") { group.append(node); return; }
+    if (typeof node === "string") { group.append(tokenText(node, row[i - 1])); return; }
     const fields = node.fields.map(field => expression(field, editor));
     const a = fields[0]!, b = fields[1]!, c = fields[2]!;
     switch (node.kind) {

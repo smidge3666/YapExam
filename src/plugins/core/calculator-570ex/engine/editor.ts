@@ -18,10 +18,15 @@ export function validHistory(entry: History): boolean {
   return typeof entry?.result === "string" && entry.result.length <= 256 && validRow(entry.tree, 0);
 }
 
+// The 10ˣ key inserts one base token. Show the same grouping that the parser sees.
+export function tokenText(token: string, previous?: Node) {
+  return token === "10" && typeof previous === "string" && /[\d.]$/.test(previous) ? "(10)" : token;
+}
+
 export function serialize(row: Row): string {
-  return row.map(node => {
-    // The 10ˣ key inserts one base token. Keep it separate from preceding digits.
-    if (typeof node === "string") return node === "10" ? "(10)" : node;
+  return row.map((node, i) => {
+    // Keep ordinary multiplication distinct from the single ×10ˣ key.
+    if (typeof node === "string") return node === "×" ? "*" : tokenText(node, row[i - 1]);
     const [a, b, c] = node.fields.map(serialize);
     switch (node.kind) {
       case "fraction": return "((" + a + ")/(" + b + "))";
