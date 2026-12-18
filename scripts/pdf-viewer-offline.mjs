@@ -171,6 +171,48 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       new MutationObserver(() => { if (document.querySelector('.pdf-loading-document[role=status]')) window.viewerProbe.loadingSeen = true; }).observe(document.body, {childList:true, subtree:true});
     })()`);
     const q = await open(paperName + " question", ".question-pane", questionPages, () => evaluate(openSessionByName(paperName)));
+    if (!baseline) {
+      const wheelZoom = await evaluate(`(() => {
+        const pane = document.querySelector('.question-pane .pdf-viewer');
+        const select = pane.querySelector('select');
+        const scroll = pane.querySelector('.pdf-scroll');
+        const page = scroll.querySelector('.pdf-page');
+        const original = select.value;
+        const set = value => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); };
+        const option50 = [...select.options].some(option => option.value === '0.5' && option.textContent === '50%');
+        set('1.25');
+        const rect = page.getBoundingClientRect(), viewport = scroll.getBoundingClientRect();
+        const x = viewport.left + viewport.width * 0.55, y = viewport.top + viewport.height * 0.45;
+        const pageX = (x - rect.left) / rect.width, pageY = (y - rect.top) / rect.height;
+        const wheel = (target, ctrlKey, deltaY) => target.dispatchEvent(new WheelEvent('wheel', {
+          bubbles: true, cancelable: true, ctrlKey, deltaY, clientX: x, clientY: y
+        }));
+        const normal = wheel(page, false, 100);
+        const outside = wheel(pane.querySelector('.pdf-toolbar'), true, -100);
+        const handled = !wheel(page, true, -100);
+        const after = page.getBoundingClientRect();
+        const xDrift = Math.abs(after.left + after.width * pageX - x);
+        const yDrift = Math.abs(after.top + after.height * pageY - y);
+        const increments = after.width / rect.width;
+        for (let i = 0; i < 20; i++) wheel(page, true, -100);
+        const max = page.clientWidth;
+        for (let i = 0; i < 25; i++) wheel(page, true, 100);
+        const min = page.clientWidth;
+        const stillHandledAtMin = !wheel(page, true, 100);
+        set('1');
+        const fill = page.clientWidth;
+        set('0.5');
+        const preset50 = page.clientWidth;
+        set(original);
+        scroll.scrollTop = 0;
+        return { option50, normal, outside, handled, xDrift, yDrift, increments, max, min, fill, preset50, stillHandledAtMin };
+      })()`);
+      assert.equal(wheelZoom.option50 && wheelZoom.normal && wheelZoom.outside && wheelZoom.handled && wheelZoom.stillHandledAtMin, true);
+      assert.ok(Math.abs(wheelZoom.increments - 1.35 / 1.25) < 0.01, JSON.stringify(wheelZoom));
+      assert.ok(wheelZoom.xDrift <= 2 && wheelZoom.yDrift <= 2, JSON.stringify(wheelZoom));
+      assert.ok(Math.abs(wheelZoom.max - 2 * wheelZoom.fill) < 2 && Math.abs(wheelZoom.min - 0.5 * wheelZoom.fill) < 2 && wheelZoom.preset50 === wheelZoom.min, JSON.stringify(wheelZoom));
+      console.log("PASS desktop Ctrl+wheel is local to the PDF, cursor-anchored and bounded; 50% preset and Fill");
+    }
     const q2 = await visit(".question-pane", 2);
     if (all) for (let n = 3; n < questionPages; n++) assert.ok((await visit(".question-pane", n)).ink > 10, "question page " + n + " rendered no source content");
     const q28 = await visit(".question-pane", questionPages);

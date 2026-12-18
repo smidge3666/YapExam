@@ -712,17 +712,24 @@ export class PdfViewerController {
     }, C.resizeDebounceMs);
   }
 
-  setZoom(zoom: number): void {
+  setZoom(zoom: number, cursor?: { x: number; y: number; page: HTMLElement }): void {
     if (zoom === this.#zoom) return;
     this.#zoom = zoom;
     // Remember a selection made while PDF.js is still reading the document geometry.
     if (this.#pages.size === 0) return;
     this.#cancelScrollAnimation?.();
     const anchor = this.captureAnchor();
+    const oldPage = cursor?.page.getBoundingClientRect();
     this.#invalidateRenders();
     this.#measure();
-    this.#restoreAnchor(anchor);
-    this.#centerHorizontally();
+    if (cursor && oldPage?.width && oldPage.height) {
+      const page = cursor.page.getBoundingClientRect();
+      this.#scroll.scrollLeft += page.left + page.width * (cursor.x - oldPage.left) / oldPage.width - cursor.x;
+      this.#scroll.scrollTop += page.top + page.height * (cursor.y - oldPage.top) / oldPage.height - cursor.y;
+    } else {
+      this.#restoreAnchor(anchor);
+      this.#centerHorizontally();
+    }
     this.#positionFeedback();
     this.#refreshPriorities();
     this.#schedule();
