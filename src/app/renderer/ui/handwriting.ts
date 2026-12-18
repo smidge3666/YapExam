@@ -96,14 +96,13 @@ export function inkPageSize(width: number, height: number, edge = MAX_EDGE) {
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-/** Render only ink and clip the entire nib to its originating question box. */
+/** Render only ink and clip at page edges. */
 export function paintInk(ctx: CanvasRenderingContext2D, strokes: readonly InkStroke[], width: number, height: number, mode: "normal" | "inverted" = "normal"): void {
   for (const stroke of strokes) {
     if (!stroke.points.length) continue;
     const { fragment } = stroke;
-    const [x, y, w, h] = fragment.box;
     ctx.save();
-    ctx.beginPath(); ctx.rect(x * width, y * height, w * width, h * height); ctx.clip();
+    ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip();
     paintCompiledStroke(ctx, compileStroke(stroke), inkColor(stroke, mode === "inverted"), width / fragment.width, height / fragment.height);
     ctx.restore();
   }
@@ -129,13 +128,22 @@ export async function exportInk(strokes: readonly InkStroke[], unitId: string, r
     const [x, y, w, h] = fragment.box;
     if (![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1 || y + h > 1) throw new Error("Invalid handwriting source box");
     if (fragment.pageNumber === 0 && !isAnswerSheetFragment(fragment)) throw new Error("Invalid answer sheet source");
-    // Keep the printed top and the entire nib, with breathing room below the last stroke.
-    // Visual answer spaces may have required printed axes/table content, so retain their full crop.
+    const pad = 8;
+    let left = x * width, top = y * height, right = (x + w) * width, lowest = 0;
+    for (const stroke of list) {
+      const bounds = strokeBounds(compileStroke(stroke));
+      const sx = width / stroke.fragment.width, sy = height / stroke.fragment.height;
+      left = Math.min(left, bounds.minX * sx);
+      top = Math.min(top, bounds.minY * sy);
+      right = Math.max(right, bounds.maxX * sx);
+      lowest = Math.max(lowest, bounds.maxY * sy);
+    }
     const trim = fragment.trimTrailing || isAnswerSheetFragment(fragment);
-    const lowest = trim ? list.reduce((max, stroke) =>
-      Math.max(max, strokeBounds(compileStroke(stroke)).maxY * height / stroke.fragment.height), 0) : 0;
-    const cropHeight = trim ? Math.min(h * height, Math.max(1, lowest - y * height + Math.max(48, h * height * .08))) : h * height;
-    return { list, fragment, width, height, left: x * width, top: y * height, w: w * width, h: cropHeight };
+    let bottom = Math.max((y + h) * height, lowest);
+    if (trim) bottom = Math.min(bottom, lowest + Math.max(48, h * height * .08));
+    left = Math.max(0, left - pad); top = Math.max(0, top - pad);
+    right = Math.min(width, right + pad); bottom = Math.min(height, bottom + pad);
+    return { list, fragment, width, height, left, top, w: right - left, h: bottom - top };
   });
   crops.sort((a, b) => Number(a.fragment.pageNumber === 0) - Number(b.fragment.pageNumber === 0) || a.fragment.pageNumber - b.fragment.pageNumber || a.top - b.top || a.left - b.left);
   const gap = 16;
@@ -157,10 +165,9 @@ export async function exportInk(strokes: readonly InkStroke[], unitId: string, r
         if (!source.width || !source.height || Math.abs(source.width / source.height - c.width / c.height) > .005) throw new Error("Invalid handwriting source page");
       }
       if ((!virtual && !source) || c.w * scale < 1 || c.h * scale < 1) throw new Error("Handwriting source cannot fit in the image");
-      const [bx, by, bw] = c.fragment.box;
       ctx.save(); ctx.scale(scale, scale); ctx.translate(0, y);
       ctx.beginPath(); ctx.rect(0, 0, c.w, c.h); ctx.clip();
-      if (!virtual && source) ctx.drawImage(source.image, bx * source.width, by * source.height, bw * source.width, c.h / c.height * source.height, 0, 0, c.w, c.h);
+      if (!virtual && source) ctx.drawImage(source.image, c.left / c.width * source.width, c.top / c.height * source.height, c.w / c.width * source.width, c.h / c.height * source.height, 0, 0, c.w, c.h);
       ctx.translate(-c.left, -c.top); paintInk(ctx, c.list, c.width, c.height); ctx.restore();
       y += c.h + gap;
     }
@@ -188,24 +195,16 @@ export class HandwritingController {
   #gesture: symbol | null = null;
   #gestureUnit: string | null = null;
   #finishGesture: (() => void) | null = null;
-  #penAdmission: ((unitId: string) => boolean) | null = null;
   #editAdmission: ((unitId: string) => boolean) | null = null;
-  #replacementConsent = new Map<string, number>();
   #exporter: ((strokes: readonly InkStroke[], unitId: string) => Promise<ArrayBuffer>) | null = null;
   registerExporter = (exporter: (strokes: readonly InkStroke[], unitId: string) => Promise<ArrayBuffer>): (() => void) => {
     this.#exporter = exporter;
     return () => { if (this.#exporter === exporter) this.#exporter = null; };
   };
-  registerPenAdmission = (admit: (unitId: string) => boolean): (() => void) => {
-    this.#penAdmission = admit;
-    return () => { if (this.#penAdmission === admit) this.#penAdmission = null; };
-  };
   registerEditAdmission = (admit: (unitId: string) => boolean): (() => void) => {
     this.#editAdmission = admit;
     return () => { if (this.#editAdmission === admit) this.#editAdmission = null; };
   };
-  allowsReplacement = (unitId: string, answerRevision: number): boolean => this.#replacementConsent.get(unitId) === answerRevision;
-  allowReplacement = (unitId: string, answerRevision: number): void => { this.#replacementConsent.set(unitId, answerRevision); };
   subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; };
   subscribeInk = (listener: () => void) => { this.#inkListeners.add(listener); return () => { this.#inkListeners.delete(listener); }; };
   /** Durable snapshots are emitted on editing boundaries, not pointer samples. */
@@ -228,7 +227,17 @@ export class HandwritingController {
   setEnabled = (enabled: boolean) => { if (this.enabled !== enabled) { this.finishGesture(); this.enabled = enabled; this.#notify(); } };
   setTool = (tool: "pen" | "eraser") => { if (this.tool !== tool) { this.finishGesture(); this.tool = tool; this.#notify(); } };
   revision = (unitId: string): number => this.#revisions.get(unitId) ?? 0;
-  hasInk = (unitId: string): boolean => !!this.#strokes.get(unitId)?.length;
+  // Derived paper ink is never written to the per-unit draft or its undo history.
+  #paper: readonly InkStroke[] = [];
+  #paperRevision = 0;
+  setPaperCapture = (strokes: readonly InkStroke[]) => {
+    if (sameInkStrokes(this.#paper, strokes)) return;
+    this.#paper = strokes;
+    this.#paperRevision++;
+    this.#notify();
+  };
+  submissionRevision = (unitId: string) => this.revision(unitId) + this.#paperRevision;
+  hasInk = (unitId: string): boolean => !!this.#strokes.get(unitId)?.length || this.#paper[0]?.fragment.unitId === unitId;
   hasAnyInk = (): boolean => [...this.#strokes.values()].some(strokes => strokes.length > 0);
   strokes = (): readonly InkStroke[] => [...this.#strokes.values()].flat();
   draftStrokes = (unitId: string): readonly InkStroke[] => this.#strokes.get(unitId) ?? [];
@@ -236,7 +245,6 @@ export class HandwritingController {
   restoreDraft = (unitId: string, strokes: readonly InkStroke[], expectedRevision: number): boolean => {
     if (expectedRevision !== this.revision(unitId) || strokes.some(stroke => stroke.fragment.unitId !== unitId)) return false;
     this.#history.delete(unitId);
-    this.#replacementConsent.delete(unitId);
     this.#change(unitId, strokes);
     return true;
   };
@@ -251,6 +259,16 @@ export class HandwritingController {
     if (this.#editAdmission && !this.#editAdmission(unitId)) return;
     this.finishGesture();
     const previous = this.#history.get(unitId)?.pop(); if (previous) { this.#change(unitId, previous); this.#notifyDraft(unitId); }
+  };
+  clearPage = (unitId: string, pageNumber: number): void => {
+    if (this.#editAdmission && !this.#editAdmission(unitId)) return;
+    this.finishGesture();
+    const previous = this.draftStrokes(unitId);
+    const next = previous.filter(stroke => stroke.fragment.pageNumber !== pageNumber);
+    if (previous.length === next.length) return;
+    this.#remember(unitId, previous);
+    this.#change(unitId, next);
+    this.#notifyDraft(unitId);
   };
   clear = (unitId: string, expectedRevision?: number): boolean => {
     if (expectedRevision === undefined && this.#editAdmission && !this.#editAdmission(unitId)) return false;
@@ -269,17 +287,16 @@ export class HandwritingController {
     this.finishGesture();
     const cleared = [...this.#strokes].filter(([, strokes]) => strokes.length).map(([unitId]) => unitId);
     for (const unitId of cleared) this.#revisions.set(unitId, this.revision(unitId) + 1);
-    this.#strokes.clear(); this.#history.clear(); this.#replacementConsent.clear(); this.#notify();
+    this.#strokes.clear(); this.#history.clear(); this.#notify();
     for (const unitId of cleared) this.#notifyDraft(unitId);
   };
   exportPng = (unitId: string): Promise<ArrayBuffer> => {
     if (!this.#exporter) return Promise.reject(new Error("Question source unavailable"));
-    return this.#exporter(this.#strokes.get(unitId) ?? [], unitId);
+    return this.#exporter([...this.#paper.filter(s => s.fragment.unitId === unitId), ...this.draftStrokes(unitId).filter(s => isAnswerSheetFragment(s.fragment))], unitId);
   };
   begin(fragment: InkFragment, point: InkPoint, eraser = this.tool === "eraser"): Gesture | null {
     if (!this.enabled || !insideBox(point, fragment.box) || this.#gesture) return null;
     if (this.#editAdmission && !this.#editAdmission(fragment.unitId)) return null;
-    if (!eraser && this.#penAdmission && !this.#penAdmission(fragment.unitId)) return null;
     const id = Symbol(); this.#gesture = id;
     const unit = fragment.unitId; this.#gestureUnit = unit;
     const original = this.#strokes.get(unit) ?? [];
@@ -322,7 +339,7 @@ export class HandwritingController {
       const end = inside ? next : boundaryPoint(previous, next, fragment.box);
       const current = this.#strokes.get(unit) ?? [];
       if (!eraser && points.length && end.x === previous.x && end.y === previous.y && end.pressure === previous.pressure) { if (!inside) finish(); return; }
-      const updated = eraser ? current.filter(s => !sameFragment(s.fragment, fragment) || !touches(s, previous, end)) : [...original, { fragment, nib, color, smoothing: pen.smoothing, points: points = [...points, end] }];
+      const updated = eraser ? current.filter(s => s.fragment.pageNumber !== fragment.pageNumber || !touches(s, previous, end)) : [...original, { fragment, nib, color, smoothing: pen.smoothing, points: points = [...points, end] }];
       if (!eraser || updated.length !== current.length) {
         if (!remembered) { this.#remember(unit, original); remembered = true; }
         this.#change(unit, updated, !eraser && points.length > 1);

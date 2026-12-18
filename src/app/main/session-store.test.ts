@@ -351,7 +351,10 @@ describe("session cover preview", () => {
     expect(await store.covers.get(request)).toEqual({ ink: null, thumb: null });
     const thumb = png();
     expect(await store.covers.saveThumb({ ...request, bytes: thumb })).toBe(true);
-    const ink = await store.covers.saveInk(request);
+    const stroke = request.strokes[0]!;
+    const ink = await store.covers.saveInk({ ...request, strokes: [stroke,
+      { ...stroke, fragment: { ...stroke.fragment, pageNumber: 2, width: 800, height: 600 } }] });
+    expect(ink.strokes).toHaveLength(2);
     expect(ink.revision).toBe(1);
     const reopened = new SessionStore(appPaths(root), subjects);
     expect(await reopened.covers.get(request)).toEqual({ ink, thumb });
@@ -368,7 +371,8 @@ describe("session cover preview", () => {
     const stroke = request.strokes[0]!;
     for (const bad of [
       { ...request, subjectId: "../other" }, { ...request, pageWidth: Infinity }, { ...request, rotation: 45 },
-      { ...request, strokes: [{ ...stroke, fragment: { ...stroke.fragment, pageNumber: 2 } }] },
+      { ...request, strokes: [{ ...stroke, fragment: { ...stroke.fragment, pageNumber: 0 } }] },
+      { ...request, pageWidth: 601 }, { ...request, pageHeight: 801 },
       { ...request, strokes: [{ ...stroke, fragment: { ...stroke.fragment, unitId: "question" } }] },
       { ...request, strokes: [{ ...stroke, fragment: { ...stroke.fragment, box: [0, 0, 0.5, 0.5] } }] },
       { ...request, strokes: [{ ...stroke, points: [{ x: 2, y: 0.5 }] }] },

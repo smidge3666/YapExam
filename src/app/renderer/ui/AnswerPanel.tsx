@@ -354,7 +354,7 @@ export function GradeItems({ items, language }: { items: import("@shared/analysi
   </section>;
 }
 
-type InkAttempt = { inkRevision: number | null; expectedRevision: number; grade: boolean; phase: "draw" | "confirm" | "exporting" | "saving" | "grading" };
+type InkAttempt = { inkRevision: number | null; expectedRevision: number; grade: boolean; phase: "confirm" | "exporting" | "saving" | "grading" };
 export type SavedAnswerView = { revision: number; text: string; inputBasis?: "handwriting" | "choice"; choiceRevision?: string; imageBase64?: string };
 
 /** A pending change or a stale revision must never borrow the previous mark. */
@@ -401,7 +401,7 @@ export function inkPreviewUrl(bytes: ArrayBuffer): string {
   return "data:image/png;base64," + encodeBase64(new Uint8Array(bytes));
 }
 
-export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, onNavigateSaveFailed, onReloadChoice, initialAnswerRevision, sessionVoice, voiceFresh = false, onVoiceFreshChange }: {
+export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, onNavigateSaveFailed, onReloadChoice, sessionVoice, voiceFresh = false, onVoiceFreshChange }: {
   address: AnswerAddress; unit: GradableUnit; hasFormatter: boolean; visionBlocksNormalize: boolean;
   policyKey: string; policyLanguage: string | null; close(): void; ref?: Ref<PanelHandle>; grading: GradingView; onBusyChange?: (busy: boolean) => void;
   handwriting?: HandwritingController;
@@ -410,7 +410,6 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   onNavigateSaveFailed?: (after: () => void) => void;
   onReloadChoice?: () => Promise<void | readonly GradableUnit[]>;
   /** A fresh paper-level answer index admits the first stroke before the selected composer loads. */
-  initialAnswerRevision?: number;
   sessionVoice?: SessionVoiceController;
   voiceFresh?: boolean;
   onVoiceFreshChange?: (unitId: string, fresh: boolean) => void;
@@ -437,11 +436,11 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const [inkError, setInkError] = useState<string | null>(null);
   const cancelReading = useCallback(() => {
     const attempt = inkAttempt.current;
-    if (!attempt || (attempt.phase !== "draw" && attempt.phase !== "confirm" && attempt.phase !== "exporting")) return;
+    if (!attempt || (attempt.phase !== "confirm" && attempt.phase !== "exporting")) return;
     inkAttempt.current = null;
     setInkPhase(null);
   }, []);
-  const inkRevision = handwriting?.revision(address.unitId);
+  const inkRevision = handwriting?.submissionRevision(address.unitId);
   useLayoutEffect(() => {
     const attempt = inkAttempt.current;
     if (attempt && attempt.inkRevision !== null && attempt.inkRevision !== inkRevision) cancelReading();
@@ -614,8 +613,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     else setDiscard({ after });
   }, [hasText, discard, cancelReading]);
   const requestNavigate = useCallback((after: () => void, options?: { drawSwitch?: boolean }) => {
-    // Drawing admission must commit selection synchronously; a rejected stroke
-    // must never schedule a delayed selection.
+    // A busy composer skips the switch. Paper drawing proceeds independently.
     if (options?.drawSwitch) {
       if (sessionVoice?.isStreaming || capturePhase.current !== "idle" || lock.current || discard ||
           pendingNavRef.current || inkAttempt.current?.phase === "saving" || drafts?.hasErrorFor(address)) return;
@@ -694,7 +692,6 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       });
     } finally { lock.current = false; if (live.current) setOperation(null); }
   };
-  const writing = handwriting?.enabled;
   const pendingChoice = drafts?.pendingChoice(address);
   const letter = pendingChoice ? pendingChoice.latest : saved?.inputBasis === "choice" ? saved.text : "";
   const choices = unit.choice ? availableChoices(unit.choice) : [];
@@ -702,7 +699,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   useLayoutEffect(() => { gradingRunning.current = grading.running; }, [grading.running]);
   const priorWritten = !!saved && saved.inputBasis !== "choice";
   const canSaveChoice = () => !!unit.choice && !!unit.structureRevision && !!drafts && orbReady() &&
-    !writing && !pendingChoice?.error;
+    !pendingChoice?.error;
   const canChoose = () => canSaveChoice() && !priorWritten;
   const choose = (choice: Choice | null) => {
     if (!canSaveChoice() || !drafts || !unit.structureRevision || (choice !== null && (priorWritten || !choices.includes(choice))) ||
@@ -724,7 +721,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const choiceHost = useRef<HTMLElement>(null);
   const choiceKeys = useRef({ choose, reserved });
   useLayoutEffect(() => { choiceKeys.current = { choose, reserved }; }, [choose, reserved]);
-  const enableChoiceKeys = !!unit.choice && !isMobile() && !writing;
+  const enableChoiceKeys = !!unit.choice && !isMobile();
   useEffect(() => {
     if (!enableChoiceKeys) return;
     const keydown = (event: KeyboardEvent) => {
@@ -837,23 +834,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     return handwriting.registerEditAdmission(unitId => !unit.choice && unitId === address.unitId && draftLoaded && !lock.current && !discard && !pendingNavRef.current &&
       capturePhase.current === "idle" && !inkAttempt.current);
   }, [handwriting, address, draftLoaded, discard, unit.choice]);
-  useLayoutEffect(() => {
-    if (!handwriting) return;
-    return handwriting.registerPenAdmission(unitId => {
-      if (unitId !== address.unitId || !draftLoaded || lock.current || discard || pendingNavRef.current || capturePhase.current !== "idle") return false;
-      const revision = loaded ? saved?.revision ?? 0 : initialAnswerRevision;
-      if (revision === undefined) return false;
-      const pending = inkAttempt.current;
-      if (pending) return false;
-      if (revision === 0 || handwriting.allowsReplacement(unitId, revision)) return true;
-      inkAttempt.current = { inkRevision: null, expectedRevision: revision, grade: false, phase: "draw" };
-      setInkError(null); setInkPhase("draw");
-      return false;
-    });
-  }, [handwriting, address, loaded, draftLoaded, saved, discard, initialAnswerRevision]);
-
   const inkCurrent = (attempt: InkAttempt) => live.current && inkAttempt.current === attempt &&
-    (attempt.inkRevision === null || handwriting?.revision(address.unitId) === attempt.inkRevision);
+    (attempt.inkRevision === null || handwriting?.submissionRevision(address.unitId) === attempt.inkRevision);
   const finishInk = (attempt: InkAttempt) => {
     if (inkAttempt.current !== attempt) return;
     inkAttempt.current = null; setInkPhase(null);
@@ -864,7 +846,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     try {
       if (drafts && !await drafts.flush(address)) return;
       if (!inkCurrent(attempt)) return;
-      const submittedDraftRevision = drafts?.peek(address)?.revision;
+      const sheetRevision = handwriting?.revision(address.unitId);
+      const submittedDraftRevision = handwriting?.draftStrokes(address.unitId).length ? drafts?.peek(address)?.revision : undefined;
       const result = await api["handwriting:save"]({ ...address, submissionId: crypto.randomUUID(), expectedRevision: attempt.expectedRevision, pngBytes,
         ...(submittedDraftRevision !== undefined ? { submittedDraftRevision } : {}) });
       if (!live.current || inkAttempt.current !== attempt) return;
@@ -875,7 +858,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       setSaved({ revision: result.value.revision, text: "", inputBasis: "handwriting", imageBase64: inkPreviewUrl(pngBytes).slice("data:image/png;base64,".length) });
       sessionVoice?.clearPipeline(address.unitId);
       if (attempt.inkRevision !== null && (!drafts || submittedDraftRevision !== undefined && result.value.draftRevision !== undefined &&
-          drafts.submitted(address, submittedDraftRevision, result.value.draftRevision, "ink"))) handwriting?.clear(address.unitId, attempt.inkRevision);
+          drafts.submitted(address, submittedDraftRevision, result.value.draftRevision, "ink"))) handwriting?.clear(address.unitId, sheetRevision);
       grading.refresh();
       if (attempt.grade) {
         attempt.phase = "grading"; setInkPhase("grading");
@@ -896,8 +879,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   };
   const readInk = (grade: boolean) => {
     if (!handwriting?.hasInk(address.unitId) || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current || capture.phase !== "idle" || (grade && (gradeBlocked || !grading.enabled || grading.running))) return;
-    const needsConsent = !!saved && !handwriting.allowsReplacement(address.unitId, saved.revision);
-    const attempt: InkAttempt = { inkRevision: handwriting.revision(address.unitId), expectedRevision: saved?.revision ?? 0, grade, phase: needsConsent ? "confirm" : "exporting" };
+    const needsConsent = !!saved;
+    const attempt: InkAttempt = { inkRevision: handwriting.submissionRevision(address.unitId), expectedRevision: saved?.revision ?? 0, grade, phase: needsConsent ? "confirm" : "exporting" };
     inkAttempt.current = attempt; setInkError(null);
     if (needsConsent) setInkPhase("confirm");
     else void submitInk(attempt);
@@ -1072,7 +1055,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         <button type="button" className="primary-button" disabled={busy || !loaded || !draftLoaded || gradeBlocked || !grading.enabled || grading.running} onClick={() => void readInk(true)}>{h.grade}</button>
         <button type="button" className="secondary-button" disabled={busy || !loaded || !draftLoaded} onClick={() => void readInk(false)}>{h.saveOnly}</button>
       </div>}
-      {(inkPhase === "draw" || inkPhase === "confirm") && createPortal(<div className="modal-backdrop"><div className="modal small-modal handwriting-replace-dialog" role="alertdialog" aria-modal="true" aria-labelledby="handwriting-replace-title" aria-describedby="handwriting-replace-message" onKeyDown={event => {
+      {inkPhase === "confirm" && createPortal(<div className="modal-backdrop"><div className="modal small-modal handwriting-replace-dialog" role="alertdialog" aria-modal="true" aria-labelledby="handwriting-replace-title" aria-describedby="handwriting-replace-message" onKeyDown={event => {
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelReading(); }
         if (event.key === "Tab") {
           const buttons = [...event.currentTarget.querySelectorAll("button:not(:disabled)")];
@@ -1082,19 +1065,17 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         }
       }}>
         <div className="modal-header"><h2 id="handwriting-replace-title">{h.replaceTitle}</h2></div>
-        <p className="handwriting-replace-message" id="handwriting-replace-message">{inkPhase === "draw" ? h.drawReplaceMessage : h.replaceMessage}</p>
+        <p className="handwriting-replace-message" id="handwriting-replace-message">{h.replaceMessage}</p>
         <div className="modal-actions">
           <button type="button" className="secondary-button" data-mobile-back autoFocus onClick={cancelReading}>{h.cancel}</button>
           <button type="button" className="primary-button" disabled={!loaded} onClick={() => {
             const attempt = inkAttempt.current;
             if (!attempt || !saved || saved.revision !== attempt.expectedRevision || !handwriting) { cancelReading(); return; }
-            handwriting.allowReplacement(address.unitId, saved.revision);
-            if (attempt.phase === "draw") finishInk(attempt);
-            else if (attempt.phase === "confirm") void submitInk(attempt);
-          }}>{inkPhase === "draw" ? h.continueDrawing : inkAttempt.current?.grade ? h.replaceGrade : h.replaceSave}</button>
+            if (attempt.phase === "confirm") void submitInk(attempt);
+          }}>{inkAttempt.current?.grade ? h.replaceGrade : h.replaceSave}</button>
         </div>
       </div></div>, document.body)}
-      {inkPhase && inkPhase !== "confirm" && inkPhase !== "draw" && <div className="answer-actions handwriting-actions" role="status">
+      {inkPhase && inkPhase !== "confirm" && <div className="answer-actions handwriting-actions" role="status">
         <span>{inkPhase === "exporting" ? (currentAppLanguage() === "ms" ? "Menyediakan imej…" : "Preparing image…") : inkPhase === "saving" ? h.saving : h.grading}</span>
         {inkPhase === "exporting" && <button type="button" className="secondary-button" onClick={cancelReading}>{h.cancel}</button>}
       </div>}

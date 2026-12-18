@@ -25,16 +25,15 @@ function fixture() {
 }
 
 describe("cover ink", () => {
-  it.each([false, true])("admits Page 1 background pointers and gives question boxes priority (mobile=%s)", async mobile => {
+  it.each([false, true])("draws on all pages even when written selection declines or a choice is hit (mobile=%s)", async mobile => {
     const { open } = fixture();
-    const cover = open(), answers = new HandwritingController();
-    cover.drawing.setEnabled(true); answers.setEnabled(true);
+    const cover = open();
+    cover.drawing.setEnabled(true);
     const box: OverlayBox = { id: "box", unitId: "1a", box: [.1, .2, .3, .4], questionMarks: null, schemeMaxMarks: null, sectionTag: "", mark: null, drift: [] };
     let selectedUnitId: string | null = null;
     const boxes = new Map<number, readonly OverlayBox[]>();
     let accept = true;
     const select = vi.fn((unit: string) => { if (!accept) return false; selectedUnitId = unit; return true; });
-    const onTarget = vi.fn();
     // Exercise the actual native listener with a minimal page/box DOM stand-in.
     // No painted page is returned by querySelector: this test covers admission,
     // not the independent SVG rendering implementation.
@@ -76,62 +75,58 @@ describe("cover ink", () => {
     vi.stubGlobal("document", { activeElement: null, documentElement: { dataset: { mobile: String(mobile) } } });
     vi.stubGlobal("requestAnimationFrame", () => 1);
     vi.stubGlobal("cancelAnimationFrame", () => {});
-    const binding = bindPaperHandwriting(host, [page, { ...page, pageNumber: 2 }], answers, () => ({ selectedUnitId, boxes }), select, false, cover, onTarget);
+    const binding = bindPaperHandwriting(host, [page, { ...page, pageNumber: 2 }], cover, () => ({ selectedUnitId, boxes }), select);
     try {
       hit(background, .2, .3); // Hydration has not completed.
       expect(cover.drawing.hasAnyInk()).toBe(false);
       await cover.load();
       hit(otherPage, .2, .3);
-      expect(cover.drawing.hasAnyInk()).toBe(false);
-      hit(background, .2, .3, mobile ? "pen" : "mouse"); // Pen does not require Finger draw.
-      expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(1);
-      expect(answers.hasAnyInk()).toBe(false);
+      expect(cover.geometry).toEqual(page);
+      hit(background, .2, .3, mobile ? "pen" : "mouse");
       boxes.set(1, [box]); binding.refresh();
-      hit(background, .2, .3); // A region without an interactive hit still blocks cover ink.
-      expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(1);
-      accept = false; hit(question, .2, .3); // Rejected selection must not fall back to cover.
-      expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(1);
-      expect(answers.hasAnyInk()).toBe(false);
+      accept = false; hit(question, .2, .3);
+      expect(select).toHaveBeenCalledWith("1a");
+      expect(selectedUnitId).toBeNull();
       accept = true; hit(question, .2, .3);
-      expect(answers.draftStrokes(box.unitId)).toHaveLength(1);
-      expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(1);
-      hit(background, .7, .8); // Page 1 is still drawable outside the question.
-      expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(2);
-      expect(onTarget.mock.calls.map(([target]) => target)).toEqual(["cover", "question", "cover"]);
+      expect(selectedUnitId).toBe("1a");
+      boxes.set(1, [{ ...box, unitId: "mcq", isChoice: true }]);
+      hit(question, .2, .3);
+      expect(select).toHaveBeenCalledTimes(2);
+      expect(cover.drawing.strokes().every(s => s.fragment.unitId === COVER_UNIT_ID)).toBe(true);
+      expect(cover.drawing.strokes()).toHaveLength(5);
+      cover.clearPage(1);
+      expect(cover.drawing.strokes().map(s => s.fragment.pageNumber)).toEqual([2]);
+      cover.drawing.undo(COVER_UNIT_ID);
+      expect(cover.drawing.strokes()).toHaveLength(5);
       if (mobile) {
         hit(background, .7, .8, "touch");
-        expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(2);
+        expect(cover.drawing.strokes()).toHaveLength(5);
         cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
-        answers.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
-        hit(background, .7, .8, "touch");
         hit(otherPage, .7, .8, "touch");
+        boxes.set(1, [box]);
         selectedUnitId = null;
         hit(question, .2, .3, "touch");
-        expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(3);
-        expect(answers.draftStrokes(box.unitId)).toHaveLength(1);
-        selectedUnitId = box.unitId;
-        hit(question, .2, .3, "touch");
-        expect(answers.draftStrokes(box.unitId)).toHaveLength(2);
-
+        expect(selectedUnitId).toBeNull();
+        expect(cover.drawing.strokes()).toHaveLength(7);
         binding.dispose();
-        const coverOnly = bindPaperHandwriting(host, [page], undefined, () => ({ selectedUnitId: null, boxes: new Map() }), select, false, cover);
+        const coverOnly = bindPaperHandwriting(host, [page], cover, () => ({ selectedUnitId: null, boxes: new Map() }), select);
         try {
           hit(background, .9, .9, "touch");
-          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(4);
+          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(8);
           pointer("pointerdown", background, .8, .1, "touch");
           pointer("pointermove", background, .85, .15, "touch");
           pointer("pointerdown", background, .9, .2, "touch", 2);
           pointer("pointerup", background, .8, .1, "touch");
           pointer("pointerup", background, .9, .2, "touch", 2);
-          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(4);
+          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(8);
           pointer("pointerdown", background, .8, .1, "touch");
           cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: false });
           pointer("pointerup", background, .8, .1, "touch");
-          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(4);
+          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(8);
           cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
           cover.drawing.setTool("eraser");
           hit(background, .9, .9, "touch");
-          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(3);
+          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(7);
         } finally { coverOnly.dispose(); }
       }
     } finally {

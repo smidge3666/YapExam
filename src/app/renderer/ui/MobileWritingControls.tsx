@@ -2,10 +2,9 @@ import type { PenPreferences } from "./pen-preferences.js";
 
 const SIZES = [1, 3, 6, 9, 12] as const;
 
-export function MobileWritingControls({ ms, tool, target, canUndo, hasInk, sheetAvailable, sheetOpen, preferences, setTool, undo, clear, updatePen, toggleSheet }: {
+export function MobileWritingControls({ ms, tool, canUndo, hasInk, sheetAvailable, sheetOpen, preferences, setTool, undo, clear, updatePen, toggleSheet }: {
   ms: boolean;
   tool?: "pen" | "eraser";
-  target: string;
   canUndo: boolean;
   hasInk: boolean;
   sheetAvailable: boolean;
@@ -30,7 +29,7 @@ export function MobileWritingControls({ ms, tool, target, canUndo, hasInk, sheet
   return <>
     <div className="mobile-writing-group" role="group" aria-label={ms ? "Alat" : "Tools"}>
       <button type="button" className="secondary-button mobile-writing-icon" aria-label={labels.pen} title={labels.pen} aria-pressed={tool === "pen"} onClick={() => setTool("pen")}>{icon(<><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></>)}</button>
-      <button type="button" className="secondary-button mobile-writing-icon" aria-label={labels.eraser} title={labels.eraser} aria-pressed={tool === "eraser"} disabled={!target} onClick={() => setTool("eraser")}>{icon(<><path d="m5 16-2-2a2 2 0 0 1 0-3l8-8a2 2 0 0 1 3 0l7 7a2 2 0 0 1 0 3l-7 7H9Z"/><path d="m8 6 10 10M14 20h8"/></>)}</button>
+      <button type="button" className="secondary-button mobile-writing-icon" aria-label={labels.eraser} title={labels.eraser} aria-pressed={tool === "eraser"} onClick={() => setTool("eraser")}>{icon(<><path d="m5 16-2-2a2 2 0 0 1 0-3l8-8a2 2 0 0 1 3 0l7 7a2 2 0 0 1 0 3l-7 7H9Z"/><path d="m8 6 10 10M14 20h8"/></>)}</button>
       <button type="button" className="secondary-button mobile-writing-icon" aria-label={labels.undo} title={labels.undo} disabled={!canUndo} onClick={undo}>{icon(<><path d="M9 7 4 12l5 5"/><path d="M4 12h11a5 5 0 0 1 5 5"/></>)}</button>
       <button type="button" className="secondary-button mobile-writing-icon" aria-label={labels.clear} title={labels.clear} disabled={!hasInk} onClick={clear}>{icon(<><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></>)}</button>
     </div>

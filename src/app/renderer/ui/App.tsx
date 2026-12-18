@@ -2181,9 +2181,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   }), [drafts, handwriting, session.subjectId, session.id, runId]);
   useLayoutEffect(() => drafts.subscribeSync((unitId, value, kind) => {
     if (kind === "hydrated") {
-      handwriting.syncDraft(unitId, value.ink);
+      handwriting.syncDraft(unitId, value.ink.filter(s => s.fragment.pageNumber === 0));
     } else if (kind === "structure_changed") {
-      handwriting.restoreDraft(unitId, value.ink, handwriting.revision(unitId));
+      handwriting.restoreDraft(unitId, value.ink.filter(s => s.fragment.pageNumber === 0), handwriting.revision(unitId));
     }
   }), [drafts, handwriting]);
   useEffect(() => {
@@ -2271,27 +2271,11 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const currentAnswerAddress = useRef(answerAddress);
   useLayoutEffect(() => { currentAnswerAddress.current = answerAddress; }, [answerAddress]);
   const [savedAnswer, setSavedAnswer] = useState<(SavedAnswerView & { address: AnswerAddress }) | null>(null);
-  const [answerIndex, setAnswerIndex] = useState<{ runId: string; revisions: ReadonlyMap<string, number> } | null>(null);
-  useEffect(() => {
-    if (!runId) { setAnswerIndex(null); return; }
-    let active = true;
-    void window.harness["answer:listAnswered"]({ subjectId: session.subjectId, sessionId: session.id, runId }).then(result => {
-      if (active && result.ok) setAnswerIndex(previous => {
-        const revisions = new Map(result.value.map(row => [row.unitId, row.revision]));
-        if (previous?.runId === runId) for (const [unitId, revision] of previous.revisions)
-          revisions.set(unitId, Math.max(revision, revisions.get(unitId) ?? 0));
-        return { runId, revisions };
-      });
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [session.subjectId, session.id, runId]);
   const onSavedChange = useCallback((address: AnswerAddress, saved: SavedAnswerView | null) => {
     if (address !== currentAnswerAddress.current) return;
     setSavedAnswer(previous => saved
       ? previous?.address === address && previous.revision > saved.revision ? previous : { address, ...saved }
       : previous?.address === address ? previous : null);
-    if (saved) setAnswerIndex(index => index?.runId === address.runId
-      ? { runId: index.runId, revisions: new Map(index.revisions).set(address.unitId, Math.max(saved.revision, index.revisions.get(address.unitId) ?? 0)) } : index);
   }, []);
   const selectedSavedAnswer = savedAnswer?.address === answerAddress ? savedAnswer : null;
   const pendingChoice = answerAddress && drafts.pendingChoice(answerAddress);
@@ -2364,9 +2348,6 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const sessionVoice = useMemo(() => runId ? new SessionVoiceController(
     { subjectId: session.subjectId, sessionId: session.id, runId }, window.harness, {
       onUnitSaved: (unitId, revision, finalText) => {
-        setAnswerIndex(index => ({
-          runId, revisions: new Map(index?.runId === runId ? index.revisions : []).set(unitId, Math.max(revision, index?.runId === runId ? index.revisions.get(unitId) ?? 0 : 0)),
-        }));
         const current = currentAnswerAddress.current;
         if (current?.runId === runId && current.unitId === unitId) {
           setSavedAnswer(previous => previous?.address === current && previous.revision > revision
@@ -2691,25 +2672,19 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         else select();
       },
       onDrawSelect: unitId => {
-        if (structureBlocked || !analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId && !unit.structureReview)) return false;
+        if (structureBlocked || sessionVoice?.isStreaming || answerBusy || !analysis.units.some(unit =>
+          unit.runId === runId && unit.unitId === unitId && !unit.structureReview && !unit.choice)) return false;
         if (unitId === selectedUnit) return true;
         let switched = false;
         flushSync(() => {
-          const select = () => {
-            // A drawing gesture changes modality: finish the outgoing take
-            // rather than recording over the first stroke in the new unit.
-            heldVoice.current = null;
-            if (sessionVoice?.isStreaming) void sessionVoice.stopStreaming("commit", "release");
-            switched = true; setSelection({ runId, unitId });
-          };
-          if (sessionVoice?.isStreaming) select();
-          else if (answerPanel.current) answerPanel.current.requestNavigate(select, { drawSwitch: true });
+          const select = () => { switched = true; setSelection({ runId, unitId }); };
+          if (answerPanel.current) answerPanel.current.requestNavigate(select, { drawSwitch: true });
           else select();
         });
         return switched;
       },
     };
-  }, [hidden, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress, sessionVoice, session.subjectId, session.id, handwriting]);
+  }, [hidden, answerBusy, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress, sessionVoice, session.subjectId, session.id, handwriting]);
 
   return <div className="question-paper-page" onClickCapture={event => {
     // Pointer use should not leave a paper control primed for the next shortcut.
@@ -2781,7 +2756,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           overlay={overlay}
           audioOrb={isMobile() && selected?.choice && answerAddress ? navigate =>
             <ChoiceOrb key={runId} choice={selected.choice!} disabled={!!selected.structureReview || leaving || !!removingSlot || settingsOpen ||
-              !!contextReview || !!coverLoss || !!checkingSlot || !!draftDeparture || !!draftInvalidate || handwriting.enabled || !!removeTarget ||
+              !!contextReview || !!coverLoss || !!checkingSlot || !!draftDeparture || !!draftInvalidate || !!removeTarget ||
               (narrowMobile && !!paperPanel) || sessionMenuOpen}
               feedback={choiceFeedback(savedChoiceGrade(grading.state?.rows, selected, selectedSavedAnswer, !!pendingChoice))}
               value={pendingChoice ? pendingChoice.latest :
@@ -2882,11 +2857,10 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             </>}
           composer={answerAddress && selected ? selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel ref={answerPanel} key={JSON.stringify([answerAddress, draftUnitRevision(selected)])}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
-            policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
+            policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={selected?.choice ? undefined : handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
             sessionVoice={sessionVoice} voiceFresh={freshUnits.current.has(answerAddress.unitId)} onVoiceFreshChange={onVoiceFreshChange}
             onReloadChoice={analysis.refreshUnits}
-            onNavigateSaveFailed={after => setDraftDeparture({ after, retry: () => answerPanel.current?.requestNavigate(after) })}
-            initialAnswerRevision={answerIndex?.runId === runId ? answerIndex.revisions.get(answerAddress.unitId) ?? 0 : undefined} />
+            onNavigateSaveFailed={after => setDraftDeparture({ after, retry: () => answerPanel.current?.requestNavigate(after) })} />
             : null}
         />
       </div>
