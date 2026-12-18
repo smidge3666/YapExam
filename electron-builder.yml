@@ -11,7 +11,8 @@ extraResources:
   - from: resources
     to: app-resources
 linux:
-  icon: src/app/renderer/public/icon.png
+  icon: packaging/icons
+  syncDesktopName: true
   category: Education
   maintainer: smidge3666 <smidge3666@users.noreply.github.com>
   synopsis: Desktop exam practice with verbal answers and AI-assisted grading
