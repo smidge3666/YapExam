@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { answerSheetFragment, boundaryPoint, exportInk, HandwritingController, insideBox, paintInk, pressureWidth, type InkFragment, type InkPoint } from "./handwriting.js";
 
-import { visiblePaperInk } from "./paper-handwriting.js";
+import { captureUnitStrokes } from "./paper-handwriting.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences } from "./pen-preferences.js";
 import { TouchInkGuard } from "./touch-ink.js";
@@ -24,39 +24,61 @@ async function decode(bytes: ArrayBuffer) {
 }
 
 describe("paper handwriting", () => {
-  it("restores all surfaces while shared stimulus ink follows only its selected owner", () => {
-    const store = new HandwritingController(); store.setEnabled(true);
-    const question = { ...fragment("a", 1), sourceId: "q" };
-    const detached = { ...fragment("a", 2), sourceId: "detached", trimTrailing: true };
-    const sharedA = { ...fragment("a", 3), sourceId: "shared" };
-    const sharedB = { ...sharedA, unitId: "b" };
-    for (const region of [question, detached, sharedA, sharedB]) dot(store, region, { x: .2, y: .3 });
-    dot(store, answerSheetFragment("a"), { x: .2, y: .3 });
-    const restored = new HandwritingController();
-    for (const unit of ["a", "b"]) expect(restored.syncDraft(unit, structuredClone(store.draftStrokes(unit)))).toBe(true);
-    const box = (r: InkFragment, extra: Partial<OverlayBox> = {}): OverlayBox => ({
-      id: r.sourceId!, unitId: r.unitId, sourceId: r.sourceId, box: r.box, questionMarks: null,
-      schemeMaxMarks: null, sectionTag: "", mark: null, drift: [], ...extra,
-    });
-    const boxes = new Map<number, OverlayBox[]>([
-      [1, [box(question)]], [2, [box(detached, { isAnswerSpace: true })]],
-      [3, [box(sharedA, { stimulusUnitIds: ["a", "b"] })]],
-    ]);
-    const visible = (selectedUnitId: string) => visiblePaperInk(restored.strokes(), { selectedUnitId, boxes }).map(s => [s.fragment.pageNumber, s.fragment.unitId]);
-    expect(visible("a")).toEqual([[1, "a"], [2, "a"], [3, "a"]]);
-    expect(visible("b")).toEqual([[1, "a"], [2, "a"], [3, "b"]]);
-    expect(visible("a")).toEqual([[1, "a"], [2, "a"], [3, "a"]]);
-    expect(restored.draftStrokes("a")).toEqual(store.draftStrokes("a"));
-    expect(restored.draftStrokes("b")).toEqual(store.draftStrokes("b"));
+  const region = (unitId: string, box: InkFragment["box"], extra: Partial<OverlayBox> = {}): OverlayBox => ({
+    id: unitId, unitId, box, questionMarks: null, schemeMaxMarks: null, sectionTag: "", mark: null, drift: [], ...extra,
+  });
+  it("captures starts, spillover and margin letters while competing with written and choice neighbors", () => {
+    const boxes = new Map([[1, [region("a", [.3,.2,.4,.1]), region("b", [.3,.4,.4,.1]),
+      region("c", [.3,.6,.4,.1], { isChoice: true })]]]);
+    const line = (x: number, y: number, end = y) => ({ fragment: fragment("paper", 1, [0,0,1,1]), points: [{ x, y }, { x, y: end }] });
+    const strokes = [line(.4,.25,.65), line(.1,.25), line(.2,.38), line(.2,.58), line(.4,.65), line(.4,.95), line(.01,.25), line(.2,.38,.22)];
+    const starts = (id: string) => captureUnitStrokes(id, strokes, boxes).map(s => s.points[0]);
+    expect(starts("a")).toEqual([strokes[0]!.points[0], strokes[1]!.points[0], strokes[7]!.points[0]]);
+    expect(starts("b")).toEqual([strokes[2]!.points[0]]);
+    expect(starts("c")).toEqual([]);
+    const review = region("", [.3,.33,.4,.05], { reviewRegion: { slot: "question", fragmentId: "r",
+      pageKey: "q:01", box: [.3,.33,.4,.05], candidateUnitIds: [], reason: "unresolved" } });
+    expect(captureUnitStrokes("a", [line(.2,.34)], new Map([[1, [boxes.get(1)![0]!, review]]]))).toEqual([]);
+    const shared = region("", [.3,.2,.4,.1], { stimulusUnitIds: ["a","b"], sourceId: "figure" });
+    expect(captureUnitStrokes("b", [strokes[0]!], new Map([[1, [boxes.get(1)![0]!, shared]]]))[0]?.fragment.sourceId).toBe("figure");
   });
 
-  it("preserves undo and replacement consent when hydration returns equivalent reordered strokes", () => {
+  it("keeps a long stroke starting just below the box even when its center is far outside", () => {
+    const boxes = new Map([[1, [region("a", [.3, .2, .4, .1])]]]);
+    const stroke = { fragment: fragment("paper", 1, [0,0,1,1]), points: [{ x: .4, y: .305 }, { x: .4, y: .85 }] };
+    expect(captureUnitStrokes("a", [stroke], boxes).map(s => s.points)).toEqual([stroke.points]);
+  });
+
+  it("compares horizontal and vertical gaps in actual portrait page units", () => {
+    const boxes = new Map([[1, [region("right", [.6, .4, .2, .2]), region("below", [.4, .59, .2, .2])]]]);
+    const stroke = { fragment: fragment("paper", 1, [0,0,1,1]), points: [{ x: .5, y: .5 }] };
+    // On a 600 by 800 page, the gap to the right is 60 and the gap below is 72.
+    expect(captureUnitStrokes("right", [stroke], boxes)).toHaveLength(1);
+    expect(captureUnitStrokes("below", [stroke], boxes)).toEqual([]);
+  });
+
+  it("exports margin and spillover ink without a neighboring answer inside the expanded crop", async () => {
+    const strokes = [
+      { fragment: fragment("a"), points: [{ x: .2, y: .3 }, { x: .6, y: .3 }], color: "#ff0000" },
+      { fragment: fragment("a"), points: [{ x: .02, y: .3 }], color: "#0000ff" },
+      { fragment: fragment("b"), points: [{ x: .5, y: .4 }], color: "#00ff00" },
+    ];
+    const { width, pixels } = await decode(await exportInk(strokes, "a", source, factory));
+    expect(width).toBeGreaterThan(.58 * 1536);
+    const colors = new Set<number>();
+    for (let i = 0; i < pixels.length; i += 4) {
+      for (const channel of [0,1,2]) if (pixels[i+channel]! > 230 && pixels[i+(channel+1)%3]! < 30 && pixels[i+(channel+2)%3]! < 30)
+        colors.add(channel);
+    }
+    expect(colors).toEqual(new Set([0,2]));
+  });
+
+  it("preserves undo when hydration returns equivalent reordered strokes", () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const region = fragment("a");
     const gesture = store.begin(region, { x: .2, y: .3 })!;
     gesture.move({ x: .25, y: .35 });
     gesture.finish();
-    store.allowReplacement("a", 7);
     const revision = store.revision("a");
     const current = store.draftStrokes("a");
     const reordered = current.map(s => ({
@@ -71,14 +93,12 @@ describe("paper handwriting", () => {
     expect(store.syncDraft("a", reordered)).toBe(true);
     expect(store.draftStrokes("a")).toBe(current);
     expect(store.canUndo("a")).toBe(true);
-    expect(store.allowsReplacement("a", 7)).toBe(true);
     expect(store.revision("a")).toBe(revision);
     const changed = reordered.map(s => ({ ...s, points: s.points.map(p => ({ ...p, pressure: .8 })) }));
     expect(store.syncDraft("a", changed)).toBe(true);
     expect(store.draftStrokes("a")).toBe(changed);
     expect(store.revision("a")).toBe(revision + 1);
     expect(store.canUndo("a")).toBe(false);
-    expect(store.allowsReplacement("a", 7)).toBe(false);
   });
 
   it("batches UI notifications while preserving ink revisions and live notifications", () => {
@@ -115,24 +135,32 @@ describe("paper handwriting", () => {
     store.setEnabled(false); expect(store.hasInk("1(a)")).toBe(true);
   });
 
-  it("blocks rejected pen admission without history and scopes replacement consent by unit and answer revision", () => {
+  it("tracks captured revisions separately from sheet drafts and keeps paper after submission", async () => {
     const store = new HandwritingController(); store.setEnabled(true);
-    const a = fragment(), b = fragment("1(b)");
-    const unregister = store.registerPenAdmission(unitId => store.allowsReplacement(unitId, 2));
-    expect(store.begin(a, { x: .2, y: .3 })).toBeNull();
-    expect(store.revision(a.unitId)).toBe(0);
-    expect(store.canUndo(a.unitId)).toBe(false);
-    store.allowReplacement(a.unitId, 2);
-    expect(store.allowsReplacement(a.unitId, 3)).toBe(false);
-    dot(store, a, { x: .2, y: .3 });
-    expect(store.begin(b, { x: .2, y: .3 })).toBeNull();
-    store.clearAll();
-    expect(store.allowsReplacement(a.unitId, 2)).toBe(false);
-    unregister();
-    dot(store, b, { x: .2, y: .3 });
+    const draft = vi.fn(); store.subscribeDraft(draft);
+    const first = store.submissionRevision("a");
+    const paper = [{ fragment: fragment("a"), points: [{ x: .2, y: .3 }] }];
+    store.setPaperCapture(paper);
+    expect(store.submissionRevision("a")).toBeGreaterThan(first);
+    expect(draft).not.toHaveBeenCalled();
+    expect(store.hasInk("a")).toBe(true);
+    expect(store.hasInk("b")).toBe(false);
+    dot(store, answerSheetFragment("a"), { x: .1, y: .2 });
+    const revision = store.submissionRevision("a");
+    store.setPaperCapture(structuredClone(paper));
+    expect(store.submissionRevision("a")).toBe(revision);
+    const exporter = vi.fn(async () => new ArrayBuffer(1));
+    store.registerExporter(exporter);
+    await store.exportPng("a");
+    expect(exporter).toHaveBeenCalledWith([...paper, ...store.draftStrokes("a")], "a");
+    store.clear("a", store.revision("a"));
+    expect(store.draftStrokes("a")).toEqual([]);
+    expect(store.hasInk("a")).toBe(true);
+    store.setPaperCapture([]);
+    expect(store.hasInk("a")).toBe(false);
   });
 
-  it("isolates erase, undo, and clear by question and confirmed fragment", () => {
+  it("isolates erase by page and undo and clear by unit", () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const a = fragment(), b = fragment("1(b)", 1), continuation = fragment("1(a)", 2);
     dot(store, a, { x: .2, y: .3 }); dot(store, b, { x: .2, y: .3 }); dot(store, continuation, { x: .2, y: .3 });
@@ -150,11 +178,11 @@ describe("paper handwriting", () => {
     store.clearAll(); expect(store.hasAnyInk()).toBe(false);
   });
 
-  it("clips even the pen nib to its originating box in rendered ink", () => {
+  it("allows the pen nib across a box edge in rendered ink", () => {
     const canvas = createCanvas(600, 800), ctx = canvas.getContext("2d");
     const box = fragment();
     paintInk(ctx as unknown as CanvasRenderingContext2D, [{ fragment: box, points: [{ x: .1, y: .3 }, { x: .1, y: .5 }] }], 600, 800);
-    expect(ctx.getImageData(59, 300, 1, 1).data[3]).toBe(0);
+    expect(ctx.getImageData(59, 300, 1, 1).data[3]).toBeGreaterThan(0);
     expect(ctx.getImageData(60, 300, 1, 1).data[3]).toBeGreaterThan(0);
   });
 
@@ -302,7 +330,7 @@ describe("paper handwriting", () => {
     expect(crossing.pressure).toBeCloseTo(.5);
   });
 
-  it("exports full source boxes with original colors, including printed content near the bottom and clipped ink", async () => {
+  it("exports full source boxes with original colors, including printed content near the bottom and padded ink", async () => {
     const store = new HandwritingController(); store.setEnabled(true);
     const box = fragment();
     store.setPenPreferences({ size: 12, color: "#cc2222", pressure: true, smoothing: 100, fingerDraw: false });
@@ -318,9 +346,9 @@ describe("paper handwriting", () => {
     }, factory);
     const { width, height, pixels } = await decode(bytes);
     const at = (x: number, y: number) => Array.from(pixels.slice((y * width + x) * 4, (y * width + x) * 4 + 4));
-    expect(at(154, 205)).toEqual([204, 34, 34, 255]);
-    expect(at(85, 785)).toEqual([0, 51, 204, 255]);
-    expect(width).toBe(461); expect(height).toBe(820);
+    expect(at(162, 213)).toEqual([204, 34, 34, 255]);
+    expect(at(93, 793)).toEqual([0, 51, 204, 255]);
+    expect(width).toBe(477); expect(height).toBe(836);
     let unrelatedGreen = false;
     for (let i = 0; i < pixels.length; i += 4) if (pixels[i] === 0 && pixels[i + 1] === 255 && pixels[i + 2] === 0) unrelatedGreen = true;
     expect(unrelatedGreen).toBe(false);

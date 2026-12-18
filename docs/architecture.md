@@ -38,7 +38,7 @@ userData/
       session.json
       question.pdf
       scheme.pdf
-      cover-ink.json            session-level Page-1 annotation
+      cover-ink.json            session-level ink on all question pages
       cover-thumb.png           disposable Page-1 display thumbnail
       cover-thumb.json          thumbnail source hash
       analysis-v5.sqlite        run, question, answer and grade documents
@@ -66,7 +66,9 @@ The viewer has separate analysis readers and presentation readers. The analysis 
 
 For detached analysis canvases only, the [build transform](../scripts/pdf-raster-scheduling.ts) selects the pinned PDF.js microtask scheduler while keeping display intent. The rasteriser yields to the event loop during long operator lists. Its existing silence watchdog still cancels and joins stalled tasks. Verify the transform and the no-frame Electron check when upgrading PDF.js.
 
-Page-1 cover ink is a bounded, revision-checked vector record tied to the question PDF hash, stored independently of the Analysis database. It is drawn only outside question-box hit targets and is never rasterised into model evidence, saved answers or Practice cards. Cover edits are debounced and pending writes are flushed with answer drafts on paper departure and application close. Replacing or removing the question PDF invalidates cover ink and thumbnails; session and subject deletion remove their files.
+The question PDF has one bounded, revision-checked vector record keyed by its hash outside the Analysis database. The header retains Page 1 geometry even when drawing starts on a later page. Each stroke records its own page and dimensions. A single SVG per marked page displays this ink without question clipping. Debounced writes flush on departure and close. Re-analysis and manual repairs change the regions used for capture without changing strokes. Replacing or removing the question PDF invalidates the drawings and thumbnails.
+
+The viewer derives the selected written unit’s ink from current evidence for explicit submission. Only the virtual Answer sheet (page 0) uses editable per-unit ink drafts. Legacy per-unit PDF strokes are not rendered or migrated. Submitted PNGs remain independent of subsequent paper edits.
 
 Home, the sidebar and the subject session cards share a separate disposable small Page-1 PNG and live vector overlay. Visible previews request the same hash-keyed thumbnail without opening a Harness; cache misses are rendered serially with a transient PDF.js reader registered with the same question-slot reader barrier as the viewer. Local thumbnail blob URLs are bounded and revoked; the CSP permits blob images without widening script or network access. Clearing the PDF cache also removes derived thumbnails, not cover ink.
 

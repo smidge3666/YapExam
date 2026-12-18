@@ -93,11 +93,6 @@
   font-size: 12px;
 }
 :root[data-mobile="true"] .mobile-writing-toolbar .pdf-pen-color input { width: 44px; height: 44px; }
-:root[data-mobile="true"] .mobile-writing-toolbar .mobile-writing-target {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 @media (max-width: 767px) {
   :root[data-mobile="true"] .question-paper[data-sheet-open="true"]:not([data-sheet-peek="true"]) .question-pane .pdf-writing-toolbar.mobile-writing-toolbar {
     top: 4px;

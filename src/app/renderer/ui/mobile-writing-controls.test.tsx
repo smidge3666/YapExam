@@ -5,7 +5,7 @@ import { MobileWritingControls } from "./MobileWritingControls.js";
 import { DEFAULT_PEN_PREFERENCES } from "./pen-preferences.js";
 
 const fixture = () => ({
-  ms: false, tool: "pen" as const, target: "unit", canUndo: true, hasInk: true,
+  ms: false, tool: "pen" as const, canUndo: true, hasInk: true,
   sheetAvailable: true, sheetOpen: false, preferences: { ...DEFAULT_PEN_PREFERENCES },
   setTool: vi.fn(), undo: vi.fn(), clear: vi.fn(), updatePen: vi.fn(), toggleSheet: vi.fn(),
 });
@@ -33,7 +33,7 @@ describe("mobile writing controls", () => {
     (select.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: "6" } });
     expect(props.updatePen).toHaveBeenCalledWith({ size: 6 });
   });
-  it("routes actions to the selected drawing target and keeps unavailable actions disabled", () => {
+  it("routes drawing actions and keeps unavailable actions disabled", () => {
     const props = fixture();
     const controls = MobileWritingControls(props);
     for (const label of ["Eraser", "Undo", "Clear", "Finger draw", "Answer sheet"]) {
@@ -44,7 +44,7 @@ describe("mobile writing controls", () => {
     expect(props.clear).toHaveBeenCalledOnce();
     expect(props.updatePen).toHaveBeenCalledWith({ fingerDraw: true });
     expect(props.toggleSheet).toHaveBeenCalledOnce();
-    const unavailable = MobileWritingControls({ ...props, target: "", canUndo: false, hasInk: false, sheetAvailable: false });
-    for (const label of ["Eraser", "Undo", "Clear", "Answer sheet"]) expect(find(unavailable, label)!.props.disabled).toBe(true);
+    const unavailable = MobileWritingControls({ ...props, canUndo: false, hasInk: false, sheetAvailable: false });
+    for (const label of ["Undo", "Clear", "Answer sheet"]) expect(find(unavailable, label)!.props.disabled).toBe(true);
   });
 });

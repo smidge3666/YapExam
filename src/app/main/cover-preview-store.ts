@@ -30,9 +30,9 @@ function validGeometry(value: Pick<CoverInk, "pageWidth" | "pageHeight" | "rotat
 
 function validStrokes(value: Pick<CoverInk, "pageWidth" | "pageHeight" | "strokes">): boolean {
   try { validateDraftInk(value.strokes); } catch { return false; }
-  return value.strokes.every(({ fragment: f }) => f.unitId === COVER_UNIT_ID && f.pageNumber === 1 &&
+  return value.strokes.every(({ fragment: f }) => f.unitId === COVER_UNIT_ID && f.pageNumber >= 1 &&
     f.box.every((v, i) => v === [0, 0, 1, 1][i]) && f.sourceId === undefined && f.trimTrailing === undefined &&
-    f.width === value.pageWidth && f.height === value.pageHeight);
+    (f.pageNumber !== 1 || f.width === value.pageWidth && f.height === value.pageHeight));
 }
 
 function validThumb(bytes: ArrayBuffer): boolean {

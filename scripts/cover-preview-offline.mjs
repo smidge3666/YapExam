@@ -41,7 +41,7 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
     await evaluate('document.querySelector(".sidebar-toggle").click()');
     await poll(imageReady, "sidebar visible");
     await evaluate('document.querySelector(".question-pane .write-mode").click()');
-    await poll('document.querySelector(".pdf-writing-toolbar")?.textContent.includes("Cover page")', "cover toolbar");
+    await poll('document.querySelector(".pdf-writing-toolbar")', "cover toolbar");
     const point = await evaluate(`(() => {
       const page=document.querySelector('.question-pane .pdf-page[data-page="1"]');
       const r=page.getBoundingClientRect();
@@ -137,14 +137,14 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
         const r=finger.getBoundingClientRect(), t=toolbar.getBoundingClientRect();
         const page = document.querySelector('.question-pane .pdf-page[data-page="1"]').getBoundingClientRect();
         return { hit: finger.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
-          width:r.width,height:r.height,label:toolbar.textContent.includes("Cover page"),inside:t.left>=-1 && t.right<=innerWidth+1 && t.bottom<=innerHeight,
+          width:r.width,height:r.height,inside:t.left>=-1 && t.right<=innerWidth+1 && t.bottom<=innerHeight,
           clearance: page.top-t.bottom,
           available: Math.min(page.bottom,document.querySelector('.question-pane .write-mode').getBoundingClientRect().top) - Math.max(page.top,t.bottom),
           x:Math.round(page.left+page.width*.3), y:Math.round(Math.max(page.top,t.bottom)+10),
           margin:Math.round(page.left-6),
           overflow:toolbar.scrollWidth > toolbar.clientWidth+1 };
       })()`);
-      assert.ok(geometry.hit && geometry.label && geometry.inside && !geometry.overflow && geometry.width>=44 && geometry.height>=44 && geometry.available>44 && geometry.clearance>=-1,
+      assert.ok(geometry.hit && geometry.inside && !geometry.overflow && geometry.width>=44 && geometry.height>=44 && geometry.available>44 && geometry.clearance>=-1,
         JSON.stringify({width,height,geometry}));
       const drawAt = async (x,y) => {
         const before = await inkCount();

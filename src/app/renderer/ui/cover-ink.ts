@@ -5,7 +5,7 @@ import { HandwritingController, type InkFragment, type InkStroke } from "./handw
 
 export { COVER_UNIT_ID };
 export const coverFragment = (page: PageGeometry): InkFragment => ({
-  unitId: COVER_UNIT_ID, pageNumber: 1, box: [0, 0, 1, 1], width: page.width, height: page.height,
+  unitId: COVER_UNIT_ID, pageNumber: page.pageNumber, box: [0, 0, 1, 1], width: page.width, height: page.height,
 });
 
 type Transport = Pick<Window["harness"], "session:getCoverPreview" | "session:saveCoverInk">;
@@ -56,13 +56,17 @@ export class CoverInkController {
     this.#loading = task;
     return task;
   };
-  matches = (page: PageGeometry): boolean => page.pageNumber === 1 && (!this.ink ||
-    this.ink.pageWidth === page.width && this.ink.pageHeight === page.height && this.ink.rotation === page.rotation);
-  admit = (page: PageGeometry): boolean => {
-    if (!this.ready || this.#disposed || !this.matches(page)) return false;
-    this.#geometry = page;
+  matches = (page: PageGeometry): boolean => {
+    const first = this.geometry;
+    return Number.isInteger(page.pageNumber) && page.pageNumber >= 1 && (page.pageNumber !== 1 || !first ||
+      first.width === page.width && first.height === page.height && first.rotation === page.rotation);
+  };
+  admit = (page: PageGeometry, pageOne = page.pageNumber === 1 ? page : this.geometry): boolean => {
+    if (!this.ready || this.#disposed || pageOne?.pageNumber !== 1 || !this.matches(pageOne) || !this.matches(page)) return false;
+    this.#geometry = pageOne;
     return true;
   };
+  clearPage = (pageNumber: number) => this.drawing.clearPage(COVER_UNIT_ID, pageNumber);
   finishGesture = () => this.drawing.finishGesture();
   flush = (): Promise<boolean> => {
     if (this.#timer !== undefined) { clearTimeout(this.#timer); this.#timer = undefined; }
