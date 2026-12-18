@@ -49,6 +49,22 @@ Drop in a question paper and its official marking scheme. YapExam maps detected 
 
 Your papers, sessions, and saved Practice questions are stored **locally on your machine**. AI-assisted features send the necessary inputs to your configured providers when requested; their own data-handling policies apply.
 
+## Download
+
+Pre-release binaries are published on the [GitHub Releases](https://github.com/smidge3666/YapExam/releases) page:
+
+- **Linux (`.deb`, Debian/Ubuntu x64)**
+  ```bash
+  sudo apt install ./YapExam-*-linux-amd64.deb
+  ```
+- **Linux (`.AppImage`, x64)**
+  ```bash
+  chmod +x YapExam-*-linux-x86_64.AppImage
+  ./YapExam-*-linux-x86_64.AppImage
+  ```
+- **Android (`.apk`, debug build)**
+  Download `YapExam-*-android-debug.apk` on your Android device and allow installing from your browser or file manager. Because this is currently a debug APK, switching to a release-signed APK in the future will require a one-time reinstall.
+
 ## Getting Started
 
 1. **Create a subject** to organise your papers.
@@ -82,6 +98,14 @@ npm run build
 npm start
 ```
 
+To package Linux binaries (`.deb` and `.AppImage`) into `dist/`:
+
+```bash
+npm run dist:linux
+```
+
+To publish a new GitHub Release automatically, bump the version in `package.json` and `android/app/build.gradle`, push a `v*` tag (e.g. `git tag v0.1.1 && git push origin v0.1.1`), or trigger the **Release Binaries** workflow manually in GitHub Actions.
+
 ### Tests & Typechecking
 
 ```bash
@@ -103,6 +127,6 @@ npm run typecheck
 
 ## Project Status
 
-YapExam is **in development**. The core application is implemented, but there are no published distributable builds yet. Broader examination coverage, live grading validation, and cross-platform acceptance remain under verification.
+YapExam is **in development**. Pre-release builds for Linux (`.deb`, `.AppImage`) and Android (debug `.apk`) are available on [GitHub Releases](https://github.com/smidge3666/YapExam/releases). Broader examination coverage, live grading validation, release-signed Android builds, and Windows/macOS installers remain in progress.
 
 > **Note:** AI-generated marks are intended to support learning and should not be treated as official examination results.

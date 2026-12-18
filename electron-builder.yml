@@ -1,0 +1,30 @@
+appId: com.yapexam.app
+productName: YapExam
+directories:
+  output: dist
+files:
+  - out/**/*
+  - package.json
+  - "!out/**/*.map"
+  - "!node_modules/@capacitor/**"
+extraResources:
+  - from: resources
+    to: app-resources
+linux:
+  icon: src/app/renderer/public/icon.png
+  category: Education
+  maintainer: smidge3666 <smidge3666@users.noreply.github.com>
+  synopsis: Desktop exam practice with verbal answers and AI-assisted grading
+  desktop:
+    entry:
+      Name: YapExam
+      Comment: Practise past papers with AI-assisted grading
+      Categories: Education;
+  artifactName: YapExam-${version}-linux-${arch}.${ext}
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64

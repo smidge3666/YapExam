@@ -4,6 +4,8 @@
   "version": "0.1.0",
   "private": true,
   "description": "Desktop exam practice with verbal answers and AI-assisted grading",
+  "homepage": "https://github.com/smidge3666/YapExam",
+  "author": "smidge3666",
   "type": "module",
   "main": "./out/main/index.mjs",
   "engines": {
@@ -19,7 +21,8 @@
     "test:phase2": "node scripts/test-phase2.mjs",
     "fixtures": "node scripts/generate-pdf-fixtures.mjs",
     "build:mobile": "node scripts/copy-pdf-assets.mjs && node scripts/generate-mobile-resources.mjs && vite build --config vite.mobile.config.ts",
-    "check:mobile-bundle": "node scripts/check-mobile-bundle.mjs"
+    "check:mobile-bundle": "node scripts/check-mobile-bundle.mjs",
+    "dist:linux": "npm run build && electron-builder --linux --publish never"
   },
   "dependencies": {
     "@capacitor/android": "7.6.11",
@@ -50,6 +53,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "5.2.0",
     "electron": "45.3.2",
+    "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
     "fake-indexeddb": "6.2.5",
     "typescript": "5.9.3",

@@ -16,7 +16,7 @@ Base application development is complete; **live release readiness remains unver
 | Viewer/native platforms | Large scanned-page blanking was fixed and checked offline on the original N9 pair; owner hardware retest and broader GPU/display/Windows file-lock behavior remain unverified. |
 | Subject/corpus coverage | The five-paper corpus does not certify authentic paired Mathematics, Biology, rotated papers or broader non-SPM workflows. |
 | Provider availability | Pi-native supports standard API-key and OAuth chat providers; five cloud/environment providers and classifier-only Typesafe remain unavailable. A [live Android OpenAI test](testing.md#android-openai-browser-sign-in) verified one account and model. Built-in models may be unavailable to a particular subscription. Other accounts and actual speech recognition remain unverified. |
-| Distribution | The inspected package provides dev/build/preview scripts, not evidence of tested installer or cross-platform release packages. |
+| Distribution | Linux `.deb` and `.AppImage` packages (via `electron-builder`) and Android debug APKs are built and published as pre-releases. Windows/macOS installers, code signing, and release-signed Android APKs remain unbuilt. |
 
 ## Other exam formats (backlog)
 
