@@ -1,3 +1,4 @@
+import { crc32 } from "../crc32.js";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import type { StoredAnswer } from "@shared/voice.js";
@@ -7,16 +8,6 @@ const invalid = () => new HandwritingFault("The handwriting image was invalid. R
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_EDGE = 2048;
-const crcTable = Array.from({ length: 256 }, (_, n) => {
-  for (let i = 0; i < 8; i++) n = (n >>> 1) ^ (n & 1 ? 0xedb88320 : 0);
-  return n >>> 0;
-});
-function crc32(bytes: Buffer): number {
-  let crc = 0xffffffff;
-  for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255]!;
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
 /** Only accept bounded, complete PNGs in the ordinary 8-bit canvas export formats. */
 export function validateInk(value: unknown): asserts value is ArrayBuffer {
   if (!(value instanceof ArrayBuffer) || value.byteLength < 57 || value.byteLength > MAX_BYTES) throw invalid();

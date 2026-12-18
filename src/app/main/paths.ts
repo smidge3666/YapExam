@@ -6,6 +6,9 @@
  * and every path is derived from a validated ID.
  */
 
+import { lstat } from "node:fs/promises";
+import { assertPluginId, assetSegments } from "@shared/plugin-paths.js";
+export { assertPluginId, PLUGIN_ID_PATTERN } from "@shared/plugin-paths.js";
 import { join } from "node:path";
 import type { PdfSlot } from "@shared/types.js";
 import { PDF_RENDER_CACHE_SIGNATURE, type PdfRenderCacheKey } from "@shared/pdf-render-cache.js";
@@ -30,6 +33,8 @@ export function assertId(id: string, label = "id"): string {
 export interface AppPaths {
   readonly userData: string;
   readonly workspaceVersionFile: string;
+  readonly pluginsFile: string;
+  readonly pluginsDir: string;
   readonly providersFile: string;
   readonly settingsFile: string;
   readonly keysDir: string;
@@ -45,6 +50,8 @@ export function appPaths(userData: string): AppPaths {
   return {
     userData,
     workspaceVersionFile: join(userData, "workspace-version"),
+    pluginsFile: join(userData, "plugins.json"),
+    pluginsDir: join(userData, "plugins"),
     providersFile: join(userData, "providers.json"),
     settingsFile: join(userData, "settings.json"),
     keysDir: join(userData, "keys"),
@@ -151,4 +158,41 @@ export function practiceDir(paths: AppPaths): string {
 
 export function practiceDatabaseFile(paths: AppPaths): string {
   return join(practiceDir(paths), "practice.sqlite");
+}
+
+export function pluginDir(paths: AppPaths, id: string): string {
+  return join(paths.pluginsDir, assertPluginId(id));
+}
+export function pluginDataFile(paths: AppPaths, id: string): string {
+  return join(pluginDir(paths, id), "data.json");
+}
+export function pluginStage(paths: AppPaths, token: string): string {
+  return join(paths.pluginsDir, ".staging-" + assertId(token));
+}
+export function pluginBackup(paths: AppPaths, id: string): string {
+  return join(paths.pluginsDir, ".backup-" + assertPluginId(id));
+}
+export function stagedFile(stage: string, path: string): string {
+  return join(stage, ...(path === "data.json" ? [path] : assetSegments(path)));
+}
+
+/** The native mobile stat already rejects links. Desktop must lstat every component. */
+export async function pluginStat(path: string) {
+  const info = await lstat(path).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (info && !(info.isDirectory() || info.isFile() && !(info.nlink > 1))) throw Error("Unsafe plugin file.");
+  return info;
+}
+
+export async function pluginAssetPath(paths: AppPaths, id: string, asset: string): Promise<string> {
+  const parts = assetSegments(asset);
+  let path = paths.pluginsDir;
+  for (const part of [assertPluginId(id), ...parts]) {
+    if (!(await pluginStat(path))?.isDirectory()) throw Error("Missing plugin directory.");
+    path = join(path, part);
+  }
+  if (!(await pluginStat(path))?.isFile()) throw Error("Missing plugin file.");
+  return path;
 }

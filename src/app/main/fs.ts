@@ -37,10 +37,14 @@ export async function readJson<T>(path: string, fallback: T): Promise<T> {
 
 /** Atomic JSON replacement: old or new, never a partially written document. */
 export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
+  await writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+export async function writeTextAtomic(path: string, text: string): Promise<void> {
   await ensureDir(dirname(path));
   const temp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    await writeFile(temp, text, { encoding: "utf8", mode: 0o600 });
     await rename(temp, path);
   } finally {
     await rm(temp, { force: true }).catch(() => undefined);

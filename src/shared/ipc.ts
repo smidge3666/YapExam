@@ -46,7 +46,9 @@ import type {
  */
 export type DraftFlushStatus = "saved" | "failed" | "busy";
 
-export interface IpcContract {
+import { PLUGIN_CHANNELS, type PluginsIpc } from "./plugin-ipc.js";
+
+export interface IpcContract extends PluginsIpc {
   // --- app ---------------------------------------------------------------
   "app:bootstrap": { request: void; response: Bootstrap };
   "settings:updateRoleRouting": { request: { routing: RoleRoutingTable }; response: RoleRoutingTable };
@@ -469,6 +471,7 @@ export type IpcResponse<C extends IpcChannel> = IpcContract[C]["response"];
 
 /** Channels the renderer may invoke. Everything else is main-only. */
 export const INVOKABLE_CHANNELS = [
+  ...PLUGIN_CHANNELS,
   "app:bootstrap",
   "settings:updateRoleRouting",
   "settings:pageTimeout",

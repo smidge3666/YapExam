@@ -37,6 +37,7 @@ export interface NativeSpeechConnection {
  * streams and callbacks across the native bridge; no native packages are needed here. */
 export interface YapExamNativePlugin {
   credentials: CredentialStorageAdapter;
+  pickZipFile?(): Promise<{ path: string; release: () => Promise<void> } | null>;
   pickPdfFile(slot: PdfSlot): Promise<PickedPdfFile | null>;
   beginLogShare(defaultName: string): Promise<LogShareSink>;
   openExternalUrl(url: string): Promise<void>;

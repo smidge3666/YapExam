@@ -24,6 +24,9 @@ Main selects the fresh yapexam-v3 profile under Electron appData before the sing
 
 ```text
 userData/
+  plugins.json                 trust, Safe Mode, enabled IDs, crash flags and shortcut overrides
+  plugins/<id>/                local ESM bundle and optional assets
+    data.json                  per-plugin JSON, including bundled plugins
   providers.json
   settings.json
   deepgram-settings.json
@@ -53,6 +56,62 @@ On Android, the document picker copies content URIs into a private UUID-named st
 Relevant source: [workspace-version.ts](../src/app/main/workspace-version.ts), [subject-store.ts](../src/app/main/subject-store.ts), [session-store.ts](../src/app/main/session-store.ts).
 
 The session manifest pins the paper type alongside the analysis inputs. The shared desktop and mobile hosts accept `answer:choice` through the existing answer IPC boundary. It uses the same per-unit answer records and the same writer as other submissions. The mobile choice orb belongs to the paper pane so pointer capture survives a change of composer. The zoom value 1 is displayed as Fill and continues to use the PDF controller's width measurement.
+
+## Renderer plugins
+
+The [public SDK](../src/shared/plugin-sdk.ts) is versioned independently of the app. Run `npm run build:plugin-sdk` to generate `dist/plugin-sdk/plugin-sdk.d.ts`. The desktop build also emits it. Plugins use standard browser ES modules. A bundle contains a UTF-8 `manifest.json`, pre-built `main.js`, optional `styles.css` and local assets. A manifest can point to another relative JS entry or stylesheet. There is no in-app TypeScript or JSX compiler.
+
+A minimal manifest and module follow.
+
+```json
+{
+  "id": "paper-notes",
+  "name": "Paper notes",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "minAppVersion": "0.1.0",
+  "description": "Shows the current page in a paper tab.",
+  "capabilities": ["ui", "paper.read"]
+}
+```
+
+```js
+export default {
+  onload(ctx) {
+    ctx.ui.registerPaperTab({
+      id: "page",
+      label: "Page",
+      mount(el, ctx) {
+        const update = () => {
+          el.textContent = String(ctx.paper.getSnapshot()?.page ?? "")
+        }
+        update()
+        return ctx.paper.subscribe(update)
+      }
+    })
+  }
+}
+```
+
+A named `plugin` export is also supported. The [host](../src/app/renderer/plugins/host.ts) imports enabled modules lazily. Bundled [core plugins](../src/app/renderer/plugins/core-plugins.ts) have reserved `core-` IDs, a separate enable flag and the same SDK. The [Scientific Calculator (570EX Layout)](../src/plugins/core/calculator-570ex/index.ts) starts off. Its original TypeScript parser, rational arithmetic and expression editor run locally. Exact forms cover bounded rational operations, simple surds and multiples of π. Other calculations use floating point. Extra scientific modes are outside Calculate mode.
+
+### Trust and isolation
+
+**A third-party plugin has the authority of the renderer.** The trust gate and Safe Mode control loading and serving. Declared capabilities guide the user and gate SDK methods. They cannot isolate code running in the same JavaScript realm. Plugins can inspect and modify the DOM and application state. Access to `window.harness` is internal and unsupported. There are no public network, provider, credential, submission or grading hooks. The desktop renderer keeps sandboxing, context isolation and web security, with Node integration off. Main retains credentials and file access. The plugin scheme is local. Production CSP allows no external connections or general dynamic evaluation.
+
+**On Android the single Capacitor WebView also runs the application router and mobile drivers.** A malicious plugin can bypass SDK conventions, access the native bridge, read or alter workspace data, observe credentials in use and initiate network or provider operations. Private storage and the Keystore do not isolate plugins from app authority. The SDK is designed for offline use. Only enable fully trusted code. Disabling a plugin removes host-managed registrations and styles. Arbitrary global side effects, synchronous infinite loops and data already disclosed cannot be contained by this model.
+
+### Storage and loading
+
+- [PluginStore](../src/app/main/plugin-store.ts) owns the typed [plugin channels](../src/shared/plugin-ipc.ts) through the shared app router. IDs match `^[a-z0-9][a-z0-9-]{1,62}$`. Both platforms reject unsafe segments and symlinks. Installation is local. The [ZIP reader](../src/app/main/plugin-zip.ts) accepts a flat bundle or one wrapper directory. It limits input to 10 MiB, output to 25 MiB and archives to 200 entries. Files larger than 64 KiB after expansion have a 200-fold expansion limit. The reader checks directory and header bounds, Unix and macOS file types, names, lengths and CRCs and uses bounded fflate inflation. The root `data.json` is reserved regardless of case, including after wrapper removal. Nested assets such as `assets/data.json` are allowed.
+- Extraction stages beside the destination. The store serializes writes, copies retained data, disables updated code, swaps complete directories by rename and restores the previous directory on failed publication. Startup recovers a previous directory if publication stopped between renames. Plugin storage uses atomic JSON replacement with a 2 MiB UTF-8 limit. Optional object properties set to `undefined` are omitted. Core plugins have only a data directory.
+- [Electron](../src/app/main/plugin-protocol.ts) serves `yapexam-plugin://<id>/<asset>`. The [Android interceptor](../android/app/src/main/java/com/yapexam/app/nativebridge/PluginAssetBridge.kt) serves `https://localhost/_yapexam_plugin/<id>/<asset>`. GET requests accept only an optional integer `rev` query. Both require enabled third-party code outside Safe Mode, use no-store responses and restrict types to JS, MJS, CSS, JSON, SVG, PNG, WebP, WOFF2 and WASM. Storage files remain private to the storage interface. Reload changes the entry URL. Bundle dependencies into the entry when live-reloading code.
+
+### Lifecycle and paper access
+
+The [registry](../src/app/renderer/plugins/registry.ts) tracks paper tabs, floating tools, sidebar views, settings panes, modals, commands and plugin status. Mounts receive an ordinary DOM container with `.plugin-mount.plugin-<id>`. Scope styles to that class and use `--surface`, `--panel`, `--raised`, `--line`, `--text`, `--muted` and `--accent`. Use `ctx.ui.assetUrl` for bundled assets. Return a cleanup function from each mount. Register other resources with `ctx.onCleanup`. On unload the host blocks new registrations and gives optional `onunload()` up to 1.5 seconds to finish, including any final `ctx.storage` writes. It then revokes the context and removes subscriptions, UI, commands and tracked style tags even if the hook fails or times out. A mount error is contained by a React boundary. Failed imports, rejected startup hooks and asynchronous startup timeouts disable the plugin and persist a generic diagnostic.
+
+The SDK exposes app and paper snapshots, subscriptions and bounded page navigation. Scheme navigation requires an available marking scheme. Commands skip editable controls and dialogs, and honor active YapExam bindings. The calculator opens its own registered tab via `ctx.paper.toggleTab`. The [answer composer](../src/app/renderer/ui/AnswerPanel.tsx) owns `insertDraftText`. Selection insertion or append uses the current unsent wording and the existing debounced text edit. Active voice, pending submissions, read failures, MCQ and structure-review states fail closed. There is no path from this action to Normalize, Send, Grade or ink replacement.
 
 ## PDF viewer
 

@@ -94,6 +94,7 @@ describe("mobile lifecycle", () => {
   });
 
   it.each([
+    ".plugin-tool-menu-toggle[aria-expanded='true']",
     ".subject-session-menu-toggle[aria-expanded='true']",
     ".mobile-pdf-menu-toggle[aria-expanded='true']",
     ".model-picker-trigger[aria-expanded='true']",

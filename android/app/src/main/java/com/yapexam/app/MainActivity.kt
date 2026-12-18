@@ -14,6 +14,7 @@ import com.getcapacitor.BridgeActivity
 import com.getcapacitor.BridgeWebChromeClient
 import com.getcapacitor.BridgeWebViewClient
 import com.yapexam.app.nativebridge.PdfRangeBridge
+import com.yapexam.app.nativebridge.PluginAssetBridge
 import com.yapexam.app.nativebridge.YapExamNativePlugin
 
 class MainActivity : BridgeActivity() {
@@ -32,6 +33,7 @@ class MainActivity : BridgeActivity() {
         super.onCreate(savedInstanceState)
         val activeBridge = bridge ?: return
         val pdf = PdfRangeBridge(this)
+        val pluginAssets = PluginAssetBridge(this)
         activeBridge.setWebViewClient(object : BridgeWebViewClient(activeBridge) {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
@@ -43,7 +45,7 @@ class MainActivity : BridgeActivity() {
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                pdf.intercept(request) ?: super.shouldInterceptRequest(view, request)
+                pdf.intercept(request) ?: pluginAssets.intercept(request) ?: super.shouldInterceptRequest(view, request)
         })
         // Capacitor's default audio handler requests MODIFY_AUDIO_SETTINGS too.
         // Only microphone capture from our own app origin is supported.

@@ -43,7 +43,10 @@ import { VOICE_CONFIG } from "./voice/voice-config.js";
 import { createHash } from "node:crypto";
 import type { StoredAnswer } from "@shared/voice.js";
 
+import { PluginStore } from "./plugin-store.js";
+
 export interface CoreServices {
+  readonly plugins?: PluginStore;
   readonly paths: AppPaths;
   readonly providers: ProviderStore;
   readonly subjects: SubjectStore;
@@ -268,10 +271,10 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         const cacheSender = channel.startsWith("pdfCache:");
         const coverSender = channel === "session:getCoverPreview" || channel === "session:saveCoverInk" || channel === "session:saveCoverThumb";
         const practiceSender = channel.startsWith("practice:") || channel === "subject:delete";
-        if ((channel.startsWith("deepgram:") || gradingSender || nativeSender || cacheSender || coverSender || practiceSender) &&
+        if ((channel.startsWith("deepgram:") || gradingSender || channel.startsWith("plugins:") || nativeSender || cacheSender || coverSender || practiceSender) &&
             !peer?.isLive()) throw appError(E.INVALID, "Request denied.");
         const value = await fn(request, peer);
-        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:") || channel === "analysis:removeUnit" || nativeSender || cacheSender || coverSender || practiceSender) &&
+        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:") || channel === "analysis:removeUnit" || channel.startsWith("plugins:") || nativeSender || cacheSender || coverSender || practiceSender) &&
             !peer?.isLive()) throw appError(E.INVALID, "Request denied.");
         return { ok: true, value };
       } catch (error) {
@@ -284,6 +287,27 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       }
     });
   };
+
+  const plugins = services.plugins ?? new PluginStore(paths, host.appVersion);
+  handle("plugins:state", () => plugins.state());
+  handle("plugins:rescan", () => plugins.state(true));
+  handle("plugins:setConfig", request => plugins.setConfig(request));
+  handle("plugins:recordBootCrash", ({ id }) => plugins.recordBootCrash(id));
+  handle("plugins:readData", ({ id }) => plugins.readData(id));
+  handle("plugins:writeData", ({ id, data }) => plugins.writeData(id, data));
+  handle("plugins:uninstall", ({ id, deleteData }) => plugins.uninstall(id, deleteData));
+  handle("plugins:openFolder", async () => {
+    await plugins.prepareFolder();
+    return { opened: await host.openPluginsFolder?.() ?? false };
+  });
+  handle("plugins:importZip", async (_, peer) => {
+    const pick = await host.pickPluginZipFile?.(peer!);
+    if (!pick) return { status: "canceled", snapshot: await plugins.state() };
+    try {
+      if (!peer?.isLive()) throw appError(E.INVALID, "Request denied.");
+      return await plugins.install(pick.path);
+    } finally { await pick.release?.(); }
+  });
 
   handle("agentLog:export", async (request, peer) => {
     if (!peer) throw appError(E.INVALID, "Request denied.");
@@ -929,6 +953,12 @@ function isAppError(value: unknown): value is AppError {
 }
 
 export function toAppError(channel: IpcChannel, error: unknown): AppError {
+  if (channel.startsWith("plugins:")) {
+    log.warn("plugins.ipc", "Plugin operation failed", { operation: channel, code: E.INVALID });
+    return appError(E.INVALID, channel === "plugins:importZip"
+      ? "Could not install plugin. Check the ZIP size, files and manifest compatibility."
+      : "Could not complete the plugin operation. Check plugin files and storage.");
+  }
   if (channel.startsWith("provider:native-")) {
     log.warn("provider.native", "Native provider request failed", { operation: channel });
     if (error instanceof PiNativeFault && error.kind === "storage") return appError(E.KEY_STORE_UNAVAILABLE, "Enable or unlock the OS keyring before connecting this native provider.", { retryable: true });

@@ -1,3 +1,7 @@
+import { PluginHost } from "../plugins/host.js";
+import { PluginHostProvider, PluginMount, usePlugins } from "../plugins/PluginMount.js";
+import { PluginsSettings } from "../plugins/PluginsSettings.js";
+import { FloatingToolsLayer, ToolsButton } from "../plugins/FloatingToolsLayer.js";
 import { SettingsSelect } from "./SettingsSelect.js";
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
@@ -75,7 +79,9 @@ import { useProviderSheetGesture } from "./useProviderSheetGesture.js";
 import { bindMobileDrawerSwipe } from "./mobile-drawer-swipe.js";
 import { adjacentSettingsTab, bindMobileSettingsSwipe, guardSettingsSwipeDeparture, revealSettingsTab, settingsSwipeDisplacement, SETTINGS_TABS, type SettingsTab } from "./mobile-settings-navigation.js";
 
-type View = "welcome" | "explorer" | "practice";
+type PluginTab = `plugin:${string}`;
+type SideTab = "analysis" | "grading" | PluginTab;
+type View = "welcome" | "explorer" | "practice" | PluginTab;
 type PaperFlush = { current: (() => Promise<DraftFlushStatus>) | null };
 type SchemaDeparture = { current: ((after: () => void) => void) | null };
 const draftUnitRevision = (unit: GradableUnit) => JSON.stringify([unit.structureRevision, unit.questionRepairRevision, unit.manualQuestion?.revision]);
@@ -156,6 +162,12 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   viewerMargin: number;
   setViewerMargin: (value: number) => void;
 }) {
+  const [plugins] = useState(() => new PluginHost(bootstrap.appVersion, isMobile()));
+  const { sidebarViews } = useSyncExternalStore(plugins.subscribe, plugins.snapshot);
+  const activeView = sidebarViews.find(item => "plugin:" + item.key === view);
+  useLayoutEffect(() => {
+    if (view.startsWith("plugin:") && !activeView) setView("welcome");
+  }, [view, activeView]);
   const answerPreferences = useAnswerPreferences();
   const overlayAppearance = useOverlayAppearance();
   const [providers, setProviders] = useState(bootstrap.providers);
@@ -510,7 +522,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   // the existing acknowledged departure for model/provider/schema/agent edits.
   const openSettingsTab = (tab: SettingsTab) => {
     closeMobileDrawer();
-    if (selectedSession && tab !== "general" && tab !== "appearance" && tab !== "debug") {
+    if (selectedSession && tab !== "general" && tab !== "appearance" && tab !== "plugins" && tab !== "debug") {
       setSettingsClosing(false);
       setSettingsOpen(false);
       void leaveSession(() => { setSelectedSession(null); setView("explorer"); showSettings(tab); });
@@ -575,7 +587,18 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     return () => { narrow.removeEventListener("change", update); unbind?.(); };
   }, []);
 
-  return <AnswerPreferencesContext.Provider value={answerPreferences}><AnswerActionsContext.Provider value={setVoiceActions}>
+  useLayoutEffect(() => {
+    const update = () => {
+      plugins.setApp({ view, subjectId: view === "explorer" ? selectedSubject : null, sessionId: selectedSession?.id ?? null },
+        { name: theme.name, dark: themeMode(theme) === "dark" }, isMobileDrawer());
+      if (!sidebarCollapsed || settingsOpen || !isMobileDrawer()) plugins.closeMobileTool();
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [plugins, view, theme, selectedSubject, selectedSession, sidebarCollapsed, settingsOpen]);
+
+  return <AnswerPreferencesContext.Provider value={answerPreferences}><PluginHostProvider host={plugins}><AnswerActionsContext.Provider value={setVoiceActions}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""} ${paperOpen ? "paper-view" : ""}`} inert={nativeClosing}>
       <div className="app-shell" inert={settingsOpen || checkingClose || departurePrompt !== null || leaving}>
         <aside className="sidebar-clip" id="app-sidebar" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
@@ -587,6 +610,10 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <button type="button" className={`nav-item ${view === "welcome" ? "active" : ""}`} onClick={openHome} title="Home"><span className="nav-glyph" aria-hidden="true">⌂</span><span>HOME</span></button>
             <button type="button" className={`nav-item sidebar-subjects-tab ${view === "explorer" && !selectedSession && !selectedSubject ? "active" : ""}`} onClick={openSubjects} title="Subjects"><span className="nav-glyph" aria-hidden="true">▦</span><span>SUBJECTS</span></button>
             <button type="button" className={`nav-item ${view === "practice" ? "active" : ""}`} onClick={() => { if (view !== "practice") leaveSession(() => { closeMobileDrawer(); setSelectedSession(null); setView("practice"); }); else closeMobileDrawer(); }} title={PRACTICE_STRINGS[currentAppLanguage()].title}><span className="nav-glyph" aria-hidden="true">☆</span><span>{PRACTICE_STRINGS[currentAppLanguage()].nav}</span></button>
+            {sidebarViews.map(item => <button key={item.key} type="button" className={"nav-item" + (activeView === item ? " active" : "")}
+              onClick={() => void leaveSession(() => { closeMobileDrawer(); setSelectedSession(null); setView(`plugin:${item.key}`); })}>
+              <span className="nav-glyph" aria-hidden="true">{item.def.icon ?? "◇"}</span><span>{item.def.label}</span>
+            </button>)}
           </div>
 
           <div className="sidebar-section-head">
@@ -606,6 +633,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         <div className="main-column">
           {!mobilePaperToolbar && <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />}
           <main className="main-content">
+            {activeView && <PluginMount item={activeView} />}
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={openSession} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
             {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}
@@ -629,7 +657,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       </div>}
       {leaving && <div className="modal-backdrop"><div className="modal small-modal" role="status" aria-live="polite"><div className="modal-header"><h2>{APP_STRINGS[currentAppLanguage()]["session.close.closing"]}</h2></div></div></div>}
     </div>
-  </AnswerActionsContext.Provider></AnswerPreferencesContext.Provider>;
+  </AnswerActionsContext.Provider></PluginHostProvider></AnswerPreferencesContext.Provider>;
 }
 
 /* ------------------------------------------------------------------ sidebar */
@@ -1257,6 +1285,7 @@ function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture,
   }, [horizontalTabs, closing]);
   const renderPage = (pageTab: SettingsTab, preview = false) => <>
     {pageTab === "general" && <GeneralSettings />}
+    {pageTab === "plugins" && <PluginsSettings preview={preview} />}
     {pageTab === "debug" && <DebugSettings />}
     {pageTab === "appearance" && <section className="panel">
       <div className="panel-body">
@@ -2533,6 +2562,8 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     narrow.addEventListener("change", update);
     return () => narrow.removeEventListener("change", update);
   }, []);
+  const { host: plugins, paperTabs } = usePlugins();
+  const [pages, setPages] = useState({ question: 1, scheme: 1 });
   const [paperPanel, setPaperPanel] = useState<"controls" | "scheme" | "sheet" | null>("controls");
   const wasAnalyzing = useRef(visionActive);
   useLayoutEffect(() => {
@@ -2556,6 +2587,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const schemeAvailable = !!session.schemePdf && removingSlot !== "scheme";
   const schemeOpen = paperPanel === "scheme" && removingSlot !== "scheme";
   useLayoutEffect(() => registerMobilePaper({
+    closeFloatingTool: plugins.closeMobileTool,
     closePanel: () => {
       if (document.querySelector(".app-shell[inert]")) return false;
       if (!window.dispatchEvent(new Event("yapexam:choice-back", { cancelable: true }))) return true;
@@ -2595,17 +2627,52 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     setPaperPanel(slot === "scheme" && schemeAvailable ? "scheme" : narrowMobile ? null : "controls");
     setPageNavigation(previous => ({ slot, page, revision: (previous?.revision ?? 0) + 1 }));
   };
-  const [sideChoice, setSideChoice] = useState<{ key: string; tab: "analysis" | "grading" } | null>(null);
+  const [sideChoice, setSideChoice] = useState<{ key: string; tab: SideTab } | null>(null);
   const sideKey = JSON.stringify([session.id, runId, grading.enabled]);
-  const sideTab = sideChoice?.key === sideKey ? sideChoice.tab : grading.enabled ? "grading" : "analysis";
-  const selectSideTab = (tab: "analysis" | "grading") => setSideChoice({ key: sideKey, tab });
-  const tabs: ("analysis" | "grading" | "scheme")[] = ["analysis", "grading"];
+  const fallback = grading.enabled ? "grading" : "analysis";
+  const requested = sideChoice?.key === sideKey ? sideChoice.tab : fallback;
+  const pluginTab = paperTabs.find(item => "plugin:" + item.key === requested);
+  const sideTab = requested.startsWith("plugin:") && !pluginTab ? fallback : requested;
+  const selectSideTab = (tab: SideTab) => setSideChoice({ key: sideKey, tab });
+  const tabs: (SideTab | "scheme")[] = ["analysis", "grading"];
   if (narrowMobile && (schemeAvailable || schemeOpen)) tabs.push("scheme");
+  for (const item of paperTabs) tabs.push(`plugin:${item.key}`);
   const selectedTab = narrowMobile && schemeOpen ? "scheme" : sideTab;
   const chooseTab = (tab: typeof tabs[number]) => {
     if (tab !== "scheme") selectSideTab(tab);
     setPaperPanel(tab === "scheme" ? "scheme" : "controls");
   };
+  useLayoutEffect(() => {
+    if (requested !== sideTab) setSideChoice(null);
+    if (narrowMobile && paperPanel) plugins.closeMobileTool();
+    if (pluginTab && paperPanel === "controls") {
+      document.getElementById("session-tab-" + sideTab)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [sideTab, requested, pluginTab, narrowMobile, paperPanel, plugins]);
+  useLayoutEffect(() => {
+    plugins.setPaper({
+      subjectId: session.subjectId, sessionId: session.id, page: pages.question, schemePage: schemeAvailable ? pages.scheme : null,
+      selectedUnit: selected ? { id: selected.unitId, label: selected.printedUnitId ?? selected.unitId, choice: !!selected.choice } : null,
+    }, {
+      insertDraftText(text, mode) {
+        if (leaving || !answerAddress || !selected) return { ok: false, reason: "no-selection" };
+        if (selected.structureReview) return { ok: false, reason: "structure-review" };
+        if (selected.choice) return { ok: false, reason: "mcq-unit" };
+        return answerPanel.current?.insertDraftText(text, mode) ?? { ok: false, reason: "read-error" };
+      },
+      navigatePage(slot, page) {
+        if (leaving || (slot !== "question" && slot !== "scheme") || (slot === "scheme" && !schemeAvailable) ||
+            !Number.isSafeInteger(page) || page < 1 || page > (pageCounts[slot] ?? 0)) return false;
+        navigatePage(slot, page);
+        return true;
+      },
+      toggleTab(key) {
+        if (paperPanel === "controls" && sideTab === "plugin:" + key) setPaperPanel(null);
+        else chooseTab(`plugin:${key}`);
+      },
+    });
+  });
+  useLayoutEffect(() => () => { plugins.setPaper(null); plugins.closeMobileTool(); }, [plugins]);
   const closeAnswer = () => {
     heldVoice.current = null;
     if (sessionVoice?.isStreaming) void sessionVoice.stopStreaming("commit", "release");
@@ -2693,7 +2760,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         !event.currentTarget.contains(event.target) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
     const control = event.target.closest<HTMLElement>('button, summary, a[href], [role="button"], [role="tab"], [role="menuitem"]');
     if (!control || document.activeElement !== control || control.isContentEditable ||
-        control.closest('input, textarea, select, [role="textbox"], [role="dialog"], [inert]')) return;
+        control.closest('.plugin-mount, .plugin-tools, input, textarea, select, [role="textbox"], [role="dialog"], [inert]')) return;
     const overlayLayer = control.closest(".pdf-overlay-layer");
     requestAnimationFrame(() => {
       const active = document.activeElement;
@@ -2749,6 +2816,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           session={session}
           activePanel={paperPanel === "sheet" ? "sheet" : schemeOpen ? "scheme" : sidePanelHidden ? null : "controls"}
           onPanelChange={setPaperPanel}
+          onPluginPage={(slot, page) => setPages(prev => prev[slot] === page ? prev : { ...prev, [slot]: page })}
+          headerEnd={<ToolsButton narrow={narrowMobile} />}
+          floatingTools={<FloatingToolsLayer narrow={narrowMobile} />}
           mobileSidebarToggle={mobileSidebarToggle}
           suspendedSlot={removingSlot}
           backgroundPaused={visionActive || grading.running || answerBusy || leaving || !!removingSlot}
@@ -2799,7 +2869,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           }}
           repairBlocked={!runId || leaving || !!removingSlot || visionActive || status === "stale" || (!gradingAddress && structure?.state !== "interrupted") || (!structure && status === "stopped") || grading.running || answerBusy || practiceBusy || drafts.hasPending}
           narrowMobile={narrowMobile}
-          panelNavigation={<div className="paper-side-navigation">
+          panelNavigation={<div className={paperTabs.length ? "paper-side-navigation with-plugins" : "paper-side-navigation"}>
             <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
               {tabs.map((tab, index) => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
                 aria-controls={tab === "scheme" ? "paper-scheme" : `session-panel-${tab}`} aria-selected={selectedTab === tab} tabIndex={selectedTab === tab ? 0 : -1}
@@ -2810,11 +2880,14 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
                     : tabs[(index + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length]!;
                   chooseTab(next);
                   document.getElementById(`session-tab-${next}`)?.focus();
-                }}>{tab === "scheme" ? t["viewer.markingScheme"] : t[`session.tabs.${tab}`]}</button>)}
+                }}>{tab === "scheme" ? t["viewer.markingScheme"] : tab === "analysis" || tab === "grading" ? t[`session.tabs.${tab}`] : paperTabs.find(item => "plugin:" + item.key === tab)?.def.label}</button>)}
             </div>
             {!narrowMobile && schemeAvailable && <button type="button" className="paper-scheme-toggle" aria-controls="paper-scheme" onClick={() => setPaperPanel("scheme")}>{t["viewer.markingScheme"]}</button>}
           </div>}
           controls={<>
+            {pluginTab && <div className="session-tab-panel" role="tabpanel" id={"session-panel-" + sideTab} aria-labelledby={"session-tab-" + sideTab}>
+              <PluginMount item={pluginTab} />
+            </div>}
             <div className="session-tab-panel" role="tabpanel" id="session-panel-analysis" aria-labelledby="session-tab-analysis" hidden={sideTab !== "analysis"}>
             <SessionAnalysisPanel
               session={session}

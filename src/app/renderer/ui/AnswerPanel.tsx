@@ -1,3 +1,5 @@
+import type { PluginContext } from "@shared/plugin-sdk.js";
+import { insertDraft } from "../plugins/draft.js";
 import { encodeBase64 } from "@shared/base64.js";
 import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -28,7 +30,7 @@ export function compactAnswerPlaceholder(unit: Pick<GradableUnit, "printedUnitId
   return maximum === null || maximum === undefined ? id : `${id} (${maximum}M)`;
 }
 
-export type PanelHandle = { choose(choice: Choice | null): boolean; canChoose(): boolean; requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
+export type PanelHandle = { insertDraftText: PluginContext["paper"]["insertDraftText"]; choose(choice: Choice | null): boolean; canChoose(): boolean; requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -734,7 +736,27 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, [enableChoiceKeys]);
+  const editText = (text: string) => {
+    setRetry(undefined);
+    const draft = draftRef.current;
+    if (!text && !draft?.address) setDraft(null);
+    else setDraft(draft ? resetDraftOverride(draft, { text }) :
+      { address: null, text, formatId: null, proceeded: false, policyChanged: false });
+    if (text.trim()) onVoiceFreshChange?.(address.unitId, false);
+    sessionVoice?.clearPipeline(address.unitId);
+    // An edit during an open voice session may race a still-draining utterance.
+    // Cancel the pending automatic submission without waiting for the debounce.
+    if (pipelineBusy || voice?.sessionState === "warm") void drafts?.flush(address);
+  };
   useImperativeHandle(ref, () => ({
+    insertDraftText: (text, mode) => insertDraft(text, {
+      choice: !!unit.choice, review: !!unit.structureReview,
+      voice: !!sessionVoice?.isStreaming || capturePhase.current !== "idle" || pipelineBusy,
+      ready: live.current && loaded && draftLoaded && !draftReadFailed && !answerReadFailed && !drafts?.hasErrorFor(address) &&
+        !lock.current && !pendingNavRef.current && !discard && !inkAttempt.current && !operation,
+      current: draftRef.current?.text ?? "",
+      selection: mode === "insert" ? editorRef.current : null,
+    }, editText),
     choose, canChoose,
     requestDiscard, requestNavigate, cancelReading,
     whenNavigationSettled: () => pendingNavRef.current?.settled,
@@ -1002,15 +1024,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         onChange={event => {
           const text = event.target.value;
           if (!draftLoaded || lock.current || pendingNavRef.current || capture.phase !== "idle") return;
-          setRetry(undefined);
-          if (!text && !draft?.address) setDraft(null);
-          else setDraft(draft ? resetDraftOverride(draft, { text }) :
-            { address: null, text, formatId: null, proceeded: false, policyChanged: false });
-          if (text.trim()) onVoiceFreshChange?.(address.unitId, false);
-          sessionVoice?.clearPipeline(address.unitId);
-          // An edit during an open voice session may race a still-draining utterance.
-          // Cancel the pending automatic submission without waiting for the debounce.
-          if (pipelineBusy || voice?.sessionState === "warm") void drafts?.flush(address);
+          editText(text);
         }} onKeyDown={event => {
           if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.nativeEvent.isComposing) return;
           event.preventDefault();
