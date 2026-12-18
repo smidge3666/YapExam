@@ -231,8 +231,13 @@ export class SessionStore {
     const destination = sessionDir(this.paths, input.subjectId, input.sessionId);
     await ensureDir(destination);
     const target = `${destination}/${input.slot}.pdf`;
-    // Atomic replace: the reader either sees the previous complete file or the new complete one.
-    const info = await copyPdfAtomic(source, target);
+    // Check the exact private copy that would be installed. Until it opens,
+    // do not publish new bytes, update metadata or invalidate saved cover ink.
+    const info = await copyPdfAtomic(source, target, async staged => {
+      if (await countPdfPages(staged, { requireFirstPage: true }) === null) {
+        throw Object.assign(new Error("This PDF could not be opened. Choose a readable, unlocked PDF."), { code: "E_INVALID" });
+      }
+    });
 
     const ref: PdfRef = { fileName: `${input.slot}.pdf`, bytes: info.bytes, sha256: info.sha256 };
     if (input.slot === "question")

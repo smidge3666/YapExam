@@ -279,7 +279,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         // The log footer is an automatic bounded poll. A stale visit or a transient
         // log read error is already logged and shown inline by the panel; toasting it
         // on every poll (especially during departure) defeats the quiet log UI.
-        if (channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("pdfCache:") && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
+        if (channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("pdfCache:") && channel !== "session:setPdf" && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
         return { ok: false, error: appErrorValue };
       }
     });

@@ -38,7 +38,7 @@ async function readRange(file: FileHandle, size: number, begin = 0, end = size, 
 }
 
 /** Pages found in a PDF, or null if parsing, range I/O or release fails. */
-export async function countPdfPages(path: string): Promise<number | null> {
+export async function countPdfPages(path: string, { requireFirstPage = false } = {}): Promise<number | null> {
   let file: FileHandle | undefined;
   let task: ReturnType<PdfjsModule["getDocument"]> | undefined;
   let count: number | null = null;
@@ -92,7 +92,17 @@ export async function countPdfPages(path: string): Promise<number | null> {
       disableAutoFetch: true,
       disableStream: true,
     });
-    const { numPages } = await Promise.race([task.promise, failure]);
+    const opened = task.promise;
+    void opened.catch(() => undefined);
+    const document = await Promise.race([opened, failure]);
+    const { numPages } = document;
+    // Slot replacement needs a readable opening page, not merely a catalogue
+    // claiming a positive page count. Do not rasterize or scan the full paper.
+    if (requireFirstPage && numPages > 0) {
+      const firstPage = document.getPage(1);
+      void firstPage.catch(() => undefined);
+      await Promise.race([firstPage, failure]);
+    }
     if (readFailed) throw new Error("PDF range unavailable");
     const after = await stat(path);
     if (before.dev !== after.dev || before.ino !== after.ino || size !== after.size ||
@@ -122,7 +132,7 @@ export async function countPdfPages(path: string): Promise<number | null> {
 interface PdfjsModule {
   mobile?: boolean;
   PDFDataRangeTransport: typeof import("pdfjs-dist").PDFDataRangeTransport;
-  getDocument(source: unknown): { promise: Promise<{ readonly numPages: number }>; destroy(): Promise<void> };
+  getDocument(source: unknown): { promise: Promise<Pick<import("pdfjs-dist").PDFDocumentProxy, "numPages" | "getPage">>; destroy(): Promise<void> };
 }
 
 let loaded: Promise<PdfjsModule> | null = null;

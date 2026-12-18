@@ -47,7 +47,7 @@ try {
             const readFailure = await countPdfPages(path);
             fail = false;
             return {
-              count, readFailure,
+              count, readFailure, openingPage: await countPdfPages(path, { requireFirstPage: true }),
               matches: await trustedPageCount(path, 40),
               mismatch: await trustedPageCount(path, 41),
               invalid: await countPdfPages(invalid),
@@ -103,12 +103,12 @@ try {
     throw new Error(`Mobile PDF entry failed: ${await page.evaluate("location.href + ' ' + document.body?.innerText")}\n${browserErrors.join("\n")}`, { cause: error });
   }
   assert.deepEqual(await page.evaluate("globalThis.runPdfCount()"), {
-    count: 40, readFailure: null, matches: { ok: true, pages: 40 },
+    count: 40, readFailure: null, openingPage: 40, matches: { ok: true, pages: 40 },
     mismatch: { ok: false, reason: "the PDF has 40 pages, not the 41 reported" },
     invalid: null, missing: null, recovery: 40,
   });
   assert.ok(workerRequests.some(path => /pdf\.worker-[^/]+\.mjs$/.test(path)), "local PDF worker was loaded");
-  console.log("Mobile browser PDF count: 7/7 results passed; emitted local PDF worker loaded.");
+  console.log("Mobile browser PDF count: 8/8 results passed; emitted local PDF worker loaded.");
 } finally {
   page?.close();
   if (browser?.pid) {
