@@ -459,3 +459,54 @@ it("does not discard a staged PDF while its import is copying", async () => {
   await expect(readFile(qPath)).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readFile(join(root, "untouched.pdf"))).toEqual(PDF);
 });
+
+it("prunes expired idle picks but keeps the active copy and desktop originals", async () => {
+  const desktop = await choose("untouched-original.pdf");
+  const stale = await choose("idle-stage.pdf");
+  const inUse = await choose("active-stage.pdf");
+  const keep = vi.fn(async () => { await rm(inUse); });
+  const release = vi.fn(async () => { await rm(stale); });
+  await store.pickPdf("question", async () => ({ path: stale, fileName: "Stale.pdf", release }));
+  const q = (await store.pickPdf("question", async () => ({ path: inUse, fileName: "Active.pdf", release: keep })))!;
+  const s = (await chooseFor("scheme", "scheme-source.pdf"))!;
+  await store.pickPdf("question", async () => desktop);
+  let enter!: () => void, resume!: () => void;
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const held = new Promise<void>(resolve => { resume = resolve; });
+  const real = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(copyFile).mockImplementation(async (from, to, flags) => {
+    if (from === inUse) { enter(); await held; }
+    return real.copyFile(from, to, flags);
+  });
+  const creating = store.create({ subjectId, name: "Held", pdfs: [
+    { slot: "question", selectionId: q.selectionId }, { slot: "scheme", selectionId: s.selectionId },
+  ] });
+  await entered;
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
+  try {
+    const latest = await store.pickPdf("question", async () => desktop);
+    await store.discardPdfPick(latest!.selectionId);
+    expect(release).toHaveBeenCalledOnce();
+    expect(keep).not.toHaveBeenCalled();
+    expect(await readFile(desktop)).toEqual(PDF);
+  } finally { now.mockRestore(); resume(); }
+  await creating;
+  expect(keep).toHaveBeenCalledOnce();
+});
+
+it("leaves the existing PDF and an explicit discard releases only the rejected staged replacement", async () => {
+  const q = (await chooseFor("question", "q-original.pdf"))!;
+  const s = (await chooseFor("scheme", "s-original.pdf"))!;
+  const session = await store.create({ subjectId, name: "Keep existing", pdfs: [
+    { slot: "question", selectionId: q.selectionId }, { slot: "scheme", selectionId: s.selectionId },
+  ] });
+  const path = await choose("replace-stage.pdf");
+  const pick = (await store.pickPdf("question", async () => ({ path, fileName: "Replace.pdf", release: async () => rm(path) })))!;
+  await writeFile(path, "not a PDF");
+  await expect(store.setPdf({ subjectId, sessionId: session.id, slot: "question", selectionId: pick.selectionId })).rejects.toThrow();
+  expect(await readFile(path, "utf8")).toBe("not a PDF");
+  await store.discardPdfPick(pick.selectionId);
+  await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(join(root, "subjects", subjectId, "sessions", session.id, "question.pdf"))).toEqual(PDF);
+  expect(await readFile(join(root, "q-original.pdf"))).toEqual(PDF);
+});
