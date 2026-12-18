@@ -340,12 +340,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         ? captureUnitStrokes(selectedUnitId, coverInk.drawing.draftStrokes(COVER_UNIT_ID), boxes) : []);
     };
     update();
-    const unsubscribe = coverInk.drawing.subscribe(update);
-    return () => {
-      unsubscribe();
-      handwriting.setPaperCapture([]);
-    };
+    return coverInk.drawing.subscribe(update);
   }, [handwriting, coverInk, pages, units, runId, status, structure, selectedUnitId, slot]);
+  useLayoutEffect(() => () => handwriting?.setPaperCapture([]), [handwriting, coverInk, slot]);
   useLayoutEffect(() => {
     if (!hostRef.current || slot !== "question" || !coverInk || !pages.length) return;
     const binding = bindPaperHandwriting(hostRef.current, pages, coverInk, () => inkSelection.current,
