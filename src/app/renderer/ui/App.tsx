@@ -2204,7 +2204,11 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     return answersSaved && coverSaved;
   };
   const guardInk = (after: () => void, retry = false, onCancel?: () => void) => {
-    if (answerPanel.current?.savingInk() || flushingDeparture.current || (!retry && draftDeparture) || draftInvalidate) { onCancel?.(); return; }
+    if (answerPanel.current?.savingInk() || flushingDeparture.current || (!retry && draftDeparture) || draftInvalidate) {
+      if (abandonedGuard.current === onCancel) abandonedGuard.current = undefined;
+      onCancel?.();
+      return;
+    }
     abandonedGuard.current = onCancel;
     answerPanel.current?.cancelReading();
     flushingDeparture.current = true;
