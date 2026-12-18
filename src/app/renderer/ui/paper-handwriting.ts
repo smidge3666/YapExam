@@ -29,12 +29,13 @@ export function captureUnitStrokes(unitId: string, paperStrokes: readonly InkStr
         left = Math.min(left, point.x); right = Math.max(right, point.x);
         top = Math.min(top, point.y); bottom = Math.max(bottom, point.y);
       }
-      const x = (left + right) / 2, y = (top + bottom) / 2;
+      // Measure the gap between rectangles in page units so a long tail cannot pull the center away.
       let nearest = Infinity;
       for (const candidate of boxes) {
         const [bx, by, w, h] = candidate.box;
-        const dx = Math.max(0, bx - x, x - bx - w), dy = Math.max(0, by - y, y - by - h);
-        if (dx > .25 || dy > .12) continue;
+        const dx = Math.max(0, bx - right, left - bx - w) * width;
+        const dy = Math.max(0, by - bottom, top - by - h) * height;
+        if (dx > .25 * width || dy > .12 * height) continue;
         const distance = dx * dx + dy * dy;
         if (distance < nearest) { nearest = distance; region = candidate; }
       }

@@ -358,9 +358,12 @@ try {
       check("Clear grade preserves exact saved handwriting image and visible unsaved ink, with zero extra provider calls", requests.length===3);
       // A compact paper without a printed answer area still needs a drawable
       // answer surface. Use the real toolbar and pointer input, not a save IPC shortcut.
+      const pageClear = '.pdf-writing-toolbar button[aria-label="Clear page 1"][title="Clear page 1"]';
+      assert.equal(await evaluate(`!!document.querySelector('${pageClear}')`), true);
       await button("Clear", ".pdf-writing-toolbar");
       await button("Answer sheet", "body");
       await poll("!!document.querySelector('.answer-sheet-canvas')", "per-unit answer sheet opens");
+      assert.equal(await evaluate(`!!document.querySelector('${pageClear}')`), false);
       const drawSheet = async () => {
         const pt = await evaluate(`(() => { const c=document.querySelector('.answer-sheet-canvas'); c.scrollIntoView({block:'start'}); const r=c.getBoundingClientRect(); return {x:r.left+r.width*.3,y:r.top+Math.min(80,r.height*.2)}; })()`);
         await send("Input.dispatchMouseEvent", {type:"mousePressed",button:"left",buttons:1,clickCount:1,...pt});

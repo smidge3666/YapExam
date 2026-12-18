@@ -2,11 +2,12 @@ import type { PenPreferences } from "./pen-preferences.js";
 
 const SIZES = [1, 3, 6, 9, 12] as const;
 
-export function MobileWritingControls({ ms, tool, canUndo, hasInk, sheetAvailable, sheetOpen, preferences, setTool, undo, clear, updatePen, toggleSheet }: {
+export function MobileWritingControls({ ms, tool, canUndo, hasInk, clearPageLabel, sheetAvailable, sheetOpen, preferences, setTool, undo, clear, updatePen, toggleSheet }: {
   ms: boolean;
   tool?: "pen" | "eraser";
   canUndo: boolean;
   hasInk: boolean;
+  clearPageLabel?: string;
   sheetAvailable: boolean;
   sheetOpen: boolean;
   preferences: PenPreferences;
@@ -22,7 +23,7 @@ export function MobileWritingControls({ ms, tool, canUndo, hasInk, sheetAvailabl
   const icon = (children: React.ReactNode) => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>;
   const labels = {
     pen: ms ? "Pen" : "Pen", eraser: ms ? "Pemadam" : "Eraser",
-    undo: ms ? "Buat asal" : "Undo", clear: ms ? "Padam semua" : "Clear",
+    undo: ms ? "Buat asal" : "Undo", clear: clearPageLabel ?? (ms ? "Padam semua" : "Clear"),
     size: ms ? "Saiz pen" : "Pen size", color: ms ? "Warna pen" : "Pen color",
     finger: ms ? "Lukis dengan jari" : "Finger draw", sheet: ms ? "Helaian jawapan" : "Answer sheet",
   };

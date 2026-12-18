@@ -384,6 +384,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     return () => window.removeEventListener("keydown", keydown);
   }, [writingEnabled, targetUnit, targetDrawing, handwriting, coverDrawing, drawingShortcuts]);
   const ms = currentAppLanguage() === "ms";
+  const clearPageLabel = sheetOpen ? undefined : ms ? `Padam halaman ${currentPage}` : `Clear page ${currentPage}`;
   const stimulusPages = [...new Set([...(selected?.stimulusSources?.filter(s => /^q:\d+$/.test(s.pageKey)).map(s => Number(s.pageKey.slice(2))) ?? []), ...(selected?.manualQuestion?.stimulusRegions.map(r => r.pageNumber) ?? [])])];
   const figurePages = [...new Set(selected?.figureSources?.filter(s => s.slot === "question").map(s => s.pageNumber) ?? [])];
   const questionPages = [...new Set(selected?.manualQuestion
@@ -457,11 +458,11 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
       </div>}
       {questionRepair.controls}
       {writingEnabled && <div className={mobile ? "pdf-writing-toolbar mobile-writing-toolbar" : "pdf-writing-toolbar"} ref={writingToolbarRef} role="toolbar" data-gesture-exclude={mobile || undefined} aria-label={ms ? "Alat tulisan tangan" : "Handwriting tools"}>
-        {mobile ? <MobileWritingControls ms={ms} tool={(coverDrawing ?? handwriting)?.tool} canUndo={!!targetUnit && !!targetDrawing?.canUndo(targetUnit)} hasInk={canClear} sheetAvailable={!!writingUnit} sheetOpen={sheetOpen} preferences={penPreferences} setTool={setTool} undo={() => { if (targetUnit) targetDrawing?.undo(targetUnit); }} clear={clear} updatePen={updatePen} toggleSheet={() => { onPanelChange(sheetOpen ? null : "sheet"); }} /> : <>
+        {mobile ? <MobileWritingControls ms={ms} tool={(coverDrawing ?? handwriting)?.tool} canUndo={!!targetUnit && !!targetDrawing?.canUndo(targetUnit)} hasInk={canClear} clearPageLabel={clearPageLabel} sheetAvailable={!!writingUnit} sheetOpen={sheetOpen} preferences={penPreferences} setTool={setTool} undo={() => { if (targetUnit) targetDrawing?.undo(targetUnit); }} clear={clear} updatePen={updatePen} toggleSheet={() => { onPanelChange(sheetOpen ? null : "sheet"); }} /> : <>
         <button type="button" className="secondary-button" title={`Pen (${drawingShortcuts.pen.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.pen.toUpperCase()} aria-pressed={(coverDrawing ?? handwriting)?.tool === "pen"} onClick={() => setTool("pen")}>Pen</button>
         <button type="button" className="secondary-button" title={`${ms ? "Pemadam" : "Eraser"} (${drawingShortcuts.eraser.toUpperCase()})`} aria-keyshortcuts={drawingShortcuts.eraser.toUpperCase()} aria-pressed={(coverDrawing ?? handwriting)?.tool === "eraser"} onClick={() => setTool("eraser")}>{ms ? "Pemadam" : "Eraser"}</button>
         <button type="button" className="secondary-button" title={`${ms ? "Buat asal" : "Undo"} (Ctrl+Z)`} aria-keyshortcuts="Control+Z" disabled={!targetUnit || !targetDrawing?.canUndo(targetUnit)} onClick={() => targetUnit && targetDrawing?.undo(targetUnit)}>{ms ? "Buat asal" : "Undo"}</button>
-        <button type="button" className="secondary-button" disabled={!canClear} onClick={clear}>{ms ? "Padam" : "Clear"}</button>
+        <button type="button" className="secondary-button" aria-label={clearPageLabel} title={clearPageLabel} disabled={!canClear} onClick={clear}>{ms ? "Padam" : "Clear"}</button>
         <label className="pdf-pen-size" title={ms ? "Saiz pen" : "Pen size"}>
           <span>{ms ? "Saiz" : "Size"}</span>
           <input type="range" min={MIN_PEN_SIZE} max={MAX_PEN_SIZE} step={0.5} value={penPreferences.size} aria-label={ms ? "Saiz pen" : "Pen size"} onChange={event => updatePen({ size: Number(event.target.value) })} />

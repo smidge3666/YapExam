@@ -409,7 +409,6 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   onSavedChange?: (address: AnswerAddress, saved: SavedAnswerView | null) => void;
   onNavigateSaveFailed?: (after: () => void) => void;
   onReloadChoice?: () => Promise<void | readonly GradableUnit[]>;
-  /** A fresh paper-level answer index admits the first stroke before the selected composer loads. */
   sessionVoice?: SessionVoiceController;
   voiceFresh?: boolean;
   onVoiceFreshChange?: (unitId: string, fresh: boolean) => void;

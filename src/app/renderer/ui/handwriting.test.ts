@@ -43,6 +43,20 @@ describe("paper handwriting", () => {
     expect(captureUnitStrokes("b", [strokes[0]!], new Map([[1, [boxes.get(1)![0]!, shared]]]))[0]?.fragment.sourceId).toBe("figure");
   });
 
+  it("keeps a long stroke starting just below the box even when its center is far outside", () => {
+    const boxes = new Map([[1, [region("a", [.3, .2, .4, .1])]]]);
+    const stroke = { fragment: fragment("paper", 1, [0,0,1,1]), points: [{ x: .4, y: .305 }, { x: .4, y: .85 }] };
+    expect(captureUnitStrokes("a", [stroke], boxes).map(s => s.points)).toEqual([stroke.points]);
+  });
+
+  it("compares horizontal and vertical gaps in actual portrait page units", () => {
+    const boxes = new Map([[1, [region("right", [.6, .4, .2, .2]), region("below", [.4, .59, .2, .2])]]]);
+    const stroke = { fragment: fragment("paper", 1, [0,0,1,1]), points: [{ x: .5, y: .5 }] };
+    // On a 600 by 800 page, the gap to the right is 60 and the gap below is 72.
+    expect(captureUnitStrokes("right", [stroke], boxes)).toHaveLength(1);
+    expect(captureUnitStrokes("below", [stroke], boxes)).toEqual([]);
+  });
+
   it("exports margin and spillover ink without a neighboring answer inside the expanded crop", async () => {
     const strokes = [
       { fragment: fragment("a"), points: [{ x: .2, y: .3 }, { x: .6, y: .3 }], color: "#ff0000" },
