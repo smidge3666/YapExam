@@ -4,11 +4,25 @@ import { HandwritingController, inkColor, insideBox, type InkPoint, type InkStro
 import { coverFragment, COVER_UNIT_ID, type CoverInkController } from "./cover-ink.js";
 
 import { compileStroke, toSvgPathData } from "./ink-geometry.js";
+import { questionTargets } from "./question-navigation.js";
 import { TouchInkGuard } from "./touch-ink.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 type Selection = { selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> };
+
+function drawTarget({ boxes, selectedUnitId }: Selection, page: number, point: InkPoint) {
+  const hits = boxes.get(page)?.filter(box => !box.reviewRegion && insideBox(point, box.box));
+  if (!hits?.length) return;
+  if (selectedUnitId && hits.some(box => box.unitId === selectedUnitId)) return selectedUnitId;
+  const direct = hits.find(box => box.unitId);
+  if (direct) return direct.unitId;
+
+  const linked = hits.flatMap(box => box.stimulusUnitIds ?? []);
+  if (selectedUnitId && linked.includes(selectedUnitId)) return selectedUnitId;
+  if (linked.length < 2) return linked[0];
+  return questionTargets(boxes).find(target => linked.includes(target.unitId))?.unitId ?? linked[0];
+}
 
 /** Project whole strokes onto current evidence without changing the persisted paper layer. */
 export function captureUnitStrokes(unitId: string, paperStrokes: readonly InkStroke[], boxesByPage: Selection["boxes"]): InkStroke[] {
@@ -157,10 +171,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     if (!eraser) {
       // Selection also covers MCQs, whose ink is never eligible for submission.
       const current = selection();
-      const hits = current.boxes.get(page.pageNumber)?.filter(box => !box.reviewRegion && insideBox(initial, box.box));
-      const linked = hits?.find(box => box.stimulusUnitIds)?.stimulusUnitIds;
-      const target = hits?.find(box => box.unitId)?.unitId ??
-        (current.selectedUnitId && linked?.includes(current.selectedUnitId) ? current.selectedUnitId : linked?.[0]);
+      const target = drawTarget(current, page.pageNumber, initial);
       if (target && target !== current.selectedUnitId) {
         // Wait for finger-up so a pinch cannot switch questions.
         if (event.pointerType === "touch") active.touchTarget = target;

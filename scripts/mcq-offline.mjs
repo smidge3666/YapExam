@@ -170,7 +170,8 @@ try {
       };
       await click("Draw mode");
       await poll("document.querySelector('.pdf-writing-toolbar')", "drawing toolbar");
-      assert.equal(await evaluate("[...document.querySelectorAll('.pdf-writing-toolbar button')].find(b=>b.textContent==='Answer sheet')?.disabled"), true);
+      const checkSheetDisabled = async () => assert.equal(await evaluate("[...document.querySelectorAll('.pdf-writing-toolbar button')].find(b=>b.textContent==='Answer sheet')?.disabled"), true);
+      await checkSheetDisabled();
       // Scroll and draw before using W/S or clicking a question.
       for (const [unit, index] of [[other, 1], [shared, 0]]) {
         const selector = JSON.stringify('.pdf-overlay-box[data-unit-id="' + unit.unitId + '"]');
@@ -185,6 +186,7 @@ try {
           type, button:"left", buttons:type==="mousePressed"?1:0, clickCount:1, ...point
         });
         await poll(`document.querySelector(${selector})?.getAttribute("aria-pressed")==="true" && document.querySelector('.choice-buttons button:enabled')`, "draw selects MCQ");
+        await checkSheetDisabled();
         assert.equal(await answer(unit), null);
       }
       await poll("document.querySelector('.pdf-handwriting-ink path')", "MCQ drawing");
