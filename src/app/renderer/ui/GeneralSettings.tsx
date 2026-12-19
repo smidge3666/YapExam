@@ -101,12 +101,20 @@ export function AnalysisPreferencesForm(props: {
 }) {
   const { saved, draft, busy, error, onChange, onSave } = props;
   const { valid, dirty, isDefault } = evaluateAnalysisPreferencesDraft(saved, draft);
-  return <form onSubmit={event => { event.preventDefault(); onSave(); }}>
-    <div className="field">
-      <SettingsHelpLabel htmlFor="vision-concurrency-setting" label="Parallel Vision pages" help={`Maximum requests sent to the Vision model at once during Stage 1 scanning (${VISION_CONCURRENCY_MIN}–${VISION_CONCURRENCY_MAX}). Default: ${VISION_CONCURRENCY_DEFAULT}. Lower this if your provider returns rate-limit errors. Applies to the next analysis or retry.`} />
-      <input id="vision-concurrency-setting" type="number" min={VISION_CONCURRENCY_MIN} max={VISION_CONCURRENCY_MAX} step={1}
-        value={draft.concurrencyDraft} disabled={saved === null || busy}
-        onChange={event => onChange({ ...draft, concurrencyDraft: event.target.value })} />
+  return <form className="settings-form" onSubmit={event => { event.preventDefault(); onSave(); }}>
+    <div className="settings-form-row">
+      <div className="field settings-compact-field">
+        <SettingsHelpLabel htmlFor="vision-concurrency-setting" label="Parallel Vision pages" help={`Maximum requests sent to the Vision model at once during Stage 1 scanning (${VISION_CONCURRENCY_MIN}–${VISION_CONCURRENCY_MAX}). Default: ${VISION_CONCURRENCY_DEFAULT}. Lower this if your provider returns rate-limit errors. Applies to the next analysis or retry.`} />
+        <input id="vision-concurrency-setting" type="number" min={VISION_CONCURRENCY_MIN} max={VISION_CONCURRENCY_MAX} step={1}
+          value={draft.concurrencyDraft} disabled={saved === null || busy}
+          onChange={event => onChange({ ...draft, concurrencyDraft: event.target.value })} />
+      </div>
+      <div className="field settings-compact-field">
+        <SettingsHelpLabel htmlFor="page-analysis-timeout-setting" label="Page analysis timeout (seconds)" help={`Maximum time for each Vision model attempt. Default: ${PAGE_TIMEOUT_DEFAULT_SECONDS} seconds. Applies to the next analysis or retry.`} />
+        <input id="page-analysis-timeout-setting" type="number" min={PAGE_TIMEOUT_MIN_SECONDS} max={PAGE_TIMEOUT_MAX_SECONDS} step={1}
+          value={draft.timeoutDraft} disabled={saved === null || busy}
+          onChange={event => onChange({ ...draft, timeoutDraft: event.target.value })} />
+      </div>
     </div>
     <div className="field">
       <SettingsHelpLabel htmlFor="vision-pages-setting" label="Pages per Vision request" help="Stage 1 can send two separate images from the same PDF together. Failed pages are retried individually on manual retry." />
@@ -127,16 +135,12 @@ export function AnalysisPreferencesForm(props: {
         <option value="png">PNG (lossless — compatibility fallback)</option>
       </SettingsSelect>
     </div>
-    <div className="field">
-      <SettingsHelpLabel htmlFor="page-analysis-timeout-setting" label="Page analysis timeout (seconds)" help={`Maximum time for each Vision model attempt. Default: ${PAGE_TIMEOUT_DEFAULT_SECONDS} seconds. Applies to the next analysis or retry.`} />
-      <input id="page-analysis-timeout-setting" type="number" min={PAGE_TIMEOUT_MIN_SECONDS} max={PAGE_TIMEOUT_MAX_SECONDS} step={1}
-        value={draft.timeoutDraft} disabled={saved === null || busy}
-        onChange={event => onChange({ ...draft, timeoutDraft: event.target.value })} />
+    <div className="settings-actions">
+      <button type="submit" className="primary-button" disabled={saved === null || busy || !valid || !dirty}>Save</button>
+      <button type="button" className="secondary-button" disabled={saved === null || busy || isDefault}
+        onClick={() => onChange(defaultAnalysisPreferencesDraft())}>Reset to default</button>
     </div>
-    <button type="submit" className="primary-button" disabled={saved === null || busy || !valid || !dirty}>Save</button>
-    <button type="button" className="secondary-button" disabled={saved === null || busy || isDefault}
-      onClick={() => onChange(defaultAnalysisPreferencesDraft())}>Reset to default</button>
-    {error && <p role="alert">{error}</p>}
+    {error && <p className="inline-error settings-inline-error" role="alert">{error}</p>}
   </form>;
 }
 
@@ -200,19 +204,29 @@ export function GeneralSettings() {
     } finally { setBusy(false); }
   };
   return <section className="panel">
-    <div className="panel-body">
+    <div className="panel-body settings-stack">
       <h2>General</h2>
-      <div className="field">
-        <SettingsHelpLabel htmlFor="pdf-preloading-setting" label="PDF page preloading" help="Previously rendered pages are cached in every mode. Entire PDF prepares the remaining pages of each opened paper in the background, within cache limits." />
-        <SettingsSelect label="PDF page preloading" id="pdf-preloading-setting" value={preloadPages} onValueChange={nextValue => updatePdfPreload(resolvePreloadPages(nextValue))}>
-          {PRELOAD_PAGE_OPTIONS.map(pages => <option key={pages} value={pages}>{pages === "all" ? "Entire PDF (background)" : pages === 0 ? "Visible pages only" : `${pages} page${pages === 1 ? "" : "s"} ahead and behind${pages === 2 ? " (default)" : ""}`}</option>)}
-        </SettingsSelect>
+      <div className="settings-card">
+        <h3 className="settings-card-title">PDF viewer &amp; cache</h3>
+        <div className="field">
+          <SettingsHelpLabel htmlFor="pdf-preloading-setting" label="PDF page preloading" help="Previously rendered pages are cached in every mode. Entire PDF prepares the remaining pages of each opened paper in the background, within cache limits." />
+          <SettingsSelect label="PDF page preloading" id="pdf-preloading-setting" value={preloadPages} onValueChange={nextValue => updatePdfPreload(resolvePreloadPages(nextValue))}>
+            {PRELOAD_PAGE_OPTIONS.map(pages => <option key={pages} value={pages}>{pages === "all" ? "Entire PDF (background)" : pages === 0 ? "Visible pages only" : `${pages} page${pages === 1 ? "" : "s"} ahead and behind${pages === 2 ? " (default)" : ""}`}</option>)}
+          </SettingsSelect>
+        </div>
+        <div className="settings-cache-row">
+          <div className="settings-cache-info">
+            <SettingsHelpLabel label="PDF cache" help="Only derived page images are removed. Your PDFs, answers and grades are kept." />
+            <p className="field-note" data-testid="pdf-cache-usage">{cacheUsage ? `${(cacheUsage.usedBytes / 1048576).toFixed(1)} / ${Math.round(cacheUsage.limitBytes / 1048576)} MiB on disk · ${(cacheUsage.memoryBytes / 1048576).toFixed(1)} MiB in memory` : "Reading cache usage…"}</p>
+          </div>
+          <button type="button" className="secondary-button" disabled={cacheBusy} onClick={() => void clearCache()}>{cacheBusy ? "Clearing PDF cache…" : "Clear PDF cache"}</button>
+        </div>
+        {cacheError && <p className="inline-error settings-inline-error" role="alert">{cacheError}</p>}
       </div>
-      <div className="field"><SettingsHelpLabel label="PDF cache" help="Only derived page images are removed. Your PDFs, answers and grades are kept." /></div>
-      <p className="field-note" data-testid="pdf-cache-usage">{cacheUsage ? `${(cacheUsage.usedBytes / 1048576).toFixed(1)} / ${Math.round(cacheUsage.limitBytes / 1048576)} MiB on disk · ${(cacheUsage.memoryBytes / 1048576).toFixed(1)} MiB in memory` : "Reading cache usage…"}</p>
-      <button type="button" className="secondary-button" disabled={cacheBusy} onClick={() => void clearCache()}>{cacheBusy ? "Clearing PDF cache…" : "Clear PDF cache"}</button>
-      {cacheError && <p role="alert">{cacheError}</p>}
-      <AnalysisPreferencesForm saved={saved} draft={draft} busy={busy} error={error} onChange={setDraft} onSave={() => void save()} />
+      <div className="settings-card">
+        <h3 className="settings-card-title">Analysis</h3>
+        <AnalysisPreferencesForm saved={saved} draft={draft} busy={busy} error={error} onChange={setDraft} onSave={() => void save()} />
+      </div>
       {isMobile() && <BackupFolderSettings />}
       <AnswerPreferenceControls />
       <QuestionPreferenceControls />

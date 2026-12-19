@@ -852,3 +852,23 @@
 }
 [data-mobile="true"] .backup-folder .hint { overflow-wrap: anywhere; }
 [data-mobile="true"] .home-manage-subjects:has(.backup-folder) { flex-wrap: wrap; gap: .5rem; }
+:root[data-mobile="true"] .settings-content .settings-card {
+  border-radius: var(--mobile-card-radius);
+  min-width: 0;
+  max-width: 100%;
+}
+:root[data-mobile="true"] .settings-content .settings-compact-field input[type="number"] { max-width: 100%; }
+:root[data-mobile="true"] .settings-content .theme-swatch-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+:root[data-mobile="true"] .settings-content .theme-swatch-card {
+  min-height: 44px;
+  border-radius: var(--mobile-pill-radius);
+  padding: 6px 12px;
+  font-size: 13px;
+}
+:root[data-mobile="true"] .settings-content .settings-actions button,
+:root[data-mobile="true"] .settings-content .settings-cache-row button {
+  min-height: 44px;
+}

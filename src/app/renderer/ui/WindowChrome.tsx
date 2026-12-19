@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { CloseIcon, MaximizeIcon, MinimizeIcon } from "./icons.js";
 
 /**
  * Window chrome (spec §7 v3.7). The window is frameless; this is the drag
@@ -48,9 +49,9 @@ export function WindowChrome({ collapsed, onToggleSidebar, onClose }: { collapse
     <div className="window-chrome-row">
       <SidebarToggle collapsed={collapsed} onToggle={onToggleSidebar} />
       {(typeof document === "undefined" || document.documentElement?.dataset.mobile !== "true") && <div className="window-controls">
-        <button type="button" className="window-control" onClick={minimize} title="Minimise" aria-label="Minimise window"><span aria-hidden="true">–</span></button>
-        <button type="button" className="window-control" onClick={() => void toggleFullScreen()} title="Full screen" aria-label="Toggle full screen" aria-pressed={fullScreen}><span aria-hidden="true">⤢</span></button>
-        <button type="button" className="window-control close" onClick={close} title="Close" aria-label="Close window"><span aria-hidden="true">✕</span></button>
+        <button type="button" className="window-control" onClick={minimize} title="Minimise" aria-label="Minimise window"><MinimizeIcon size={13} /></button>
+        <button type="button" className="window-control" onClick={() => void toggleFullScreen()} title="Full screen" aria-label="Toggle full screen" aria-pressed={fullScreen}><MaximizeIcon size={13} active={fullScreen} /></button>
+        <button type="button" className="window-control close" onClick={close} title="Close" aria-label="Close window"><CloseIcon size={13} /></button>
       </div>}
     </div>
   </header>;

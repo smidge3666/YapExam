@@ -79,4 +79,11 @@ describe("mobile settings selectors", () => {
     expect(compactAnswerPlaceholder({...unit, questionMarks: null}, "q")).toBe("1B");
     expect(compactAnswerPlaceholder({...unit, printedUnitId: undefined}, "q")).toBe("Q (2M)");
   });
+  it("renders visual theme swatch cards reflecting the active preset", () => {
+    const html = renderToStaticMarkup(<ThemePresets theme={DEFAULT_THEME} setTheme={vi.fn()} />);
+    expect(html).toContain('class="theme-swatch-grid"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('title="Catppuccin Mocha"');
+    expect(html).toContain('title="Rosé Pine"');
+  });
 });

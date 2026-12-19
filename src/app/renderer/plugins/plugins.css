@@ -17,8 +17,8 @@
 .plugin-notice { z-index: 11000; position: fixed; top: 44px; left: 50%; transform: translateX(-50%); background: var(--raised); color: var(--text); padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .plugin-notice.recovery { top: auto; bottom: 12px; width: max-content; max-width: 94vw; display: flex; align-items: center; gap: 8px; }
 .paper-side-navigation.with-plugins { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
-.paper-side-navigation.with-plugins button { flex: 1 0 auto; font-size: 13px; padding-inline: 4px; }
-.paper-side-navigation.with-plugins .paper-scheme-toggle { white-space: normal; flex-basis: min-content; }
+.paper-side-navigation.with-plugins button { flex: 1 0 auto; font-size: 12px; padding-inline: 7px; }
+.paper-side-navigation.with-plugins .paper-scheme-toggle { white-space: nowrap; }
 .plugin-tools { position: relative; }
 .plugin-tool-menu { position: fixed; display: grid; gap: 5px; min-width: 140px; max-height: 60vh; overflow: auto; background: var(--panel); padding: 8px; z-index: 100; border: 1px solid var(--line); border-radius: 9px; }
 .plugin-layer { position: absolute; inset: 46px 0 0; pointer-events: none; z-index: 14; overflow: hidden; }
