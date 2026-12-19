@@ -33,6 +33,10 @@ export function PluginsSettings({ preview }: { preview: boolean }) {
     const panes = settingsPanes.filter(p => p.ctx.manifest.id === id);
     const error = Object.hasOwn(config.crashDisabled, id) ? config.crashDisabled[id] : status[id]?.error;
     const enabled = core ? (config.enabled[id] ?? core.defaultEnabled) : config.enabled[id] === true;
+    const details = <>
+      <p>{plugin.description}</p>
+      <div className="plugin-row">{plugin.capabilities.map(cap => <code key={cap}>{cap}</code>)}</div>
+    </>;
     return <article className="plugin-card" key={id}>
       <div className="plugin-row">
         <strong>{plugin.name}</strong><small>v{plugin.version}</small>
@@ -41,11 +45,10 @@ export function PluginsSettings({ preview }: { preview: boolean }) {
         <label><input type="checkbox" role="switch" aria-label={"Enable " + plugin.name} checked={enabled}
           disabled={!core && blocked && !enabled} onChange={() => run(() => host.configure({ enabled: { [id]: !enabled }, clearCrash: id }))} /> Enabled</label>
       </div>
-      <p>{plugin.description}</p>
       {!core && <small>{id}{plugin.author && " · " + plugin.author}{blocked && enabled && " · Paused"}</small>}
-      <div className="plugin-row">{plugin.capabilities.map(cap => <code key={cap}>{cap}</code>)}</div>
+      {host.mobile ? <details><summary>Plugin details</summary>{details}</details> : details}
       {error && <p role="alert">{error}</p>}
-      {commands.filter(c => c.ctx.manifest.id === id).map(({ key, def }) => {
+      {!host.mobile && commands.filter(c => c.ctx.manifest.id === id).map(({ key, def }) => {
         const binding = Object.hasOwn(config.shortcutOverrides, key) ? config.shortcutOverrides[key] : def.defaultShortcut;
         const save = (value: string | null) => run(() => host.configure({ shortcutOverrides: { [key]: value } }));
         return <div className="plugin-row" key={key}>

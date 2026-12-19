@@ -48,14 +48,14 @@ describe("GeneralSettings analysis preferences", () => {
         return option![0].includes("disabled");
       };
       const html = render();
-      expect(html).toContain(`aria-label="Help: ${mobile ? "Next" : "Previous"} question"`);
-      expect(html).not.toContain(`aria-label="Help: ${mobile ? "Previous" : "Next"} question"`);
-      for (const key of ["w", "v"]) {
-        expect(optionDisabled(html, "next-question-shortcut", key)).toBe(!mobile);
-        if (!mobile) expect(optionDisabled(html, "pen-shortcut-setting", key)).toBe(true);
-      }
-      expect(optionDisabled(html, "next-question-shortcut", "p")).toBe(true);
       if (!mobile) {
+        expect(html).toContain('aria-label="Help: Previous question"');
+        expect(html).not.toContain('aria-label="Help: Next question"');
+        for (const key of ["w", "v"]) {
+          expect(optionDisabled(html, "next-question-shortcut", key)).toBe(true);
+          expect(optionDisabled(html, "pen-shortcut-setting", key)).toBe(true);
+        }
+        expect(optionDisabled(html, "next-question-shortcut", "p")).toBe(true);
         expect(optionDisabled(html, "pen-shortcut-setting", "s")).toBe(true);
         expect(optionDisabled(html, "pen-shortcut-setting", "e")).toBe(true);
       } else {
@@ -108,7 +108,7 @@ describe("GeneralSettings analysis preferences", () => {
       const mobile = renderToStaticMarkup(createElement(GeneralSettings));
       expect(mobile).not.toContain("Current shortcut:");
       expect(mobile).not.toContain('id="previous-question-shortcut"');
-      expect(mobile).toContain('id="next-question-shortcut"');
+      expect(mobile).not.toContain('id="next-question-shortcut"');
       expect(mobile).not.toContain('id="pen-shortcut-setting"');
       expect(mobile).not.toContain('id="eraser-shortcut-setting"');
       expect(mobile).toContain("Pen pressure sensitivity");

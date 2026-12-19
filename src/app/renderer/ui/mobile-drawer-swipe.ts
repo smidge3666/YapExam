@@ -1,4 +1,4 @@
-import { bindInteractiveSwipe, resistSwipe, shouldCommitSwipe, SWIPE_SETTLE } from "./useInteractiveSwipe.js";
+import { bindInteractiveSwipe, shouldCommitSwipe, SWIPE_SETTLE } from "./useInteractiveSwipe.js";
 
 const BLOCKING_LAYER = '[aria-modal="true"], dialog[open], .modal-backdrop, .answer-discard, .scheme-repair, .practice-context, .floating-audio-orb[data-held="true"], .hold-to-talk[aria-pressed="true"], .app-shell[inert], .pdf-viewer[data-writing="true"], .question-paper[data-panel-gesture="drag"], .question-paper[data-active-panel="controls"], .question-paper[data-active-panel="scheme"], .mobile-pdf-menu, .model-picker-menu, .paper-session-options';
 const OTHER_GESTURE = '.mobile-pdf-menu, .model-picker-menu, .subject-session-options, .paper-session-options, input, textarea, select, [data-gesture-exclude], .pdf-writing-toolbar, [role="slider"], [contenteditable]:not([contenteditable="false"]), [role="textbox"], .floating-audio-orb, .pdf-viewer[data-writing="true"], .answer-sheet-canvas, .scheme-selecting, .scheme-resize-handle';
@@ -64,7 +64,7 @@ export function bindMobileDrawerSwipe(
       return true;
     },
     move: offset => {
-      const advance = resistSwipe(Math.max(0, offset * sign), width) / width;
+      const advance = Math.min(Math.max(0, offset * sign), width) / width;
       render(opening ? advance : 1 - advance);
     },
     end: ({ offset, velocity, cancelled }) => {

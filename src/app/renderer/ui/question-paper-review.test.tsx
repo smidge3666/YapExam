@@ -119,8 +119,8 @@ describe("paper controls overlay resize", () => {
       const withScheme = { ...session, schemePdf: { ...session.questionPdf!, fileName: "scheme.pdf" } };
       const onPanelChange = vi.fn();
       const html = renderToStaticMarkup(<QuestionPaper subjectId={session.subjectId} session={withScheme} activePanel="scheme" onPanelChange={onPanelChange} controls={<div>Analysis</div>} onError={vi.fn()} />);
-      expect(html).toContain('class="pdf-pane scheme-pane paper-overlay" data-open="true"');
-      expect(html).toContain('class="paper-overlay controls-pane" data-open="false"');
+      expect(html).toMatch(/<aside id="paper-controls"[^>]+data-open="true".*id="paper-scheme".*<\/aside>/);
+      expect(html).toContain('class="session-side-panel controls-scroll" hidden=""');
       expect(html).not.toContain("scheme-panel-navigation");
       expect(html.match(/aria-label="Close marking scheme"/g)).toHaveLength(1);
       const action = mocked.viewer.mock.lastCall?.[0].endActions;
@@ -128,6 +128,20 @@ describe("paper controls overlay resize", () => {
       action.props.onClick();
       expect(onPanelChange).toHaveBeenCalledExactlyOnceWith("controls");
       expect(html.slice(html.indexOf('id="paper-scheme"'))).not.toContain("mobile-panel-close");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each(["desktop", "wide Android"])("pins navigation inside paper controls above the scroll area on %s", layout => {
+    if (layout === "wide Android") {
+      vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+      vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    }
+    try {
+      const html = renderToStaticMarkup(<QuestionPaper
+        subjectId={session.subjectId} session={session} activePanel="controls" onPanelChange={vi.fn()}
+        panelNavigation={<nav className="paper-side-navigation">Tabs</nav>}
+        controls={<div>Analysis</div>} onError={vi.fn()} />);
+      expect(html).toMatch(/<aside id="paper-controls"[^>]*><div class="scheme-resize-handle"[^>]*><\/div><nav class="paper-side-navigation">Tabs<\/nav><div class="session-side-panel controls-scroll"><div>Analysis<\/div>/);
     } finally { vi.unstubAllGlobals(); }
   });
 

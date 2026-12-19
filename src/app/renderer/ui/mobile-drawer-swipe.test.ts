@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SWIPE_SETTLE } from "./useInteractiveSwipe.js";
 import { bindMobileDrawerSwipe } from "./mobile-drawer-swipe.js";
 
 class FakeElement {
@@ -62,6 +63,22 @@ function fixture(collapsed = true, shellLeft = 0, visual = false, reduced = fals
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("mobile sidebar drawer swipe", () => {
+  it("clamps both drag directions and settles without overshoot", () => {
+    const f = fixture(true, 0, true);
+    f.dispatch("touchstart", [f.touch(10)]);
+    f.dispatch("touchmove", [f.touch(410)]);
+    expect(f.styles.get("--drawer-progress")).toBe("1");
+    f.dispatch("touchend", [], [f.touch(410)]);
+    expect(f.styles.get("--drawer-ease")).toBe(SWIPE_SETTLE);
+    const [, y1, , y2] = SWIPE_SETTLE.slice("cubic-bezier(".length, -1).split(",").map(Number);
+    expect(y1).toBeLessThanOrEqual(1);
+    expect(y2).toBeLessThanOrEqual(1);
+    f.dispatch("touchstart", [f.touch(410, 100, f.backdrop)]);
+    f.dispatch("touchmove", [f.touch(10, 100, f.backdrop)]);
+    expect(f.styles.get("--drawer-progress")).toBe("0");
+    f.dispose();
+  });
+
   it("opens from the middle and closes from the drawer or backdrop", () => {
     const f = fixture();
     const a = f.touch(150);

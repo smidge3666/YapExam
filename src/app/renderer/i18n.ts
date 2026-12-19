@@ -966,7 +966,8 @@ export const SCHEME_REPAIR_STRINGS = {
     manual: (pages: string) => `Manually linked · scheme pp. ${pages}`,
     write: "Write manually", pick: "Set answer key", direct: "Manual entry",
     unlinked: "No linked page", select: "Select area", redraw: "Redraw area",
-    guidance: "Drag from the start to the end of the printed answer. Hold near an edge to scroll. With the keyboard, use arrows to move, Enter to set each corner, and Escape to cancel.",
+    guidance: "Drag from the start to the end of the printed answer. Hold near an edge to scroll.",
+    keyboardGuidance: "With the keyboard, use arrows to move, Enter to set each corner, and Escape to cancel.",
     selection: "Selected areas", selectionPage: (page: number) => `Selected area · page ${page}`,
     read: "Read selected area", rendering: "Preparing selected areas…", reading: "Reading selected area…",
     readError: "Could not read the selected area.", renderError: "Could not prepare the selected area.",
@@ -991,7 +992,8 @@ export const SCHEME_REPAIR_STRINGS = {
     manual: (pages: string) => `Dipaut secara manual · halaman skema ${pages}`,
     write: "Tulis secara manual", pick: "Tetapkan jawapan betul", direct: "Entri manual",
     unlinked: "Tiada halaman dipautkan", select: "Pilih kawasan", redraw: "Pilih semula kawasan",
-    guidance: "Seret dari awal hingga akhir jawapan bercetak. Tahan berhampiran tepi untuk menatal. Gunakan kekunci anak panah, Enter untuk menetapkan setiap penjuru, dan Escape untuk batal.",
+    guidance: "Seret dari awal hingga akhir jawapan bercetak. Tahan berhampiran tepi untuk menatal.",
+    keyboardGuidance: "Gunakan kekunci anak panah, Enter untuk menetapkan setiap penjuru, dan Escape untuk batal.",
     selection: "Kawasan dipilih", selectionPage: (page: number) => `Kawasan dipilih · halaman ${page}`,
     read: "Baca kawasan dipilih", rendering: "Menyediakan kawasan dipilih…", reading: "Membaca kawasan dipilih…",
     readError: "Kawasan dipilih tidak dapat dibaca.", renderError: "Kawasan dipilih tidak dapat disediakan.",
@@ -1085,7 +1087,7 @@ export const PI_NATIVE_STRINGS: Readonly<Record<AppLanguage, typeof PI_NATIVE_EN
 };
 
 const PAGE_MAP_EN = {
-  title: "Page map", colors: "Page status colors", reset: "Reset to theme", legend: "Page status legend",
+  title: "Page map", colors: "Page status colors", reset: "Reset to theme",
   unavailable: "Page count unavailable",
   page: (slot: string, number: number, status: string) => `${slot} page ${number}: ${status}`,
   states: { committed: "Vision successful", paired: "Paired for grading", failed: "Failed", active: "Scanning", pending: "Pending", unselected: "Unselected" },
@@ -1093,7 +1095,7 @@ const PAGE_MAP_EN = {
 export const PAGE_MAP_STRINGS: Readonly<Record<AppLanguage, typeof PAGE_MAP_EN>> = {
   en: PAGE_MAP_EN,
   ms: {
-    title: "Peta halaman", colors: "Warna status halaman", reset: "Tetapkan semula kepada tema", legend: "Petunjuk status halaman",
+    title: "Peta halaman", colors: "Warna status halaman", reset: "Tetapkan semula kepada tema",
     unavailable: "Bilangan halaman tidak tersedia",
     page: (slot, number, status) => `${slot} halaman ${number}: ${status}`,
     states: { committed: "Vision berjaya", paired: "Dipasangkan untuk pemarkahan", failed: "Gagal", active: "Mengimbas", pending: "Menunggu", unselected: "Tidak dipilih" },

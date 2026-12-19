@@ -23,9 +23,8 @@
 /* Scheme is out of flow: question canvas width, zoom and scroll never change. */
 .pdf-pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}
 .pdf-pane-actions{display:flex;align-items:center;gap:10px}
-.scheme-pane{background:var(--themed-background,#0f0f0f);border-left:1px solid var(--line);box-shadow:-12px 0 28px #0004}
-/* Both right panels occupy the same rectangle. When switching, the previous
- * panel stays behind the incoming slide until it is fully covered. */
+.controls-pane .scheme-pane{flex:1;background:var(--themed-background,#0f0f0f)}
+.controls-pane .scheme-pane[hidden],.controls-pane .controls-scroll[hidden]{display:none}
 .question-paper .paper-overlay{
   position:absolute;inset:0 0 0 auto;width:min(var(--scheme-width),calc(100% - 120px));min-width:0;
   z-index:15;transform:translateX(calc(100% + 28px));visibility:hidden;pointer-events:none;

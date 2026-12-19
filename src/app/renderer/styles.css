@@ -812,7 +812,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .paper-side-navigation { display: flex; align-items: stretch; gap: 3px; flex-wrap: nowrap; flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
 .paper-controls-toggle[aria-expanded="true"] { background: var(--raised); color: var(--text); }
 .controls-pane { display: flex; flex-direction: column; overflow: visible; background: var(--app-bg); border-left: 1px solid var(--line); box-shadow: -12px 0 28px #0004; }
-.controls-scroll { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
+.controls-pane > .paper-side-navigation { margin: 8px 10px; }
+.controls-pane > .paper-side-navigation + .controls-scroll { padding-top: 2px; }
+.controls-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 10px; }
 @keyframes sidebar-launch { from { translate: -100% 0; } to { translate: 0 0; } }
 .sidebar-clip { animation: sidebar-launch calc(380ms * var(--motion-factor)) var(--motion-ease) backwards; }
 @keyframes shell-enter { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
@@ -914,3 +916,14 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .card-delete-dialog::backdrop { background:#0a0a0acc; backdrop-filter:blur(2px); }
 .card-delete-dialog .modal-body { padding:0 22px; overflow-wrap:anywhere; }
 .card-delete-dialog .hint { overflow-wrap:anywhere; }
+
+:is(.pdf-scroll, .pdf-toolbar, .paper-side-navigation, .session-heatmap-scroll) {
+  overscroll-behavior-x: none;
+}
+:is(.page-hero, .page-bar, .panel-head, .section-head, .settings-window, .modal-header) :is(h1, h2, h3),
+button, summary, .settings-window label, .settings-help-label {
+  user-select: none;
+}
+:is(input, textarea, [contenteditable="true"]) {
+  user-select: text;
+}
