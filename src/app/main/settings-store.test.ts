@@ -24,6 +24,7 @@ describe("analysis preferences", () => {
     expect(store.analysisImageFormat).toBe("webp");
     expect(store.analysisPreferences).toEqual({
       pageTimeoutSeconds: 60,
+      visionPagesPerCall: 1,
       visionConcurrency: 4,
       analysisImageFormat: "webp",
     });
@@ -31,18 +32,20 @@ describe("analysis preferences", () => {
 
     await Promise.all([
       store.updatePageTimeout(180),
-      store.updateAnalysisPreferences({ visionConcurrency: 8, analysisImageFormat: "png" }),
+      store.updateAnalysisPreferences({ visionConcurrency: 8, visionPagesPerCall: 2, analysisImageFormat: "png" }),
       store.update(routing),
     ]);
     const reopened = new SettingsStore(paths);
     await reopened.load();
     expect(reopened.pageTimeoutSeconds).toBe(180);
+    expect(reopened.visionPagesPerCall).toBe(2);
     expect(reopened.visionConcurrency).toBe(8);
     expect(reopened.analysisImageFormat).toBe("png");
     expect(reopened.roleRouting).toEqual(routing);
 
     // Updating one preference preserves the others.
     await reopened.updatePageTimeout(60);
+    expect(reopened.visionPagesPerCall).toBe(2);
     expect(reopened.visionConcurrency).toBe(8);
     expect(reopened.analysisImageFormat).toBe("png");
     expect(reopened.roleRouting).toEqual(routing);
@@ -54,6 +57,7 @@ describe("analysis preferences", () => {
       version: 1,
       roleRouting: {},
       pageTimeoutSeconds: -1,
+      visionPagesPerCall: 3,
       visionConcurrency: 99,
       analysisImageFormat: "jpeg",
     }));
@@ -72,11 +76,13 @@ describe("analysis preferences", () => {
     for (const value of [undefined, null, "", "jpeg", "PNG", 123]) {
       await expect(store.updateAnalysisPreferences({ analysisImageFormat: value as never })).rejects.toBeDefined();
     }
+    for (const visionPagesPerCall of [0, 3, "2"]) await expect(store.updateAnalysisPreferences({ visionPagesPerCall })).rejects.toBeDefined();
     for (const badPatch of [undefined, null, [], "webp", 42, {}, { unknownKey: true }, { visionConcurrency: 4, extra: 1 }]) {
       await expect(store.updateAnalysisPreferences(badPatch as never)).rejects.toBeDefined();
     }
     expect(store.analysisPreferences).toEqual({
       pageTimeoutSeconds: 60,
+      visionPagesPerCall: 1,
       visionConcurrency: 4,
       analysisImageFormat: "webp",
     });

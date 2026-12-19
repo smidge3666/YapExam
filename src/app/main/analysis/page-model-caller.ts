@@ -22,7 +22,7 @@ export interface PageCallInput {
     readonly pixelWidth: number;
     readonly pixelHeight: number;
   };
-  /** Explicit manual repair only; ordinary analysis keeps its single-image payload. */
+  readonly batchPages?: readonly { readonly pageNumber: number; readonly image: PageCallInput["image"] }[];
   readonly manualQuestion?: { question: readonly {pageNumber:number;image:PageCallInput["image"]}[]; stimulus: readonly {pageNumber:number;image:PageCallInput["image"]}[] };
   readonly manualScheme?: { unitId: string; printedUnitId?: string | null; questionText: string; pages: readonly number[]; images: readonly PageCallInput["image"][] };
   /** Explicit failed-page retry; neighbors are read-only context, never extraction targets. */
@@ -107,6 +107,7 @@ export type ApiKeyResolver = (providerId: string) => Promise<string | null>;
 // Fixed labels emitted by page-validation.ts. Unknown future checks are omitted until
 // explicitly supported, so this boundary never serializes arbitrary persisted strings.
 const VALIDATION_CHECK_NAMES = new Set([
+  "observation batch fields", "observation.pages", "observation.pageNumber",
   "observation size", "observation page", "observation page fields", "observation.version", "observation.fragments",
   "observation.figures", "observation empty nonblank", "observation figure", "observation figure fields",
   "observation.id", "observation.caption", "observation.box", "observation fragment", "observation fragment fields",
@@ -126,7 +127,7 @@ const VALIDATION_CHECK_NAMES = new Set([
   "duplicate figure reference", "dangling figure reference", "question promotional footer", "question figure placeholders",
 ]);
 const VALIDATION_PATH_FIELDS = new Set([
-  "version", "fragments", "printedLabel", "markdown", "kind", "text", "amounts", "requiresVisualGrading",
+  "pages", "pageNumber", "version", "fragments", "printedLabel", "markdown", "kind", "text", "amounts", "requiresVisualGrading",
   "pageKind", "figures", "units", "parentTotals", "confidence", "sectionHeading", "sectionInstruction", "sectionQuestionCount", "openUnitAtPageEnd",
   "id", "caption", "box", "sharedAcrossUnits", "unitId", "isContinuation", "figureRefs", "questionText", "questionMarks", "schemeMaxMarks", "schemeText",
   "stimulusOnly", "questionScope", "parentMaxMarks", "children", "child", "label", "maxMarks", "requirement", "instruction", "marks",
@@ -155,7 +156,16 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
     const bounded = boundedValidationFeedback(input.validationFeedback);
     const feedback = bounded && (bounded.checkName.startsWith("observation") ||
       ["JSON syntax", "empty reply", "duplicate figure ID", "duplicate figure reference"].includes(bounded.checkName)) &&
-      (bounded.fieldPath === "$" || /^(?:fragments|figures)(?:\[\d+\])?(?:\.(?:printedLabel|markdown|box|kind|marks|text|amounts|requiresVisualGrading|figureRefs|id|caption))*$/.test(bounded.fieldPath)) ? bounded : undefined;
+      (bounded.fieldPath === "$" || /^(?:pages(?:\[\d+\](?:\.pageNumber)?)?|(?:pages\[\d+\]\.)?(?:fragments|figures)(?:\[\d+\])?(?:\.(?:printedLabel|markdown|box|kind|marks|text|amounts|requiresVisualGrading|figureRefs|id|caption))*)$/.test(bounded.fieldPath)) ? bounded : undefined;
+    if (input.batchPages && input.batchPages.length >= 2 && !input.failedPageRepair) {
+      return [
+        { type: "text", text: JSON.stringify({ version: 4, mode: "page_batch", slot: input.slot,
+          pageNumbers: input.batchPages.map(page => page.pageNumber), ...(feedback ? { validationFeedback: feedback } : {}) }) },
+        ...input.batchPages.flatMap(({ pageNumber, image }): (TextContent | ImageContent)[] => [
+          { type: "text", text: JSON.stringify({ slot: input.slot, pageNumber }) }, imagePart(image),
+        ]),
+      ];
+    }
     return [
       { type: "text", text: JSON.stringify({ version: 4, slot: input.slot, pageNumber: input.pageNumber,
         ...(feedback ? { validationFeedback: feedback } : {}) }) },

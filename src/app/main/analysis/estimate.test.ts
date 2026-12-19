@@ -40,3 +40,9 @@ it("scales v4 elapsed time estimates and remaining ETA by configured Vision conc
   });
   expect(estimateRemaining({ question: 0, scheme: 0 }, { question: [], scheme: [] }, 4).remainingMs).toBe(0);
 });
+it("rounds calls up per slot while tokens follow page count", () => {
+  const input = {question:{pageCount:5,pages:[1,2,3,4,5]}, scheme:{pageCount:3,pages:[1,2,3]}};
+  expect(buildEstimate(input,true,2,2)).toMatchObject({modelCalls:5, tokens:buildEstimate(input).tokens,
+    timeMs:{p50:3*ESTIMATE_SAMPLE.p50Ms,p95:3*ESTIMATE_SAMPLE.p95Ms}});
+  expect(buildEstimate(input,false,2,2)).toEqual(buildEstimate(input));
+});

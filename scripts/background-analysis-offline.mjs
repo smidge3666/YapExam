@@ -12,18 +12,23 @@ const a = { subjectId, sessionId: "b".repeat(32) };
 const b = { subjectId, sessionId: "c".repeat(32) };
 const card = { subjectId, sessionId: "d".repeat(32) };
 const names = ["Background A", "Background B", "Background card"];
+const pairs = process.argv.includes("--vision-pairs");
 function fixturePdf() {
   const content = "0 0 0 rg 80 650 100 8 re f";
   const objects = ["<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << >> /Contents 4 0 R >>",
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`];
+  if (pairs) {
+    objects[1] = "<< /Type /Pages /Count 3 /Kids [3 0 R 5 0 R 6 0 R] >>";
+    objects.push(objects[2], objects[2]);
+  }
   let pdf = "%PDF-1.4\n";
   const offsets = objects.map((object, i) => { const offset = pdf.length; pdf += `${i+1} 0 obj\n${object}\nendobj\n`; return offset; });
   const xref = pdf.length;
-  pdf += "xref\n0 5\n0000000000 65535 f \n";
+  pdf += "xref\n0 " + (objects.length + 1) + "\n0000000000 65535 f \n";
   for (const offset of offsets) pdf += String(offset).padStart(10, "0") + " 00000 n \n";
-  return Buffer.from(pdf + `trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return Buffer.from(pdf + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
 }
 
 let holdVision = false, holdStructure = false, heldStructure;
@@ -45,9 +50,21 @@ const server = createServer(async (req, res) => {
       calls.push("structure");
       result = { version: 5, inputDigest: meta.input.inputDigest, units: [{ label: "1", question: ["Q1.1"], scheme: ["S1.1"], marks: 1 }] };
     } else if (meta.version === 4 && meta.slot) {
-      calls.push(meta.slot);
+      calls.push(pairs ? meta.slot + (meta.mode === "page_batch" ? ":pair" : ":single") : meta.slot);
       result = { version: 4, fragments: [{ printedLabel: "1", markdown: meta.slot === "question" ? "1 State one." : "One [1]",
         box: [.1,.1,.8,.2], kind: "text", marks: { text: "[1]", amounts: [1] }, requiresVisualGrading: false, figureRefs: [] }], figures: [] };
+      if (pairs) {
+        const images = parts.filter(part => part.type === "image_url");
+        if (meta.mode === "page_batch") {
+          assert.deepEqual(meta.pageNumbers, [1, 2]);
+          assert.deepEqual(parts.map(p => p.type), ["text", "text", "image_url", "text", "image_url"]);
+          assert.deepEqual([parts[1], parts[3]].map(p => JSON.parse(p.text)), [1, 2].map(pageNumber => ({ slot: meta.slot, pageNumber })));
+          const { fragments, figures } = result;
+          result = { version: 4, pages: meta.pageNumbers.map(pageNumber => ({ pageNumber, fragments, figures })) };
+        } else assert.equal(meta.pageNumber, 3);
+        assert.equal(images.length, meta.mode === "page_batch" ? 2 : 1);
+        for (const image of images) assert.match(image.image_url.url, /^data:image\/(webp|png);base64,.+/);
+      }
     } else {
       calls.push("grade");
       assert.equal(meta.studentAnswer, "One");
@@ -79,7 +96,7 @@ try {
       await mkdir(dir, {recursive:true});
       await Promise.all(["question", "scheme"].map(slot => writeFile(join(dir, slot + ".pdf"), pdf)));
       await writeFile(join(dir, "session.json"), JSON.stringify({version:1, id:address.sessionId, subjectId, name:names[i], createdAt:new Date().toISOString(),
-        questionPdf:{fileName:"question.pdf",...fingerprint}, schemePdf:{fileName:"scheme.pdf",...fingerprint}, pairing:"unknown",pairingNote:null,pageRanges:{question:"1",scheme:"1"}}));
+        questionPdf:{fileName:"question.pdf",...fingerprint}, schemePdf:{fileName:"scheme.pdf",...fingerprint}, pairing:"unknown",pairingNote:null,pageRanges:pairs ? {question:null,scheme:null} : {question:"1",scheme:"1"}}));
     }
     await writeFile(join(profile,"subjects",subjectId,"subject.json"), JSON.stringify({version:1,id:subjectId,name:"Background subject",createdAt:new Date().toISOString(),sessionCount:3,
       settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]}}));
@@ -127,6 +144,7 @@ try {
       const provider = await value("provider:save",{id:null,label:"Background fixture",baseUrl:`http://127.0.0.1:${server.address().port}/v1`,apiKey:"sk-offline-background",thinkingLevelMap:{off:"off"}});
       const route = {model:{providerId:provider.id,modelId:"fixture"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:8192};
       await value("settings:updateRoleRouting",{routing:{vision:route,formatter:route,grader:route}});
+      if (pairs) await value("settings:updateAnalysisPreferences", { visionPagesPerCall: 2 });
       await page.send("Page.reload");
       await openPaper(names[1]); holdStructure = true;
       await click("Start analysis",".analysis-actions");
@@ -140,6 +158,29 @@ try {
       assert.deepEqual(await value("analysis:units",b), []);
       holdStructure = false; heldStructure(); heldStructure = undefined;
       const readyB = await eventually(async()=>{const s=await state(b);return s.structure?.state==="ready"?s:null;},"B ready",30000);
+      if (pairs) {
+        assert.deepEqual(errors, []);
+        assert.deepEqual(calls.sort(), ["question:pair", "question:single", "scheme:pair", "scheme:single", "structure"]);
+        assert.equal(readyB.pagesDone, 6);
+        assert.equal(readyB.pagesFailed, 0);
+        assert.equal(readyB.modelCalls, 4);
+        const changed = async () => (await value("analysis:state", b)).promptChanged;
+        assert.equal(await changed(), false);
+        const override = join(profile, "agents", "vision-batch.md");
+        await mkdir(join(profile, "agents"), { recursive: true });
+        const original = await readFile("resources/agents/vision-batch.md", "utf8");
+        await writeFile(override, original + "\nEdited instructions");
+        assert.equal(await changed(), true);
+        await writeFile(override, original);
+        assert.equal(await changed(), false);
+        assert.equal(calls.length, 5);
+        const units = await value("analysis:units", b);
+        assert.equal(units.length, 1);
+        assert.equal(units[0].marks.maximum, 1);
+        assert.equal(units[0].rubric.schemeText, "One [1]");
+        console.log("PASS two ordered image pairs, two singles, four Vision calls, six pages, batch prompt staleness, one verified unit");
+        return;
+      }
       let timingScopes = [];
       const timingRows = await eventually(async () => {
         const data = await readFile(join(profile, "subjects", subjectId, "sessions", b.sessionId, "agent-log.jsonl"), "utf8");

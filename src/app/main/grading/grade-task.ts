@@ -11,6 +11,7 @@ import { pageDocKey, pageKeyFor } from "../analysis/run-manifest.js";
 import { isFinalAnalysis } from "../analysis/manual-scheme.js";
 import { projectCommittedUnits } from "../analysis/structure-projection.js";
 import { orderedFigureIds } from "../analysis/figure-links.js";
+import { AnalyzePageBatchTask } from "../analysis/page-batch-task.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
 import { FormatterTask } from "../voice/formatter-task.js";
@@ -510,7 +511,7 @@ export class GradeService {
     const manifest = await this.#manifest(runId, tx);
     if (manifest.status === "stopped" && !tx) {
       const inspection = await this.#h.inspect(ctx);
-      requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
+      requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === AnalyzePageBatchTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
     }
     const currentId = await this.deps.host.schemaId(this.deps.ids.subjectId);
     const current = currentId ? await this.deps.host.grader.load(currentId).catch(() => null) : null;
@@ -644,7 +645,7 @@ export class GradeService {
   async #clear(runId: string, unitId: string, expectedAnswerRevision: number, expectedGradingInputDigest: string, expectedCommittedAt: number): Promise<GradingState> {
     requireGrade(!await this.deps.stale());
     const inspection = await this.#h.inspect(ctx);
-    requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
+    requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === AnalyzePageBatchTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
     const initial = await this.#paper(runId, undefined, undefined, true);
     await this.#h.commit(async tx => {
       const paper = await this.#paper(runId, tx, initial.pages.map(p => p.pageKey), true);
@@ -766,7 +767,7 @@ export class GradeService {
     this.#capturing = undefined;
     requireGrade(!await this.deps.stale());
     const inspection = await this.#h.inspect(ctx);
-    requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
+    requireGrade(!inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === AnalyzePageBatchTask.definition.name || t.record.kind === FormatterTask.definition.name), E.GRADE_BUSY);
     if ("error" in captured) throw captured.error;
     const { revisions } = captured;
     const first = await this.#paper(runId);

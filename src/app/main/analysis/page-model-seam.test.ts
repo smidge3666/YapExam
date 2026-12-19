@@ -515,3 +515,21 @@ describe("a subject-only model assignment reaches the real request (review round
     expect(endpoint.requests[0]?.body.model).toBe("global-vision");
   });
 });
+
+it("sends separate ordered images with labels and bounded batch feedback", async () => {
+  const endpoint = await startFakeEndpoint(() => ({status:200,text:"{}"}));
+  targets.push(endpoint);
+  const slot = "scheme";
+  const validationFeedback = {checkName:"observation.box",fieldPath:"pages[1].fragments[0].box"};
+  await createPageModelCaller(async () => "synthetic").call(targetFor(endpoint.baseUrl), {
+    extractionVersion:4,promptText:"fixture",image,slot,pageNumber:2,validationFeedback,
+    batchPages:[{pageNumber:2,image},{pageNumber:4,image:{...image,bytes:Uint8Array.of(4,5,6)}}],
+    signal:AbortSignal.timeout(5000),timeoutMs:5000,slowWarnMs:4000,
+  });
+  const messages = endpoint.requests[0]!.body.messages as {content:{type:string;text?:string;image_url?:{url:string}}[]}[];
+  expect(messages.at(-1)!.content.map(p => p.text ? JSON.parse(p.text) : p.image_url?.url)).toEqual([
+    {version:4,mode:"page_batch",slot,pageNumbers:[2,4],validationFeedback},
+    {slot,pageNumber:2},"data:image/png;base64,"+Buffer.from(image.bytes).toString("base64"),
+    {slot,pageNumber:4},"data:image/png;base64,BAUG",
+  ]);
+});

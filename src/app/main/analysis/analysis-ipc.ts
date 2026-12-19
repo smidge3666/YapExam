@@ -48,6 +48,7 @@ export interface AnalysisHandlerDeps {
   readonly paths: AppPaths;
   readonly resourcesDir: string;
   readonly pageTimeoutSeconds?: () => number;
+  readonly visionPagesPerCall?: () => 1 | 2;
   readonly visionConcurrency?: () => number;
   readonly clerk: Clerk;
   /** Effective vision model for the current subject, resolved from role settings. */
@@ -238,10 +239,10 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     if (!resolved.ok) throw appError(E.INVALID, resolved.message);
     return resolved.schema;
   });
-  const loadVisionPrompt: PartialPageTaskDeps["loadPrompt"] = (version, objectiveScheme) =>
-    loadPagePrompt(paths, resourcesDir, "vision", version, objectiveScheme);
-  sessionService.setPromptHashLoader(async (version, objectiveScheme) =>
-    (await loadVisionPrompt(version, objectiveScheme)).promptHash);
+  const loadVisionPrompt: PartialPageTaskDeps["loadPrompt"] = (version, objectiveScheme, batched) =>
+    loadPagePrompt(paths, resourcesDir, "vision", version, objectiveScheme, batched);
+  sessionService.setPromptHashLoader(async (version, objectiveScheme, batched) =>
+    (await loadVisionPrompt(version, objectiveScheme, batched)).promptHash);
 
   /** Build the page Task's host dependencies for this session. */
   const buildDeps = async (
@@ -497,6 +498,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         schemeSha256,
         pageRanges: { question: request.questionPageRange, scheme: request.schemePageRange },
         extractionVersion: sameInputs && manifest ? extractionVersionOf(manifest) : 4,
+        ...(deps.visionPagesPerCall ? { visionPagesPerCall: deps.visionPagesPerCall() } : {}),
         ...(deps.visionConcurrency ? { visionConcurrency: deps.visionConcurrency() } : {}),
         pageCounts: { question: questionCount.pages, scheme: schemeCount.pages },
         stopRequested: pending.stopped,
@@ -584,6 +586,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
           subjectId,
           sessionId,
           stopRequested: () => pending.stopped,
+          ...(deps.visionPagesPerCall ? { visionPagesPerCall: deps.visionPagesPerCall() } : {}),
           ...(deps.visionConcurrency ? { visionConcurrency: deps.visionConcurrency() } : {}),
         };
         const settled = "pageKey" in target
@@ -705,7 +708,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     return buildEstimate({
       question: { pageCount: pageCounts.question, pages: selected.question },
       scheme: { pageCount: pageCounts.scheme, pages: selected.scheme },
-    }, true, deps.visionConcurrency?.());
+    }, true, deps.visionConcurrency?.(), deps.visionPagesPerCall?.());
   }
 
   handle("analysis:submitBitmap", async (request, peer) => {

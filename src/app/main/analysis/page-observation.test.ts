@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { Observation, PageObservation } from "@shared/analysis.js";
 import { appPaths } from "../paths.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
-import { bindPageObservation, parsePageObservation } from "./page-validation.js";
+import { bindPageObservation, parsePageBatchObservation, parsePageObservation } from "./page-validation.js";
 import { loadPagePrompt } from "./analysis-prompt.js";
 import { MAX_PROMPT_BYTES, sha256 } from "./role-prompt.js";
 import { extractionVersionOf, usesObjectiveSchemePrompt } from "./run-manifest.js";
@@ -201,4 +201,36 @@ describe("versioned Vision prompt", () => {
     await writeFile(join(dir,"vision.md"),"legacy override\n<!-- yapexam:vision-contract-v4 -->\nphysical override");
     expect(await loadPagePrompt(paths,resources,"vision",4)).toMatchObject({text:"physical override",source:"user"});
   });
+});
+
+it("validates complete page sets and keeps evidence and diagnostics page-local", () => {
+  const page = { pageNumber: 2, fragments: [fragment()], figures: [] };
+  const other = { ...page, pageNumber: 7 };
+  const batch = (pages: unknown[]) => parsePageBatchObservation(JSON.stringify({version:4, pages}), [2, 7]);
+  expect(batch([other, page])).toEqual({ ok: true, value: new Map([[2, wire()], [7, wire()]]) });
+  expect(batch([page]).ok).toBe(false);
+  for (const invalid of [page, {...other, pageNumber: 3}, {...other, pageNumber: "7"},
+    {...other, extra: true}, {...other, fragments: []},
+    {...other, fragments: [fragment({box: [0,0,2,1]})]},
+    {...other, fragments: [fragment({figureRefs:["unknown"]})]}]) expect(batch([page, invalid]).ok).toBe(false);
+  for (const text of ["", "null", "{}"]) expect(parsePageBatchObservation(text, [2,7])).toMatchObject({code:"empty_model_result"});
+  expect(parsePageBatchObservation(JSON.stringify({version:4, pages:[page,other], extra:true}), [2,7]).ok).toBe(false);
+  expect(parsePageBatchObservation(" ".repeat(2097153), [2,7])).toMatchObject({checkName:"observation size"});
+  expect(boundedValidationFeedback({checkName:"observation.box",fieldPath:"pages[0].secret"})).toBeUndefined();
+});
+
+it("appends batch instructions after Objective guidance and hashes overrides", async () => {
+  const paths = appPaths(await trackTempDir("vision-batch-"));
+  const resources = join(process.cwd(), "resources");
+  const base = await loadPagePrompt(paths, resources, "vision", 4, true);
+  const extra = await readFile(join(resources, "agents", "vision-batch.md"), "utf8");
+  const load = () => loadPagePrompt(paths, resources, "vision", 4, true, true);
+  expect(await load()).toMatchObject({text: base.text + "\n" + extra, promptHash: sha256(base.text + "\n" + extra)});
+  const dir = join(paths.userData, "agents");
+  await mkdir(dir, {recursive:true});
+  await writeFile(join(dir, "vision-batch.md"), "custom");
+  expect(await load()).toMatchObject({source:"user", promptHash:sha256(base.text + "\ncustom")});
+  await writeFile(join(dir, "vision-batch.md"), "x".repeat(MAX_PROMPT_BYTES));
+  await expect(load()).rejects.toThrow();
+  expect(await loadPagePrompt(paths, resources, "vision", 4, true)).toEqual(base);
 });

@@ -28,11 +28,12 @@ import { PageAnalysisDoc, PageAttemptCursorDoc, RunStateDocToken, AnalysisManife
 import {
   AnalyzePageTask, createAnalyzePageTask,
   initialPage, writePage,
-  type PageTaskDeps, type PageLogEvent,
+  type PageTaskDeps, type PageLogEvent, type PageTaskInput,
 } from "./page-task.js";
 
 /** The registered task kind, read from the definition so it cannot drift. */
 const PAGE_TASK_KIND = AnalyzePageTask.definition.name;
+import { AnalyzePageBatchTask, createAnalyzePageBatchTask, validPair, type PageBatchTaskInput } from "./page-batch-task.js";
 import { registerPageTaskDeps, unregisterPageTaskDeps } from "./analysis-host.js";
 import { extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey, type RecordedFingerprint } from "./run-manifest.js";
 import { PaperStructureTask, createPaperStructureTask, type PaperStructureLive, type PaperStructureTaskInput } from "./paper-structure-task.js";
@@ -52,7 +53,7 @@ import type {
   SlowPageKeys,
   StructureState,
 } from "@shared/analysis.js";
-import { validVisionConcurrency } from "@shared/analysis-preferences.js";
+import { validVisionConcurrency, validVisionPagesPerCall } from "@shared/analysis-preferences.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { log } from "../logger.js";
 import { estimateRemaining } from "./estimate.js";
@@ -81,6 +82,7 @@ export interface StartRunInput {
   readonly preserveRunTotals?: boolean;
   readonly extractionVersion?: 3 | 4;
   /** Maximum concurrent Stage 1 Vision page tasks for v4 runs (ignored for legacy v3). */
+  readonly visionPagesPerCall?: 1 | 2;
   readonly visionConcurrency?: number;
   readonly structure?: Pick<StructureManifest, "pageCounts" | "promptHash" | "routeHash" | "code">;
   readonly retryStructure?: boolean;
@@ -198,7 +200,11 @@ export class AnalysisRunner {
   /** The registry a Harness must be opened with, so the page task can be admitted. */
   static registry(host?: () => PageTaskDeps, structure?: (input: PaperStructureTaskInput) => PaperStructureLive | undefined): Registry {
     const registry = createRegistry();
-    registry.install({ name: "spm.analysis", tasks: [host ? createAnalyzePageTask(host) : AnalyzePageTask, structure ? createPaperStructureTask(structure) : PaperStructureTask] as never });
+    registry.install({ name: "spm.analysis", tasks: [
+      host ? createAnalyzePageTask(host) : AnalyzePageTask,
+      host ? createAnalyzePageBatchTask(host) : AnalyzePageBatchTask,
+      structure ? createPaperStructureTask(structure) : PaperStructureTask,
+    ] as never });
     return registry;
   }
 
@@ -324,6 +330,7 @@ export class AnalysisRunner {
       ? (validVisionConcurrency(input.visionConcurrency) ? input.visionConcurrency : ANALYSIS_CONFIG.visionConcurrency)
       : undefined;
     const recovered = new Map<string, { page: RunPage; id: TaskId }>();
+    const recoveredWork = new Map<TaskId, RunPage[]>();
     const recoveredSlots = new Set<PaperSlot>();
     const recoveredStructure: TaskId[] = [];
     const selected = new Map(pages.map(page => [page.pageKey, page]));
@@ -334,21 +341,30 @@ export class AnalysisRunner {
         recoveredStructure.push(task.record.id);
         continue;
       }
-      if (task.record.kind !== PAGE_TASK_KIND) continue;
-      const taskInput = task.record.input as { runId?: unknown; pageKey?: unknown; slot?: unknown; pageNumber?: unknown; extractionVersion?: 3|4 };
-      const page = typeof taskInput.pageKey === "string" ? selected.get(taskInput.pageKey) : undefined;
-      if (task.record.conversationId !== input.conversationId || taskInput.runId !== input.runId ||
-          !page || taskInput.slot !== page.slot || taskInput.pageNumber !== page.pageNumber ||
-          extractionVersionOf(taskInput) !== extractionVersionOf(input) ||
-          recovered.has(page.pageKey) || (!isV4 && recoveredSlots.has(page.slot))) {
+      const batch = task.record.kind === AnalyzePageBatchTask.definition.name;
+      if (!batch && task.record.kind !== PAGE_TASK_KIND) continue;
+      const address = task.record.input as unknown as PageBatchTaskInput | PageTaskInput;
+      if (!address || typeof address !== "object" || task.record.conversationId !== input.conversationId || address.runId !== input.runId ||
+          extractionVersionOf(address) !== extractionVersionOf(input) ||
+          ("pages" in address ? !batch || !isV4 || input.preserveRunTotals || !validPair(address) : batch)) {
         throw new Error("Recovered Vision tasks conflict with the requested analysis; scheduling remains paused.");
       }
-      const existing = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
-      if (existing?.status === "committed" || (existing?.status === "failed" && !input.preserveRunTotals)) {
-        throw new Error("Recovered Vision work conflicts with a settled page; scheduling remains paused.");
+      const work: RunPage[] = [];
+      for (const entry of "pages" in address ? address.pages : [address]) {
+        const page = selected.get(entry.pageKey);
+        if (!page || address.slot !== page.slot || entry.pageNumber !== page.pageNumber ||
+            recovered.has(page.pageKey) || (!isV4 && recoveredSlots.has(page.slot))) {
+          throw new Error("Recovered Vision tasks conflict with the requested analysis; scheduling remains paused.");
+        }
+        const existing = await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context);
+        if (existing?.status === "committed" || (existing?.status === "failed" && !input.preserveRunTotals)) {
+          throw new Error("Recovered Vision work conflicts with a settled page; scheduling remains paused.");
+        }
+        recovered.set(page.pageKey, { page, id: task.record.id });
+        recoveredSlots.add(page.slot);
+        work.push(page);
       }
-      recovered.set(page.pageKey, { page, id: task.record.id });
-      recoveredSlots.add(page.slot);
+      recoveredWork.set(task.record.id, work);
     }
 
     // Publish the run before the first page: a crash from here on resumes as `running`,
@@ -475,7 +491,7 @@ export class AnalysisRunner {
     try { await project(); } catch { /* recorded above */ }
     // Reserve recovered IDs before wake; a departure received during preflight must
     // not send them. The synchronous signal is already visible to their phase handlers.
-    for (const reserved of recovered.values()) this.#trackTask(active, reserved.id);
+    for (const id of recoveredWork.keys()) this.#trackTask(active, id);
     const resumedAt = performance.now();
     harness.resume();
     await Promise.all(recoveredStructure.map(id => harness.waitForTask(id, BACKGROUND_CONTEXT)));
@@ -525,6 +541,63 @@ export class AnalysisRunner {
         await project(() => { clearActive(page); });
       }
     };
+    const settlePair = async (pair: RunPage[], id: TaskId, startedAt: number) => {
+      let survivor: RunPage | undefined;
+      try {
+        let joinError: unknown;
+        const receipt = await harness.waitForTask(id, BACKGROUND_CONTEXT).catch(error => { joinError = error; return null; });
+        const outcome = receipt?.state.outcome;
+        await active.tasks.get(id);
+        if (outcome?.status === "aborted" && active.departure.signal.aborted) {
+          await project(() => pair.forEach(clearActive));
+          return;
+        }
+        const elapsed = performance.now() - startedAt;
+        const result = outcome?.status === "completed" ? outcome.result as { unsettledPageKeys?: string[] } : null;
+        const docs = await Promise.all(pair.map(p => harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, p.pageKey), context)));
+        const settlements: SettledPage[] = [];
+        for (const [i, page] of pair.entries()) {
+          const doc = docs[i];
+          if (!doc && docs[1 - i] && result?.unsettledPageKeys?.length === 1 && result.unsettledPageKeys[0] === page.pageKey) {
+            survivor = page;
+            continue;
+          }
+          const status = doc?.status ?? await this.#settleJoinedFailure(harness, input, page,
+            joinError ?? new Error("Vision pair did not settle."));
+          settlements.push({ slot: page.slot, pageKey: page.pageKey, status });
+        }
+        // The two records become visible together. Publish both page-map events
+        // with the same active keys and elapsed samples.
+        await project(() => {
+          pair.forEach(clearActive);
+          for (const [i, page] of pair.entries()) {
+            if (page !== survivor && docs[i]?.producer !== "local_blank") samples[page.slot].push(elapsed / 2);
+          }
+        }, settlements[0]!);
+        if (settlements[1]) await project(undefined, settlements[1]);
+      } finally {
+        active.tasks.delete(id);
+        pair.forEach(clearActive);
+      }
+      if (survivor && !active.stop) await processPage(survivor);
+    };
+    const processPair = async (pair: RunPage[]) => {
+      await project(() => pair.forEach(page => activeBySlot[page.slot].add(page.pageKey)));
+      const startedAt = performance.now();
+      const addresses: PageBatchTaskInput["pages"][number][] = [];
+      for (const { pageKey, pageNumber } of pair) {
+        const address = pageDocKey(input.runId, pageKey);
+        if (await harness.snapshot(PageAnalysisDoc, address, context)) throw new Error("Vision pair already settled.");
+        const cursor = await harness.snapshot(PageAttemptCursorDoc, address, context);
+        addresses.push({ pageKey, pageNumber, priorAttempts: cursor?.attempts ?? 0, priorModelCalls: cursor?.modelCalls ?? 0 });
+      }
+      const id = await harness.commit(async tx => active.stop ? null : tx.createTask(AnalyzePageBatchTask,
+        { runId: input.runId, extractionVersion: 4, slot: pair[0]!.slot, pages: addresses },
+        { ownership: { kind: "conversation" }, conversationId: input.conversationId }), context);
+      if (id === null) return project(() => pair.forEach(clearActive));
+      this.#trackTask(active, id);
+      await settlePair(pair, id, startedAt);
+    };
     const guarded = async (work: () => Promise<void>) => {
       try { await work(); } catch (error) { active.stop = true; throw error; }
     };
@@ -533,24 +606,30 @@ export class AnalysisRunner {
       // v4 Stage 1 observations are page-local and independent. Drain any recovered
       // tasks first (honoring a pre-wake Stop), then fan out across a shared bounded pool.
       const recoveredOutcomes = await Promise.allSettled(
-        [...recovered.values()].map(reserved => guarded(() => settle(reserved.page, reserved.id, true, resumedAt))),
+        [...recoveredWork].map(([id, work]) => guarded(() => work.length === 2
+          ? settlePair(work, id, resumedAt) : settle(work[0]!, id, true, resumedAt))),
       );
-      const bySlot = {
-        question: pages.filter(page => page.slot === "question" && !recovered.has(page.pageKey)),
-        scheme: pages.filter(page => page.slot === "scheme" && !recovered.has(page.pageKey)),
-      };
-      const queue: RunPage[] = [];
+      const size = input.preserveRunTotals ? 1 : validVisionPagesPerCall(input.visionPagesPerCall)
+        ? input.visionPagesPerCall : ANALYSIS_CONFIG.pagesPerCall;
+      const bySlot: Record<PaperSlot, RunPage[]> = { question: [], scheme: [] };
+      for (const page of pages) {
+        if (active.stop) break;
+        if (recovered.has(page.pageKey)) continue;
+        if (size === 2 && await harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, page.pageKey), context)) continue;
+        bySlot[page.slot].push(page);
+      }
+      const queue: RunPage[][] = [];
       const maxLen = Math.max(bySlot.question.length, bySlot.scheme.length);
-      for (let i = 0; i < maxLen; i++) {
-        if (i < bySlot.question.length) queue.push(bySlot.question[i]!);
-        if (i < bySlot.scheme.length) queue.push(bySlot.scheme[i]!);
+      for (let i = 0; i < maxLen; i += size) {
+        for (const slot of SLOTS) if (i < bySlot[slot].length) queue.push(bySlot[slot].slice(i, i + size));
       }
       let nextIndex = 0;
       const worker = async () => {
         while (!active.stop) {
-          const page = queue[nextIndex++];
-          if (!page) break;
-          await processPage(page);
+          const item = queue[nextIndex++];
+          if (!item) break;
+          if (item.length === 2) await processPair(item);
+          else await processPage(item[0]!);
         }
       };
       const workerOutcomes = active.stop || queue.length === 0 || recoveredOutcomes.some(r => r.status === "rejected")
@@ -678,8 +757,10 @@ export class AnalysisRunner {
     );
     if (existing?.status === "committed") return "committed";
 
-    const failed = initialPage({ ...page, runId: input.runId, extractionVersion: input.extractionVersion }, (existing?.attempts ?? 0)+1);
-    await harness.commit(tx => writePage(tx, { ...failed, modelCalls: existing?.modelCalls ?? existing?.attempts ?? 0, committedAt: Date.now(),
+    const cursor = await harness.snapshot(PageAttemptCursorDoc, pageDocKey(input.runId, page.pageKey), input.context);
+    const failed = initialPage({ ...page, runId: input.runId, extractionVersion: input.extractionVersion },
+      Math.max(existing?.attempts ?? 0, cursor?.attempts ?? 0) + 1);
+    await harness.commit(tx => writePage(tx, { ...failed, modelCalls: Math.max(existing?.modelCalls ?? existing?.attempts ?? 0, cursor?.modelCalls ?? 0), committedAt: Date.now(),
       error: { code: "page_failed", message: "The task did not settle; retry this page." } }), input.context);
     return "failed";
   }

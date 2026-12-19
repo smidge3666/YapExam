@@ -391,67 +391,95 @@ function physicalText(value: unknown, field: string, maxBytes: number, allowEmpt
 
 /** v4 validates only physical evidence. No predecessor, slot-specific grammar,
  * numbering, hierarchy, inferred scope, deduplication or bounding-box union. */
-export function parsePageObservation(
-  text: string,
-  onReject?: (diagnostic: ValidationDiagnostic) => void,
-): { ok: true; value: PageObservation } | { ok: false; code: ValidationFailureCode; checkName: string } {
+function physicalPage(p: Record<string, unknown>, prefix = ""): PageObservation {
+  check(Array.isArray(p.fragments) && p.fragments.length <= 1024, "observation.fragments");
+  check(Array.isArray(p.figures) && p.figures.length <= 256, "observation.figures");
+  // Only the host's existing white-pixel check can prove a blank. A model
+  // returning no fragments for a rendered nonblank target is a failed read.
+  check(p.fragments.length > 0, "observation empty nonblank");
+  const figures = p.figures.map((raw, i) => located(`${prefix}figures[${i}]`, raw, () => {
+    const f = object(raw, "observation figure");
+    exactFields(f, ["id", "caption", "box"], "observation figure fields");
+    check(typeof f.id === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(f.id), "observation.id");
+    return { id: f.id, caption: f.caption === null ? null : physicalText(f.caption, "observation.caption", 16384), box: box(f.box, "observation.box") };
+  }));
+  unique(figures.map(f => f.id), "duplicate figure ID");
+  const figureIds = new Set(figures.map(f => f.id));
+  const placed = new Set<string>();
+  const fragments: Observation[] = p.fragments.map((raw, i) => located(`${prefix}fragments[${i}]`, raw, () => {
+    const f: Record<string, unknown> = { marks: null, ...object(raw, "observation fragment") };
+    exactFields(f, ["printedLabel", "markdown", "box", "kind", "marks", "requiresVisualGrading", "figureRefs"], "observation fragment fields");
+    const printedLabel = f.printedLabel === null ? null : physicalText(f.printedLabel, "observation.printedLabel", 512);
+    const markdown = physicalText(f.markdown, "observation.markdown", 256000, true);
+    check(physicalKinds.includes(f.kind as PhysicalKind), "observation.kind");
+    const kind = f.kind as PhysicalKind;
+    check(typeof f.requiresVisualGrading === "boolean", "observation.requiresVisualGrading");
+    const marks = f.marks === null ? null : located(".marks", f.marks, () => {
+      const m = object(f.marks, "observation marks");
+      exactFields(m, ["text", "amounts"], "observation marks fields");
+      const text = physicalText(m.text, "observation.text", 16384);
+      check(Array.isArray(m.amounts) && m.amounts.length <= 256 &&
+        m.amounts.every(n => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER), "observation.amounts");
+      return { text, amounts: m.amounts as number[] };
+    });
+    check((kind !== "text" && kind !== "heading") || markdown.trim() || printedLabel !== null, "observation.markdown");
+    check(kind !== "mark_badge" || marks !== null, "observation.marks");
+    check(Array.isArray(f.figureRefs) && f.figureRefs.length <= 256 &&
+      f.figureRefs.every(r => typeof r === "string" && figureIds.has(r)), "observation.figureRefs");
+    const refs = f.figureRefs as string[];
+    unique(refs, "duplicate figure reference");
+    const inline = inlineFigureIds(markdown);
+    check(inline && inline.every(r => refs.includes(r)) && new Set(inline).size === inline.length &&
+      inline.every(r => !placed.has(r)), "observation figure placeholders");
+    for (const r of inline) placed.add(r);
+    return { printedLabel, markdown, box: box(f.box, "observation.box"), kind, marks,
+      requiresVisualGrading: f.requiresVisualGrading, figureRefs: refs };
+  }));
+  return { version: 4, fragments, figures };
+}
+
+type Reject = (diagnostic: ValidationDiagnostic) => void;
+function parseObservation<T>(text: string, validate: (page: Record<string, unknown>) => T, onReject?: Reject):
+  { ok: true; value: T } | { ok: false; code: ValidationFailureCode; checkName: string } {
   try {
     check(Buffer.byteLength(text, "utf8") <= MAX_OBSERVATION_BYTES, "observation size");
     const raw: unknown = text.trim() ? JSON.parse(text) : null;
     if (raw === null) throw new Invalid("empty_model_result", "empty reply");
-    const p = object(raw, "observation page");
-    exactFields(p, ["version", "fragments", "figures"], "observation page fields");
-    check(p.version === 4, "observation.version");
-    check(Array.isArray(p.fragments) && p.fragments.length <= 1024, "observation.fragments");
-    check(Array.isArray(p.figures) && p.figures.length <= 256, "observation.figures");
-    // Only the host's existing white-pixel check can prove a blank. A model
-    // returning no fragments for a rendered nonblank target is a failed read.
-    check(p.fragments.length > 0, "observation empty nonblank");
-    const figures = p.figures.map((raw, i) => located(`figures[${i}]`, raw, () => {
-      const f = object(raw, "observation figure");
-      exactFields(f, ["id", "caption", "box"], "observation figure fields");
-      check(typeof f.id === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(f.id), "observation.id");
-      return { id: f.id, caption: f.caption === null ? null : physicalText(f.caption, "observation.caption", 16384), box: box(f.box, "observation.box") };
-    }));
-    unique(figures.map(f => f.id), "duplicate figure ID");
-    const figureIds = new Set(figures.map(f => f.id));
-    const placed = new Set<string>();
-    const fragments: Observation[] = p.fragments.map((raw, i) => located(`fragments[${i}]`, raw, () => {
-      const f: Record<string, unknown> = { marks: null, ...object(raw, "observation fragment") };
-      exactFields(f, ["printedLabel", "markdown", "box", "kind", "marks", "requiresVisualGrading", "figureRefs"], "observation fragment fields");
-      const printedLabel = f.printedLabel === null ? null : physicalText(f.printedLabel, "observation.printedLabel", 512);
-      const markdown = physicalText(f.markdown, "observation.markdown", 256000, true);
-      check(physicalKinds.includes(f.kind as PhysicalKind), "observation.kind");
-      const kind = f.kind as PhysicalKind;
-      check(typeof f.requiresVisualGrading === "boolean", "observation.requiresVisualGrading");
-      const marks = f.marks === null ? null : located(".marks", f.marks, () => {
-        const m = object(f.marks, "observation marks");
-        exactFields(m, ["text", "amounts"], "observation marks fields");
-        const text = physicalText(m.text, "observation.text", 16384);
-        check(Array.isArray(m.amounts) && m.amounts.length <= 256 &&
-          m.amounts.every(n => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER), "observation.amounts");
-        return { text, amounts: m.amounts as number[] };
-      });
-      check((kind !== "text" && kind !== "heading") || markdown.trim() || printedLabel !== null, "observation.markdown");
-      check(kind !== "mark_badge" || marks !== null, "observation.marks");
-      check(Array.isArray(f.figureRefs) && f.figureRefs.length <= 256 &&
-        f.figureRefs.every(r => typeof r === "string" && figureIds.has(r)), "observation.figureRefs");
-      const refs = f.figureRefs as string[];
-      unique(refs, "duplicate figure reference");
-      const inline = inlineFigureIds(markdown);
-      check(inline && inline.every(r => refs.includes(r)) && new Set(inline).size === inline.length &&
-        inline.every(r => !placed.has(r)), "observation figure placeholders");
-      for (const r of inline) placed.add(r);
-      return { printedLabel, markdown, box: box(f.box, "observation.box"), kind, marks,
-        requiresVisualGrading: f.requiresVisualGrading, figureRefs: refs };
-    }));
-    return { ok: true, value: { version: 4, fragments, figures } };
+    return { ok: true, value: validate(object(raw, "observation page")) };
   } catch (error) {
     if (!(error instanceof Invalid) && !(error instanceof SyntaxError)) throw error;
     const checkName = error instanceof Invalid ? error.checkName : "JSON syntax";
     onReject?.({ checkName, fieldPath: error instanceof LocatedInvalid ? error.path : "$", summary: "invalid observation" });
     return { ok: false, code: error instanceof Invalid ? error.code : "malformed_output", checkName };
   }
+}
+
+export function parsePageObservation(text: string, onReject?: Reject) {
+  return parseObservation(text, p => {
+    exactFields(p, ["version", "fragments", "figures"], "observation page fields");
+    check(p.version === 4, "observation.version");
+    return physicalPage(p);
+  }, onReject);
+}
+
+export function parsePageBatchObservation(text: string, expectedPageNumbers: readonly number[], onReject?: Reject) {
+  return parseObservation(text, envelope => {
+    if (!Object.keys(envelope).length) throw new Invalid("empty_model_result", "empty reply");
+    exactFields(envelope, ["version", "pages"], "observation batch fields");
+    check(envelope.version === 4, "observation.version");
+    check(Array.isArray(envelope.pages) && envelope.pages.length === expectedPageNumbers.length &&
+      expectedPageNumbers.length === 2, "observation.pages");
+    const pages = new Map<number, PageObservation>();
+    envelope.pages.forEach((raw, index) => located(`pages[${index}]`, raw, () => {
+      const page = object(raw, "observation page");
+      exactFields(page, ["pageNumber", "fragments", "figures"], "observation page fields");
+      const n = page.pageNumber;
+      check(typeof n === "number" && Number.isSafeInteger(n) && expectedPageNumbers.includes(n) &&
+        !pages.has(n), "observation.pageNumber");
+      pages.set(n, physicalPage(page, "."));
+    }));
+    return pages;
+  }, onReject);
 }
 
 /** Bind validated wire evidence to this durable attempt. The digest is of the

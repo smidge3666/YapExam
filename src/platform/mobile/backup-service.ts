@@ -1,6 +1,6 @@
 import { IndexedDbStorage } from "@earendil-works/pi-durable/storage/indexeddb";
 import type { BackupHost, BackupStatus } from "@shared/backup-ipc.js";
-import { validAnalysisImageFormat, validPageTimeoutSeconds, validVisionConcurrency, type AnalysisPreferences } from "@shared/analysis-preferences.js";
+import { validVisionPagesPerCall, validAnalysisImageFormat, validPageTimeoutSeconds, validVisionConcurrency, type AnalysisPreferences } from "@shared/analysis-preferences.js";
 import { appError, E } from "@shared/errors.js";
 import { STORAGE_KEYS } from "@shared/storage-keys.js";
 import type { BackupNative } from "./backup-native.js";
@@ -37,7 +37,8 @@ function applyPrefs(storage: Storage, values: Record<string, string>) {
   }
 }
 function validateSettings(value: unknown) {
-  if (!object(value) || value.version !== 1 || Object.keys(value).length !== 4 ||
+  if (!object(value) || value.version !== 1 || Object.keys(value).length !== ("visionPagesPerCall" in value ? 5 : 4) ||
+    ("visionPagesPerCall" in value && !validVisionPagesPerCall(value.visionPagesPerCall)) ||
     !validPageTimeoutSeconds(value.pageTimeoutSeconds) || !validVisionConcurrency(value.visionConcurrency) ||
     !validAnalysisImageFormat(value.analysisImageFormat)) throw new Error("Invalid analysis settings.");
 }
