@@ -193,8 +193,8 @@ export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, na
     </div>}
     <button type="button" className="audio-orb-button" disabled={disabled} aria-expanded={open}
       aria-label={ms ? "Pilih jawapan" : "Choose answer"}
-      aria-description={ms ? "Tahan dan seret antara huruf untuk menukar jawapan. Kembali ke tengah sebelum dan selepas menukar soalan." :
-        "Tap for choices or hold and slide between letters. Return to the centre before and after changing questions."}
+      aria-description={ms ? "Ketik untuk pilihan atau tahan dan seret antara huruf untuk menukar jawapan. Leret ke atas untuk soalan seterusnya, ke bawah untuk sebelumnya." :
+        "Tap for choices or hold and slide between letters. Swipe up for next question, down for previous."}
       onContextMenu={e => e.preventDefault()}
       onClick={e => { if (e.detail === 0 && !held) setPinned(p => !p); }}
       onPointerDown={e => {
@@ -207,6 +207,8 @@ export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, na
         const rect = e.currentTarget.getBoundingClientRect();
         dock.current!.style.setProperty("--orb-x", rect.left + rect.width / 2 - pane.left + "px");
         dock.current!.style.setProperty("--orb-y", rect.top + rect.height / 2 - pane.top + "px");
+        dock.current!.style.setProperty("--choice-x", "0px");
+        dock.current!.style.setProperty("--choice-y", "0px");
         setHeld(true);
         move(e);
       }}
@@ -226,7 +228,6 @@ export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, na
           fill={id === value ? "currentColor" : "none"} />)}
       </svg>
     </button>
-    {held && <span className="choice-contact" aria-hidden="true" />}
   </div>;
 }
 

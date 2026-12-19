@@ -17,7 +17,7 @@ export class ChoiceGesture {
     if (radius < 39 || this.last === "previous" || this.last === "next") return;
     if (ay >= 48 && ax <= 0.4 * ay) {
       if (this.last) return;
-      this.last = dy < 0 ? "previous" : "next";
+      this.last = dy < 0 ? "next" : "previous";
       return this.last;
     }
     if (ax < 24 || ay < 24 || ax / ay < 0.62 || ax / ay > 1.62) return;

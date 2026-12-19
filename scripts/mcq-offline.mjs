@@ -162,7 +162,7 @@ try {
             const orb=pane.querySelector('.choice-orb[data-held=true]'), arrows=orb?.querySelector('.choice-fan .orb-arrows');
             if(!arrows?.getClientRects().length)return false;
             const fanTop=arrows.getBoundingClientRect().top;
-            limit=Math.min(limit,fanTop,restingTop+fanTop-orb.getBoundingClientRect().top);
+            limit=Math.min(limit,restingTop+fanTop-orb.getBoundingClientRect().top);
           }
           // Leave a visible gap even after rounding the 12px control inset.
           return r.top>=v.top-2 && r.bottom<=limit-8;
@@ -313,10 +313,11 @@ try {
         const screenshot=await send("Page.captureScreenshot",{format:"png"});
         await writeFile(process.env.YAPEXAM_MCQ_PREVIEW,Buffer.from(screenshot.data,"base64"));
       }
-      await move(0,0); await move(0,58);
+      await move(0,0); await move(0,-58);
       await poll("document.querySelector('.choice-row')?.innerText.includes('2M') && document.querySelector('.choice-buttons button:enabled')","next");
       assert.equal(await evaluate("[...document.querySelectorAll('.choice-target')].map(b=>b.dataset.choice).join('')"),"ABC");
       assert.equal(await evaluate("document.querySelectorAll('.choice-orb svg circle').length"),3);
+      assert.ok(await evaluate("document.querySelector('.choice-orb').getBoundingClientRect().top") < restingOrbTop - 40, "choice orb follows upward swipe");
       await optionsVisible(other,restingOrbTop);
       assert.equal(await evaluate("document.querySelector('.choice-orb').dataset.held"),"true");
       console.log("PASS held ChoiceOrb navigation exposes final-page options above the open fan");
@@ -326,10 +327,11 @@ try {
       await move(50,-50);
       await eventually(async()=> (await answer(other))?.finalText==="B","mobile B after crossing absent D");
       assert.equal((await answer(other)).revision,2);
-      await move(0,0); await move(0,-58);
+      await move(0,0); await move(0,58);
       await poll("document.querySelector('.choice-target[data-choice=B][aria-pressed=true]')","revisit B");
       await touch("touchEnd");
       await poll("!document.querySelector('.choice-target')","collapse");
+      await poll("(()=>{const t=getComputedStyle(document.querySelector('.choice-orb')).translate;return t==='none'||t==='0px'||t==='0px 0px';})()","choice orb returns to resting position");
       await touch("touchStart"); await touch("touchEnd");
       await poll("document.querySelector('.choice-target')","pin");
       await click("A",".choice-fan");
@@ -392,7 +394,7 @@ try {
           const targets=await evaluate("[...document.querySelectorAll('.choice-target')].map(b=>{const r=b.getBoundingClientRect();return [b.dataset.choice,r.x+r.width/2,r.y+r.height/2]})");
           assert.equal(targets.map(t=>t[0]).join(""),firstOptions());
           for(const [letter,x,y] of targets) assert.ok(y < before.y && (letter==="A"? x < before.x : x > before.x));
-          if (mixed) await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...before,y:before.y+58}]});
+          if (mixed) await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...before,y:before.y-58}]});
           else await touch("touchEnd");
         }
         if (mixed) {
