@@ -232,8 +232,8 @@ async function runUx(userData, launch, stop, check) {
         && slots[1].textContent.includes('Answer scheme') && slots.every(b => !b.disabled)
         && create?.disabled && modal.querySelectorAll('select').length === 1 && modal.querySelector('select').value === 'auto';
     })()`));
-    await evaluate(`${button("Cancel","document.querySelector('.modal')")}.click()`);
-    await poll("!document.querySelector('.modal-backdrop') && document.querySelector('.subject-hero h1')?.textContent==='UX Physics' && document.querySelector('#subject-configuration')?.hidden","import cancelled on same subject");
+    await evaluate(`${button("Cancel","document.querySelector('dialog.paper-operation-modal[open]')")}.click()`);
+    await poll("!document.querySelector('dialog.paper-operation-modal[open]') && document.querySelector('.subject-hero h1')?.textContent==='UX Physics' && document.querySelector('#subject-configuration')?.hidden","import cancelled on same subject");
     await click(".subject-settings-toggle");
     check("Delete subject is within expanded settings",await poll("!document.querySelector('#subject-configuration').hidden && document.querySelector('.subject-danger-zone button').textContent==='Delete subject'","subject settings"));
     await click(".sidebar-subjects-tab");

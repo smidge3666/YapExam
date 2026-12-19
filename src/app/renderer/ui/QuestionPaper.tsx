@@ -427,7 +427,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const showBottomBar = !questionRepair.active && (!mobile && showSelectQuestion || drawAllowed || hasComposer);
   const address = { subjectId, sessionId: session.id };
   // Keep the outgoing page visible as the pane slides away. Tab changes are immediate.
-  const showScheme = hasSchemePane && (schemeOpen || (activePanel === null && schemeRetained));
+  const showScheme = hasSchemePane && (schemeOpen || (!panelOpen && schemeRetained));
   const scheme = hasSchemePane && (narrowMobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className="pdf-pane scheme-pane" role="tabpanel"
       aria-labelledby="session-tab-scheme" hidden={!showScheme} data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
       {showScheme && (repairUnit && repairTarget && onRepairChanged

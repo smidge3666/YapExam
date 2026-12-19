@@ -131,6 +131,20 @@ describe("paper controls overlay resize", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it.each(["desktop", "wide Android"])("pins navigation inside paper controls above the scroll area on %s", layout => {
+    if (layout === "wide Android") {
+      vi.stubGlobal("document", { documentElement: { dataset: { mobile: "true" } } });
+      vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    }
+    try {
+      const html = renderToStaticMarkup(<QuestionPaper
+        subjectId={session.subjectId} session={session} activePanel="controls" onPanelChange={vi.fn()}
+        panelNavigation={<nav className="paper-side-navigation">Tabs</nav>}
+        controls={<div>Analysis</div>} onError={vi.fn()} />);
+      expect(html).toMatch(/<aside id="paper-controls"[^>]*><div class="scheme-resize-handle"[^>]*><\/div><nav class="paper-side-navigation">Tabs<\/nav><div class="session-side-panel controls-scroll"><div>Analysis<\/div>/);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it.each(["Analysis", "Grading"])("renders a pinned separator outside the %s scroll container", tab => {
     const html = renderToStaticMarkup(<QuestionPaper subjectId={session.subjectId} session={session} activePanel="controls" onPanelChange={vi.fn()} controls={<div role="tabpanel">{tab}</div>} onError={vi.fn()} />);
     expect(html).toContain('class="paper-overlay controls-pane" data-open="true"');
