@@ -877,3 +877,6 @@
 :root[data-mobile="true"] .settings-content .settings-cache-row button {
   min-height: 44px;
 }
+
+:root[data-mobile="true"] .session-row .session-entry { min-height: 48px; }
+:root[data-mobile="true"] .grading-question-grid button { min-width: 36px; height: 36px; }

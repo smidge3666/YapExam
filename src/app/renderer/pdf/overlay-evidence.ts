@@ -48,7 +48,7 @@ export function reanchorDisclosure(open: DisclosureAnchor & { host: HTMLDivEleme
   return true;
 }
 
-function savedMark(row: GradeRow, labels: MarkLabels): OverlayMark | null {
+export function savedMark(row: GradeRow, labels: MarkLabels): OverlayMark | null {
   if (reviewCode(undefined, row)) return { kind: "review", label: labels.review };
   if (row.state !== "committed" || !row.grade) return null;
   const { finalMarks } = row.grade;

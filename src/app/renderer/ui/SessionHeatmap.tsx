@@ -69,7 +69,7 @@ export function SessionHeatmap({ sessions }: { sessions: readonly SessionSummary
     ? `${detailDateFormatter.format(detailCell.date)}: ${detailCell.count} ${detailCell.count === 1 ? "session" : "sessions"}`
     : "";
   const weekdays = preferences.mondayFirst ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  return <section className="page-section session-heatmap" aria-label="Session activity" style={{ "--heatmap-color": preferences.color ?? "var(--accent)" } as CSSProperties}>
+  return <section className="page-section session-heatmap" aria-label="Session activity" style={{ "--heatmap-color": preferences.color ?? "var(--heatmap-default-color, var(--accent))" } as CSSProperties}>
     <div className="section-head"><h2>Session activity</h2><span className="section-note">{calendar.total} session{calendar.total === 1 ? "" : "s"} created · Last {days} days</span></div>
     <div ref={scrollRef} className="session-heatmap-scroll">
       <div className="session-heatmap-grid" data-annual={days === 365 || undefined} style={{ "--heatmap-weeks": calendar.weeks } as CSSProperties}>
