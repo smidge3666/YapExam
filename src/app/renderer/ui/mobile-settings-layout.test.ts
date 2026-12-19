@@ -89,6 +89,17 @@ describe("paper controls across mobile and desktop", () => {
 });
 
 describe("mobile settings layout", () => {
+  it("keeps sound controls touch-sized without enlarging the checkbox", () => {
+    const sound = ".settings-content .sound-settings ";
+    expect(rules(sound + ':is(input[type="range"], button.secondary-button, label)')).toContain("min-height: 44px");
+    expect(rules(sound + 'input[type="range"]')).toContain("touch-action: none");
+    expect(rules(sound + ".sound-toggle")).toContain("min-width: 44px");
+    expect(rules('.settings-content input[type="checkbox"]')).toContain("width: 22px; height: 22px");
+    for (const selector of ['input[type="checkbox"]', "input", ":is(input, button.secondary-button, label)"]) {
+      expect(rules(sound + selector)).not.toMatch(/min-(width|height):\s*44px/);
+    }
+  });
+
   it("fits settings cards and two columns of touch-sized theme swatches", () => {
     const card = rules(".settings-content .settings-card");
     expect(card).toContain("min-width: 0");

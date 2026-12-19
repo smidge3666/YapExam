@@ -1014,3 +1014,6 @@ button, summary, .settings-window label, .settings-help-label {
 @keyframes backdrop-in { from { opacity: 0; } }
 @keyframes surface-in { from { opacity: 0; scale: .97; } }
 @keyframes toast-in { from { opacity: 0; translate: 14px 0; } }
+
+.sound-setting-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;font-size:13px}
+.sound-setting-row input[type="range"]{flex:1 1 120px;min-width:0;max-width:100%}

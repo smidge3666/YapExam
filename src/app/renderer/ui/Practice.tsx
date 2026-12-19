@@ -1,3 +1,5 @@
+import { playSound } from "./sound-effects.js";
+import { feedback, gradeFeedback } from "./study-feedback.js";
 import { encodeBase64 } from "@shared/base64.js";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import type { PracticeAsset, PracticeCard, PracticeDetail, PracticePreview } from "@shared/practice.js";
@@ -290,7 +292,12 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
       try {
         const result = kind === "grade" ? await window.harness["practice:grade"](request)
           : await window.harness["practice:review"]({ ...request, kind });
-        if (result.ok) { accept(result.value); setDraft(result.value.draft); setRevealed(true); }
+        if (result.ok) {
+          accept(result.value); setDraft(result.value.draft); setRevealed(true);
+          if (kind === "known") feedback("known", "success");
+          else if (kind === "again") feedback("again", "tick");
+          else if (result.value.latest?.grade) gradeFeedback(result.value.latest.grade);
+        }
         else setError(result.error.message);
       } finally { setGrading(false); }
     });
@@ -366,7 +373,10 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
           {recording && <p role="status" className="hint">{t.recording} {captureView.final} {captureView.interim}</p>}
           <div className="practice-actions">
             <button type="button" className="secondary-button" disabled={controlsBusy || detail.draft === draft} onClick={() => void saveDraft()}>{t.saveDraft}</button>
-            <button type="button" className="secondary-button" disabled={controlsBusy} aria-expanded={revealed} onClick={() => setRevealed(value => !value)}>{revealed ? t.hide : t.reveal}</button>
+            <button type="button" className="secondary-button" disabled={controlsBusy} aria-expanded={revealed} onClick={() => {
+              if (!revealed) playSound("reveal");
+              setRevealed(!revealed);
+            }}>{revealed ? t.hide : t.reveal}</button>
             <button type="button" className="primary-button" disabled={controlsBusy || !!detail.gradingBlock || !schemaAvailable || !evidenceAvailable || !draft.trim()} onClick={() => review("grade")}>{grading ? t.grading : t.grade}</button>
             {(grading || formatting) && <button type="button" className="secondary-button" onClick={() => void window.harness["practice:cancelGrade"]({ id: detail.id })}>{t.cancel}</button>}
           </div>

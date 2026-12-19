@@ -24,6 +24,7 @@ export const STORAGE_KEYS = {
   penPreferences: "yapexam-pen-preferences",
   debugMode: "yapexam-debug-mode",
   animationSpeed: "yapexam-animation-speed",
+  soundEffects: "yapexam-sound-effects",
   suppressNotifications: "yapexam-suppress-notifications",
   pdfMetrics: "yapexam-pdf-metrics",
 } as const;

@@ -33,6 +33,8 @@ In the question actions menu, open **View / fix answer scheme**. Use **Set answe
 
 ## Interface
 
+**Settings → General → Sound effects** controls locally generated sounds for navigation, choices, dictation, saved answers, grades, Practice review and completed work. Sound starts enabled at 45%. Turn it off or set volume to zero for silence, including **Test sound**. At low nonzero volumes the preview uses a 25% minimum. The app skips sounds while hidden. Opening a paper or revisiting a grade stays quiet. Android also provides native tactile feedback independently of sound. The backup folder includes the sound preference.
+
 Controls respond to presses, and dialogs, menus, feedback and notifications ease into view. A newly selected question glows briefly. Saving a draft or receiving a grade leaves the selection quiet, while new marks pop in separately. Mobile orb arrows brighten as a swipe approaches its threshold. Diagonal drags highlight the approaching letter, and an eligible left drag tints the microphone red before reset arms. These cues follow the animation speed setting and respect reduced motion.
 
 - Session previews on Home, Subjects and the sidebar show the last viewed full question page with its display filters and that page’s paper ink. The app replaces one local preview after changes settle. New sessions and sessions whose preview cache was cleared show Page 1 with only its own saved ink until the viewer refreshes the preview.
