@@ -838,3 +838,11 @@
 :root[data-mobile="true"] .plugin-card details[open] > p {
   margin: 4px 0 10px;
 }
+
+[data-mobile="true"] .backup-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+[data-mobile="true"] .backup-folder-actions button { min-height: 44px; }
+[data-mobile="true"] .home-manage-subjects:has(.backup-folder) { flex-wrap: wrap; gap: .5rem; }

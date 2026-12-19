@@ -100,7 +100,9 @@ export function installMobileLifecycle(
     mobileAppActive = active;
     if (!active) {
       window.dispatchEvent(new Event("yapexam:mobile-pause"));
-      try { void Promise.resolve(paper?.pause()).catch(() => {}); } catch { /* existing draft controller reports failures */ }
+      try { void Promise.resolve(paper?.pause()).then(() => {
+        if (!disposed) window.dispatchEvent(new Event("yapexam:mobile-pause-flushed"));
+      }).catch(() => {}); } catch { /* existing draft controller reports failures */ }
     }
   };
   listen(app.addListener("backButton", () => {

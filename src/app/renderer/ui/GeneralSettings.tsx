@@ -1,3 +1,5 @@
+import { BackupFolderSettings } from "./BackupFolderSettings.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { SettingsSelect } from "./SettingsSelect.js";
 import { useEffect, useState } from "react";
 import { PRELOAD_PAGE_OPTIONS, resolvePreloadPages } from "../pdf/preload-window.js";
@@ -190,6 +192,7 @@ export function GeneralSettings() {
       <button type="button" className="secondary-button" disabled={cacheBusy} onClick={() => void clearCache()}>{cacheBusy ? "Clearing PDF cache…" : "Clear PDF cache"}</button>
       {cacheError && <p role="alert">{cacheError}</p>}
       <AnalysisPreferencesForm saved={saved} draft={draft} busy={busy} error={error} onChange={setDraft} onSave={() => void save()} />
+      {isMobile() && <BackupFolderSettings />}
       <AnswerPreferenceControls />
       <QuestionPreferenceControls />
       <DrawingPreferenceControls />
