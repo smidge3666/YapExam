@@ -79,28 +79,28 @@ export function BackupFolderSettings({ home = false }: { home?: boolean }) {
     {!home && <><h3>Backup folder</h3><p>{status.configured ? status.folderName : "Choose a folder to keep your papers and answers across reinstalls."}</p></>}
     {!home && status.configured && <p role="status">{description(status)}</p>}
     <div className="backup-folder-actions">
-      {!status.configured && <button className="secondary-button" disabled={locked} onClick={choose}>{home ? "Restore from backup folder" : "Choose backup folder"}</button>}
+      {!status.configured && <button type="button" className="secondary-button" disabled={locked} onClick={choose}>{home ? "Restore from backup folder" : "Choose backup folder"}</button>}
       {status.configured && <>
-        <button disabled={locked} onClick={() => void perform(async () => { setStatus(value(await window.harness["backup:syncNow"]())); })}>Back up now</button>
-        <button disabled={locked} onClick={() => setConfirm({ kind: "restore" })}>Restore from folder</button>
-        <button disabled={locked} onClick={choose}>Change folder</button>
-        <button disabled={locked} onClick={() => setConfirm({ kind: "disconnect" })}>Disconnect</button>
+        <button type="button" className="primary-button" disabled={locked} onClick={() => void perform(async () => { setStatus(value(await window.harness["backup:syncNow"]())); })}>Back up now</button>
+        <button type="button" className="secondary-button" disabled={locked} onClick={() => setConfirm({ kind: "restore" })}>Restore from folder</button>
+        <button type="button" className="secondary-button" disabled={locked} onClick={choose}>Change folder</button>
+        <button type="button" className="danger-link" disabled={locked} onClick={() => setConfirm({ kind: "disconnect" })}>Disconnect</button>
       </>}
     </div>
     {error && <p role="alert">{error}</p>}
     {confirm && <PaperOperationDialog busy={busy} alert small onClose={cancel} initialFocus="[data-mobile-back]">{id => <>
-      <h2 id={id} tabIndex={-1}>{confirm.kind === "disconnect" ? "Disconnect backup folder?" : "Restore from backup folder?"}</h2>
-      <p id={id + "-body"}>{confirm.kind === "disconnect" ? "Automatic backup will stop. Files already in the folder will be kept."
+      <div className="modal-header"><h2 id={id} tabIndex={-1}>{confirm.kind === "disconnect" ? "Disconnect backup folder?" : "Restore from backup folder?"}</h2></div>
+      <p className="hint" id={id + "-body"}>{confirm.kind === "disconnect" ? "Automatic backup will stop. Files already in the folder will be kept."
         : "Restoring replaces local papers, drawings, analysis and Practice cards. Your API keys and installed plugins stay on this device."}</p>
-      {existing && <p>{confirm.kind === "pick" && confirm.picked.folderName} · {existing.subjectCount} subjects · {existing.sessionCount} sessions · {new Date(existing.updatedAt).toLocaleString()}</p>}
-      <div className="backup-folder-actions">
-        <button data-mobile-back disabled={busy} onClick={cancel}>Cancel</button>
-        {confirm.kind === "disconnect" ? <button disabled={busy} onClick={() => void perform(async () => {
+      {existing && <p className="hint">{confirm.kind === "pick" && confirm.picked.folderName} · {existing.subjectCount} subjects · {existing.sessionCount} sessions · {new Date(existing.updatedAt).toLocaleString()}</p>}
+      <div className="modal-actions">
+        <button type="button" className="secondary-button" data-mobile-back disabled={busy} onClick={cancel}>Cancel</button>
+        {confirm.kind === "disconnect" ? <button type="button" className="danger-link" disabled={busy} onClick={() => void perform(async () => {
           setStatus(value(await window.harness["backup:disconnect"]())); setConfirm(undefined);
-        })}>Disconnect folder</button> : <button disabled={busy} onClick={restore}>
+        })}>Disconnect folder</button> : <button type="button" className="primary-button" disabled={busy} onClick={restore}>
           {confirm.kind === "pick" && !confirm.picked.localHasData ? "Restore & enable auto-backup" : "Restore from backup"}
         </button>}
-        {confirm.kind === "pick" && confirm.picked.localHasData && <button disabled={busy} onClick={() => void perform(async () => {
+        {confirm.kind === "pick" && confirm.picked.localHasData && <button type="button" className="danger-link" disabled={busy} onClick={() => void perform(async () => {
           pending.current = undefined;
           setStatus(value(await window.harness["backup:linkFolder"]({ token: confirm.picked.token, mode: "overwrite_remote" })));
           setConfirm(undefined);

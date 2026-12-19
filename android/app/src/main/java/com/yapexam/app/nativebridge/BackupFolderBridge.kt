@@ -29,7 +29,7 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
     private val owned = listOf("subjects", "practice", "schemas", "agents", "settings.json", "deepgram-settings.json", "pdf-render-cache")
     private val executor = Executors.newSingleThreadExecutor()
     private data class Pick(val uri: Uri, val name: String, val id: String?, val generation: Long?, val expires: Long)
-    private data class Stage(val token: String, val pick: Pick, val manifest: BackupPathPolicy.Manifest)
+    private data class Stage(val token: String, val pick: Pick, val manifest: BackupPathPolicy.Manifest, val linked: Boolean)
     private val picks = mutableMapOf<String, Pick>()
     private var stage: Stage? = null
     private val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -80,7 +80,7 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
         emit("backup:statusChanged", status())
     }
 
-    private fun task(call: PluginCall, action: () -> JSObject?) {
+    private fun task(call: PluginCall, linkedOperation: Boolean = false, action: () -> JSObject?) {
         executor.execute {
             try {
                 val result = action()
@@ -94,7 +94,7 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
                     else -> if (e is UnsupportedSchema) "A custom schema has an unsupported filename. Use lowercase letters, numbers, underscores and hyphens, up to 64 characters."
                     else "Backup operation failed. Check the folder and available space."
                 }
-                report(state, message)
+                if (linkedOperation) report(state, message)
                 call.reject(message, "E_BACKUP")
             }
         }
@@ -186,7 +186,22 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
         return db.takeIf { sqlite.checkpointAndCopy("${FsBridge.DATA_ROOT}/practice/practice.sqlite", db) }
     }
 
+    private fun fingerprint(file: File): String {
+        val stat = try { android.system.Os.stat(file.path) } catch (error: android.system.ErrnoException) {
+            if (error.errno == android.system.OsConstants.ENOENT) throw LocalBackupChanged()
+            throw error
+        }
+        return "${stat.st_dev}:${stat.st_ino}:${stat.st_size}:${file.lastModified()}"
+    }
+
     private fun sync(call: PluginCall): JSObject {
+        val snapshots = File(staging, "mutable")
+        erase(snapshots)
+        try { return publishSync(call, snapshots) }
+        finally { erase(snapshots) }
+    }
+
+    private fun publishSync(call: PluginCall, snapshots: File): JSObject {
         val pick = linked()
         val tree = BackupTree(context.contentResolver, pick.uri)
         val slots = tree.slots()
@@ -195,25 +210,50 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
         val files = mutableMapOf<String, BackupPathPolicy.Entry>()
         val uploads = mutableMapOf<String, File>()
         val cacheFile = File(staging, "hash-cache.json")
-        val cache = if (cacheFile.isFile) JSONObject(cacheFile.readText()) else JSONObject()
+        val cache = try {
+            if (cacheFile.isFile) JSONObject(cacheFile.readText()) else JSONObject()
+        } catch (_: org.json.JSONException) {
+            JSONObject()
+        } catch (_: java.io.IOException) {
+            JSONObject()
+        }
         val nextCache = JSONObject()
         val verifyRemote = prefs.getBoolean("verify_remote", false)
+        val observed = mutableMapOf<File, String>()
         fun add(path: String, file: File) {
             val limit = BackupPathPolicy.limit(path)
-            require(limit > 0 && file.canonicalFile == file.absoluteFile && file.isFile && file.length() <= limit)
-            if (path == "deepgram-settings.json") validateFile(path, file)
+            require(limit > 0 && file.canonicalFile == file.absoluteFile)
+            val stamp = fingerprint(file)
+            if (!file.isFile) {
+                if (!file.exists()) throw LocalBackupChanged()
+                throw IllegalArgumentException()
+            }
+            val size = file.length()
+            require(size <= limit)
+            val pdf = path.endsWith(".pdf")
+            val local = file.startsWith(live)
+            if (local) observed[file] = stamp
             val prev = old?.files?.get(path)
-            val stat = android.system.Os.stat(file.path)
-            val fingerprint = "${stat.st_dev}:${stat.st_ino}:${file.length()}:${file.lastModified()}"
             val cached = cache.optJSONObject(path)
-            val sha = if (path.endsWith(".pdf") && cached?.optString("fingerprint") == fingerprint &&
+            val source = if (local && !pdf) File(snapshots, path) else file
+            val sha = if (pdf && cached?.optString("fingerprint") == stamp &&
                 prev != null && prev.sha256 == cached.optString("sha")) prev.sha256
-            else file.inputStream().use { transfer(it, null, limit).second }
-            if (path.endsWith(".pdf")) nextCache.put(path, JSONObject().put("fingerprint", fingerprint).put("sha", sha))
-            val entry = if (prev != null && prev.size == file.length() && prev.sha256 == sha && tree.present(prev) &&
+            else try {
+                file.inputStream().use { input ->
+                    if (source == file) transfer(input, null, limit).second
+                    else {
+                        val parent = requireNotNull(source.parentFile)
+                        check(parent.isDirectory || parent.mkdirs())
+                        source.outputStream().use { transfer(input, it, limit).second }
+                    }
+                }
+            } catch (_: java.io.FileNotFoundException) { throw LocalBackupChanged() }
+            if (fingerprint(file) != stamp || size != source.length()) throw LocalBackupChanged()
+            if (path == "deepgram-settings.json") validateFile(path, source)
+            if (pdf) nextCache.put(path, JSONObject().put("fingerprint", stamp).put("sha", sha))
+            files[path] = if (prev != null && prev.size == size && prev.sha256 == sha && tree.present(prev) &&
                 (!verifyRemote || tree.matches(prev))) prev
-                else BackupPathPolicy.Entry(sha, file.length()).also { uploads[path] = file }
-            files[path] = entry
+                else BackupPathPolicy.Entry(sha, size).also { uploads[path] = source }
         }
         val deferred = call.getArray("deferred") ?: JSONArray()
         val skip = (0 until deferred.length()).map { deferred.getString(it) }.toSet()
@@ -223,17 +263,28 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
         }
         fun visit(dir: File) {
             require(dir.canonicalFile == dir.absoluteFile)
-            requireNotNull(dir.listFiles()).forEach { file ->
+            observed[dir] = fingerprint(dir)
+            val children = dir.listFiles() ?: throw LocalBackupChanged()
+            children.forEach { file ->
                 val path = file.relativeTo(live).invariantSeparatorsPath
                 if (path.startsWith("schemas/") && file.isFile && path.endsWith(".md") && BackupPathPolicy.limit(path) == 0L) {
                     throw UnsupportedSchema()
                 }
                 val directory = path.matches(Regex("subjects(/[a-f0-9]{32}(/sessions(/[a-f0-9]{32})?)?)?|schemas|agents"))
-                if (directory && file.isDirectory) visit(file)
-                else if (path.endsWith("/analysis-v5.sqlite")) {
+                if (directory) {
+                    if (!file.exists()) throw LocalBackupChanged()
+                    if (file.isDirectory) visit(file)
+                } else if (path.endsWith("/analysis-v5.sqlite")) {
                     val snapshot = path.substringBeforeLast('/') + "/analysis-idb.json"
                     if (BackupPathPolicy.session.matches(snapshot)) {
-                        require(file.canonicalFile == file.absoluteFile && file.length() == 21L && file.readText() == "yapexam-indexeddb-v1\n")
+                        observed[file] = fingerprint(file)
+                        require(file.canonicalFile == file.absoluteFile)
+                        if (file.length() != 21L) {
+                            if (!file.exists()) throw LocalBackupChanged()
+                            throw IllegalArgumentException()
+                        }
+                        val marker = try { file.readText() } catch (_: java.io.FileNotFoundException) { throw LocalBackupChanged() }
+                        require(marker == "yapexam-indexeddb-v1\n")
                         if (snapshot in skip) old?.files?.get(snapshot)?.let { files[snapshot] = it }
                         else add(snapshot, File(staging, snapshot))
                     }
@@ -245,6 +296,16 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
         val db = practiceSnapshot()
         val hasPractice = db != null && SqliteBridge.snapshotHasCards(db)
         if (db != null) add("practice/practice.sqlite", db)
+        fun checkLocalFiles() {
+            if (observed.any { (file, stamp) -> fingerprint(file) != stamp }) throw LocalBackupChanged()
+        }
+        checkLocalFiles()
+        if (old != null && uploads.isEmpty() && files == old.files && hasPractice == old.hasPractice) {
+            atomic(cacheFile, nextCache.toString().toByteArray())
+            prefs.edit().remove("verify_remote").apply()
+            report("idle")
+            return status()
+        }
         val manifest = BackupPathPolicy.Manifest(requireNotNull(pick.id), (old?.generation ?: 0) + 1,
             Instant.now().toString(), requireNotNull(context.packageManager.getPackageInfo(context.packageName, 0).versionName),
             files, hasPractice)
@@ -255,6 +316,7 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
         // may have changed the folder while the upload was in progress.
         val latest = BackupTree(context.contentResolver, pick.uri).slots()
         if (latest != slots) throw Conflict()
+        checkLocalFiles()
         tree.publish(manifest, slots)
         atomic(cacheFile, nextCache.toString().toByteArray())
         link(pick.uri.toString(), pick.name, manifest.id, manifest.updated)
@@ -263,7 +325,7 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
         return status()
     }
 
-    private fun stageRestore(pick: Pick): JSObject {
+    private fun stageRestore(pick: Pick, linked: Boolean): JSObject {
         require(!journal.exists() && stage == null)
         val tree = BackupTree(context.contentResolver, pick.uri)
         val manifest = requireNotNull(tree.slots().firstOrNull()?.manifest)
@@ -278,7 +340,7 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
         }
         require(listOf("ui-preferences.json", "settings-preferences.json").all { it in manifest.files })
         val token = UUID.randomUUID().toString()
-        stage = Stage(token, pick, manifest)
+        stage = Stage(token, pick, manifest, linked)
         return JSObject().put("stageId", token).put("sessionIdbPaths", paths)
             .put("uiPreferencesJson", File(restore, "ui-preferences.json").readText())
             .put("settingsPreferencesJson", File(restore, "settings-preferences.json").readText())
@@ -331,7 +393,9 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
         }
     }
 
-    fun run(call: PluginCall, method: String) = task(call) {
+    fun run(call: PluginCall, method: String) = task(call,
+        linkedOperation = method == "sync" || (method == "stage" && call.getString("token") == null)
+    ) {
         fun token() = requireNotNull(call.getString("token"))
         fun current() = requireNotNull(stage).also { require(it.token == call.getString("stageId")) }
         when (method) {
@@ -371,14 +435,19 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
             "sync" -> {
                 require(stage == null)
                 report("syncing")
-                try { sync(call) } catch (_: SqliteBridge.SnapshotBusy) {
+                try { sync(call) } catch (error: Exception) {
+                    if (error !is SqliteBridge.SnapshotBusy && error !is LocalBackupChanged) throw error
                     report("idle")
                     status().put("pendingChanges", true)
                 }
             }
             "stage" -> {
-                val pick = call.getString("token")?.let(::consume) ?: linked()
-                try { report("restoring"); stageRestore(pick) }
+                val selection = call.getString("token")
+                val pick = selection?.let(::consume) ?: linked()
+                try {
+                    if (selection == null) report("restoring")
+                    stageRestore(pick, linked = selection == null)
+                }
                 catch (e: Exception) { release(pick.uri); throw e }
             }
             "read" -> {
@@ -402,7 +471,7 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
                 val s = current()
                 recoverInterruptedRestore()
                 release(s.pick.uri)
-                report("idle")
+                if (s.linked) report("idle")
                 null
             }
             else -> throw IllegalArgumentException()

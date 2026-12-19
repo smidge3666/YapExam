@@ -974,6 +974,10 @@ function isAppError(value: unknown): value is AppError {
 
 export function toAppError(channel: IpcChannel, error: unknown): AppError {
   if (channel.startsWith("backup:")) {
+    if (error && typeof error === "object" && "code" in error && error.code === "E_BACKUP" &&
+        "message" in error && typeof error.message === "string" && error.message.trim()) {
+      return appError(E.INVALID, error.message);
+    }
     if (isAppError(error) && [E.INVALID, E.ANSWER_BUSY].some(code => error.code === code)) return error;
     return appError(E.INVALID, "Could not complete the backup operation. Check the backup status and folder.");
   }

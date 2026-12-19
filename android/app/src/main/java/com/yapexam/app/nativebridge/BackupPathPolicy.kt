@@ -36,7 +36,7 @@ internal object BackupPathPolicy {
     fun folderLabel(value: String) = value.replace(Regex("[\\p{C}/\\\\]"), " ").trim().take(80).ifBlank { "Backup folder" }
 
     data class Entry(val sha256: String, val size: Long, val objectId: String = UUID.randomUUID().toString()) {
-        val name get() = "yapexam-data-$objectId"
+        val name get() = "yapexam-data-$objectId.bin"
     }
 
     data class Manifest(val id: String, val generation: Long, val updated: String, val version: String,

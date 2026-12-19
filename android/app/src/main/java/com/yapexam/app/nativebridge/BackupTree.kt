@@ -59,10 +59,14 @@ internal fun strictObject(text: String): JSONObject {
     return JSONObject(text)
 }
 
+internal class LocalBackupChanged : Exception()
+
 internal class BackupTree(private val resolver: ContentResolver, val uri: Uri) {
     private val root = DC.getTreeDocumentId(uri)
     private val docs = mutableMapOf<String, Uri>()
     private val sizes = mutableMapOf<String, Long>()
+    private val corrupt = mutableSetOf<String>()
+    private val objectName = Regex("yapexam-data-[a-f0-9-]{36}(?:[.]bin)?")
     private val primary = "yapexam-backup.json"
     private val generationName = Regex("yapexam-backup-[a-f0-9-]{36}\\.json")
 
@@ -73,7 +77,7 @@ internal class BackupTree(private val resolver: ContentResolver, val uri: Uri) {
             require(!cursor.extras.getBoolean(DC.EXTRA_LOADING) && !cursor.extras.containsKey(DC.EXTRA_ERROR))
             while (cursor.moveToNext()) {
                 val name = cursor.getString(0) ?: continue
-                if (name != primary && !generationName.matches(name) && !name.startsWith("yapexam-data-")) continue
+                if (name != primary && !generationName.matches(name) && !objectName.matches(name)) continue
                 if (!cursor.isNull(2)) sizes[name] = cursor.getLong(2)
                 require(docs.put(name, DC.buildDocumentUriUsingTree(uri, cursor.getString(1))) == null)
             }
@@ -99,12 +103,13 @@ internal class BackupTree(private val resolver: ContentResolver, val uri: Uri) {
         val existing = docs.keys.filter { it == primary || generationName.matches(it) }
         require(existing.size <= 64)
         val slots = existing.mapNotNull { name ->
-            val text = small(name) // Permission and provider errors must never look like an empty folder.
-            try { Slot(name, BackupPathPolicy.parse(strictObject(text))) }
-            catch (_: IllegalArgumentException) { null }
-            catch (_: org.json.JSONException) { null }
-            catch (_: java.io.IOException) { null }
-            catch (_: IllegalStateException) { null }
+            try {
+                Slot(name, BackupPathPolicy.parse(strictObject(small(name))))
+            } catch (error: Exception) {
+                if (error is SecurityException) throw error
+                corrupt.add(name)
+                null
+            }
         }.sortedByDescending { it.manifest.generation }
         require(existing.isEmpty() || slots.isNotEmpty())
         require(slots.map { it.manifest.id }.distinct().size <= 1)
@@ -122,39 +127,52 @@ internal class BackupTree(private val resolver: ContentResolver, val uri: Uri) {
         return doc
     }
 
-    fun present(entry: BackupPathPolicy.Entry): Boolean =
-        entry.name in docs && (sizes[entry.name] ?: entry.size) == entry.size
+    // Earlier builds wrote extensionless objects. Prefer the exact new name.
+    private fun storedName(entry: BackupPathPolicy.Entry) =
+        if (entry.name in docs) entry.name else entry.name.removeSuffix(".bin")
+
+    fun present(entry: BackupPathPolicy.Entry): Boolean {
+        val name = storedName(entry)
+        return name in docs && (sizes[name] ?: entry.size) == entry.size
+    }
 
     fun matches(entry: BackupPathPolicy.Entry): Boolean =
-        present(entry) && read(entry.name).use { transfer(it, null, entry.size) } == (entry.size to entry.sha256)
+        present(entry) && read(storedName(entry)).use { transfer(it, null, entry.size) } == (entry.size to entry.sha256)
 
     fun upload(file: File, entry: BackupPathPolicy.Entry) {
-        val doc = create(entry.name, "application/octet-stream")
-        val copied = requireNotNull(resolver.openOutputStream(doc, "wt")).use { out ->
-            file.inputStream().use { transfer(it, out, entry.size) }
+        val source = try { file.inputStream() } catch (_: java.io.FileNotFoundException) { throw LocalBackupChanged() }
+        val copied = source.use { input ->
+            val doc = create(entry.name, "application/octet-stream")
+            requireNotNull(resolver.openOutputStream(doc, "wt")).use { out ->
+                try { transfer(input, out, entry.size) }
+                catch (_: IllegalArgumentException) { throw LocalBackupChanged() }
+            }
         }
-        check(copied == (entry.size to entry.sha256) && matches(entry))
+        if (copied != (entry.size to entry.sha256)) throw LocalBackupChanged()
+        check(matches(entry))
     }
 
     fun download(file: File, entry: BackupPathPolicy.Entry) {
         require(file.parentFile!!.let { it.isDirectory || it.mkdirs() })
-        val copied = file.outputStream().use { out -> read(entry.name).use { transfer(it, out, entry.size) } }
+        val copied = file.outputStream().use { out -> read(storedName(entry)).use { transfer(it, out, entry.size) } }
         require(copied == (entry.size to entry.sha256))
     }
 
     fun publish(manifest: BackupPathPolicy.Manifest, previous: List<Slot>) {
         manifest.validate()
         val current = previous.firstOrNull()
-        val slot = if (primary !in docs || current?.name != primary && previous.any { it.name == primary }) primary
+        val slot = if (current?.name != primary) primary
             else "yapexam-backup-${java.util.UUID.randomUUID()}.json"
         val doc = docs[slot] ?: create(slot, "application/json")
         val json = manifest.json().toString()
         requireNotNull(resolver.openOutputStream(doc, "wt")).use { it.write(json.toByteArray()) }
         check(small(slot) == json)
         val expired = BackupPathPolicy.expiredObjects(previous.map { it.manifest }, manifest)
-        for (obsolete in previous.drop(1)) {
-            if (obsolete.name != slot) DC.deleteDocument(resolver, docs.getValue(obsolete.name))
+        val obsolete = corrupt + previous.drop(1).map { it.name }
+        for (name in obsolete - slot) DC.deleteDocument(resolver, docs.getValue(name))
+        for (name in expired) {
+            val docUri = docs[name] ?: docs[name.removeSuffix(".bin")]
+            if (docUri != null) DC.deleteDocument(resolver, docUri)
         }
-        for (name in expired) docs[name]?.let { DC.deleteDocument(resolver, it) }
     }
 }

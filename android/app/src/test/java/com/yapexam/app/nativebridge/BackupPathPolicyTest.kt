@@ -20,13 +20,26 @@ class BackupPathPolicyTest {
         assertEquals("Test  X", BackupPathPolicy.folderLabel("Test/\nX"))
     }
 
+    @Test fun objectNamesAndManifestIdentity() {
+        val item = entry()
+        assertEquals("yapexam-data-${item.objectId}.bin", item.name)
+        val path = "agents/vision.md"
+        manifest(mapOf(path to item)).validate()
+        for (bad in listOf(item.copy(objectId = "../bad"), item.copy(sha256 = "bad"), item.copy(size = -1))) {
+            assertThrows(IllegalArgumentException::class.java) { manifest(mapOf(path to bad)).validate() }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            manifest(mapOf(path to item, "agents/grader.md" to item)).validate()
+        }
+    }
+
     @Test fun pruningUsesOnlySupersededManifestEntries() {
         val expired = entry()
         val keep = entry()
         val old = manifest(mapOf("agents/vision.md" to expired, "agents/grader.md" to keep))
         val current = manifest(mapOf("agents/grader.md" to keep))
         assertTrue(BackupPathPolicy.expiredObjects(listOf(old), current).isEmpty())
-        assertEquals(setOf(expired.name), BackupPathPolicy.expiredObjects(listOf(current, old), manifest(emptyMap())))
+        assertEquals(setOf("yapexam-data-${expired.objectId}.bin"), BackupPathPolicy.expiredObjects(listOf(current, old), manifest(emptyMap())))
     }
 
     @Test fun sessionRequiresBothParentsAndBoundedFiles() {

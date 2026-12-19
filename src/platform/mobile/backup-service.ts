@@ -104,6 +104,7 @@ export class MobileBackupService implements BackupHost {
   private timer?: ReturnType<typeof setTimeout>;
   private changes = 0;
   private synced = 0;
+  private deferredKeys: string[] = [];
   private syncing?: Promise<BackupStatus>;
   private exclusive = false;
   private inFlight = 0;
@@ -121,7 +122,6 @@ export class MobileBackupService implements BackupHost {
     this.inFlight++;
     if (mutation) this.mutations++;
     try {
-      if (mutation && this.syncing) await this.syncing.catch(() => {});
       return await action();
     } finally { this.inFlight--; if (mutation) this.mutations--; }
   }
@@ -136,8 +136,17 @@ export class MobileBackupService implements BackupHost {
   }
   syncOnPause() {
     clearTimeout(this.timer);
-    if (!this.exclusive && !this.disposed && this.synced !== this.changes)
-      void this.sync(false).catch(() => {});
+    if (this.exclusive || this.disposed) return;
+    if (this.synced === this.changes) {
+      if (!this.deferredKeys.length) return;
+      const active = this.o.context().active();
+      if (this.deferredKeys.every(key => active.has(key))) {
+        this.schedule();
+        return;
+      }
+      this.changes++;
+    }
+    void this.sync(false).catch(() => {});
   }
   dispose() { this.disposed = true; clearTimeout(this.timer); }
   private async paths() {
@@ -159,7 +168,7 @@ export class MobileBackupService implements BackupHost {
   ["backup:status"] = async (): Promise<BackupStatus> => {
     const status = await this.o.native.backupGetStatus();
     return { ...status, ...(this.error && status.state === "idle" ? { state: "error", lastError: this.error } : {}),
-      pendingChanges: status.configured && this.synced !== this.changes };
+      pendingChanges: status.configured && (this.synced !== this.changes || this.deferredKeys.length > 0) };
   };
   ["backup:chooseFolder"] = async () => {
     const pick = await this.o.native.backupChooseFolder();
@@ -175,6 +184,7 @@ export class MobileBackupService implements BackupHost {
       if (req.mode === "overwrite_remote" && !await this.hasLocalData()) throw appError(E.INVALID, "Restore the existing backup on this device.");
       await this.o.native.backupLinkFolder(req);
       this.marks.clear();
+      this.deferredKeys = [];
       this.changes++;
     } finally { this.changingFolder = false; }
     return this.sync(true);
@@ -185,6 +195,7 @@ export class MobileBackupService implements BackupHost {
     try {
       const status = await this.o.native.backupDisconnect();
       this.marks.clear();
+      this.deferredKeys = [];
       this.synced = this.changes;
       this.o.publish(status);
       return status;
@@ -210,9 +221,15 @@ export class MobileBackupService implements BackupHost {
     if (!manual && this.synced === generation) return status;
     const nextMarks = new Map<string, string>();
     const deferred = [];
+    const deferredKeys = [];
     for (const path of await this.paths()) {
       const m = snapshotPath.exec(path)!;
-      if (this.o.context().active().has(m[1] + "/" + m[2])) { deferred.push(path); continue; }
+      const key = m[1] + "/" + m[2];
+      if (this.o.context().active().has(key)) {
+        deferred.push(path);
+        deferredKeys.push(key);
+        continue;
+      }
       const name = dbName(path);
       const mark = await readDurableIdbWatermark(name, this.o.factory);
       let stamp = JSON.stringify(mark);
@@ -228,9 +245,11 @@ export class MobileBackupService implements BackupHost {
     const updated = await this.o.native.backupRunSync({ deferred });
     this.marks = nextMarks;
     this.synced = generation;
-    if (deferred.length || updated.pendingChanges) this.markDirty();
-    else if (generation !== this.changes) this.schedule();
-    const result = { ...updated, pendingChanges: this.changes !== this.synced };
+    this.deferredKeys = deferredKeys;
+    if (updated.pendingChanges && !deferred.length) this.changes++;
+    const pendingChanges = deferred.length > 0 || this.changes !== this.synced;
+    if (pendingChanges) this.schedule();
+    const result = { ...updated, pendingChanges };
     this.o.publish(result);
     return result;
   }
@@ -283,7 +302,10 @@ export class MobileBackupService implements BackupHost {
         }
       } finally {
         if (closed) this.o.reload(); // Startup resolves the durable undo record before opening the workspace.
-        else this.exclusive = false;
+        else {
+          this.exclusive = false;
+          this.schedule();
+        }
       }
       throw error;
     }

@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 import { INVOKABLE_CHANNELS, type IpcRequest, type IpcResponse } from "@shared/ipc.js";
 import type { Result } from "@shared/types.js";
-import { registerAppRouter } from "./app-router.js";
+import { registerAppRouter, toAppError } from "./app-router.js";
 import type { AppRouterChannel, ClientPeer, RouterRegistrar, ShellHost } from "./router-host.js";
 import { appPaths } from "./paths.js";
 import { ProviderStore } from "./provider-store.js";
@@ -142,4 +142,14 @@ describe("headless app router", () => {
       await closing;
     }
   });
+});
+
+it("keeps native backup diagnostics and hides unexpected errors", () => {
+  const message = "Folder access lost. Choose the folder again.";
+  expect(toAppError("backup:syncNow", Object.assign(new Error(message), { code: "E_BACKUP" })))
+    .toMatchObject({ code: "E_INVALID", message });
+  for (const error of [new Error("content://private"), { code: "E_BACKUP", message: " " },
+    { code: "E_OTHER", message: "/private/path" }]) {
+    expect(toAppError("backup:restore", error).message).toMatch(/^Could not complete the backup operation/);
+  }
 });

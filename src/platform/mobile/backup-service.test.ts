@@ -30,7 +30,7 @@ async function fixture() {
     backupHasPractice: async () => ({ hasPractice: false }),
     backupGetStatus: vi.fn(async () => status), backupGetCommitted: async () => committed,
     backupWriteStagedFile: vi.fn(async ({ path, text }: { path: string; text: string }) => { files.set(path, text); }),
-    backupRunSync: vi.fn(async () => status), backupLinkFolder: vi.fn(async () => status),
+    backupRunSync: vi.fn(async (_request: { deferred: string[] }) => status), backupLinkFolder: vi.fn(async () => status),
     backupStageRestore: vi.fn(async () => ({ stageId: "new", sessionIdbPaths: [path],
       uiPreferencesJson: JSON.stringify({ version: 1, entries: { "yapexam-theme": "new" } }),
       settingsPreferencesJson: JSON.stringify({ version: 1, ...settings }) })),
@@ -125,5 +125,49 @@ it("coalesces dirty marks and flushes pending work on pause", async () => {
     f.service.syncOnPause();
     await vi.advanceTimersByTimeAsync(5000);
     expect(f.native.backupRunSync).toHaveBeenCalledTimes(2);
+  } finally { f.service.dispose(); vi.useRealTimers(); }
+});
+
+it("admits mutations immediately during an outstanding SAF upload", async () => {
+  const f = await fixture();
+  let release!: () => void;
+  const upload = new Promise<void>(resolve => { release = resolve; });
+  f.native.backupRunSync.mockImplementationOnce(async () => {
+    await upload;
+    return f.native.backupGetStatus();
+  });
+  const sync = f.service["backup:syncNow"]();
+  await vi.waitFor(() => expect(f.native.backupRunSync).toHaveBeenCalledOnce());
+  try {
+    const mutation = vi.fn(async () => "saved");
+    const saved = f.service.invoke(mutation, true);
+    expect(mutation).toHaveBeenCalledOnce();
+    expect(await saved).toBe("saved");
+    f.service.markDirty();
+  } finally {
+    release();
+    await sync;
+    f.service.dispose();
+  }
+  expect((await sync).pendingChanges).toBe(true);
+});
+
+it("only checks active sessions locally until a deferred session settles", async () => {
+  const f = await fixture();
+  const active = new Set([sub + "/" + ses]);
+  f.context.active.mockReturnValue(active);
+  f.native.backupRunSync.mockImplementationOnce(async () => ({ ...await f.native.backupGetStatus(), pendingChanges: true }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    expect((await f.service["backup:syncNow"]()).pendingChanges).toBe(true);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(f.native.backupRunSync).toHaveBeenCalledTimes(1);
+    active.clear();
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(() => expect(f.native.backupRunSync).toHaveBeenCalledTimes(2));
+    expect(f.native.backupRunSync).toHaveBeenLastCalledWith({ deferred: [] });
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(f.native.backupRunSync).toHaveBeenCalledTimes(2);
+    expect((await f.service["backup:status"]()).pendingChanges).toBe(false);
   } finally { f.service.dispose(); vi.useRealTimers(); }
 });
