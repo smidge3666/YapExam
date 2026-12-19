@@ -241,3 +241,48 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
 .scheme-criterion-edit{display:grid;grid-template-columns:minmax(0,1fr) 60px auto;gap:6px;align-items:end}
 
 .pdf-manual-question-label{position:absolute;left:0;top:0;padding:2px 5px;background:var(--panel);color:var(--text);font-size:10px;pointer-events:none}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pdf-feedback, .pdf-scheme-menu-action:not([hidden]) {
+    animation: feedback-in calc(150ms * var(--motion-factor, 1)) var(--motion-ease);
+  }
+  .pdf-writing-toolbar {
+    animation: tools-in calc(160ms * var(--motion-factor, 1)) var(--motion-ease);
+  }
+  .pdf-overlay-box, .pdf-overlay-disclosure, .pdf-select-question, .pdf-draw-toggle {
+    transition: opacity calc(120ms * var(--motion-factor, 1)) ease, scale calc(120ms * var(--motion-factor, 1)) ease;
+  }
+  .pdf-overlay-box:not([data-stimulus], [data-review], [aria-pressed=true])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 1px #26262680;
+    opacity: 0;
+    transition: opacity calc(120ms * var(--motion-factor, 1)) ease;
+  }
+  .pdf-overlay-box:not([data-stimulus], [data-review], [aria-pressed=true]):hover { box-shadow: none; }
+  .pdf-overlay-box:hover::before { opacity: 1; }
+  .pdf-overlay-box:active, .pdf-overlay-disclosure:active:not(:disabled) { opacity: .82; }
+  .pdf-overlay-disclosure:hover:not(:disabled), .pdf-select-question:hover:not(:disabled) { scale: 1.025; }
+  .pdf-select-question:active:not(:disabled), .pdf-draw-toggle:active:not(:disabled) { scale: .94; }
+  /* Fade a painted shadow independently of the selected inset and page coordinates. */
+  .pdf-overlay-box[data-just-selected=true]::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    pointer-events: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 12px var(--accent);
+    animation: box-arrive calc(360ms * var(--motion-factor, 1)) ease-out forwards;
+  }
+  .pdf-overlay-fragment[data-grade-arrived] :is(.pdf-overlay-mark, .pdf-choice-verdict) {
+    animation: mark-arrive calc(180ms * var(--motion-factor, 1)) var(--motion-ease);
+  }
+}
+@keyframes feedback-in { from { opacity: 0; scale: .97; } }
+@keyframes tools-in { from { opacity: 0; translate: 0 -5px; } }
+@keyframes box-arrive { to { opacity: 0; } }
+@keyframes mark-arrive {
+  from { opacity: 0; scale: .9; }
+  60% { scale: 1.05; }
+}
