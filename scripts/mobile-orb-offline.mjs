@@ -58,12 +58,13 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
       }, "orb tracks contact " + JSON.stringify(point), 500);
     };
     const state = name => poll(`document.querySelector('.audio-orb-button').dataset.state === '${name}'`, name);
+    const tension = name => evaluate("document.querySelector('.floating-audio-orb').style.getPropertyValue('--orb-" + name + "')");
     const begin = async () => {
       const point = await center();
       const before = speech.frameSizes.length;
       await touch("touchStart", point);
       await state("recording");
-      assert.equal(await evaluate("document.querySelectorAll('.orb-arrows span').length"), 2);
+      assert.deepEqual(await evaluate("Array.from(document.querySelector('.orb-arrows').children, el => [el.tagName, el.dataset.dir])"), [["SPAN","up"],["SPAN","down"]]);
       assert.equal(await evaluate("document.querySelectorAll('.choice-target').length"), 0);
       await eventually(() => speech.frameSizes.length > before, "new PCM");
       await atFinger(point);
@@ -92,6 +93,7 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
     await touch("touchMove", next);
     await selected(second.unitId);
     await atFinger(next);
+    assert.equal(await tension("up"), "1");
     await eventually(() => speech.finalizes === 1, "first cut");
     speech.finalText = "Second answer";
     const frames = speech.frameSizes.length;
@@ -108,6 +110,7 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
     await touch("touchMove", previous);
     await selected(first.unitId);
     await atFinger(previous);
+    assert.equal(await tension("down"), "1");
     await eventually(() => speech.finalizes === 2, "second cut");
     speech.emptyFinal = true;
     await touch("touchEnd");
@@ -123,6 +126,7 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
       await touch("touchMove", left);
       await poll("document.querySelector('.floating-audio-orb').dataset.armed === 'true'", "reset armed");
       await atFinger(left);
+      assert.equal(await tension("reset"), "1");
       if (action === "back") {
         assert.equal(await evaluate("window.dispatchEvent(new Event('yapexam:choice-back',{cancelable:true}))"), false);
       } else if (action === "second finger") {
@@ -131,6 +135,7 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
       if (action === "back" || action === "second finger") await state("warm");
       await touch(action === "touchCancel" ? "touchCancel" : "touchEnd");
       await state("warm");
+      for (const name of ["up", "down", "reset"]) assert.equal(await tension(name), "");
       assert.deepEqual(await scroll(), before);
       assert.equal(await evaluate("document.querySelector('#app-sidebar').inert"), true);
       if (action !== "reset") {

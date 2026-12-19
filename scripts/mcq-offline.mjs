@@ -353,6 +353,11 @@ try {
       console.log("PASS final-frame diagonal selection and quick flick without pinning");
       await touch("touchStart");
       await poll("document.querySelectorAll('.choice-target').length===4","four choices");
+      assert.deepEqual(await evaluate("Array.from(document.querySelector('.choice-orb .orb-arrows').children, el => [el.tagName, el.dataset.dir])"), [["BUTTON","up"],["BUTTON","down"]]);
+      const preview = name => evaluate("document.querySelector('.choice-orb').style.getPropertyValue('" + name + "')");
+      await move(-24,24);
+      await poll("document.querySelector('.choice-orb[data-approaching=C]')","diagonal preview");
+      assert.ok(Number(await preview("--choice-approach")) > 0);
       await move(-50,50);
       await eventually(async()=> (await answer(shared))?.finalText==="C","mobile C on four-choice question");
       await move(0,50); await move(50,50);
@@ -372,16 +377,21 @@ try {
         await writeFile(process.env.YAPEXAM_MCQ_PREVIEW,Buffer.from(screenshot.data,"base64"));
       }
       await move(0,0); await move(0,-58);
+      assert.equal(await preview("--orb-up"), "0");
       await touch("touchEnd");
       await rest();
+      assert.equal(await preview("--choice-approach"), "");
+      assert.equal(await evaluate("document.querySelector('.choice-orb').hasAttribute('data-approaching')"), false);
       assert.ok(await onFirst(), "lifting after a letter must not navigate");
       const restingOrbTop=await orbTop();
       await touch("touchStart"); await move(0,-58);
       await poll("document.querySelector('.choice-orb').getBoundingClientRect().top < "+restingOrbTop,"upward follow");
       assert.ok(Math.abs(restingOrbTop-await orbTop()-29)<1,"damped pod movement");
       assert.ok(await onFirst(),"wait for release");
+      assert.equal(await preview("--orb-up"), "1");
       await touch("touchCancel");
       await rest();
+      assert.equal(await preview("--orb-up"), "");
       assert.ok(await onFirst(),"cancelled swipe");
       await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
       for(const event of ["yapexam:choice-back","yapexam:mobile-pause","blur","Escape"]){

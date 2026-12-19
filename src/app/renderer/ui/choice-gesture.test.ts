@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { GradeRow } from "@shared/analysis.js";
 import { choiceAnswerRevision, emptyUnit } from "@shared/gradable-unit.js";
 import { savedChoiceGrade } from "./AnswerPanel.js";
-import { ChoiceGesture, choiceOrbOffset } from "./choice-gesture.js";
+import { ChoiceGesture, choiceGesturePreview, choiceOrbOffset } from "./choice-gesture.js";
 
 it.each([
   [-55, 300, "next"], [60, 300, "previous"],
@@ -104,4 +104,32 @@ it("ignores jitter, ambiguous diagonals and horizontal swipes", () => {
   expect(g.move(1, -130, 10)).toBeUndefined();
   expect(g.move(1, 30, 60)).toBeUndefined();
   expect(g.moved).toBe(true);
+});
+
+it.each([[-1,-1,"A"], [1,-1,"B"], [-1,1,"C"], [1,1,"D"]] as const)(
+  "previews quadrant %s,%s before committing %s", (x, y, choice) => {
+    const preview = (d: number) => choiceGesturePreview(x * d, y * d);
+    expect(preview(11)).toMatchObject({ approaching: null, approachProgress: 0 });
+    expect(preview(12).approaching).toBe(choice);
+    expect(preview(12).approachProgress).toBeLessThan(preview(24).approachProgress);
+    expect(preview(24).approachProgress).toBeLessThan(1);
+    expect(preview(40).approachProgress).toBe(1);
+  });
+
+it("previews vertical swipes only until the first letter of a hold", () => {
+  const gesture = new ChoiceGesture(1, 0, 0);
+  expect(gesture.hasChosen).toBe(false);
+  expect(choiceGesturePreview(0, -12).upProgress).toBe(0);
+  expect(choiceGesturePreview(18, -30).upProgress).toBe(.5);
+  expect(choiceGesturePreview(19, -30).upProgress).toBe(0);
+  expect(choiceGesturePreview(0, 30).downProgress).toBe(.5);
+  expect(choiceGesturePreview(0, 60).downProgress).toBe(1);
+  expect(choiceGesturePreview(0, -48).upProgress).toBe(1);
+  expect(gesture.move(1, 22, 22)).toBeUndefined();
+  expect(gesture.hasChosen).toBe(false);
+  expect(gesture.move(1, 30, 30)).toBe("D");
+  gesture.move(1, 0, 0);
+  expect(gesture.hasChosen).toBe(true);
+  expect(choiceGesturePreview(0, -60, gesture.hasChosen).upProgress).toBe(0);
+  expect(choiceGesturePreview(0, 60, gesture.hasChosen).downProgress).toBe(0);
 });

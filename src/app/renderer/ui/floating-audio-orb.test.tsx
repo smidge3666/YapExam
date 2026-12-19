@@ -6,7 +6,7 @@ import type { AnswerDraft, AnswerDraftSave } from "@shared/voice.js";
 import { E } from "@shared/errors.js";
 import { SessionVoiceController } from "../voice/session-voice.js";
 import { AnswerDrafts } from "./answer-drafts.js";
-import { FloatingAudioOrb, OrbGesture, OrbUndoWindow } from "./FloatingAudioOrb.js";
+import { FloatingAudioOrb, OrbGesture, OrbUndoWindow, voiceOrbTension } from "./FloatingAudioOrb.js";
 import { configureOrbHaptics, orbHaptic } from "./orb-haptics.js";
 import { canResetOrb, resetOrbDraft } from "./orb-reset.js";
 import { HandwritingController, answerSheetFragment } from "./handwriting.js";
@@ -280,4 +280,17 @@ describe("floating audio orb", () => {
       expect(html).toContain('aria-pressed="false"');
     } finally { await controller.close(); controller.dispose(); }
   });
+});
+
+it("clamps voice previews and gives an available sideways reset priority", () => {
+  expect(voiceOrbTension(-12, 12, true)).toEqual({ up: 0, down: 0, reset: 0 });
+  expect(voiceOrbTension(0, -30, true).up).toBe(.5);
+  expect(voiceOrbTension(0, 30, true).down).toBe(.5);
+  expect(voiceOrbTension(47, -60, false).up).toBe(1);
+  expect(voiceOrbTension(48, 60, false).down).toBe(0);
+  expect(voiceOrbTension(-54, 32, true).reset).toBe(.5);
+  expect(voiceOrbTension(-120, 0, true).reset).toBe(1);
+  expect(voiceOrbTension(-54, -33, true).reset).toBe(0);
+  expect(voiceOrbTension(-30, 30, true).down).toBe(0);
+  expect(voiceOrbTension(-30, 30, false)).toEqual({ up: 0, down: .5, reset: 0 });
 });
