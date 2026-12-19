@@ -39,7 +39,7 @@
   user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
-  transition: translate var(--orb-return), scale 140ms ease-out, box-shadow 140ms ease-out;
+  transition: translate var(--orb-return), scale calc(140ms * var(--motion-factor, 1)) ease-out;
 }
 [data-mobile="true"] .audio-orb-button:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
 [data-mobile="true"] .audio-orb-button svg {
@@ -65,7 +65,7 @@
 [data-mobile="true"] .floating-audio-orb[data-held="true"] .audio-orb-button {
   translate: var(--orb-drag);
   scale: 1.12;
-  transition: scale 140ms ease-out, box-shadow 140ms ease-out;
+  transition: scale calc(140ms * var(--motion-factor, 1)) ease-out;
 }
 [data-mobile="true"] .audio-orb-button:is([data-state="connecting"], [data-state="recording"])::before {
   content: "";
@@ -106,7 +106,7 @@
   height: 26px;
   border-radius: 2px;
   background: currentColor;
-  transition: transform 80ms linear;
+  transition: transform calc(80ms * var(--motion-factor, 1)) linear;
 }
 [data-mobile="true"] .audio-orb-feedback {
   position: absolute;
@@ -225,4 +225,56 @@
   [data-mobile="true"] .audio-orb-waveform span { transition: none; }
   [data-mobile="true"] .floating-audio-orb[data-held="true"] .audio-orb-button { scale: 1; }
   [data-mobile="true"] .floating-audio-orb .audio-orb-button::before { animation: none; }
+}
+
+[data-mobile=true] .orb-arrows {
+  --swipe: max(var(--orb-up, 0), var(--orb-down, 0));
+  border-color: color-mix(in srgb, var(--accent) calc(42% + max(0, var(--swipe) - .65) * 140%), transparent);
+}
+.orb-arrows [data-dir=up] { --tension: var(--orb-up, 0); }
+.orb-arrows [data-dir=down] { --tension: var(--orb-down, 0); }
+[data-mobile=true] .orb-arrows [data-dir] {
+  color: color-mix(in srgb, var(--accent) calc(100% * var(--tension)), var(--text));
+  text-shadow: 0 0 3px var(--panel), 0 0 8px color-mix(in srgb, var(--accent) calc(65% * var(--tension)), transparent);
+}
+.choice-orb[data-approaching=A] [data-choice=A],
+.choice-orb[data-approaching=B] [data-choice=B],
+.choice-orb[data-approaching=C] [data-choice=C],
+.choice-orb[data-approaching=D] [data-choice=D] {
+  --proximity: var(--choice-approach, 0);
+}
+[data-mobile=true] .choice-target:not([aria-pressed=true]) {
+  border-color: color-mix(in srgb, var(--accent) calc(62% + 38% * var(--proximity, 0)), transparent);
+  background: color-mix(in srgb, var(--accent) calc(32% * var(--proximity, 0)), color-mix(in srgb, var(--panel) 48%, transparent));
+}
+[data-mobile=true] .floating-audio-orb[data-armed=false][data-held=true] .audio-orb-button::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  background: radial-gradient(transparent 40%, #ff465c99);
+  box-shadow: inset 0 0 0 2px #ff9ba7, 0 0 14px #a3203288;
+  opacity: var(--orb-reset, 0);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .orb-arrows [data-dir] { scale: calc(1 + var(--tension) * .28); }
+  .choice-target {
+    scale: calc(1 + var(--proximity, 0) * .16);
+    transition: scale calc(90ms * var(--motion-factor, 1)) var(--motion-ease);
+  }
+  .choice-target[aria-pressed=true] {
+    animation: choice-target-pop calc(180ms * var(--motion-factor, 1)) var(--motion-ease);
+  }
+  .audio-orb-hud, .audio-orb-undo {
+    animation: orb-hud-pop calc(140ms * var(--motion-factor, 1)) var(--motion-ease);
+  }
+}
+@keyframes choice-target-pop {
+  from { transform: scale(.94); }
+  55% { transform: scale(1.06); }
+}
+@keyframes orb-hud-pop {
+  from { opacity: 0; scale: .9; }
+  65% { scale: 1.04; }
 }

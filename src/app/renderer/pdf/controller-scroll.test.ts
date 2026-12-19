@@ -32,10 +32,27 @@ async function openViewer(reduced = false) {
   vi.stubGlobal("HTMLElement", class {});
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("getComputedStyle", () => ({paddingLeft:"0", paddingRight:"0"}));
+  class ElementStub extends EventTarget {
+    className = "";
+    style = {};
+    dataset: Record<string, string> = {};
+    isConnected = true;
+    children: ElementStub[] = [];
+    parentElement?: ElementStub;
+    attributes = new Map<string, string>();
+    append(child: ElementStub) {
+      child.parentElement = this;
+      this.children.push(child);
+    }
+    replaceChildren() { this.children = []; }
+    setAttribute(name: string, value: string) { this.attributes.set(name, value); }
+    getAttribute(name: string) { return this.attributes.get(name); }
+    querySelectorAll(selector: string): ElementStub[] {
+      return this.children.flatMap(child => child.className === selector.slice(1) ? [child] : child.querySelectorAll(selector));
+    }
+  }
   vi.stubGlobal("document", Object.assign(new EventTarget(), {
-    baseURI:"https://localhost/", createElement: () => ({
-      style:{}, dataset:{}, isConnected:true, append: vi.fn(), setAttribute: vi.fn(), replaceChildren: vi.fn(),
-    }),
+    baseURI:"https://localhost/", createElement: () => new ElementStub(),
   }));
   const pages: HTMLElement[] = [];
   const stack = { append: (page: HTMLElement) => pages.push(page), replaceChildren: vi.fn() };
@@ -58,7 +75,8 @@ async function openViewer(reduced = false) {
     frames.delete(key);
     callback(ms);
   };
-  return {scroll, frames, page, tick};
+  const boxes = () => pages[0]!.querySelectorAll<HTMLElement>(".pdf-overlay-box");
+  return {scroll, frames, page, tick, boxes};
 }
 
 const region = {left:.5, right:.75, bottom:.5, bottomOffset:100, overflow:"bottom"} as const;
@@ -113,4 +131,31 @@ describe("scrollToPage", () => {
     stale(100);
     expect([scroll.scrollLeft, scroll.scrollTop]).toEqual([350, action === "jump" ? 0 : 1900 * .875]);
   });
+});
+
+it("pulses only on selection changes, never on same-unit redraws", async () => {
+  const { boxes } = await openViewer();
+  const first = { id: "a", unitId: "1", box: [0, 0, .4, .4] as [number, number, number, number],
+    label: "Q1", section: "", warning: null, mark: null };
+  const second = { ...first, id: "b", unitId: "2" };
+  viewer.setOverlay(1, [first, second]);
+  viewer.setSelectedUnit("1");
+  expect(boxes()[0]!.dataset.justSelected).toBe("true");
+  boxes()[0]!.dispatchEvent(new Event("animationend"));
+  viewer.setSelectedUnit("1");
+  expect(boxes()[0]!.dataset.justSelected).toBeUndefined();
+  viewer.setSelectedUnit("2");
+  expect(boxes()[1]!.dataset.justSelected).toBe("true");
+  viewer.setSelectedUnit("1");
+  expect(boxes()[1]!.dataset.justSelected).toBeUndefined();
+  viewer.setOverlay(1, [{ ...first, savedRevision: 1 }, second]);
+  expect(boxes()[0]!.getAttribute("aria-pressed")).toBe("true");
+  expect(boxes()[0]!.dataset.justSelected).toBeUndefined();
+  const graded = { ...first, mark: { kind: "full" as const, label: "1/1" }, gradeRevision: 1 };
+  viewer.setOverlay(1, [graded, second]);
+  expect(boxes()[0]!.parentElement!.dataset.gradeArrived).toBe("true");
+  expect(boxes()[0]!.dataset.justSelected).toBeUndefined();
+  viewer.setOverlay(1, [{ ...graded, savedRevision: 2 }, second]);
+  expect(boxes()[0]!.parentElement!.dataset.gradeArrived).toBeUndefined();
+  expect(boxes()[0]!.dataset.justSelected).toBeUndefined();
 });

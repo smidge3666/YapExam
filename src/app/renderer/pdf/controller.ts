@@ -24,6 +24,15 @@ import { regionHorizontalScroll, regionRevealOffset, type RegionFraming } from "
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+function finishArrival(this: HTMLElement, event: AnimationEvent) {
+  // A grade badge can finish its own animation inside the box first.
+  if (event.target !== this) {
+    this.addEventListener("animationend", finishArrival, { once: true });
+    return;
+  }
+  delete this.dataset.justSelected;
+}
+
 /**
  * Displayed PDF.js viewport dimensions at scale 1 (including page rotation).
  */
@@ -355,9 +364,10 @@ export class PdfViewerController {
     // Polling can return the same evidence while a different unit is being graded.
     // Preserve the anchor and keyboard focus when the visible projection is unchanged.
     if (JSON.stringify(this.#overlayData.get(pageNumber) ?? []) === JSON.stringify(boxes)) return;
+    const previous = new Map(this.#overlayData.get(pageNumber)?.map(box => [box.id, box]));
     if (boxes.length) this.#overlayData.set(pageNumber, boxes);
     else this.#overlayData.delete(pageNumber);
-    this.#drawOverlay(record);
+    this.#drawOverlay(record, true, previous);
   }
 
   /** Drop every box on every page (a run switch, a stale analysis, or teardown). */
@@ -373,6 +383,7 @@ export class PdfViewerController {
     if (this.#selectedUnitId === unitId) return;
     this.#closeFeedback();
     this.#selectedUnitId = unitId;
+    const animate = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     // Only the attribute changes: no re-layout, so a keyboard user does not lose their place.
     for (const record of this.#pages.values()) {
       for (const node of record.overlayLayer.querySelectorAll<HTMLElement>(".pdf-overlay-box")) {
@@ -383,7 +394,16 @@ export class PdfViewerController {
         }
         if (node.dataset.review === "true") continue;
         const selected = node.dataset.unitId === unitId;
+        if (selected && animate && node.getAttribute("aria-pressed") === "false") {
+          node.dataset.justSelected = "true";
+          node.addEventListener("animationend", finishArrival, { once: true });
+        } else if (!selected && node.dataset.justSelected) {
+          delete node.dataset.justSelected;
+          node.removeEventListener("animationend", finishArrival);
+        }
         node.setAttribute("aria-pressed", String(selected));
+        // Switching between a static mark and the interactive verdict must not replay the pop.
+        if (node.parentElement?.dataset.gradeArrived) delete node.parentElement.dataset.gradeArrived;
         for (const button of node.parentElement?.querySelectorAll<HTMLButtonElement>(".pdf-overlay-disclosure") ?? []) {
           button.hidden = !selected;
           if (!selected && button.classList.contains("pdf-scheme-menu")) {
@@ -402,7 +422,7 @@ export class PdfViewerController {
    * Deliberately has no side effects on the canvas or the render queue: an overlay draw never
    * invalidates a render, so a box arriving cannot cause the page under it to repaint.
    */
-  #drawOverlay(record: PageRecord, reposition = true): void {
+  #drawOverlay(record: PageRecord, reposition = true, previous?: Map<string, ViewOverlayBox>): void {
     const open = this.#feedback?.page === record.pageNumber ? this.#feedback : null;
     const replacement: { anchor: DisclosureAnchor | null } = { anchor: null };
     const layer = record.overlayLayer;
@@ -482,6 +502,11 @@ export class PdfViewerController {
         badge.textContent = item.manualLabel;
         entry.dataset.manual = "true";
         entry.append(badge);
+      }
+      const prior = previous?.get(item.id);
+      if (item.mark && item.mark.kind !== "review" && prior &&
+          (!prior.mark || prior.gradeRevision !== item.gradeRevision || prior.gradeIdentity !== item.gradeIdentity)) {
+        fragment.dataset.gradeArrived = "true";
       }
       if (item.mark) {
         if (item.mark.kind !== "review") entry.dataset.mark = item.mark.kind;

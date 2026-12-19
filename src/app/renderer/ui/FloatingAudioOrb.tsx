@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { availableChoices, CHOICES, isChoice, type Choice, type ChoiceEvidence } from "@shared/gradable-unit.js";
-import { ChoiceGesture, choiceOrbOffset } from "./choice-gesture.js";
+import { ChoiceGesture, choiceGesturePreview, choiceOrbOffset } from "./choice-gesture.js";
 import type { SessionVoiceController } from "../voice/session-voice.js";
 import { currentAppLanguage } from "../i18n.js";
 import { orbHaptic } from "./orb-haptics.js";
@@ -25,6 +25,20 @@ const SWIPE_REARM_RADIUS = 22;
 export const RESET_DISTANCE = 96;
 export const RESET_VERTICAL_LIMIT = 32;
 export const UNDO_MS = 5000;
+
+export function voiceOrbTension(dx: number, dy: number, canReset: boolean) {
+  const reset = canReset && Math.abs(dy) <= RESET_VERTICAL_LIMIT && dx < -12
+    ? Math.min(1, (-dx - 12) / (RESET_DISTANCE - 12)) : 0;
+  const vertical = !reset && Math.abs(dx) < SWIPE_DISTANCE && Math.abs(dy) > 12
+    ? Math.min(1, (Math.abs(dy) - 12) / (SWIPE_DISTANCE - 12)) : 0;
+  return { up: dy < 0 ? vertical : 0, down: dy > 0 ? vertical : 0, reset };
+}
+
+function clearPreview(dock: HTMLElement | null) {
+  if (!dock) return;
+  for (const name of ["--orb-up", "--orb-down", "--orb-reset", "--choice-approach"]) dock.style.removeProperty(name);
+  delete dock.dataset.approaching;
+}
 
 /** Pointer ownership and thresholds are independent of React selection renders. */
 export class OrbGesture {
@@ -124,9 +138,9 @@ function ArrowStrip({ navigate }: { navigate?: (direction: Direction) => void })
   const ms = currentAppLanguage() === "ms";
   return <div className="orb-arrows" aria-hidden={!navigate}>
     {navigate ? <>
-      <button type="button" aria-label={ms ? "Soalan sebelumnya" : "Previous question"} onClick={() => navigate("previous")}>↑</button>
-      <button type="button" aria-label={ms ? "Soalan seterusnya" : "Next question"} onClick={() => navigate("next")}>↓</button>
-    </> : <><span>↑</span><span>↓</span></>}
+      <button type="button" data-dir="up" aria-label={ms ? "Soalan sebelumnya" : "Previous question"} onClick={() => navigate("previous")}>↑</button>
+      <button type="button" data-dir="down" aria-label={ms ? "Soalan seterusnya" : "Next question"} onClick={() => navigate("next")}>↓</button>
+    </> : <><span data-dir="up">↑</span><span data-dir="down">↓</span></>}
   </div>;
 }
 
@@ -150,6 +164,7 @@ export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, na
   const cancel = useCallback(() => {
     const gesture = contact.current;
     contact.current = null;
+    clearPreview(dock.current);
     const button = dock.current?.querySelector("button.audio-orb-button");
     if (gesture && button?.hasPointerCapture(gesture.id)) button.releasePointerCapture(gesture.id);
     setHeld(false);
@@ -182,11 +197,19 @@ export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, na
   };
   const move = (event: React.PointerEvent<HTMLButtonElement>) => {
     const gesture = contact.current;
-    if (!gesture || event.pointerId !== gesture.id) return;
-    const { x, y } = choiceOrbOffset(event.clientX - gesture.x, event.clientY - gesture.y);
-    dock.current?.style.setProperty("--choice-x", x + "px");
-    dock.current?.style.setProperty("--choice-y", y + "px");
+    const host = dock.current;
+    if (!host || !gesture || event.pointerId !== gesture.id) return;
+    const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
+    const { x, y } = choiceOrbOffset(dx, dy);
     const action = gesture.move(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+    const preview = choiceGesturePreview(dx, dy, gesture.hasChosen);
+    host.style.setProperty("--choice-x", x + "px");
+    host.style.setProperty("--choice-y", y + "px");
+    host.style.setProperty("--orb-up", String(preview.upProgress));
+    host.style.setProperty("--orb-down", String(preview.downProgress));
+    host.style.setProperty("--choice-approach", String(preview.approachProgress));
+    if (preview.approaching) host.dataset.approaching = preview.approaching;
+    else delete host.dataset.approaching;
     if (action) act(action);
   };
   return <div ref={dock} className="floating-audio-orb choice-orb" data-result={feedback} data-held={held}>
@@ -222,6 +245,7 @@ export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, na
         move(e);
         const direction = gesture.end(e.pointerId, e.clientX, e.clientY, e.timeStamp);
         contact.current = null;
+        clearPreview(dock.current);
         if (direction) act(direction);
         setPinned(!gesture.moved && !pinned);
         setHeld(false);
@@ -259,15 +283,24 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
   if (!recognizer.current) recognizer.current = new OrbGesture({
     start: current => latest.current.start(current, "hold"),
     track: (dx, dy) => {
-      dock.current?.style.setProperty("--orb-drag", `${dx}px ${dy}px`);
-      dock.current?.style.setProperty("--orb-drag-y", `${dy}px`);
+      const style = dock.current?.style;
+      if (!style) return;
+      const tension = voiceOrbTension(dx, dy, controller.isStreaming && latest.current.canReset());
+      style.setProperty("--orb-up", String(tension.up));
+      style.setProperty("--orb-down", String(tension.down));
+      style.setProperty("--orb-reset", String(tension.reset));
+      style.setProperty("--orb-drag", `${dx}px ${dy}px`);
+      style.setProperty("--orb-drag-y", `${dy}px`);
     },
     navigate: direction => controller.isStreaming ? latest.current.navigate(direction) : null,
     release: cancel => { if (controller.getSnapshot().active?.mode === "hold") void controller.stopStreaming(cancel ? "cancel" : "commit", "release"); },
     canReset: () => controller.isStreaming && latest.current.canReset(),
     reset: () => latest.current.reset(),
     feedback: orbHaptic,
-    show: (held, armed, label) => { if (live.current) setGesture({ held, armed, label }); },
+    show: (held, armed, label) => {
+      if (!held) clearPreview(dock.current);
+      if (live.current) setGesture({ held, armed, label });
+    },
     offerUndo: undo => { if (live.current) { setUndoFailed(false); undoWindow.current?.offer(undo); } },
   });
   const finish = useCallback(() => {
@@ -373,7 +406,7 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
         : <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg>}
     </button>
     <div className="audio-orb-feedback">
-    {gesture.held && (gesture.armed || gesture.label) && <div className="audio-orb-hud" role="status">
+    {gesture.held && (gesture.armed || gesture.label) && <div key={gesture.armed ? "armed" : gesture.label} className="audio-orb-hud" role="status">
       {gesture.armed ? ms ? "Lepaskan untuk set semula draf" : "Release to reset draft" : gesture.label}
     </div>}
     {undoAvailable && <div className="audio-orb-undo" role="status">

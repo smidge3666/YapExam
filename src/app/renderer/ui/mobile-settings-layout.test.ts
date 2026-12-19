@@ -21,6 +21,31 @@ describe("paper controls across mobile and desktop", () => {
   const shared = stylesheet("../styles.css");
   const desktop = ':root:not([data-mobile="true"]) ';
 
+  it("fades mobile menus without scaling their touch targets", () => {
+    const fade = shared.match(/:root\[data-mobile=true\] :is\(([^{}]+)\)\s*\{\s*animation-name: backdrop-in;/);
+    const selectors = fade?.[1]?.split(",").map(part => part.trim());
+    for (const menu of [".paper-session-options", ".provider-add-options", ".subject-session-options", ".model-picker-menu"]) {
+      expect(selectors).toContain(menu);
+    }
+    expect(shared).toMatch(/@keyframes backdrop-in\s*\{\s*from\s*\{\s*opacity: 0;\s*\}\s*\}/);
+  });
+
+  it("limits active box dimming to selectable regions outside writing mode", () => {
+    const viewer = stylesheet("./pdf-viewer.css");
+    const selector = '.pdf-viewer:not([data-writing="true"]) .pdf-overlay-box:not([data-stimulus], [data-review-disabled]):active';
+    expect(declarations(viewer.replace(/\s+/g, " "), selector + ", .pdf-overlay-disclosure:active:not(:disabled)")).toContain("opacity: .82");
+    expect(declarations(viewer, ".pdf-overlay-box:active")).not.toContain("opacity");
+  });
+
+  it("preserves tile colors and draw button effects alongside press motion", () => {
+    const properties = (source: string, selector: string) =>
+      [...declarations(source, selector).matchAll(/transition-property:\s*([^;]+)/g)].at(-1)?.[1]?.split(",").map(p => p.trim());
+    expect(properties(shared, ".home-tile")).toEqual(expect.arrayContaining(["scale", "transform", "background-color", "border-color"]));
+    const viewer = stylesheet("./pdf-viewer.css");
+    expect(properties(viewer, ".pdf-draw-toggle")).toEqual(expect.arrayContaining(["scale", "transform", "box-shadow", "filter"]));
+    expect(declarations(viewer, ".pdf-draw-toggle")).toContain("transition-duration: calc(120ms * var(--motion-factor, 1))");
+  });
+
   it("allows built-in phone tabs to shrink and wrap while keeping overflow scrollable", () => {
     const panels = stylesheet("./mobile-session-panels.css");
     const header = root + ".paper-panel-header ";
