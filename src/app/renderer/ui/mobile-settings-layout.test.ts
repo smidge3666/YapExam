@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync(new URL("./mobile.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const stylesheet = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const css = stylesheet("./mobile.css");
 const root = ':root[data-mobile="true"] ';
-const rules = (selector: string) => [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)]
-  .filter(match => match[1]!.trim() === root + selector || match[1]!.trim().split(",").some(part => part.trim() === root + selector))
+const declarations = (source: string, selector: string) => [...source.matchAll(/([^{}]+)\{([^{}]+)\}/g)]
+  .filter(match => match[1]!.trim() === selector || match[1]!.split(",").some(part => part.trim() === selector))
   .map(match => match[2]!).join("\n");
+const rules = (selector: string) => declarations(css, root + selector);
 
 const radiusGroup = (radius: "pill" | "card") => [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)]
   .filter(match => match[2]!.includes(`border-radius: var(--mobile-${radius}-radius);`))
@@ -15,7 +17,64 @@ const radiusGroup = (radius: "pill" | "card") => [...css.matchAll(/([^{}]+)\{([^
     return selector.slice(root.length + 4, -1).split(",").map(part => part.trim());
   });
 
+describe("paper controls across mobile and desktop", () => {
+  const shared = stylesheet("../styles.css");
+  const desktop = ':root:not([data-mobile="true"]) ';
+
+  it("allows built-in phone tabs to shrink and wrap while keeping overflow scrollable", () => {
+    const panels = stylesheet("./mobile-session-panels.css");
+    const header = root + ".paper-panel-header ";
+    expect(declarations(panels, header + '.paper-side-navigation:not(.with-plugins) [role="tab"]')).toContain("flex: 1 1 auto");
+    const tab = declarations(panels, header + '[role="tab"]');
+    expect(tab).toContain("white-space: normal");
+    expect(tab).toContain("overflow-wrap: anywhere");
+    const strip = declarations(shared, ".paper-side-navigation");
+    expect(strip).toContain("overflow-x: auto");
+    expect(strip).toContain("scrollbar-width: thin");
+    expect(declarations(shared, ".paper-side-navigation::-webkit-scrollbar")).not.toContain("display: none");
+  });
+
+  it("reserves compact Analysis actions for desktop even when shared styles load last", () => {
+    const actions = rules(".analysis-slot .analysis-slot-actions button");
+    expect(actions).toContain("min-height: 44px");
+    expect(actions).toContain("font-size: 14px");
+    for (const button of [".secondary-button", ".danger-link"]) {
+      const selector = ".session-side-panel .analysis-slot " + button;
+      expect(declarations(shared, selector)).not.toMatch(/font-size|padding/);
+      expect(declarations(shared, desktop + selector)).toContain("font-size: 11px");
+    }
+  });
+
+  it("lets desktop Close grow with its text and keeps the mobile touch target", () => {
+    const selector = ".question-paper-page .page-bar-actions > .secondary-button";
+    const close = declarations(shared, desktop + selector);
+    expect(close).toContain("min-height: 28px");
+    expect(close).toContain("line-height: 1.2");
+    expect(close + declarations(shared, selector)).not.toMatch(/(?:^|[;\s])height:/);
+    expect(rules(selector)).toContain("min-height: 44px");
+  });
+
+  it("keeps the MCQ close icon square without the text button padding on phones and tablets", () => {
+    const composer = stylesheet("./answer-composer.css");
+    const icon = declarations(composer, "[data-mobile=true] .choice-row > .composer-icon");
+    expect(icon).toContain("width: 44px");
+    expect(icon).toContain("height: 44px");
+    expect(icon).toContain("padding-inline: 0");
+  });
+});
+
 describe("mobile settings layout", () => {
+  it("fits settings cards and two columns of touch-sized theme swatches", () => {
+    const card = rules(".settings-content .settings-card");
+    expect(card).toContain("min-width: 0");
+    expect(card).toContain("max-width: 100%");
+    expect(card).toContain("border-radius: var(--mobile-card-radius)");
+    expect(rules(".settings-content .theme-swatch-grid")).toContain("grid-template-columns: repeat(2, minmax(0, 1fr))");
+    const swatch = rules(".settings-content .theme-swatch-card");
+    expect(swatch).toContain("min-height: 44px");
+    expect(swatch).toContain("border-radius: var(--mobile-pill-radius)");
+  });
+
   it("bounds the settings viewport and keeps the tabs and content independently scrollable", () => {
     expect(rules(".settings-backdrop")).toContain("grid-template-columns: minmax(0, 1fr)");
     expect(rules(".settings-window")).toContain("max-width: 100%");

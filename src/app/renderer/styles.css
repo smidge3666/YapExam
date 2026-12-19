@@ -792,7 +792,13 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .question-paper-page .page-bar-heading { min-width: 0; flex: 1; }
 .question-paper-page .page-bar h1 { font-family: inherit; font-size: clamp(16px, 1.5vw, 19px); line-height: 1.25; font-weight: 600; letter-spacing: -.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .question-paper-page .page-bar-actions { gap: 8px; flex-shrink: 0; }
-.question-paper-page .page-bar-actions > .secondary-button { padding: 5px 12px; height: 28px; }
+:root:not([data-mobile="true"]) .question-paper-page .page-bar-actions > .secondary-button {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  min-height: 28px;
+  line-height: 1.2;
+}
 .paper-side-navigation button { font-size: 12px; line-height: 1.25; }
 .paper-side-navigation button[aria-selected="true"] { font-weight: 600; }
 .paper-controls-toggle { flex: none; }
@@ -830,8 +836,8 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .session-side-panel .analysis-slot-label { min-width: 0; font-size: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
 .session-side-panel .analysis-slot-file { font-size: 12px; font-weight: 500; }
 .session-side-panel .analysis-slot-actions { margin-top: 2px; gap: 8px; }
-.session-side-panel .analysis-slot .secondary-button { padding: 4px 9px; font-size: 11px; }
-.session-side-panel .analysis-slot .danger-link { padding: 4px 6px; font-size: 11px; }
+:root:not([data-mobile="true"]) .session-side-panel .analysis-slot .secondary-button { padding: 4px 9px; font-size: 11px; }
+:root:not([data-mobile="true"]) .session-side-panel .analysis-slot .danger-link { padding: 4px 6px; font-size: 11px; }
 .paper-controls-divider { border: 0; border-top: 1px solid var(--line); margin: 2px 0; flex: none; }
 .folder-toggle { display: grid; place-items: center; }
 .agent-log-dock { font-size: 11px; }
@@ -854,8 +860,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .paper-session-menu { position: relative; flex: none; }
 .paper-session-options { position: absolute; right: 0; top: calc(100% + 5px); z-index: 30; min-width: 160px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 8px 20px #0005; }
 .paper-session-options button { display: block; width: 100%; text-align: left; padding: 8px 10px; }
-.paper-side-navigation { display: flex; align-items: stretch; gap: 3px; flex-wrap: nowrap; flex: none; overflow-x: auto; scrollbar-width: none; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
-.paper-side-navigation::-webkit-scrollbar { display: none; }
+.paper-side-navigation { display: flex; align-items: stretch; gap: 3px; flex-wrap: nowrap; flex: none; overflow-x: auto; scrollbar-width: thin; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
 .paper-controls-toggle[aria-expanded="true"] { background: var(--raised); color: var(--text); }
 .controls-pane { display: flex; flex-direction: column; overflow: visible; background: var(--app-bg); border-left: 1px solid var(--line); box-shadow: -12px 0 28px #0004; }
 .controls-pane > .paper-side-navigation { margin: 8px 10px; }

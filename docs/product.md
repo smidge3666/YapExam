@@ -52,7 +52,7 @@ The paper's Agent log exports a redacted JSON snapshot of that paper only. Deskt
 
 Open **Settings → Plugins** at any time, including while reading a paper. No plugins start enabled on a fresh install. Core plugins ship with YapExam, can be toggled individually and remain available in Safe Mode. A gear beside an enabled plugin opens its preferences. On desktop, commands can be rebound by focusing the shortcut field and pressing a key combination. You can also disable a shortcut or restore its default. YapExam’s own shortcuts take priority. If a key combination conflicts, Settings explains why and keeps the previous binding.
 
-Enable **Scientific Calculator (570EX Layout)** in Core Plugins. Choose **Calculator** alongside Analysis, Grading and the marking scheme in the paper’s right panel, or press **Alt+C**. On a phone, open the right drawer. The tab strip scrolls when needed. The PDF stays in place.
+Enable **Scientific Calculator (570EX Layout)** in Core Plugins. Choose **Calculator** alongside Analysis, Grading and the marking scheme in the paper’s right panel, or press **Alt+C**. On a phone, open the right drawer. The three built-in tab labels wrap to fit when there are no plugin tabs. When tabs overflow, the strip scrolls horizontally with a thin scrollbar. The PDF stays in place.
 
 Press **MENU** for the twelve modes. Tap an icon, press its number or letter, or move the highlight with the arrows and press **=**. The screen shows two rows at a time. Use **▼** to reach the bottom row. The keys marked A, B and C work directly in MENU. **AC** cancels the menu. **SHIFT → MENU** opens Setup for angles, display format and fraction style. **DEL** goes back one level in Setup.
 

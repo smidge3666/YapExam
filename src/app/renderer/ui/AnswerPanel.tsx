@@ -15,6 +15,7 @@ import { sameAnswer, WAVEFORM_BARS } from "../voice/capture.js";
 import { labelHoldShortcut } from "../voice/shortcut.js";
 import type { SessionVoiceController } from "../voice/session-voice.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
+import { CloseIcon } from "./icons.js";
 import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
 import { allocationLine, reviewCode, savedScore, structuredGradingNeedsReview } from "./mark-display.js";
 import type { HandwritingController } from "./handwriting.js";
@@ -978,7 +979,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           {priorWritten ? (ms ? "Kosongkan jawapan lama" : "Clear previous answer") : (ms ? "Kosongkan" : "Clear")}
         </button>
         <button type="button" className="composer-icon answer-close" aria-label={t.close} onClick={close}>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          <CloseIcon />
         </button>
       </div>
       {pendingChoice?.error === "reload" && <div className="choice-alert" role="alert">

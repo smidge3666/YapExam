@@ -34,7 +34,12 @@
 :root[data-mobile="true"] .pdf-bottom-right { display: none; }
 :root[data-mobile="true"] .analysis-slot .analysis-slot-actions { grid-row: 1; }
 :root[data-mobile="true"] .analysis-slot .analysis-slot-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:root[data-mobile="true"] .analysis-slot .analysis-slot-actions button { min-height: 44px; }
+:root[data-mobile="true"] .analysis-slot .analysis-slot-actions button,
+:root[data-mobile="true"] .question-paper-page .page-bar-actions > .secondary-button {
+  min-height: 44px;
+  font-size: 14px;
+  border-radius: var(--mobile-pill-radius);
+}
 :root[data-mobile="true"] .question-pane .pdf-page-stack { padding-bottom: max(calc(max(24px, var(--composer-clearance, 24px)) + var(--mobile-keyboard-inset)), var(--choice-orb-clearance, 0px)); }
 :root[data-mobile="true"] .modal-backdrop { bottom: var(--mobile-keyboard-inset); }
 :root[data-mobile="true"] .modal { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
