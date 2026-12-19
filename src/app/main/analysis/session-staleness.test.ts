@@ -249,3 +249,34 @@ describe("staleness is computed by the product, not just a helper", () => {
     }
   });
 });
+
+it("accepts mixed v4 prompt hashes and isolates batch-only edits", async () => {
+  const { sessionDirectory, service } = await openSession();
+  try {
+    await recordManifest(service, sessionDirectory);
+    const harness = await service.harnessForTest(SUBJECT, SESSION);
+    const root = await harness.root(BACKGROUND_CONTEXT);
+    const runId = "run-seeded";
+    const single = "a".repeat(64);
+    let batch = "b".repeat(64);
+    service.setPromptHashLoader(async (_version, _objective, paired) => paired ? batch : single);
+    const seed = (hash: string) => harness.commit(async tx => {
+      const keys = ["q:01","q:02","q:03"];
+      Object.assign(await tx.doc(AnalysisManifestDoc), {extractionVersion:4,pageKeys:keys});
+      Object.assign(await tx.doc(RunStateDocToken, root.id), {runId,pageKeys:keys,pagesTotal:3,status:"complete"});
+      for (const [i,pageKey] of keys.entries()) {
+        Object.assign(await tx.doc(PageAnalysisDoc, pageDocKey(runId,pageKey),pageKey), {
+          runId,pageKey,pageNumber:i+1,extractionVersion:4,status:"committed",producer:"vision",
+          prompt:{promptHash:i===2 ? single : hash,promptSource:"bundled"},
+        });
+      }
+    }, BACKGROUND_CONTEXT);
+    const changed = async () => (await service.state(SUBJECT, SESSION)).promptChanged;
+    await seed(batch);
+    expect(await changed()).toBe(false);
+    batch = "c".repeat(64);
+    expect(await changed()).toBe(true);
+    await seed(single);
+    expect(await changed()).toBe(false);
+  } finally { await service.closeForDeletion(SUBJECT, SESSION); }
+});

@@ -11,6 +11,9 @@ import {
   PAGE_TIMEOUT_DEFAULT_SECONDS,
   PAGE_TIMEOUT_MAX_SECONDS,
   PAGE_TIMEOUT_MIN_SECONDS,
+  VISION_PAGES_PER_CALL_DEFAULT,
+  validVisionPagesPerCall,
+  type VisionPagesPerCall,
   VISION_CONCURRENCY_DEFAULT,
   VISION_CONCURRENCY_MAX,
   VISION_CONCURRENCY_MIN,
@@ -26,6 +29,7 @@ import { SettingsHelpLabel } from "./SettingsHelp.js";
 export interface AnalysisPreferencesDraft {
   readonly timeoutDraft: string;
   readonly concurrencyDraft: string;
+  readonly pagesDraft: VisionPagesPerCall;
   readonly formatDraft: AnalysisImageFormat;
 }
 
@@ -33,6 +37,7 @@ export function analysisPreferencesDraftFrom(prefs: AnalysisPreferences): Analys
   return {
     timeoutDraft: String(prefs.pageTimeoutSeconds),
     concurrencyDraft: String(prefs.visionConcurrency),
+    pagesDraft: prefs.visionPagesPerCall,
     formatDraft: prefs.analysisImageFormat,
   };
 }
@@ -41,6 +46,7 @@ export function defaultAnalysisPreferencesDraft(): AnalysisPreferencesDraft {
   return {
     timeoutDraft: String(PAGE_TIMEOUT_DEFAULT_SECONDS),
     concurrencyDraft: String(VISION_CONCURRENCY_DEFAULT),
+    pagesDraft: VISION_PAGES_PER_CALL_DEFAULT,
     formatDraft: ANALYSIS_IMAGE_FORMAT_DEFAULT,
   };
 }
@@ -50,14 +56,17 @@ export function evaluateAnalysisPreferencesDraft(saved: AnalysisPreferences | nu
   const visionConcurrency = Number(draft.concurrencyDraft);
   const analysisImageFormat = draft.formatDraft;
   const valid = validPageTimeoutSeconds(pageTimeoutSeconds) &&
+    validVisionPagesPerCall(draft.pagesDraft) &&
     validVisionConcurrency(visionConcurrency) &&
     validAnalysisImageFormat(analysisImageFormat);
   const dirty = saved !== null && (
     pageTimeoutSeconds !== saved.pageTimeoutSeconds ||
+    draft.pagesDraft !== saved.visionPagesPerCall ||
     visionConcurrency !== saved.visionConcurrency ||
     analysisImageFormat !== saved.analysisImageFormat
   );
   const isDefault = pageTimeoutSeconds === PAGE_TIMEOUT_DEFAULT_SECONDS &&
+    draft.pagesDraft === VISION_PAGES_PER_CALL_DEFAULT &&
     visionConcurrency === VISION_CONCURRENCY_DEFAULT &&
     analysisImageFormat === ANALYSIS_IMAGE_FORMAT_DEFAULT;
   return { pageTimeoutSeconds, visionConcurrency, analysisImageFormat, valid, dirty, isDefault };
@@ -73,6 +82,7 @@ export async function saveAnalysisPreferences(
   if (saved === null || !evaluated.valid || !evaluated.dirty) return null;
   const result = await harness["settings:updateAnalysisPreferences"]({
     pageTimeoutSeconds: evaluated.pageTimeoutSeconds,
+    visionPagesPerCall: draft.pagesDraft,
     visionConcurrency: evaluated.visionConcurrency,
     analysisImageFormat: evaluated.analysisImageFormat,
   });
@@ -93,10 +103,20 @@ export function AnalysisPreferencesForm(props: {
   const { valid, dirty, isDefault } = evaluateAnalysisPreferencesDraft(saved, draft);
   return <form onSubmit={event => { event.preventDefault(); onSave(); }}>
     <div className="field">
-      <SettingsHelpLabel htmlFor="vision-concurrency-setting" label="Parallel Vision pages" help={`Maximum pages sent to the Vision model at once during Stage 1 scanning (${VISION_CONCURRENCY_MIN}–${VISION_CONCURRENCY_MAX}). Default: ${VISION_CONCURRENCY_DEFAULT}. Lower this if your provider returns rate-limit errors. Applies to the next analysis or retry.`} />
+      <SettingsHelpLabel htmlFor="vision-concurrency-setting" label="Parallel Vision pages" help={`Maximum requests sent to the Vision model at once during Stage 1 scanning (${VISION_CONCURRENCY_MIN}–${VISION_CONCURRENCY_MAX}). Default: ${VISION_CONCURRENCY_DEFAULT}. Lower this if your provider returns rate-limit errors. Applies to the next analysis or retry.`} />
       <input id="vision-concurrency-setting" type="number" min={VISION_CONCURRENCY_MIN} max={VISION_CONCURRENCY_MAX} step={1}
         value={draft.concurrencyDraft} disabled={saved === null || busy}
         onChange={event => onChange({ ...draft, concurrencyDraft: event.target.value })} />
+    </div>
+    <div className="field">
+      <SettingsHelpLabel htmlFor="vision-pages-setting" label="Pages per Vision request" help="Stage 1 can send two separate images from the same PDF together. Failed pages are retried individually on manual retry." />
+      <SettingsSelect label="Pages per Vision request" id="vision-pages-setting" value={String(draft.pagesDraft)} disabled={saved === null || busy} onValueChange={value => {
+        const pagesDraft = Number(value);
+        if (validVisionPagesPerCall(pagesDraft)) onChange({ ...draft, pagesDraft });
+      }}>
+        <option value="1">1 page per request (default — best reliability)</option>
+        <option value="2">2 pages per request (fewer requests — slower per call)</option>
+      </SettingsSelect>
     </div>
     <div className="field">
       <SettingsHelpLabel htmlFor="page-scan-format-setting" label="Page scan image format" help="Format used for Stage 1 page scanning. Automatic retries after temporary connection or provider errors keep it unless PNG fallback has started. Manual retries, grading, Practice and handwriting use PNG." />
@@ -126,6 +146,7 @@ export function GeneralSettings() {
   const [draft, setDraft] = useState<AnalysisPreferencesDraft>({
     timeoutDraft: "",
     concurrencyDraft: "",
+    pagesDraft: VISION_PAGES_PER_CALL_DEFAULT,
     formatDraft: ANALYSIS_IMAGE_FORMAT_DEFAULT,
   });
   const [busy, setBusy] = useState(false);

@@ -352,6 +352,7 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
         val merged = if (settings.exists()) strictObject(settings.readText()) else JSONObject().put("version", 1).put("roleRouting", JSONObject())
         val incoming = strictObject(File(restore, "settings-preferences.json").readText())
         for (key in listOf("pageTimeoutSeconds", "visionConcurrency", "analysisImageFormat")) merged.put(key, incoming.get(key))
+        merged.put("visionPagesPerCall", incoming.optInt("visionPagesPerCall", 1))
         atomic(File(restore, "settings.json"), merged.toString().toByteArray())
         // JS validated and retained these payloads. Only marker files enter the workspace.
         for (path in s.manifest.files.keys.filter { it.endsWith("/analysis-idb.json") }) {

@@ -92,7 +92,7 @@ export interface PageTaskDeps {
     | "backoffMaxMs"
     | "lowConfidenceThreshold"
   >;
-  loadPrompt(version?: ExtractionVersion, objectiveScheme?: boolean): Promise<RolePrompt>;
+  loadPrompt(version?: ExtractionVersion, objectiveScheme?: boolean, batched?: boolean): Promise<RolePrompt>;
   resolveTarget(): Promise<ResolvedVisionTarget>;
   caller: PageModelCaller;
   /** Run-owned latch; not persisted and not used by ordinary Stop. */
@@ -107,7 +107,7 @@ export function initialPage({ runId, pageKey, slot, pageNumber, extractionVersio
   return { ...PageAnalysisDoc.definition.initial(pageKey), runId, pageKey, slot, pageNumber, attempts,
     ...(extractionVersion === 4 ? { extractionVersion: 4, observation: null } : {}) };
 }
-async function writeAttempt(tx: Tx, page: PageDoc, modelCalled: boolean, state: "terminal" | "retry" | "interrupted" = "terminal") {
+export async function writeAttempt(tx: Tx, page: PageDoc, modelCalled: boolean, state: "terminal" | "retry" | "interrupted" = "terminal") {
   const address = attemptDocKey(pageDocKey(page.runId, page.pageKey), page.attempts);
   Object.assign(await tx.doc(PageAttemptDocFamily, address, page.pageKey), {
     pageKey: page.pageKey,

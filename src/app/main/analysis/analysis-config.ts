@@ -1,6 +1,7 @@
 import {
   ANALYSIS_IMAGE_FORMAT_DEFAULT,
   PAGE_TIMEOUT_DEFAULT_SECONDS,
+  VISION_PAGES_PER_CALL_DEFAULT,
   VISION_CONCURRENCY_DEFAULT,
   validPageTimeoutSeconds,
   type AnalysisImageFormat,
@@ -41,7 +42,7 @@ export const ANALYSIS_CONFIG = Object.freeze({
   unsettledPagesPerSlot: 1,
   visionConcurrency: VISION_CONCURRENCY_DEFAULT,
   activeRasters: 1,
-  pagesPerCall: 1,
+  pagesPerCall: VISION_PAGES_PER_CALL_DEFAULT,
   timeoutMs: PAGE_TIMEOUT_DEFAULT_SECONDS * 1000,
   slowEndpointWarnMs: 40_000,
   retryCap: 2,

@@ -16,7 +16,7 @@ import type { AnalysisPreferences } from "@shared/analysis-preferences.js";
 
 const DEFAULTS: AnalysisPreferences = {
   pageTimeoutSeconds: 60,
-  visionConcurrency: 4,
+  visionConcurrency: 4, visionPagesPerCall: 1,
   analysisImageFormat: "webp",
 };
 
@@ -143,12 +143,14 @@ describe("GeneralSettings analysis preferences", () => {
     expect(hydratedHtml).toContain('min="5" max="600"');
     expect(hydratedHtml).toContain('value="webp"');
     expect(hydratedHtml).toContain('value="png"');
+    expect(hydratedHtml).toContain("Pages per Vision request");
+    expect(hydratedHtml).toContain("2 pages per request");
     expect(hydratedHtml).toMatch(/<button type="submit" class="primary-button" disabled="">Save<\/button>/);
     expect(hydratedHtml).toMatch(/<button type="button" class="secondary-button" disabled="">Reset to default<\/button>/);
 
     const dirtyHtml = renderToStaticMarkup(createElement(AnalysisPreferencesForm, {
       saved: DEFAULTS,
-      draft: { timeoutDraft: "120", concurrencyDraft: "6", formatDraft: "png" },
+      draft: { timeoutDraft: "120", concurrencyDraft: "6", pagesDraft: 2, formatDraft: "png" },
       busy: false,
       error: null,
       onChange: vi.fn(),
@@ -164,19 +166,19 @@ describe("GeneralSettings analysis preferences", () => {
       dirty: false,
       isDefault: true,
     });
-    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "0", formatDraft: "webp" }).valid).toBe(false);
-    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "9", formatDraft: "webp" }).valid).toBe(false);
-    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "4", concurrencyDraft: "4", formatDraft: "webp" }).valid).toBe(false);
-    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "601", concurrencyDraft: "4", formatDraft: "webp" }).valid).toBe(false);
-    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "8", formatDraft: "png" })).toMatchObject({
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "0", pagesDraft: 1, formatDraft: "webp" }).valid).toBe(false);
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "9", pagesDraft: 1, formatDraft: "webp" }).valid).toBe(false);
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "4", concurrencyDraft: "4", pagesDraft: 1, formatDraft: "webp" }).valid).toBe(false);
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "601", concurrencyDraft: "4", pagesDraft: 1, formatDraft: "webp" }).valid).toBe(false);
+    expect(evaluateAnalysisPreferencesDraft(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "8", pagesDraft: 2, formatDraft: "png" })).toMatchObject({
       valid: true,
       dirty: true,
       isDefault: false,
     });
 
-    const customSaved: AnalysisPreferences = { pageTimeoutSeconds: 180, visionConcurrency: 8, analysisImageFormat: "png" };
+    const customSaved: AnalysisPreferences = { pageTimeoutSeconds: 180, visionConcurrency: 8, visionPagesPerCall: 2, analysisImageFormat: "png" };
     const resetDraft = defaultAnalysisPreferencesDraft();
-    expect(resetDraft).toEqual({ timeoutDraft: "60", concurrencyDraft: "4", formatDraft: "webp" });
+    expect(resetDraft).toEqual({ timeoutDraft: "60", concurrencyDraft: "4", pagesDraft: 1, formatDraft: "webp" });
     expect(evaluateAnalysisPreferencesDraft(customSaved, resetDraft)).toMatchObject({
       valid: true,
       dirty: true,
@@ -196,25 +198,25 @@ describe("GeneralSettings analysis preferences", () => {
 
     // Clean or invalid drafts do not call IPC or dispatch events.
     expect(await saveAnalysisPreferences(DEFAULTS, analysisPreferencesDraftFrom(DEFAULTS), { "settings:updateAnalysisPreferences": update }, events)).toBeNull();
-    expect(await saveAnalysisPreferences(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "9", formatDraft: "webp" }, { "settings:updateAnalysisPreferences": update }, events)).toBeNull();
+    expect(await saveAnalysisPreferences(DEFAULTS, { timeoutDraft: "60", concurrencyDraft: "9", pagesDraft: 1, formatDraft: "webp" }, { "settings:updateAnalysisPreferences": update }, events)).toBeNull();
     expect(update).not.toHaveBeenCalled();
     expect(notified).not.toHaveBeenCalled();
 
     // Valid dirty draft persists via IPC and notifies open sessions to re-estimate.
     const saved = await saveAnalysisPreferences(
       DEFAULTS,
-      { timeoutDraft: "90", concurrencyDraft: "8", formatDraft: "png" },
+      { timeoutDraft: "90", concurrencyDraft: "8", pagesDraft: 2, formatDraft: "png" },
       { "settings:updateAnalysisPreferences": update },
       events,
     );
     expect(update).toHaveBeenCalledWith({
       pageTimeoutSeconds: 90,
-      visionConcurrency: 8,
+      visionConcurrency: 8, visionPagesPerCall: 2,
       analysisImageFormat: "png",
     });
     expect(saved).toEqual({
       ok: true,
-      value: { pageTimeoutSeconds: 90, visionConcurrency: 8, analysisImageFormat: "png" },
+      value: { pageTimeoutSeconds: 90, visionConcurrency: 8, visionPagesPerCall: 2, analysisImageFormat: "png" },
     });
     expect(notified).toHaveBeenCalledTimes(1);
 
@@ -225,7 +227,7 @@ describe("GeneralSettings analysis preferences", () => {
     }));
     const failed = await saveAnalysisPreferences(
       DEFAULTS,
-      { timeoutDraft: "90", concurrencyDraft: "6", formatDraft: "webp" },
+      { timeoutDraft: "90", concurrencyDraft: "6", pagesDraft: 1, formatDraft: "webp" },
       { "settings:updateAnalysisPreferences": failing },
       events,
     );

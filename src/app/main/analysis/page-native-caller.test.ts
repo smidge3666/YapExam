@@ -97,3 +97,16 @@ describe("Vision through Pi native dispatch", () => {
     expect(h.dispatch).toHaveBeenCalledTimes(2);
   });
 });
+
+it("places ordered native attachments after their v4 page labels", async () => {
+  const h = harness();
+  const validationFeedback = {checkName:"observation.pageNumber",fieldPath:"pages[1].pageNumber"};
+  await h.caller.call(target, input({extractionVersion:4, validationFeedback,
+    batchPages:[{pageNumber:7,image:image([1,2,3])},{pageNumber:9,image:image([4,5,6])}]}));
+  const slot = "question";
+  expect(payload(h).content.split("\n")).toEqual([
+    JSON.stringify({version:4,mode:"page_batch",slot,pageNumbers:[7,9],validationFeedback}),
+    JSON.stringify({slot,pageNumber:7}), "[Attached image 1]", JSON.stringify({slot,pageNumber:9}), "[Attached image 2]",
+  ]);
+  expect(payload(h).images).toEqual([{data:"AQID",mimeType:"image/png"},{data:"BAUG",mimeType:"image/png"}]);
+});

@@ -11,6 +11,7 @@ import { projectCommittedUnits } from "../analysis/structure-projection.js";
 import { activeScheme, isFinalAnalysis } from "../analysis/manual-scheme.js";
 import { activeQuestionRepairs } from "../analysis/manual-question.js";
 import { deriveAnalysis } from "../analysis/pairing.js";
+import { AnalyzePageBatchTask } from "../analysis/page-batch-task.js";
 import { AnalyzePageTask } from "../analysis/page-task.js";
 import { SchemaParseError, type ParsedSchema } from "../analysis/schema-parser.js";
 import { log } from "../logger.js";
@@ -1091,7 +1092,7 @@ export class AnswerService {
     const manifest = await this.harness.snapshot(AnalysisManifestDoc, ctx);
     if (manifest?.runId !== req.runId) throw stale();
     if (this.deps.visionBusy() || !isFinalAnalysis(manifest) ||
-        inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name)) throw busy();
+        inspection.tasks.some(t => t.record.kind === AnalyzePageTask.definition.name || t.record.kind === AnalyzePageBatchTask.definition.name)) throw busy();
     this.#draftFor(f.peer, req);
     f.input = { runId: req.runId, unitId: req.unitId, draftId: req.draftId, requestId: req.requestId, ownerEpoch: this.#epoch, policyDigest: assessment.policyDigest };
     f.text = req.text;

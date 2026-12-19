@@ -1722,6 +1722,7 @@ export class SessionAnalysisService {
       readonly context?: Context;
       readonly stopRequested?: boolean;
       readonly extractionVersion?: ExtractionVersion;
+      readonly visionPagesPerCall?: 1 | 2;
       readonly visionConcurrency?: number;
       readonly pageCounts?: Readonly<Record<PaperSlot, number>>;
     },
@@ -1935,6 +1936,7 @@ export class SessionAnalysisService {
     readonly context?: Context;
     readonly stopRequested?: boolean;
     readonly extractionVersion?: ExtractionVersion;
+    readonly visionPagesPerCall?: 1 | 2;
     readonly visionConcurrency?: number;
     readonly pageCounts?: Readonly<Record<PaperSlot, number>>;
   }, session: SessionExtras): Promise<{ running: Promise<RunProgress> }> {
@@ -1977,6 +1979,7 @@ export class SessionAnalysisService {
           },
           context: input.context ?? this.#context,
           extractionVersion: input.extractionVersion,
+          ...(input.visionPagesPerCall !== undefined ? { visionPagesPerCall: input.visionPagesPerCall } : {}),
           ...(input.visionConcurrency !== undefined ? { visionConcurrency: input.visionConcurrency } : {}),
           structure,
         },
@@ -2088,6 +2091,7 @@ export class SessionAnalysisService {
     readonly runId: string;
     readonly context?: Context;
     readonly stopRequested?: () => boolean;
+    readonly visionPagesPerCall?: 1 | 2;
     readonly visionConcurrency?: number;
   }): Promise<RunProgress> {
     return this.#retry(input);
@@ -2100,6 +2104,7 @@ export class SessionAnalysisService {
     readonly runId: string;
     readonly context?: Context;
     readonly stopRequested?: () => boolean;
+    readonly visionPagesPerCall?: 1 | 2;
     readonly visionConcurrency?: number;
   }): Promise<RunProgress> {
     return this.#retry(input);
@@ -2163,6 +2168,7 @@ export class SessionAnalysisService {
     readonly runId: string;
     readonly context?: Context;
     readonly stopRequested?: () => boolean;
+    readonly visionPagesPerCall?: 1 | 2;
     readonly visionConcurrency?: number;
   }): Promise<RunProgress> {
     const session = this.#requireOpen(input.subjectId, input.sessionId, input.context ?? this.#context, { forWork: true });
@@ -2203,6 +2209,7 @@ export class SessionAnalysisService {
       readonly runId: string;
       readonly context?: Context;
       readonly stopRequested?: () => boolean;
+      readonly visionPagesPerCall?: 1 | 2;
       readonly visionConcurrency?: number;
     },
     session: SessionExtras,
@@ -2274,6 +2281,7 @@ export class SessionAnalysisService {
       preserveRunTotals: true,
       schemaSnapshot: manifest.schemaSnapshot,
       extractionVersion: extractionVersionOf(manifest),
+      ...(input.visionPagesPerCall !== undefined ? { visionPagesPerCall: input.visionPagesPerCall } : {}),
       ...(input.visionConcurrency !== undefined ? { visionConcurrency: input.visionConcurrency } : {}),
       structure,
     }, session.deps);
@@ -2397,10 +2405,10 @@ export class SessionAnalysisService {
   }
 
   /** Read only: prompt changes offer a new run but never make evidence stale. */
-  setPromptHashLoader(loader: (version: ExtractionVersion, objectiveScheme?: boolean) => Promise<string>): void {
+  setPromptHashLoader(loader: (version: ExtractionVersion, objectiveScheme?: boolean, batched?: boolean) => Promise<string>): void {
     this.#loadPromptHash = loader;
   }
-  #loadPromptHash: ((version: ExtractionVersion, objectiveScheme?: boolean) => Promise<string>) | null = null;
+  #loadPromptHash: ((version: ExtractionVersion, objectiveScheme?: boolean, batched?: boolean) => Promise<string>) | null = null;
 
   /** Every committed page for the session, newest last. Gate 4 reads this. */
   async readPageStates(
@@ -2862,8 +2870,10 @@ export class SessionAnalysisService {
     let promptChanged = false;
     if (!staleness.stale && promptHashes.size && this.#loadPromptHash) {
       for (const [objectiveScheme, hashes] of promptHashes) {
-        const current = await this.#loadPromptHash(extractionVersionOf(manifest ?? {}), objectiveScheme).catch(() => null);
-        if (current !== null && [...hashes].some(hash => hash !== current)) promptChanged = true;
+        const version = extractionVersionOf(manifest ?? {});
+        const single = await this.#loadPromptHash(version, objectiveScheme).catch(() => null);
+        const batch = version === 4 ? await this.#loadPromptHash(version, objectiveScheme, true).catch(() => null) : null;
+        if (single !== null && [...hashes].some(hash => hash !== single && hash !== batch)) promptChanged = true;
       }
     }
 

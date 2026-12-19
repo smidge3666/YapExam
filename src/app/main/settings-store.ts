@@ -7,6 +7,9 @@ import {
   PAGE_TIMEOUT_DEFAULT_SECONDS,
   PAGE_TIMEOUT_MAX_SECONDS,
   PAGE_TIMEOUT_MIN_SECONDS,
+  VISION_PAGES_PER_CALL_DEFAULT,
+  validVisionPagesPerCall,
+  type VisionPagesPerCall,
   VISION_CONCURRENCY_DEFAULT,
   VISION_CONCURRENCY_MAX,
   VISION_CONCURRENCY_MIN,
@@ -20,6 +23,7 @@ import { E, appError } from "@shared/errors.js";
 
 const ALLOWED_ANALYSIS_PREFERENCE_KEYS = new Set([
   "pageTimeoutSeconds",
+  "visionPagesPerCall",
   "visionConcurrency",
   "analysisImageFormat",
 ]);
@@ -28,6 +32,7 @@ interface SettingsFile {
   version: 1;
   roleRouting: RoleRoutingTable;
   pageTimeoutSeconds?: number;
+  visionPagesPerCall?: VisionPagesPerCall;
   visionConcurrency?: number;
   analysisImageFormat?: AnalysisImageFormat;
 }
@@ -36,6 +41,7 @@ const EMPTY: SettingsFile = { version: 1, roleRouting: {} };
 export class SettingsStore {
   #value: RoleRoutingTable = {};
   #pageTimeoutSeconds = PAGE_TIMEOUT_DEFAULT_SECONDS;
+  #visionPagesPerCall: VisionPagesPerCall = VISION_PAGES_PER_CALL_DEFAULT;
   #visionConcurrency = VISION_CONCURRENCY_DEFAULT;
   #analysisImageFormat: AnalysisImageFormat = ANALYSIS_IMAGE_FORMAT_DEFAULT;
   #writes: Promise<unknown> = Promise.resolve();
@@ -44,6 +50,7 @@ export class SettingsStore {
     const file = await readJson<SettingsFile>(this.paths.settingsFile, EMPTY);
     const stored = file.roleRouting;
     this.#pageTimeoutSeconds = validPageTimeoutSeconds(file.pageTimeoutSeconds) ? file.pageTimeoutSeconds : PAGE_TIMEOUT_DEFAULT_SECONDS;
+    this.#visionPagesPerCall = validVisionPagesPerCall(file.visionPagesPerCall) ? file.visionPagesPerCall : VISION_PAGES_PER_CALL_DEFAULT;
     this.#visionConcurrency = validVisionConcurrency(file.visionConcurrency) ? file.visionConcurrency : VISION_CONCURRENCY_DEFAULT;
     this.#analysisImageFormat = validAnalysisImageFormat(file.analysisImageFormat) ? file.analysisImageFormat : ANALYSIS_IMAGE_FORMAT_DEFAULT;
     // Unknown role keys are dropped rather than carried (contract §14). A file
@@ -60,11 +67,13 @@ export class SettingsStore {
   }
   get roleRouting(): RoleRoutingTable { return { ...this.#value }; }
   get pageTimeoutSeconds(): number { return this.#pageTimeoutSeconds; }
+  get visionPagesPerCall() { return this.#visionPagesPerCall; }
   get visionConcurrency(): number { return this.#visionConcurrency; }
   get analysisImageFormat(): AnalysisImageFormat { return this.#analysisImageFormat; }
   get analysisPreferences(): AnalysisPreferences {
     return {
       pageTimeoutSeconds: this.#pageTimeoutSeconds,
+      visionPagesPerCall: this.#visionPagesPerCall,
       visionConcurrency: this.#visionConcurrency,
       analysisImageFormat: this.#analysisImageFormat,
     };
@@ -79,6 +88,7 @@ export class SettingsStore {
       version: 1,
       roleRouting: overrides?.roleRouting ?? this.#value,
       pageTimeoutSeconds: overrides?.pageTimeoutSeconds ?? this.#pageTimeoutSeconds,
+      visionPagesPerCall: overrides?.visionPagesPerCall ?? this.#visionPagesPerCall,
       visionConcurrency: overrides?.visionConcurrency ?? this.#visionConcurrency,
       analysisImageFormat: overrides?.analysisImageFormat ?? this.#analysisImageFormat,
     };
@@ -117,6 +127,11 @@ export class SettingsStore {
     }
     let nextTimeout: number | undefined;
     let nextConcurrency: number | undefined;
+    let nextPages: VisionPagesPerCall | undefined;
+    if (Object.hasOwn(raw, "visionPagesPerCall")) {
+      if (!validVisionPagesPerCall(raw.visionPagesPerCall)) throw appError(E.INVALID, "Choose one or two pages per Vision request.");
+      nextPages = raw.visionPagesPerCall;
+    }
     let nextFormat: AnalysisImageFormat | undefined;
     if (Object.hasOwn(raw, "pageTimeoutSeconds")) {
       if (!validPageTimeoutSeconds(raw.pageTimeoutSeconds)) {
@@ -138,14 +153,17 @@ export class SettingsStore {
     }
     return this.#enqueue(async () => {
       const pageTimeoutSeconds = nextTimeout ?? this.#pageTimeoutSeconds;
+      const visionPagesPerCall = nextPages ?? this.#visionPagesPerCall;
       const visionConcurrency = nextConcurrency ?? this.#visionConcurrency;
       const analysisImageFormat = nextFormat ?? this.#analysisImageFormat;
       await writeJsonAtomic(this.paths.settingsFile, this.#snapshot({
         pageTimeoutSeconds,
+        visionPagesPerCall,
         visionConcurrency,
         analysisImageFormat,
       }));
       this.#pageTimeoutSeconds = pageTimeoutSeconds;
+      this.#visionPagesPerCall = visionPagesPerCall;
       this.#visionConcurrency = visionConcurrency;
       this.#analysisImageFormat = analysisImageFormat;
       return this.analysisPreferences;
