@@ -39,8 +39,10 @@ export class ChoiceGesture {
   }
 
   end(id: number, x: number, y: number, time = 0, cancelled = false): "previous" | "next" | undefined {
-    if (cancelled || id !== this.id || this.choseLetter || !this.moved) return;
+    if (cancelled || id !== this.id || this.choseLetter) return;
     const dx = x - this.x, dy = y - this.y;
+    if (Math.hypot(dx, dy) > 12) this.moved = true;
+    if (!this.moved) return;
     if (Math.abs(dy) < 16 || Math.abs(dx) > 0.45 * Math.abs(dy)) return;
     const first = this.record(dy, time);
     const elapsed = time - first.time;

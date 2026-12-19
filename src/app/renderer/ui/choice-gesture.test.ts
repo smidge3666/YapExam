@@ -15,6 +15,28 @@ it.each([
   expect(g.end(1, 100, 100 + dy, 1000 + time)).toBe(direction);
 });
 
+it.each([
+  [-36, "next"], [36, "previous"],
+] as const)("commits a %i px flick first seen on release", (dy, direction) => {
+  const g = new ChoiceGesture(1, 100, 100);
+  expect(g.end(1, 100, 100 + dy, 30)).toBe(direction);
+  expect(g.moved).toBe(true);
+});
+
+it("recognises a flick after only tap-sized movement before release", () => {
+  const g = new ChoiceGesture(1, 0, 0);
+  g.move(1, 0, -10, 15);
+  expect(g.moved).toBe(false);
+  expect(g.end(1, 0, -36, 30)).toBe("next");
+  expect(g.moved).toBe(true);
+});
+
+it("ignores large release coordinates on cancellation", () => {
+  const g = new ChoiceGesture(1, 0, 0);
+  expect(g.end(1, 0, -80, 30, true)).toBeUndefined();
+  expect(g.moved).toBe(false);
+});
+
 it("ignores other pointers, cancellation, return to centre and off-axis releases", () => {
   const g = new ChoiceGesture(1, 100, 100);
   expect(g.move(2, 150, 50)).toBeUndefined();

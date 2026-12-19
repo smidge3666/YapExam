@@ -303,6 +303,33 @@ try {
       };
       const move=(dx,dy)=>touch("touchMove",dx,dy);
       const onFirst=()=>evaluate("document.querySelector('.choice-row')?.innerText.includes('1M')");
+      const firstReady=async()=>await onFirst() && await evaluate("!!document.querySelector('.choice-buttons button:enabled')");
+      // CDP touchEnd takes no points. Supply the final sample on the captured
+      // pointerup so no intermediate pointermove can select a letter or arm a swipe.
+      const quickRelease=async(dx,dy)=>{
+        await evaluate(`(()=>{
+          const button=document.querySelector('.choice-orb .audio-orb-button');
+          button.addEventListener('pointerdown',down=>{
+            button.addEventListener('pointerup',up=>Object.defineProperties(up,{
+              clientX:{value:down.clientX+${dx}},
+              clientY:{value:down.clientY+${dy}},
+              timeStamp:{value:down.timeStamp+30}
+            }),{once:true});
+          },{once:true});
+        })()`);
+        await touch("touchStart");
+        await touch("touchEnd");
+        await rest();
+        assert.equal(await evaluate("!!document.querySelector('.choice-fan')"),false,"release must not pin");
+      };
+      await quickRelease(-50,-50);
+      await eventually(async()=> (await answer(shared))?.finalText==="A","diagonal release selects A");
+      assert.ok(await onFirst(),"diagonal release stays on the same question");
+      await quickRelease(0,-36);
+      await poll("document.querySelector('.choice-row')?.innerText.includes('2M') && document.querySelector('.choice-buttons button:enabled')","release-only flick advances");
+      await touch("touchStart"); await move(0,58); await touch("touchEnd");
+      await eventually(firstReady,"return after quick flick");
+      console.log("PASS final-frame diagonal selection and quick flick without pinning");
       await touch("touchStart");
       await poll("document.querySelectorAll('.choice-target').length===4","four choices");
       await move(-50,50);
@@ -353,7 +380,7 @@ try {
       await touch("touchStart"); await touch("touchEnd");
       await optionsVisible(other,true);
       await click("↑",".choice-fan");
-      await eventually(onFirst,"pinned up goes to previous");
+      await eventually(firstReady,"pinned up goes to previous");
       await click("↓",".choice-fan");
       await optionsVisible(other,true);
       assert.equal(await evaluate("[...document.querySelectorAll('.choice-target')].map(b=>b.dataset.choice).join('')"),"ABC");

@@ -219,6 +219,7 @@ export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, na
       onPointerUp={e => {
         const gesture = contact.current;
         if (gesture?.id !== e.pointerId) return;
+        move(e);
         const direction = gesture.end(e.pointerId, e.clientX, e.clientY, e.timeStamp);
         contact.current = null;
         if (direction) act(direction);
