@@ -604,24 +604,10 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
         "analysis:submitBitmap",
         "analysis:closeHarness",
       ]));
-    } finally {
-      await endpoint.close();
-    }
-  });
-
-  it("registers exactly the thirteen current invokable analysis channels, and no push", async () => {
-    const endpoint = await startCountingEndpoint();
-    try {
-      const { service, paths } = await openSession();
-      const ipc = installHandlers(service, paths, endpoint);
       const analysisChannels = ipc.channels.filter((channel) => channel.startsWith("analysis:"));
-      // Gate 3c: state, start, stop, retryPage, page, unit, submitBitmap, closeHarness,
-      // submitInspection (9). Gate 4 adds `units` (the overlay cannot derive ids) and `estimate`
-      // (contract §9.6); v5.73 adds removeUnit. No separate rerun channel.
       expect(analysisChannels).toHaveLength(13);
       await expect(ipc.invoke("analysis:retryStructure", { subjectId: SUBJECT, sessionId: SESSION, runId: RUN })).rejects.toThrow(/Invalid structuring retry/);
       expect(analysisChannels).not.toContain("analysis:rerun");
-      expect(analysisChannels).not.toContain("analysis:estimate".replace("estimate", "estimateX"));
     } finally {
       await endpoint.close();
     }

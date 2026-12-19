@@ -164,10 +164,6 @@ describe("a successful repair restores the whole run (review round 2, finding 1)
 
       // Reproduce the reviewer's repair: the provider now succeeds, and only page 2 is re-run.
       failing.clear();
-      await f.harness.commit(async (tx) => {
-        const doc = await tx.doc(PageAnalysisDoc, pageDocKey("run-1", "q:02"), "q:02");
-        void doc;
-      }, ctx).catch(() => undefined);
 
       const repair = new AnalysisRunner({ harness: f.harness });
       const repaired = await repair.start(

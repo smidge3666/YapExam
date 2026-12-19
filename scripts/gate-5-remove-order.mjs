@@ -67,7 +67,7 @@ try {
   const port = portProbe.address().port;
   await new Promise((resolve, reject) => portProbe.close((error) => error ? reject(error) : resolve()));
   child = spawn("node_modules/electron/dist/electron", [
-    "out/main/index.mjs", `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`,
+    "out/main/index.mjs", ...(process.env.YAPEXAM_TEST_HEADLESS === "1" ? ["--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1920,1080"] : []), `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`,
   ], { env: { ...process.env, NODE_ENV: "production" }, stdio: "ignore" });
   exited = once(child, "exit");
   const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`, {
@@ -111,7 +111,7 @@ try {
   await evalInApp(`document.querySelector('.session-entry').click()`);
   await until(() => evalInApp(`Boolean(document.querySelector('.pdf-pane canvas'))`), "question canvas");
   if (slot === "scheme") {
-    await evalInApp(`[...document.querySelectorAll('button')].find(b => /Open marking scheme/i.test(b.textContent)).click()`);
+    await evalInApp(`document.querySelector('#session-tab-scheme').click()`);
     await until(() => evalInApp(`Boolean(document.querySelector('.scheme-pane canvas'))`), "scheme canvas");
   }
   const selector = slot === "scheme" ? ".scheme-pane canvas" : ".pdf-pane:not(.scheme-pane) canvas";

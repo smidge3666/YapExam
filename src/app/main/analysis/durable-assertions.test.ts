@@ -4,23 +4,6 @@ import { readdir, readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 
-/**
- * The seven contract §19.2 assertions, each tested individually against a REAL
- * `@earendil-works/pi-durable@1.5.2` Harness over a temporary SQLite file.
- *
- * No model is called and no network is touched: the synthetic tasks below are
- * local no-ops that only exercise Durable's own mechanics ("local synthetic Tasks"
- * as the gate prompt requires). The real page Task is re-checked in 3b-i.
- *
- * API facts these tests rely on, read from the installed package rather than
- * guessed (`dist/types.d.ts`):
- *   - `PhaseHandler` must commit a checkpoint or terminal outcome through
- *     `runtime.commit()`; returning without durable progress faults the task.
- *   - `Harness.open(storage, options, context)`; `context` must be a real Chord
- *     context (`BACKGROUND_CONTEXT`), not `{}` — `open` reads `context.propagation`.
- *   - `openNodeSqliteStorage` is a SUBPATH export, not on the package root.
- */
-
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
   createRegistry,

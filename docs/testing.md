@@ -667,3 +667,13 @@ The paper-motion, mobile-orb and subject-session-card scripts passed. A separate
 ### Desktop PDF wheel zoom
 
 After `npm run fixtures` and `npm run build`, run `YAPEXAM_TEST_HEADLESS=1 node scripts/pdf-viewer-offline.mjs --synthetic`. The built viewer exercises inward/outward Ctrl+wheel, pointer anchoring within scroll limits, event cancellation at the zoom bound, unmodified wheel events, toolbar exclusion, and manual 50% and Fill. It also checks the inter-page gap in both panes and Android pinch without the desktop preset. Run `scripts/phase5-offline.mjs --popup-redraw` and `scripts/handwriting-offline.mjs` with the same headless Node command for score disclosures, feedback and ink alignment at both zoom limits.
+
+## Offline regression fixtures
+
+The synthetic Durable migration test reconstructs SQLite v2 indexed strings and checks
+reopen, backup integrity and atomic refusal. The process-kill driver covers hard exits.
+The obsolete spike entry points and unhandled overlay measurement events are retired.
+The former round-three runner's budget, receipt, evidence and no-replay tests live in
+`scripts/qa-campaign-contracts.test.mjs` without a live campaign entry point.
+Set `YAPEXAM_HISTORY=1` only with the archived rehearsal databases, stop evidence
+and ground truth present under `tmp/`.

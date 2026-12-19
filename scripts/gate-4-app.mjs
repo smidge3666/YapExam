@@ -110,7 +110,7 @@ await seedSession(userData, sessionId, "Gate 4 session", true);
 await seedSession(userData, schemeSessionId, "Scheme only", false);
 
 const electron = spawn("node_modules/electron/dist/electron", [
-  "out/main/index.mjs",
+  "out/main/index.mjs", ...(process.env.YAPEXAM_TEST_HEADLESS === "1" ? ["--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1920,1080"] : []),
   `--remote-debugging-port=${cdpPort}`,
   `--user-data-dir=${userData}`,
 ], { env: { ...process.env, NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"] });
@@ -187,6 +187,12 @@ try {
         ...subject.settings,
         roleOverrides: {
           vision: {
+            model: { providerId: saved.value.id, modelId: "synthetic-vision" },
+            thinking: { kind: "preset", level: "low" },
+            temperature: null,
+            maxOutputTokens: null,
+          },
+          formatter: {
             model: { providerId: saved.value.id, modelId: "synthetic-vision" },
             thinking: { kind: "preset", level: "low" },
             temperature: null,
@@ -374,15 +380,7 @@ try {
   check("original selection restored through the dialog and verified in confirmation", changedScope.restored && changedScope.restoredSaved && changedScope.restoredCount, JSON.stringify(changedScope));
 
   // --- 4. seed committed evidence so the overlay has something to draw -----
-  // Written through the app's own IPC would need a run; instead the pages are committed directly
-  // by seeding the harness through a small in-page call to the exposed test seam is NOT available
-  // in production. So the overlay is exercised by driving the real service from main via the
-  // analysis channels is also not possible without a run — therefore this harness uses the
-  // documented route: it asks the renderer to install synthetic boxes through the SAME controller
-  // path the product uses, via a synthetic unit set injected at the viewer boundary.
-  //
-  // The seam is deliberate and narrow: `window.__gate4SeedOverlay` is installed by the harness
-  // below, ONLY when a test build is running, and it calls the same `setOverlay` the product calls.
+  // Check empty layers without dispatch. Populated placement runs in the lifecycle driver.
   const seeded = await evaluate(`(async () => {
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     // Wait for pages to exist.

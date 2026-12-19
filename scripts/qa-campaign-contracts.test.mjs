@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { assertResumable, assertGradeUncertaintyBudget, newJournal, validateRoutes, validateCreditBudget, fixtureAdmission, gradeOutcome, receiptLedger, durableJson, inspectMainBuild, questionPagesReady, stageDiagnostic, validatePageEvidence, verifyZeroDispatchPrevious, verifySettledPartialPrevious, validationOnlyFailure, validateCarriedPromptChange, partialGradeAdmission, restrictPartialGradeCases, restrictSafeGradeCases, gradePaperDisposition, gradeCaseDisposition } from "./paper-corpus-round3.mjs";
+import { assertResumable, assertGradeUncertaintyBudget, newJournal, validateRoutes, validateCreditBudget, fixtureAdmission, gradeOutcome, receiptLedger, durableJson, inspectMainBuild, questionPagesReady, stageDiagnostic, validatePageEvidence, verifyZeroDispatchPrevious, verifySettledPartialPrevious, validationOnlyFailure, validateCarriedPromptChange, partialGradeAdmission, restrictPartialGradeCases, restrictSafeGradeCases, gradePaperDisposition, gradeCaseDisposition } from "./qa-campaign-contracts.mjs";
 test("third settled review stops further grading across papers and on resume",()=>{
   const j=newJournal("hash",[{key:"one"},{key:"two"}]);
   const review={state:"terminal",outcome:"needs_review"};

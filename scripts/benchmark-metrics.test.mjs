@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, existsSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -58,7 +58,7 @@ it('requires an explicit complete run-bound wire witness; permits transport-leve
   expect(transportCounts('run',{runId:'run',complete:true,events:[e,e,{...e,attempt:2,kind:'local-block'}]})).toEqual({transmitted:2,locallyBlockedAttempts:1,locallyBlockedRetries:1});
   expect(()=>transportCounts('other',{runId:'run',complete:true,events:[]})).toThrow();
 });
-it.skipIf(!['legacy','candidate'].every(v=>existsSync(`tmp/pi-legacy-rehearsal/${v}.sqlite`)))('agrees across the actual pre/post-migration rehearsal snapshots',()=>{
+it.skipIf(process.env.YAPEXAM_HISTORY !== "1")('agrees across the actual pre/post-migration rehearsal snapshots',()=>{
   const results=['legacy','candidate'].map(v=>{
     const d=mkdtempSync(join(tmpdir(),'benchmark-migration-'));dirs.push(d);
     copyFileSync(`tmp/pi-legacy-rehearsal/${v}.sqlite`,join(d,'analysis-v5.sqlite'));
@@ -67,6 +67,6 @@ it.skipIf(!['legacy','candidate'].every(v=>existsSync(`tmp/pi-legacy-rehearsal/$
   expect(results[0]).toEqual(results[1]);expect(results[0].coverage.committed).toBe(1);
   expect(results[0].grading.outcomes.map(g=>g.state).sort()).toEqual(['committed','uncertain']);
 });
-it.skipIf(!existsSync('tmp/p0-p1-evidence'))('reconciles original stop receipt without inventing a durable snapshot',()=>{
+it.skipIf(process.env.YAPEXAM_HISTORY !== "1")('reconciles original stop receipt without inventing a durable snapshot',()=>{
   expect(archiveReport('tmp/p0-p1-evidence')).toMatchObject({coverage:{expectedPages:42,committed:0,failed:2,unprocessed:40},calls:{loggedDispatches:6,loggedRetries:4,transmitted:0,locallyBlockedRetries:4},pairing:'unknown',gradableUnits:0,tokens:null,grading:'skipped'});
 });

@@ -256,3 +256,15 @@ describe("page range validation matrix (contract §16f)", () => {
     if (result.ok) expect(result.pages).toEqual([5, 6, 7]);
   });
 });
+
+describe("page ranges: pages outside the selection are never requested", () => {
+  it("parses and validates a range spec", () => {
+    expect(parsePageRange(null, 3)).toEqual({ ok: true, pages: [1, 2, 3] });
+    expect(parsePageRange("2-3", 3)).toEqual({ ok: true, pages: [2, 3] });
+    expect(parsePageRange(" 3 , 1-2 ", 3)).toEqual({ ok: true, pages: [1, 2, 3] });
+    expect(parsePageRange("", 3)).toMatchObject({ ok: false, code: "empty" });
+    expect(parsePageRange("4", 3)).toMatchObject({ ok: false, code: "out_of_range" });
+    expect(parsePageRange("3-1", 3)).toMatchObject({ ok: false, code: "malformed" });
+    expect(parsePageRange("1,,2", 3)).toMatchObject({ ok: false, code: "malformed" });
+  });
+});

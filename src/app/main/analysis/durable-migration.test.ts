@@ -1,0 +1,111 @@
+import { trackTempDir } from "../test-support/temp-dirs.js";
+import { copyFile, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { expect, it } from "vitest";
+import { loadDurable } from "../durable.js";
+import { AnalysisRunner } from "./analysis-runner.js";
+import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily } from "./analysis-docs.js";
+import { pageDocKey, attemptDocKey } from "./run-manifest.js";
+import { ManualSchemeDoc, repairKey } from "./manual-scheme.js";
+import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
+import { GradeDoc, gradeKey, GraderTask } from "../grading/grade-task.js";
+import { FormatterTask } from "../voice/formatter-task.js";
+import { AnalyzePageTask } from "./page-task.js";
+
+const runId = "migration-run";
+const seed = { runId, unitId: "1(a)" };
+const gradeId = { ...seed, answerRevision: 1, gradingInputDigest: "fixture-digest" };
+const uncertainId = { ...gradeId, unitId: "1(b)" };
+
+async function open(path: string) {
+  const d = await loadDurable();
+  const registry = AnalysisRunner.registry(() => { throw new Error("Unexpected provider dispatch"); });
+  registry.install({ name: "voice", tasks: [FormatterTask] as never });
+  registry.install({ name: "grade", tasks: [GraderTask] as never });
+  return d.Harness.open(await d.openNodeSqliteStorage(path), { models: () => { throw new Error("Unexpected model lookup"); }, registry }, ctx);
+}
+
+async function evidence(h: Awaited<ReturnType<typeof open>>) {
+  return {
+    root: (await h.root(ctx)).id,
+    manifest: await h.snapshot(AnalysisManifestDoc, ctx),
+    page: await h.snapshot(PageAnalysisDoc, pageDocKey(runId, "q:01"), ctx),
+    attempt: await h.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey(runId, "q:02"), 1), ctx),
+    repair: await h.snapshot(ManualSchemeDoc, repairKey(runId, seed.unitId), ctx),
+    answer: await h.snapshot(AnswerDoc, answerKey(seed), ctx),
+    grade: await h.snapshot(GradeDoc, gradeKey(gradeId), ctx),
+    uncertain: await h.snapshot(GradeDoc, gradeKey(uncertainId), ctx),
+    tasks: (await h.inspect(ctx)).tasks.map(t => t.record.id).sort(),
+  };
+}
+
+
+it("migrates indexed SQLite strings atomically and preserves app evidence on both reopens", async () => {
+  const dir = await trackTempDir("durable-migration-");
+  const source = join(dir, "source.sqlite");
+  const backup = join(dir, "backup.sqlite");
+  const file = join(dir, "candidate.sqlite");
+  let expected;
+  const h = await open(source);
+  try {
+    const root = await h.root(ctx);
+    await h.commit(async tx => {
+      Object.assign(await tx.doc(AnalysisManifestDoc), { runId, status: "stopped", pageKeys: ["q:01", "q:02"] });
+      Object.assign(await tx.doc(PageAnalysisDoc, pageDocKey(runId, "q:01"), "q:01"), { runId, status: "committed", pageNumber: 1, transcript: "Synthetic question", committedAt: 1 });
+      Object.assign(await tx.doc(PageAttemptDocFamily, attemptDocKey(pageDocKey(runId, "q:02"), 1), "q:02"), { runId, pageNumber: 2, attempt: 1, status: "failed", errorCode: "page_failed", committedAt: 2 });
+      const repair = await tx.doc(ManualSchemeDoc, repairKey(runId, seed.unitId), seed.unitId);
+      repair.correction = { revision: "correction-1", regions: [], content: { schemeText: "Synthetic criterion [1]", schemeMaxMarks: 1 } };
+      const answer = await tx.doc(AnswerDoc, answerKey(seed), seed);
+      answer.current = { ...seed, revision: 1, submissionId: "synthetic-submission", finalText: "Synthetic answer", rawTranscript: "", segments: [], normalizedText: null, formatId: null, answered: true, committedAt: 3, language: { status: "unassessed", basis: "typed_only", policyDigest: "synthetic", language: "en", totalWords: 0, taggedWords: 0, foreignWords: 0, proceeded: false } };
+      answer.receipts.push({ submissionId: "synthetic-submission", digest: "synthetic-digest", revision: 1 });
+      const grade = await tx.doc(GradeDoc, gradeKey(gradeId), gradeId);
+      grade.state = "committed";
+      grade.grade = { gradingInputDigest: gradeId.gradingInputDigest, committedAt: 4, route: { providerId: "synthetic", model: "synthetic", thinking: null }, items: [{ id: "P1", scope: null, availableMarks: 1, awardedMarks: 1, reason: "Synthetic evidence" }], awardedMarks: 1, finalMarks: 1, schemeMaxMarks: 1, confidence: { source: "grader_estimate", value: 1 } };
+      const uncertain = await tx.doc(GradeDoc, gradeKey(uncertainId), uncertainId);
+      uncertain.state = "uncertain";
+      uncertain.attempt = { ...uncertainId, epoch: "lost", attemptId: "synthetic-attempt" };
+      await tx.createTask(AnalyzePageTask, { runId, slot: "question", pageKey: "q:02", pageNumber: 2 }, { conversationId: root.id, ownership: { kind: "conversation" } });
+    }, ctx);
+    expected = await evidence(h);
+    expect(expected.tasks).toHaveLength(1);
+  } finally { await h.close(ctx); }
+
+  // Recreate the v2 indexed columns from the current synthetic documents.
+  const legacy = new DatabaseSync(source);
+  try {
+    expect(legacy.prepare("SELECT version FROM durable_schema").get()).toEqual({ version: 3 });
+    legacy.exec(`
+      UPDATE documents SET kind=json_quote(kind), key_value=json_quote(key_value);
+      UPDATE tasks SET kind=json_quote(kind);
+      UPDATE submissions SET request_id=json_quote(request_id) WHERE request_id IS NOT NULL;
+      UPDATE durable_schema SET version=2;
+      PRAGMA wal_checkpoint(TRUNCATE);
+    `);
+    expect(legacy.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+  } finally { legacy.close(); }
+  await copyFile(source, backup);
+  await copyFile(backup, file);
+  for (let i = 0; i < 2; i++) {
+    const h = await open(file);
+    try { expect(await evidence(h)).toEqual(expected); } finally { await h.close(ctx); }
+  }
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    const kind = "spm.voice.answer";
+    expect(db.prepare("SELECT kind FROM documents WHERE kind=?").all(kind)).toHaveLength(1);
+  } finally { db.close(); }
+
+  expect(await readFile(backup)).toEqual(await readFile(source));
+  const invalid = join(dir, "unmigratable.sqlite");
+  await copyFile(backup, invalid);
+  const corrupt = new DatabaseSync(invalid);
+  try { corrupt.prepare("UPDATE documents SET key_value=? WHERE kind=?").run(JSON.stringify("synthetic\0key"), JSON.stringify("spm.voice.answer")); } finally { corrupt.close(); }
+  const before = await readFile(invalid);
+  await expect(open(invalid)).rejects.toThrow(/lone surrogate or NUL/);
+  expect(await readFile(invalid)).toEqual(before);
+  const check = new DatabaseSync(invalid, { readOnly: true });
+  try { expect(check.prepare("SELECT kind FROM documents WHERE kind=?").all(JSON.stringify("spm.voice.answer"))).toHaveLength(1); } finally { check.close(); }
+});

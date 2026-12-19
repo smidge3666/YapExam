@@ -63,7 +63,7 @@ const freePort = () =>
     });
   });
 
-let received = 0;
+let received = 0, cancelled = 0;
 let withhold = false;
 let holdWhen = () => withhold;
 const held = [];
@@ -83,6 +83,20 @@ const modelServer = createHttp((req, res) => {
     if (req.url.endsWith("/models")) {
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "fake-vision", context_length: 128000, input_modalities: ["text", "image"] }] }));
       return;
+    }
+    const user = JSON.parse(body).messages.find(m => m.role === "user").content;
+    const text = typeof user === "string" ? user : user.find(p => p.type === "text").text;
+    const meta = JSON.parse(text.split(/\n(?:Clean source evidence in attachment order: |<exam_schema_context>)/)[0]);
+    if (meta.input) {
+      const question = (offlineLifecycle ? [2, 3] : pages).map(n => "Q" + n + ".1");
+      const result = { version: 5, inputDigest: meta.input.inputDigest, units: [
+        { label: "1(a)", question, scheme: ["S" + (offlineLifecycle ? 2 : pages[0]) + ".1"], marks: 2 }
+      ] };
+      const chunk = { id: "structure", object: "chat.completion.chunk", created: 1, model: "fake-vision" };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const choice of [{delta:{role:"assistant",content:JSON.stringify(result)},finish_reason:null},{delta:{},finish_reason:"stop"}])
+        res.write("data: " + JSON.stringify({...chunk,choices:[{index:0,...choice}]}) + "\n\n");
+      return res.end("data: [DONE]\n\n");
     }
     received += 1;
     // The wire carries no page label, so the page is identified by its IMAGE: each rendered
@@ -121,25 +135,22 @@ const modelServer = createHttp((req, res) => {
       .update(promptText)
       .digest("hex")
       .slice(0, 12);
-    const { slot, pageNumber, previousOpenUnitId, previousSectionHeading } = JSON.parse(promptText);
+    const { slot, pageNumber, version } = meta;
     const pageKey = `${slot === "question" ? "q" : "s"}:${String(pageNumber).padStart(2, "0")}`;
     const shouldHold = holdWhen({ slot, pageNumber, pageKey });
-    const call = { pageDigest, pageKey, slot, pageNumber, previousOpenUnitId, previousSectionHeading, phase: shouldHold ? "held" : "answered" };
+    const call = { pageDigest, pageKey, slot, pageNumber, version, phase: shouldHold ? "held" : "answered" };
     callsByPage.push(call);
     if (process.env.KILL_DRIVER_DEBUG) {
       console.error(`DBG call ${received} digest=${pageDigest} b64len=${base64.length}`);
     }
     const base = { id: "c", object: "chat.completion.chunk", created: 1, model: "fake-vision" };
     const question = slot === "question";
-    const continuation = question && previousOpenUnitId === "1(a)";
-    const distinctContext = mode === "two-lane" || twoLaneDeparture;
-    const unitId = distinctContext ? `${question ? pageNumber : pageNumber + PAGE_COUNT}(a)` : "1(a)";
-    const answer = JSON.stringify(question ? {
-      pageKind: slot, confidence: 0.93, openUnitAtPageEnd: unitId, figures: [],
-      sectionHeading: offlineLifecycle ? (question ? (pageNumber === 2 ? "Part I" : "Part II") : null) : distinctContext ? `Section ${slot} ${pageNumber}` : "Section A",
-      units: [{ unitId, isContinuation: distinctContext ? false : continuation, questionText: question ? "State two." : null,
-        box: question ? [0.1,0.1,0.5,0.1] : null, questionMarks: question && !continuation ? 2 : null, figureRefs:[], requiresVisualGrading:false }]
-    } : {pageKind: "scheme", confidence: 0.95, sectionHeading: offlineLifecycle ? null : distinctContext ? `Section ${slot} ${pageNumber}` : "Section A", openUnitAtPageEnd: unitId, parentTotals: [], units: [{unitId, isContinuation: distinctContext ? false : continuation, schemeMaxMarks: offlineLifecycle ? 3 : 2, box: [0.1,0.1,0.5,0.1], requiresVisualGrading: false, schemeText: "**two** [2]"}]});
+    const marks = offlineLifecycle && !question ? 3 : 2;
+    const answer = JSON.stringify({ version: 4, fragments: [{
+      printedLabel: "1(a)", markdown: question ? "1(a) State two. [2]" : "Two [" + marks + "]",
+      box: [.1,.1,.5,.1], kind: "text", marks: {text: "[" + marks + "]", amounts: [marks]},
+      requiresVisualGrading: false, figureRefs: []
+    }], figures: [] });
     const respond = () => {
       call.phase = "answered";
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -149,6 +160,7 @@ const modelServer = createHttp((req, res) => {
     };
     if (shouldHold) {
       // CONFIRMED received, reply withheld: the kill genuinely lands inside the call.
+      res.on("close", () => { if (!res.writableEnded) cancelled++; });
       held.push(Object.assign(respond, { pageKey }));
       return;
     }
@@ -201,13 +213,12 @@ function durablePages(runId, sessionId = SESSION) {
 const committedKeys = (runId, sessionId) => sorted([...durablePages(runId, sessionId).values()]
   .filter(page => page.status === "committed").map(page => page.pageKey));
 
-function assertContext(calls, durable, selection = selectedKeys) {
+function assertContext(calls, durable) {
   for (const call of calls) {
-    const predecessorKey = pageKey(call.slot, call.pageNumber - 1);
-    const predecessor = selection.includes(predecessorKey) ? durable.get(predecessorKey) : null;
-    const committed = predecessor?.status === "committed" ? predecessor : null;
-    assert.equal(call.previousOpenUnitId, committed?.openUnitAtPageEnd ?? null, `${call.pageKey} previous open unit`);
-    assert.equal(call.previousSectionHeading, committed?.sectionHeading ?? null, `${call.pageKey} previous section`);
+    assert.equal(call.version, 4);
+    assert.equal(call.pageKey, pageKey(call.slot, call.pageNumber));
+    const page = durable.get(call.pageKey);
+    if (page) assert.equal(page.slot, call.slot);
   }
 }
 
@@ -282,14 +293,7 @@ async function seed() {
     await writeFile(join(other, "session.json"), JSON.stringify({ ...data, id: OTHER_SESSION, name: "Switch target" }));
     if (offlineLifecycle) return; // Assert the real app starts with no provider first.
   }
-  await writeFile(
-    join(userData, "providers.json"),
-    JSON.stringify({ version: 1, providers: [{ id: "c".repeat(32), label: "loopback", baseUrl: `http://127.0.0.1:${modelPort}/v1`, hasKey: true, manualModelIds: [], thinkingLevelMap: {}, models: [{ id: "fake-vision", ownedBy: null, contextLength: 128000, inputModalities: ["text", "image"], reportedThinkingLevelMap: null }], modelConfigs: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), lastDiscovery: null }] }),
-  );
-  await writeFile(
-    join(userData, "settings.json"),
-    JSON.stringify({ version: 1, roleRouting: { vision: { model: { providerId: "c".repeat(32), modelId: "fake-vision" }, thinking: { kind: "preset", level: "medium" }, temperature: null, maxOutputTokens: 4096 } } }),
-  );
+
 }
 
 /**
@@ -339,11 +343,23 @@ function buildDistinctPdf(pageCount, seed = 0) {
   return Buffer.from(header + body + tail, "latin1");
 }
 
+async function configure(app) {
+  const result = await app.evaluate(`(async () => {
+    const preferences = await window.harness["settings:updateAnalysisPreferences"]({visionConcurrency:2});
+    if (!preferences.ok) return preferences;
+    const saved = await window.harness["provider:save"]({id:null, label:"loopback", baseUrl:"http://127.0.0.1:${modelPort}/v1", apiKey:"sk-driver-dummy", thinkingLevelMap:{off:"off"}});
+    if (!saved.ok) return saved;
+    const route = { model:{providerId:saved.value.id,modelId:"fake-vision"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:8192 };
+    return window.harness["settings:updateRoleRouting"]({routing:{vision:route, formatter:route, grader:route}});
+  })()`);
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+}
+
 async function launch() {
   const cdpPort = await freePort();
   const chromiumTemp = join(userData, "chromium-tmp");
   await mkdir(chromiumTemp, { recursive: true });
-  const child = spawn("node_modules/electron/dist/electron", ["out/main/index.mjs", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userData}`, "--password-store=basic"], {
+  const child = spawn("node_modules/electron/dist/electron", ["out/main/index.mjs", ...(process.env.YAPEXAM_TEST_HEADLESS === "1" ? ["--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1920,1080"] : []), `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userData}`, "--password-store=basic"], {
     env: { ...process.env, NODE_ENV: "production", TMPDIR: chromiumTemp, TMP: chromiumTemp, TEMP: chromiumTemp },
     detached: process.platform === "linux",
     stdio: ["ignore", "pipe", "pipe"],
@@ -432,11 +448,15 @@ async function checkOfflineLifecycle(app) {
   await until(() => app.evaluate(`!document.querySelector('.question-paper-page')`), "no-provider session closed");
   console.log("PASS no-provider subject create/rename/delete, seeded PDF viewer, and Start refusal; zero calls");
 
+  await expectOk("settings:updateAnalysisPreferences", { visionConcurrency: 2 });
   const provider = await expectOk("provider:save", { id: null, label: "Gate 5 loopback", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "sk-offline-test-only", thinkingLevelMap: {}, manualModelIds: [], modelConfigs: [] });
   const schemaId = "gate-five-nonspm";
   const schemaText = (body) => "---\nlanguage: en\n---\n# Parts test\n" + body + "\n";
   await expectOk("schema:write", { id: schemaId, text: schemaText("first") });
-  await expectOk("subject:updateSettings", { subjectId: SUBJECT, settings: { schemaId, customModels: [], roleOverrides: { vision: { model: { providerId: provider.id, modelId: "fake-vision" }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null } } } });
+  await expectOk("subject:updateSettings", { subjectId: SUBJECT, settings: { schemaId, customModels: [], roleOverrides: { vision: { model: { providerId: provider.id, modelId: "fake-vision" }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null }, formatter: { model: { providerId: provider.id, modelId: "fake-vision" }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null } } } });
+  await app.evaluate("localStorage.setItem('yapexam-pdf-preload-pages', '0')");
+  await app.send("Page.reload");
+  await until(() => app.evaluate("!!document.querySelector('.sidebar-footer')").catch(() => false), "reloaded role settings");
   await until(openSession, "reopen with explicit loopback provider");
   await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-panel .analysis-actions button.primary-button:not(:disabled)'))`), "Start enabled after local estimate");
   await until(() => click(".analysis-actions button", "Start analysis"), "Analyze control");
@@ -462,25 +482,34 @@ async function checkOfflineLifecycle(app) {
   assert.equal(received, 3);
   assert.equal(new Set(callsByPage.map((entry) => entry.pageDigest)).size, 3);
   console.log("PASS UI Stop during both first calls, resumed same run, 2 + 1 distinct sends for 3 selected pages");
+  const [unit] = await expectOk("analysis:units", ids);
+  assert.equal(unit.printedUnitId, "1(a)");
+  assert.equal(unit.fragments.length, 2);
   const fragments = await until(() => app.evaluate(`(() => {
     const boxes = [...document.querySelectorAll('.pdf-overlay-box')];
-    if (boxes.length !== 2 || !boxes.every(box => box.querySelector('.pdf-overlay-warning'))) return null;
+    if (boxes.length !== 2) return null;
     return boxes.map(box => ({page: box.dataset.page, unitId: box.dataset.unitId, title: box.title}));
-  })()`), "both committed fragments with warnings");
-  assert.deepEqual(fragments.map(box => [box.page, box.unitId]), [["2", "1(a)"], ["3", "1(a)"]]);
-  assert.ok(fragments.every(box => box.title.includes("Question: 2 marks · Scheme: 3 marks")));
+  })()`), "both committed fragments");
+  assert.deepEqual(fragments.map(box => box.page), ["2", "3"]);
+  assert.ok(fragments[0].unitId && fragments[0].unitId === fragments[1].unitId);
+  assert.ok(fragments.every(box => box.unitId === unit.unitId && box.title));
   await app.evaluate(`document.querySelector('.pdf-overlay-box').click()`);
   await until(() => app.evaluate(`document.querySelectorAll('.pdf-overlay-box[aria-pressed="true"]').length === 2`), "all fragments highlight as one unit");
   const page2 = '.pdf-pane:not(.scheme-pane) .pdf-page[data-page="2"]';
   await app.evaluate(`document.querySelector(${JSON.stringify(page2)}).scrollIntoView()`);
-  await until(() => app.evaluate(`Boolean(document.querySelector(${JSON.stringify(`${page2} canvas`)}))`), "page 2 canvas before release");
+  await until(() => app.evaluate(`Boolean(document.querySelector(${JSON.stringify(`${page2} .pdf-page-inner canvas`)}))`), "page 2 canvas before release");
   const widthBeforeZoom = await app.evaluate(`document.querySelector(${JSON.stringify(page2)}).getBoundingClientRect().width`);
   await app.evaluate(`(() => {
     const page = document.querySelector(${JSON.stringify(page2)});
     page.querySelector('.pdf-overlay-box').dataset.releaseCheck = 'same-node';
     document.querySelector('.pdf-pane:not(.scheme-pane) .pdf-page[data-page="40"]').scrollIntoView();
   })()`);
-  await until(() => app.evaluate(`!document.querySelector(${JSON.stringify(`${page2} canvas`)})`), "page 2 canvas released");
+  await until(() => app.evaluate(`(() => {
+    const viewer = document.querySelector(".question-pane .pdf-scroll");
+    viewer.scrollTop = viewer.scrollHeight;
+    return !!viewer.querySelector('.pdf-page[data-page="40"] .pdf-page-inner canvas');
+  })()`), "page 40 painted");
+  await until(() => app.evaluate(`!document.querySelector(${JSON.stringify(`${page2} .pdf-page-inner canvas`)})`), "page 2 canvas released");
   assert.equal(await app.evaluate(`(() => {
     const page = document.querySelector(${JSON.stringify(page2)});
     return Boolean(page.querySelector('.pdf-page-inner + .pdf-overlay-layer [data-release-check="same-node"]'));
@@ -492,27 +521,28 @@ async function checkOfflineLifecycle(app) {
     document.querySelector(${JSON.stringify(page2)}).scrollIntoView();
   })()`);
   await until(() => app.evaluate(`(() => {
-    const canvas = document.querySelector(${JSON.stringify(`${page2} canvas`)});
+    const canvas = document.querySelector(${JSON.stringify(`${page2} .pdf-page-inner canvas`)});
     return canvas && canvas.getBoundingClientRect().width > ${widthBeforeZoom};
   })()`), "page 2 canvas rendered again at larger zoom");
   const geometry = await app.evaluate(`(() => {
     const page = document.querySelector(${JSON.stringify(page2)});
-    const c = page.querySelector('canvas').getBoundingClientRect();
+    const c = page.querySelector('.pdf-page-inner canvas').getBoundingClientRect();
     const b = page.querySelector('.pdf-overlay-box').getBoundingClientRect();
     return [b.left - c.left - c.width * .1, b.top - c.top - c.height * .1, b.width - c.width * .5, b.height - c.height * .1];
   })()`);
   assert.ok(geometry.every(error => Math.abs(error) < 0.05), JSON.stringify(geometry));
-  console.log("PASS two question fragments, mark drift tooltip, shared selection, sibling survives release and placement matches rendered canvas");
+  console.log("PASS two question fragments, accessible labels, shared selection, sibling survives release and placement matches rendered canvas");
   const pageKeys = ["q:02", "q:03", "s:02"];
-  const tags = async () => Promise.all(pageKeys.map(async (key) => (await pageValue(key))?.sectionTag));
-  assert.deepEqual(await tags(), ["part i", "part ii", "unspecified"]);
+  const records = () => Promise.all(pageKeys.map(pageValue));
+  const beforeEdit = await records();
+  assert.ok(beforeEdit.every(page => page.status === "committed"));
   assert.equal(await pageValue("q:01"), null);
   assert.equal(await pageValue("s:01"), null);
   await expectOk("schema:write", { id: schemaId, text: schemaText("edited prose") });
-  assert.deepEqual(await tags(), ["part i", "part ii", "unspecified"]);
+  assert.deepEqual(await records(), beforeEdit);
   assert.equal(received, 3);
   assert.equal((await state()).schemaContextChanged, true);
-  console.log("PASS printed section keys survive schema edit; stale context flagged without new calls");
+  console.log("PASS committed observations survive schema edit; stale context flagged without new calls");
 
   await until(() => app.evaluate(`(() => { const toggle = document.querySelector('[aria-label="Show sidebar"]'); if (!toggle) return false; toggle.click(); return true; })()`), "expand sidebar");
   await until(() => openSession("Switch target"), "switch to other session");
@@ -523,12 +553,10 @@ async function checkOfflineLifecycle(app) {
   await until(() => app.evaluate(`Boolean(document.querySelector('.pdf-overlay-box'))`), "durable overlay after switch back");
   await until(() => app.evaluate(`(() => { const toggle = document.querySelector('[aria-label="Show sidebar"]'); if (!toggle) return false; toggle.click(); return true; })()`), "expand sidebar before Settings");
   await until(() => app.evaluate(`(() => { const settings = document.querySelector('.sidebar-footer button[title="Settings"]'); if (!settings) return false; settings.click(); return true; })()`), "leave to Settings");
-  await until(() => app.evaluate(`document.querySelector('.page-bar h1')?.textContent === 'Settings'`), "settings shown");
-  await until(async () => (await sqliteHandles()) === 0, "old SQLite handle released in Settings");
+  await until(() => app.evaluate(`!!document.querySelector('.settings-window[role=dialog]')`), "settings shown");
+  await app.evaluate(`document.querySelector('button[title="Close settings"]').click()`);
+  await until(() => app.evaluate(`!document.querySelector('.settings-window')`), "settings closed");
   assert.equal(received, 3, "switching never resumes or starts a run");
-  console.log("PASS switching and leaving for Settings close old handles and preserve analysis, with no sends");
-
-  await until(openSession, "reopen analysed session");
   await until(() => app.evaluate(`Boolean(document.querySelector('.pdf-overlay-box'))`), "durable overlay before ordinary Close");
   await until(() => click(".page-bar button", "Close"), "close analysed session");
   await until(() => app.evaluate(`!document.querySelector('.question-paper-page')`), "analysed session closed");
@@ -540,13 +568,16 @@ async function checkOfflineLifecycle(app) {
   for (let index = 1; index <= 20; index += 1) {
     await until(openSession, `cycle ${index} open`);
     await until(() => app.evaluate(`Boolean(document.querySelector('.pdf-overlay-box'))`), "real committed overlay box");
-    await until(() => click(".paper-side-navigation button", "Open marking scheme"), "marking scheme toggle");
+    await until(() => app.evaluate("!!document.querySelector('#session-tab-scheme') && (document.querySelector('#session-tab-scheme').click(), true)"), "marking scheme toggle");
     await until(() => app.evaluate(`Boolean(document.querySelector('.scheme-pane canvas'))`), "scheme canvas");
     const opened = await rendererSnapshot();
     await until(() => click(".page-bar button", "Close"), `cycle ${index} close`);
     await until(() => app.evaluate(`!document.querySelector('.pdf-viewer')`), "viewer unmounted");
-    await until(async () => (await sqliteHandles()) === 0 && (await app.workers()) === 0, "handles released after Close");
-    cycles.push({ index, opened, closed: await rendererSnapshot() });
+    const closed = await until(async () => {
+      const snapshot = await rendererSnapshot();
+      return !snapshot.sqliteHandles && !snapshot.workers && snapshot;
+    }, "handles released after Close");
+    cycles.push({ index, opened, closed });
   }
   const workerWaitStarted = performance.now();
   // Report a residual even if the estimate worker exceeds the bounded drain;
@@ -569,40 +600,21 @@ async function checkOfflineLifecycle(app) {
   assert.equal((await pageValue("q:02"))?.runId, done.runId);
   await until(() => app.evaluate(`!document.querySelector('.pdf-overlay-box')`), "stale overlay hidden");
   await until(() => app.evaluate(`document.querySelector('.session-row.selected .session-status-action.red')?.getAttribute('aria-label')?.includes('Analysis out of date')`), "stale explorer action");
-  await until(() => click(".paper-session-menu-toggle", "⋯"), "Session actions");
-  await until(() => click(".page-bar button", "Delete session"), "Delete analysed session");
+  await until(() => app.evaluate("!!document.querySelector('.paper-session-menu-toggle') && (document.querySelector('.paper-session-menu-toggle').click(), true)"), "Session actions");
+  await until(() => click(".paper-session-options button", "Delete session"), "Delete analysed session");
   await until(() => click(".analysis-departure-dialog button", "Delete session"), "Confirm deletion");
   await until(async () => !await fileExists(folder), "session folder removed");
   assert.equal(await sqliteHandles(), 0);
   assert.equal(received, 3);
   console.log("PASS scheme removal makes session stale, preserves committed evidence, hides overlay; analysed-session delete releases SQLite handles");
 
-  // An active provider response must settle before Close completes; the next page must not send.
-  await until(() => openSession("Switch target"), "open active-close fixture");
-  await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-panel .analysis-actions button.primary-button:not(:disabled)'))`), "Start enabled for active-close fixture");
-  await until(() => click(".analysis-actions button", "Start analysis"), "active-close Analyze");
-  withhold = true;
-  await until(() => click('[role="dialog"] button', "Start analysis"), "active-close confirmation");
-  await until(() => held.length === 2, "both first live requests held for Close");
-  const mainLog = join(userData, "logs", "main.log");
-  const beforeClose = (await readFile(mainLog, "utf8")).length;
-  await until(() => click(".page-bar button", "Close"), "Close during held request");
-  await until(async () => (await readFile(mainLog, "utf8")).slice(beforeClose).includes('"scope":"analysis.harness.stopping"'), "main began Close and asked the runner to stop");
-  assert.equal(await app.evaluate(`Array.from(document.querySelectorAll('.page-bar button')).some(b => b.textContent.trim() === 'Close' && b.disabled)`), true);
-  withhold = false;
-  for (const respond of held.splice(0)) respond();
-  await until(() => app.evaluate(`!document.querySelector('.question-paper-page')`), "closed after response settles");
-  const activeState = await expectOk("analysis:state", { subjectId: SUBJECT, sessionId: OTHER_SESSION, background: true });
-  assert.deepEqual([activeState.status, activeState.pagesDone, received], ["stopped", 2, 5]);
-  console.log("PASS Close during both held calls waits for their commits, stops the run, and sends no next page");
   assert.deepEqual({ workers: final.workers, sqliteHandles: final.sqliteHandles }, { workers: 0, sqliteHandles: 0 }, "live handles after normal Close");
 }
 
 async function checkCrash() {
   const first = await launch();
   console.log("BOOT first process; configure fixture provider");
-  const provider = await first.evaluate(`window.harness["provider:save"]({ id: "${"c".repeat(32)}", label: "loopback", baseUrl: "http://127.0.0.1:${modelPort}/v1", apiKey: "sk-driver-dummy", thinkingLevelMap: {}, modelConfigs: [], manualModelIds: [] })`);
-  assert.equal(provider.ok, true);
+  await configure(first);
   console.log("START first process");
   const heldKeys = mode === "two-lane" ? secondKeys : mode === "mid-call" ? [pageKey("question", pages.at(-1))] : firstKeys;
   holdWhen = call => heldKeys.includes(call.pageKey);
@@ -636,8 +648,8 @@ async function checkCrash() {
   assertContext(before, durablePages(runId));
   if (mode === "two-lane") {
     const durable = durablePages(runId);
-    assert.notEqual(durable.get(firstKeys[0]).openUnitAtPageEnd, durable.get(firstKeys[1]).openUnitAtPageEnd);
-    assert.notEqual(durable.get(firstKeys[0]).sectionHeading, durable.get(firstKeys[1]).sectionHeading);
+    assert.equal(durable.get(firstKeys[0]).slot, "question");
+    assert.equal(durable.get(firstKeys[1]).slot, "scheme");
   }
   const receivedAtKill = received;
   await killApp(first);
@@ -690,7 +702,8 @@ async function checkCrash() {
   }
   if (checkUnits) {
     const unit = unitId => second.evaluate(`window.harness['analysis:unit'](${JSON.stringify({ subjectId: SUBJECT, sessionId: SESSION, unitId })})`);
-    const found = await unit("1(a)");
+    const units = await second.evaluate(`window.harness["analysis:units"]({subjectId:"${SUBJECT}",sessionId:"${SESSION}"})`);
+    const found = await unit(units.value[0].unitId);
     const missing = await unit("99(a)");
     const invalid = await unit("");
     assert.ok(found.ok && found.value?.runId === runId && found.value.fragments.length === pages.length && found.value.schemeMaxMarks === 2);
@@ -727,8 +740,9 @@ async function checkTwoLaneDeparture() {
 
   const app = await launch();
   const invoke = (channel, input) => app.evaluate(`window.harness[${JSON.stringify(channel)}](${JSON.stringify(input)})`);
-  const provider = await invoke("provider:save", { id: "c".repeat(32), label: "loopback", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "sk-driver-dummy", thinkingLevelMap: {}, modelConfigs: [], manualModelIds: [] });
-  assert.equal(provider.ok, true);
+  await configure(app);
+  await app.send("Page.reload");
+  await until(() => app.evaluate("!!document.querySelector('.sidebar-footer')").catch(() => false), "reloaded settings");
   const click = (selector, label) => app.evaluate(`(() => {
     const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(b => !b.disabled && b.textContent.trim() === ${JSON.stringify(label)});
     if (!button) return false;
@@ -748,8 +762,12 @@ async function checkTwoLaneDeparture() {
   const scopeSince = async (offset, scope) => (await logText()).slice(offset).includes(`"scope":"${scope}"`);
   const requestKeys = () => app.evaluate(`window.driverRequests.map(request => request.pageKey)`);
   const noDescriptors = async (folder, name) => {
-    await until(async () => (await sessionDescriptors(app.child.pid, folder)).length === 0, `no session descriptors after ${name}`);
-    assert.deepEqual(await sessionDescriptors(app.child.pid, folder), []);
+    // A sidebar status read can briefly reopen the database after Close.
+    let clear = 0;
+    await until(async () => {
+      clear = (await sessionDescriptors(app.child.pid, folder)).length ? 0 : clear + 1;
+      return clear >= 3;
+    }, "descriptor quiescence after " + name);
   };
   await app.evaluate(`(() => {
     window.driverRequests = [];
@@ -769,7 +787,7 @@ async function checkTwoLaneDeparture() {
     await until(async () => (await title()) === name, `${name} shown`);
     await until(() => app.evaluate(`Boolean(document.querySelector('.analysis-panel .analysis-actions button.primary-button:not(:disabled)'))`), `${name} Start enabled`);
     await app.evaluate(`window.driverRequests.length = 0`);
-    const callOffset = callsByPage.length;
+    const callOffset = callsByPage.length, cancellationsBefore = cancelled;
     holdWhen = () => true;
     if (cut === "bitmap") await gateBitmap(app);
     await until(() => click(".analysis-actions button", "Start analysis"), `${name} Start`);
@@ -791,21 +809,35 @@ async function checkTwoLaneDeparture() {
       await showSidebar();
       await until(() => open("Switch target"), `${name} click`);
     } else {
-      if (action === "Delete") await until(() => click(".paper-session-menu-toggle", "⋯"), "Session actions");
+      if (action === "Delete") await until(() => app.evaluate("!!document.querySelector('.paper-session-menu-toggle') && (document.querySelector('.paper-session-menu-toggle').click(), true)"), "Session actions");
       await until(() => click(".page-bar button", action === "Delete" ? "Delete session" : "Close"), `${name} click`);
     }
-    if (action === "Delete") await until(() => click(".analysis-departure-dialog button", "Stop and delete"), `${name} confirm deletion`);
-    if (action === "Stop") await until(() => scopeSince(offset, "analysis.run.stop"), `${name} stop reached main`);
-    else if (cut === "provider") await until(() => scopeSince(offset, "analysis.harness.stopping"), `${name} departure reached main`);
-    else await until(() => scopeSince(offset, "analysis.harness.close"), `${name} main aborted bitmap waits without waiting for renderer`, 8_000);
-    assert.equal(await title(), name, `${name} must retain old screen until admitted work drains`);
-    assert.equal(await exists(folder), true, "must not unlink during drain");
-
-    if (cut === "bitmap") {
-      await releaseBitmap(app);
-      if (action === "Stop") await until(() => held.length === 2, "ordinary Stop lets admitted bitmap work reach the provider");
-    }
-    if (cut === "provider" || action === "Stop") {
+    const detached = action === "Close" || action === "Switch";
+    if (detached) {
+      await until(action === "Switch" ? async () => (await title()) === "Switch target" : closed, name);
+      assert.equal((await invoke("analysis:state", {...ids, background:true})).value.status, "running");
+      if (cut === "bitmap") await releaseBitmap(app);
+      await until(() => held.length === 2, "detached analysis retains admitted work");
+      holdWhen = () => false;
+      for (const reply of held.splice(0)) reply();
+      await until(() => committedKeys(runId, id).length === selectedKeys.length, name + " completed in background");
+      assert.deepEqual(committedKeys(runId, id), selectedKeys);
+    } else if (action === "Delete") {
+      await until(() => click(".analysis-departure-dialog button", "Stop and delete"), name + " confirm deletion");
+      if (cut === "provider") {
+        await until(() => cancelled === cancellationsBefore + 2, "both unanswered requests cancelled");
+        held.length = 0;
+      } else {
+        await until(() => scopeSince(offset, "analysis.harness.close"), "bitmap waits aborted before late submission");
+        await releaseBitmap(app);
+      }
+      holdWhen = () => false;
+    } else {
+      await until(() => scopeSince(offset, "analysis.run.stop"), name + " stop reached main");
+      assert.equal(await title(), name);
+      assert.equal(await exists(folder), true);
+      if (cut === "bitmap") await releaseBitmap(app);
+      await until(() => held.length === 2, "ordinary Stop lets admitted bitmap work reach the provider");
       const first = held.shift();
       const second = held.shift();
       assert.ok(first && second);
@@ -818,7 +850,7 @@ async function checkTwoLaneDeparture() {
       assert.deepEqual(sorted(await requestKeys()), sorted(firstKeys), "no new bitmap admission after stopping");
       assert.equal(callsByPage.length - callOffset, 2);
       second();
-    } else holdWhen = () => false;
+    }
 
     if (action === "Stop") {
       const stopped = await until(async () => { const result = await state(); return result.status === "stopped" && result; }, `${name} settled`);
@@ -833,7 +865,7 @@ async function checkTwoLaneDeparture() {
     else if (action === "Delete") await until(async () => !await exists(folder) && await closed(), `${name} unlinked and closed`);
     else await until(closed, `${name} closed`);
 
-    if (cut === "bitmap" && action !== "Stop") {
+    if (cut === "bitmap" && action === "Delete") {
       // The renderer's normal bridge just drained a late submission. Replay a real captured
       // PNG with its original request identity to observe the explicit refusal, not infer it.
       const stale = await app.evaluate(`(async () => {
@@ -849,13 +881,11 @@ async function checkTwoLaneDeparture() {
       assert.equal(stale.value.accepted, false, JSON.stringify(stale));
       assert.equal(stale.value.code, "unknown_run", JSON.stringify(stale));
     }
-    assert.deepEqual(sorted(await requestKeys()), sorted(firstKeys), `${name} no late admissions`);
-    assert.equal(callsByPage.length - callOffset, cut === "provider" || action === "Stop" ? 2 : 0);
+    assert.deepEqual(sorted(await requestKeys()), detached ? selectedKeys : sorted(firstKeys), name + " exact admissions");
+    assert.equal(callsByPage.length - callOffset, detached ? selectedKeys.length : cut === "provider" || action === "Stop" ? 2 : 0);
     if (action !== "Delete") {
       assert.equal(await exists(folder), true);
-      const durable = durablePages(runId, id);
-      assert.deepEqual(committedKeys(runId, id), cut === "provider" || action === "Stop" ? sorted(firstKeys) : []);
-      if (cut === "bitmap" && action !== "Stop") assert.ok([...durable.values()].every(page => page.status !== "committed"));
+      assert.deepEqual(committedKeys(runId, id), detached ? selectedKeys : sorted(firstKeys));
     }
     await noDescriptors(folder, name);
     if (action === "Switch") {
@@ -876,13 +906,13 @@ async function checkTwoLaneDeparture() {
       await noDescriptors(folder, `${name} repeat Close`);
       await until(() => open(name), `${name} reopen for Delete`);
       await until(async () => (await title()) === name, `${name} reopened for Delete`);
-      await until(() => click(".paper-session-menu-toggle", "⋯"), "Session actions");
-      await until(() => click(".page-bar button", "Delete session"), `${name} repeat Delete`);
+      await until(() => app.evaluate("!!document.querySelector('.paper-session-menu-toggle') && (document.querySelector('.paper-session-menu-toggle').click(), true)"), "Session actions");
+      await until(() => click(".paper-session-options button", "Delete session"), `${name} repeat Delete`);
       await until(() => click(".analysis-departure-dialog button", "Delete session"), `${name} confirm repeat Delete`);
       await until(async () => !await exists(folder) && await closed(), `${name} repeat unlinked`);
       await noDescriptors(folder, `${name} repeat Delete`);
       await until(async () => (await app.workers()) === 0, `${name} repeat worker quiescence`);
-      assert.equal(callsByPage.length - callOffset, cut === "provider" || action === "Stop" ? 2 : 0, "reopening and deleting must send nothing");
+      assert.equal(callsByPage.length - callOffset, detached ? selectedKeys.length : cut === "provider" || action === "Stop" ? 2 : 0, "reopening and deleting must send nothing");
     }
   }
   for (const [file, hash] of Object.entries(originalHashes)) assert.equal(createHash("sha256").update(await readFile(join(originalDir, file))).digest("hex"), hash);

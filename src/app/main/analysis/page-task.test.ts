@@ -17,7 +17,6 @@ import { AnalyzePageTask, initialPage, type PageTaskInput, type PageTaskDeps, ty
 import { createFakeModelCaller, type PageCallInput, type PageCallResult } from "./page-model-caller.js";
 import { __clearPageTaskDepsForTest, registerPageTaskDeps } from "./analysis-host.js";
 import type { RolePrompt } from "./role-prompt.js";
-import { parsePageRange } from "./page-range.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import type { PageObservation } from "@shared/analysis.js";
 
@@ -540,18 +539,6 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
     } finally {
       await fixture.close();
     }
-  });
-});
-
-describe("page ranges: pages outside the selection are never requested", () => {
-  it("parses and validates a range spec", () => {
-    expect(parsePageRange(null, 3)).toEqual({ ok: true, pages: [1, 2, 3] });
-    expect(parsePageRange("2-3", 3)).toEqual({ ok: true, pages: [2, 3] });
-    expect(parsePageRange(" 3 , 1-2 ", 3)).toEqual({ ok: true, pages: [1, 2, 3] });
-    expect(parsePageRange("", 3)).toMatchObject({ ok: false, code: "empty" });
-    expect(parsePageRange("4", 3)).toMatchObject({ ok: false, code: "out_of_range" });
-    expect(parsePageRange("3-1", 3)).toMatchObject({ ok: false, code: "malformed" });
-    expect(parsePageRange("1,,2", 3)).toMatchObject({ ok: false, code: "malformed" });
   });
 });
 

@@ -19,7 +19,6 @@
     "start": "node scripts/ensure-electron.mjs && electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.mobile.json --noEmit",
     "test": "vitest run",
-    "spike": "node scripts/spike-gate.mjs",
     "test:phase2": "node scripts/test-phase2.mjs",
     "fixtures": "node scripts/generate-pdf-fixtures.mjs",
     "build:mobile": "node scripts/copy-pdf-assets.mjs && node scripts/generate-mobile-resources.mjs && vite build --config vite.mobile.config.ts",

@@ -1,13 +1,12 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { normalizeReference, loadCorpusReferences, resolveCorpusReference, compareReference, evidenceDigest, scoreReferenceGrades } from "./qa-corpus-reference.mjs";
 import { fileURLToPath } from "node:url";
 
 const dir=fileURLToPath(new URL("../tmp/schema-qa/v3-campaign/continuation/ground-truth/",import.meta.url));
 // Synthetic inputs keep ordinary clean-checkout tests independent of the
 // ignored campaign artifacts. The corpus integration test uses the real files
-// when present and is explicitly skipped otherwise.
+// only on an explicit historical run.
 const inventory=n=>Array.from({length:n},(_,i)=>({page:i+1,kind:"synthetic"}));
 const syntheticLeaf=(id,questionPages,schemePages,max)=>({id,questionPages,schemePages,
   printedQuestionMax:max,printedSchemeMax:max,variants:[{kind:"correct",answer:"Synthetic answer "+id,expectedAward:max}]});
@@ -33,7 +32,7 @@ const cFor=(r,id)=>r.cases.find(c=>c.referenceId===id&&c.kind==="correct");
 const mFor=(r,id)=>r.mappings.find(m=>m.referenceId===id);
 const receipt=(c,award=c.expectedAward,max=c.expectedMax,overrides={})=>({caseId:c.caseId,unitId:c.unitId,runId:c.runId,evidenceSha256:c.evidenceSha256,
   savedAnswer:c.answer,revision:1,row:{unitId:c.unitId,revision:1,state:"committed",grade:{finalMarks:award,effectiveMaximum:max}},...overrides});
-test.skipIf(!existsSync(dir+"index.json"))("all five indexed source digests and exact denominators, empty extraction does not pass",async()=>{
+test.skipIf(process.env.YAPEXAM_HISTORY !== "1")("all five indexed source digests and exact denominators, empty extraction does not pass",async()=>{
   const refs=await loadCorpusReferences(dir);
   assert.equal(refs.size,5);
   const all=[...refs.values()];

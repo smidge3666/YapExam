@@ -65,7 +65,7 @@ await writeFile(join(sessionPath, "session.json"), JSON.stringify({
   pairing: "unknown", pairingNote: null,
 }));
 
-const electronArgs = ["out/main/index.mjs", `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`];
+const electronArgs = ["out/main/index.mjs", ...(process.env.YAPEXAM_TEST_HEADLESS === "1" ? ["--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1920,1080"] : []), `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`];
 if (noGpu) electronArgs.push("--disable-gpu", "--disable-software-rasterizer", "--use-gl=disabled", "--disable-gpu-compositing");
 const electron = spawn("node_modules/electron/dist/electron", electronArgs, {
   env: { ...process.env, NODE_ENV: "production" },
@@ -179,7 +179,7 @@ try {
   report.open = opened;
   if (withScheme) {
     report.scheme = await evaluate(`(async () => {
-      const button = [...document.querySelectorAll("button")].find((item) => item.textContent?.includes("Open marking scheme"));
+      const button = document.querySelector("#session-tab-scheme");
       button?.click();
       await new Promise((resolve) => setTimeout(resolve, 2500));
       await new Promise((resolve) => setTimeout(resolve, 600));

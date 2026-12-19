@@ -85,19 +85,20 @@ export class ProviderStore {
     }
     const now = new Date().toISOString();
     const previous = input.id ? this.#cache.get(input.id) : undefined;
+    // Match load() field order so the serialized Formatter route digest survives restart.
     const record: ProviderRecord = {
       kind: "api-compatible",
       id: providerId,
       label: input.label,
       baseUrl: input.baseUrl,
       hasKey: input.apiKey === null ? (previous?.hasKey ?? false) : input.apiKey.length > 0,
-      manualModelIds: [...new Set((input.manualModelIds ?? previous?.manualModelIds ?? []).map((id) => id.trim()).filter(Boolean))],
       thinkingLevelMap: { ...(input.thinkingLevelMap ?? previous?.thinkingLevelMap ?? {}) },
-      models: previous?.models ?? [],
-      modelConfigs: [...(input.modelConfigs ?? previous?.modelConfigs ?? [])],
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
       lastDiscovery: previous?.lastDiscovery ?? null,
+      models: previous?.models ?? [],
+      modelConfigs: [...(input.modelConfigs ?? previous?.modelConfigs ?? [])],
+      manualModelIds: [...new Set((input.manualModelIds ?? previous?.manualModelIds ?? []).map((id) => id.trim()).filter(Boolean))],
     };
 
     // Write the encrypted key before publishing metadata. If encryption fails,
