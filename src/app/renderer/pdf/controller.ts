@@ -384,8 +384,13 @@ export class PdfViewerController {
         if (node.dataset.review === "true") continue;
         const selected = node.dataset.unitId === unitId;
         node.setAttribute("aria-pressed", String(selected));
-        for (const button of node.parentElement?.querySelectorAll<HTMLButtonElement>(".pdf-overlay-disclosure:not(.pdf-scheme-menu)") ?? []) {
+        for (const button of node.parentElement?.querySelectorAll<HTMLButtonElement>(".pdf-overlay-disclosure") ?? []) {
           button.hidden = !selected;
+          if (!selected && button.classList.contains("pdf-scheme-menu")) {
+            button.setAttribute("aria-expanded", "false");
+            const actions = node.parentElement?.querySelector<HTMLElement>(".pdf-scheme-menu-action");
+            if (actions) actions.hidden = true;
+          }
         }
       }
     }
@@ -544,6 +549,8 @@ export class PdfViewerController {
         const menu = document.createElement("button");
         menu.type = "button";
         menu.className = "pdf-overlay-disclosure pdf-scheme-menu";
+        menu.dataset.disclosureKind = "scheme-menu";
+        menu.hidden = item.unitId !== this.#selectedUnitId;
         menu.style.left = `${(x + width) * record.viewportWidth}px`;
         menu.style.top = `${(y + height) * record.viewportHeight}px`;
         menu.textContent = "⋯";
@@ -586,6 +593,7 @@ export class PdfViewerController {
           control.addEventListener("blur", event => { if (!controls.some(candidate => candidate === event.relatedTarget)) close(); });
         }
         fragment.append(menu, actions);
+        if (focusedKind === "scheme-menu" && item.id === focusedId && !menu.hidden) restoreFocus = menu;
       }
       list.append(fragment);
     }

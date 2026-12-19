@@ -8,7 +8,7 @@ import type { AnswerAddress } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox, type FeedbackTarget } from "../pdf/controller.js";
-import { admitsStoredInk, boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
+import { admitsStoredInk, boxesByPage, overlayHiddenReason, primaryQuestionBoxes, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
 import type { RegionFraming } from "../pdf/region-framing.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { captureCoverThumb, drainCoverThumb } from "../pdf/cover-thumb-queue.js";
@@ -281,43 +281,50 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     const unitById = new Map(units.map(unit => [unit.unitId, unit]));
     const rows = new Map(gradeRows?.map(row => [row.unitId, row]));
     const index = boxesByPage(units, { runId, hidden, structure }, { rows: gradeRows ?? [], labels: strings["overlay.mark"] });
+    const primaryBoxes = primaryQuestionBoxes(index);
     for (const page of pages) {
       const boxes = index.get(page.pageNumber) ?? [];
-      const viewBoxes: ViewOverlayBox[] = boxes.map(box => box.reviewRegion ? {
-        id: box.id, unitId: "", box: box.box, reviewRegion: {fragmentId:box.reviewRegion.fragmentId, repairable:!!onReviewRepair && reviewRegionRepairable(structure, box.reviewRegion, units)},
-        label: currentAppLanguage() === "ms" ? "Kawasan perlu semakan" : "Region needs review",
-        section:"", warning:null, mark:null,
-      } : box.isAnswerSpace ? {
-        id:box.id, unitId:box.unitId, box:box.box, isAnswerSpace:true,
-        label:`${currentAppLanguage() === "ms" ? "Ruang jawapan" : "Answer space"} · ${unitById.get(box.unitId)?.printedUnitId ?? box.unitId}`,
-        section:"", warning:null, mark:null,
-      } : box.stimulusUnitIds ? {
-        id: box.id, unitId: box.unitId, box: box.box, stimulusUnitIds: box.stimulusUnitIds,
-        label: currentAppLanguage() === "ms" ? "Rangsangan dikongsi" : "Shared stimulus",
-        section: "", warning: null, mark: null,
-      } : ({
-        id: box.id,
-        unitId: box.unitId,
-        box: box.box,
-        label: box.marks ? `${strings["overlay.questionBoxNoMarks"](unitById.get(box.unitId)?.printedUnitId ?? box.unitId)}, ${allocationLine(box.marks, currentAppLanguage())}`
-          : overlayBoxLabel({ unitId: unitById.get(box.unitId)?.printedUnitId ?? box.unitId, marks: box.questionMarks, strings }),
-        manualLabel: unitById.get(box.unitId)?.manualQuestion ? (currentAppLanguage() === "ms" ? "Dipilih manual" : "Manually selected") : undefined,
-        section: box.sectionTag === "unspecified" ? strings["overlay.unspecifiedSection"] : box.sectionTag,
-        warning: overlayDriftTooltip(box, strings),
-        mark: box.mark,
-        gradeRevision: box.mark && (box.mark.kind !== "review" || reviewCode(undefined, rows.get(box.unitId))) ? rows.get(box.unitId)?.revision : undefined,
-        gradeIdentity: box.mark ? JSON.stringify([box.mark.kind, rows.get(box.unitId)]) : undefined,
-        feedbackLabel: box.mark ? GRADING_STRINGS[currentAppLanguage()].feedback(unitById.get(box.unitId)?.printedUnitId ?? box.unitId, box.mark.label) : undefined,
-        savedRevision: currentSaved?.address.unitId === box.unitId ? currentSaved.revision : undefined,
-        savedLabel: currentSaved?.address.unitId === box.unitId ? `${voice.unit(unitById.get(box.unitId)?.printedUnitId ?? box.unitId)}: ${voice.saved}` : undefined,
-        savedButtonText: currentSaved?.address.unitId === box.unitId ? voice.savedShort : undefined,
-        schemeMenuLabel: onSchemeRepair || onRemoveQuestion || onQuestionRepair ? schemeStrings(currentAppLanguage()).menu(unitById.get(box.unitId)?.printedUnitId ?? box.unitId) : undefined,
-        questionRepairLabel: onQuestionRepair ? (currentAppLanguage() === "ms" ? "Betulkan soalan" : "Fix question") : undefined,
-        questionRestoreLabel: onQuestionRestore && unitById.get(box.unitId)?.manualQuestion ? (unitById.get(box.unitId)?.manualQuestion?.originalUnitId ? (currentAppLanguage() === "ms" ? "Pulihkan soalan automatik" : "Restore automatic question") : (currentAppLanguage() === "ms" ? "Buang soalan manual" : "Remove manual question")) : undefined,
-        schemeRepairLabel: onSchemeRepair ? schemeStrings(currentAppLanguage()).open : undefined,
-        removeQuestionLabel: onRemoveQuestion && !unitById.get(box.unitId)?.manualQuestion ? (currentAppLanguage() === "ms" ? "Buang soalan" : "Remove question") : undefined,
-        practiceBookmark: practiceBookmark?.unitId === box.unitId ? {saved: practiceBookmark.saved, disabled: practiceBookmark.disabled, label: practiceBookmark.label} : undefined,
-      }));
+      const viewBoxes: ViewOverlayBox[] = boxes.map(box => {
+        if (box.reviewRegion) return {
+          id: box.id, unitId: "", box: box.box, reviewRegion: {fragmentId:box.reviewRegion.fragmentId, repairable:!!onReviewRepair && reviewRegionRepairable(structure, box.reviewRegion, units)},
+          label: currentAppLanguage() === "ms" ? "Kawasan perlu semakan" : "Region needs review",
+          section:"", warning:null, mark:null,
+        };
+        if (box.isAnswerSpace) return {
+          id:box.id, unitId:box.unitId, box:box.box, isAnswerSpace:true,
+          label:`${currentAppLanguage() === "ms" ? "Ruang jawapan" : "Answer space"} · ${unitById.get(box.unitId)?.printedUnitId ?? box.unitId}`,
+          section:"", warning:null, mark:null,
+        };
+        if (box.stimulusUnitIds) return {
+          id: box.id, unitId: box.unitId, box: box.box, stimulusUnitIds: box.stimulusUnitIds,
+          label: currentAppLanguage() === "ms" ? "Rangsangan dikongsi" : "Shared stimulus",
+          section: "", warning: null, mark: null,
+        };
+        const isPrimary = primaryBoxes.has(box);
+        return {
+          id: box.id,
+          unitId: box.unitId,
+          box: box.box,
+          label: box.marks ? `${strings["overlay.questionBoxNoMarks"](unitById.get(box.unitId)?.printedUnitId ?? box.unitId)}, ${allocationLine(box.marks, currentAppLanguage())}`
+            : overlayBoxLabel({ unitId: unitById.get(box.unitId)?.printedUnitId ?? box.unitId, marks: box.questionMarks, strings }),
+          manualLabel: unitById.get(box.unitId)?.manualQuestion ? (currentAppLanguage() === "ms" ? "Dipilih manual" : "Manually selected") : undefined,
+          section: box.sectionTag === "unspecified" ? strings["overlay.unspecifiedSection"] : box.sectionTag,
+          warning: overlayDriftTooltip(box, strings),
+          mark: box.mark,
+          gradeRevision: box.mark && (box.mark.kind !== "review" || reviewCode(undefined, rows.get(box.unitId))) ? rows.get(box.unitId)?.revision : undefined,
+          gradeIdentity: box.mark ? JSON.stringify([box.mark.kind, rows.get(box.unitId)]) : undefined,
+          feedbackLabel: box.mark ? GRADING_STRINGS[currentAppLanguage()].feedback(unitById.get(box.unitId)?.printedUnitId ?? box.unitId, box.mark.label) : undefined,
+          savedRevision: currentSaved?.address.unitId === box.unitId ? currentSaved.revision : undefined,
+          savedLabel: currentSaved?.address.unitId === box.unitId ? `${voice.unit(unitById.get(box.unitId)?.printedUnitId ?? box.unitId)}: ${voice.saved}` : undefined,
+          savedButtonText: currentSaved?.address.unitId === box.unitId ? voice.savedShort : undefined,
+          schemeMenuLabel: isPrimary && (onSchemeRepair || onRemoveQuestion || onQuestionRepair) ? schemeStrings(currentAppLanguage()).menu(unitById.get(box.unitId)?.printedUnitId ?? box.unitId) : undefined,
+          questionRepairLabel: onQuestionRepair ? (currentAppLanguage() === "ms" ? "Betulkan soalan" : "Fix question") : undefined,
+          questionRestoreLabel: onQuestionRestore && unitById.get(box.unitId)?.manualQuestion ? (unitById.get(box.unitId)?.manualQuestion?.originalUnitId ? (currentAppLanguage() === "ms" ? "Pulihkan soalan automatik" : "Restore automatic question") : (currentAppLanguage() === "ms" ? "Buang soalan manual" : "Remove manual question")) : undefined,
+          schemeRepairLabel: onSchemeRepair ? schemeStrings(currentAppLanguage()).open : undefined,
+          removeQuestionLabel: onRemoveQuestion && !unitById.get(box.unitId)?.manualQuestion ? (currentAppLanguage() === "ms" ? "Buang soalan" : "Remove question") : undefined,
+          practiceBookmark: isPrimary && practiceBookmark?.unitId === box.unitId ? {saved: practiceBookmark.saved, disabled: practiceBookmark.disabled, label: practiceBookmark.label} : undefined,
+        };
+      });
       controller.setOverlay(page.pageNumber, viewBoxes);
     }
   }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, structure, pages, currentSaved, voice, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
