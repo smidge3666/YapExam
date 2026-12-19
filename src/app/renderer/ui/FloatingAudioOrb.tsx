@@ -1,3 +1,4 @@
+import { playSound } from "./sound-effects.js";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { availableChoices, CHOICES, isChoice, type Choice, type ChoiceEvidence } from "@shared/gradable-unit.js";
 import { ChoiceGesture, choiceGesturePreview, choiceOrbOffset } from "./choice-gesture.js";
@@ -193,7 +194,12 @@ export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, na
   }, [cancel, pinned]);
   const act = (action: Choice | Direction) => {
     if (disabled || !ready() || document.querySelector('[aria-modal="true"], dialog[open], .app-shell[inert]')) return;
-    if (isChoice(action) ? choices.includes(action) && choose(action) : navigate(action) !== null) orbHaptic("tick");
+    if (isChoice(action)) {
+      if (choices.includes(action) && choose(action)) {
+        playSound(`choice${action}`);
+        orbHaptic("tick");
+      }
+    } else if (navigate(action) !== null) orbHaptic("tick");
   };
   const move = (event: React.PointerEvent<HTMLButtonElement>) => {
     const gesture = contact.current;
@@ -296,7 +302,10 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
     release: cancel => { if (controller.getSnapshot().active?.mode === "hold") void controller.stopStreaming(cancel ? "cancel" : "commit", "release"); },
     canReset: () => controller.isStreaming && latest.current.canReset(),
     reset: () => latest.current.reset(),
-    feedback: orbHaptic,
+    feedback: kind => {
+      if (kind === "warning") playSound("resetArm");
+      orbHaptic(kind);
+    },
     show: (held, armed, label) => {
       if (!held) clearPreview(dock.current);
       if (live.current) setGesture({ held, armed, label });

@@ -1,3 +1,5 @@
+import { playSound } from "./sound-effects.js";
+import { feedback } from "./study-feedback.js";
 import { createRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -246,10 +248,15 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   const questionPosition = targets.findIndex(target => target.unitId === selected?.unitId) + 1;
   const orbSelection = useRef(overlay?.selectedUnitId);
   useLayoutEffect(() => { orbSelection.current = overlay?.selectedUnitId; }, [overlay?.selectedUnitId, overlay?.runId]);
-  const selectTarget = (target: QuestionTarget) => {
+  const selectTarget = (target: QuestionTarget | undefined, direction: "previous" | "next") => {
+    if (!target) {
+      feedback("boundary", "boundary");
+      return false;
+    }
     let accepted = false;
     overlay?.onSelect?.(target.unitId, () => {
       accepted = true;
+      playSound(direction === "next" ? "stepNext" : "stepPrev");
       orbSelection.current = target.unitId;
       pendingReveal.current = { runId: overlay.runId, sourceHash: session.questionPdf?.sha256, unitId: target.unitId };
     });
@@ -258,12 +265,11 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   const navigateOrb = (direction: "previous" | "next") => {
     if (!navigationEnabled) return null;
     const target = adjacentQuestion(targets, orbSelection.current, direction);
-    if (!target) return null;
     let accepted = false;
     // Pointer moves can arrive before an ordinary continuous-event update commits.
     // Publish the accepted unit now so the next scrub sees the current selection.
-    flushSync(() => { accepted = selectTarget(target); });
-    if (!accepted) return null;
+    flushSync(() => { accepted = selectTarget(target, direction); });
+    if (!accepted || !target) return null;
     return overlay?.units.find(unit => unit.unitId === target.unitId)?.printedUnitId ?? target.unitId;
   };
   const writingTopOffset = () => {
@@ -356,7 +362,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
       const action = consumeQuestionShortcut(event, questionShortcuts);
       if (!action) return;
       const target = action === "previous" ? previous : next;
-      if (target && !event.repeat) selectTarget(target);
+      if (!event.repeat) selectTarget(target, action);
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
@@ -424,8 +430,8 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   const toggleWriting = () => { coverDrawing?.setEnabled(!writingEnabled); handwriting?.setEnabled(!writingEnabled); };
   const drawToggle = drawAllowed && <button type="button" className="write-mode pdf-draw-toggle" aria-label={drawLabel} title={drawLabel} aria-pressed={writingEnabled} disabled={!questionPagesLoaded} onClick={toggleWriting}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>;
   const actions = navigationEnabled && targets.length > 0 ? <div className="pdf-question-navigation" role="group" aria-label={ms ? "Navigasi soalan" : "Question navigation"}>
-    <button type="button" className="secondary-button pdf-nav-step" disabled={!previous} aria-keyshortcuts={mobile ? undefined : questionShortcuts.previous.length === 1 ? questionShortcuts.previous.toUpperCase() : questionShortcuts.previous} aria-label={ms ? "Soalan sebelumnya" : "Previous question"} title={(ms ? "Soalan sebelumnya" : "Previous question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.previous)})`)} onClick={() => previous && selectTarget(previous)}><ArrowUpIcon size={13} /></button>
-    <button type="button" className="secondary-button pdf-nav-step" disabled={!next} aria-keyshortcuts={mobile ? undefined : questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={(ms ? "Soalan seterusnya" : "Next question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.next)})`)} onClick={() => next && selectTarget(next)}><ArrowDownIcon size={13} /></button>
+    <button type="button" className="secondary-button pdf-nav-step" disabled={!previous} aria-keyshortcuts={mobile ? undefined : questionShortcuts.previous.length === 1 ? questionShortcuts.previous.toUpperCase() : questionShortcuts.previous} aria-label={ms ? "Soalan sebelumnya" : "Previous question"} title={(ms ? "Soalan sebelumnya" : "Previous question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.previous)})`)} onClick={() => selectTarget(previous, "previous")}><ArrowUpIcon size={13} /></button>
+    <button type="button" className="secondary-button pdf-nav-step" disabled={!next} aria-keyshortcuts={mobile ? undefined : questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={(ms ? "Soalan seterusnya" : "Next question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.next)})`)} onClick={() => selectTarget(next, "next")}><ArrowDownIcon size={13} /></button>
     <span className="pdf-question-position">{questionPosition || "–"}/{targets.length}</span>
   </div> : null;
   const contextActions = <>{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions
@@ -476,8 +482,8 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
       }}>
         {showSelectQuestion && <button type="button" onClick={reselect}>{ms ? "Pilih semula soalan" : "Reselect question"}</button>}
         {navigationEnabled && targets.length > 0 && <>
-          <button type="button" disabled={!previous} onClick={() => previous && selectTarget(previous)}>{ms ? "Soalan sebelumnya" : "Previous question"}</button>
-          <button type="button" disabled={!next} onClick={() => next && selectTarget(next)}>{ms ? "Soalan seterusnya" : "Next question"}</button>
+          <button type="button" disabled={!previous} onClick={() => selectTarget(previous, "previous")}>{ms ? "Soalan sebelumnya" : "Previous question"}</button>
+          <button type="button" disabled={!next} onClick={() => selectTarget(next, "next")}>{ms ? "Soalan seterusnya" : "Next question"}</button>
         </>}
         {contextActions}
       </div>}
