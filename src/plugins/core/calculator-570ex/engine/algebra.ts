@@ -1,7 +1,7 @@
 import Complex from "complex.js";
 import { determinant, inverse, Matrix } from "ml-matrix";
 import { parse, type Expr } from "./ast.js";
-import { evaluateExpr, type Angle, type Memory } from "./evaluator.js";
+import { calculateReal, evaluateExpr, type Angle, type Memory } from "./evaluator.js";
 import { fail, real } from "./rational.js";
 
 export const unit = (angle: Angle) => angle === "Deg" ? Math.PI / 180 : angle === "Grad" ? Math.PI / 200 : 1;
@@ -10,7 +10,7 @@ export function complexText(z: Complex, polar?: Angle) {
   const magnitude = z.abs(), tolerance = 1e-12 * magnitude;
   const re = Math.abs(z.re) <= tolerance ? 0 : z.re;
   const im = Math.abs(z.im) <= tolerance ? 0 : z.im;
-  if (polar) return numberText(magnitude) + "∠" + numberText(Math.atan2(im, re) / unit(polar));
+  if (polar) return numberText(magnitude) + "∠" + numberText(Math.atan2(im, re) / unit(polar)).replace(/^-/, "−");
   if (!im) return numberText(re);
   const coefficient = numberText(Math.abs(im));
   return (re ? numberText(re) : "") + (im < 0 ? "−" : re ? "+" : "") +
@@ -24,11 +24,14 @@ export function complex(input: string, angle: Angle, memory: Memory, ans?: Compl
       if (expr.text === "Ans" && ans) return ans;
       return new Complex(evaluateExpr(expr, angle, memory).value);
     }
-    const { args, name } = expr;
-    if (!args.length) fail("Syntax");
-    const a = visit(args[0]!);
+    const z = operation(expr.name, expr.args.map(visit));
+    // A signed zero from negation or conjugation selects the opposite branch of atan2.
+    return new Complex(real(z.re).value + 0, real(z.im).value + 0);
+  }
+  function operation(name: string, args: Complex[]): Complex {
+    const a = args[0]!;
     if (args.length === 2) {
-      const b = visit(args[1]!);
+      const b = args[1]!;
       switch (name) {
         case "+": return a.add(b);
         case "-": return a.sub(b);
@@ -52,20 +55,22 @@ export function complex(input: string, angle: Angle, memory: Memory, ans?: Compl
         case "⁻¹": return a.inverse();
         case "sqrt": case "√": return a.sqrt();
         case "ln": return a.log();
-        case "arg": return new Complex(a.arg() / unit(angle));
+        case "arg":
+          if (!a.re && !a.im) fail();
+          return new Complex(a.arg() / unit(angle));
         case "conj": return a.conjugate();
         case "real": return new Complex(a.re);
         case "imag": return new Complex(a.im);
         case "Abs": return new Complex(a.abs());
-        case "sin": case "cos": case "tan": return a.mul(unit(angle))[name]();
+        case "sin": case "cos": case "tan":
+          if (a.im) return a.mul(unit(angle))[name]();
+          break;
       }
     }
-    return fail("Syntax");
+    if (args.some(z => z.im !== 0)) fail();
+    return new Complex(calculateReal(name, args.map(z => real(z.re)), angle).value);
   }
-  const result = visit(parse(input));
-  real(result.re);
-  real(result.im);
-  return result;
+  return visit(parse(input));
 }
 
 export const bases = { DEC: 10, HEX: 16, BIN: 2, OCT: 8 };
@@ -162,6 +167,11 @@ export function linear(input: string, variables: Map<string, Matrix>, vector: bo
           if (!normA || !normB) fail();
           return Math.acos(Math.min(1, Math.max(-1, a.dot(b) / normA / normB))) / unit(angle);
         }
+      }
+      if (name === "^" && a instanceof Matrix && typeof b === "number") {
+        if (vector || a.rows !== a.columns) fail("Dimension");
+        if (!Number.isInteger(b) || Math.abs(b) > 1024) fail();
+        return (b < 0 ? inverse(a) : a).mpow(Math.abs(b));
       }
       if (name === "*" && typeof a === "number" && b instanceof Matrix) return Matrix.mul(b, a);
       if (a instanceof Matrix && typeof b === "number" && (name === "*" || name === "/")) return Matrix.mul(a, name === "*" ? b : 1 / b);

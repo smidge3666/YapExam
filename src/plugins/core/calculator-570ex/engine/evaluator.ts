@@ -42,7 +42,7 @@ function trig(name: string, x: number, angle: Angle): Value {
   return real(result);
 }
 
-function calculate(name: string, values: Value[], angle: Angle): Value {
+export function calculateReal(name: string, values: Value[], angle: Angle): Value {
   const a = values[0]!, b = values[1]!;
   const x = a?.value, y = b?.value;
   if (name === "Ran#") return values.length ? fail("Argument") : rational(BigInt(Math.floor(Math.random() * 1000)), 1000n);
@@ -120,7 +120,7 @@ export function evaluateExpr(tree: Expr, angle: Angle, memory: Memory): Value {
         for (let i = a; i <= b; i++) total = add(total, visit(args[0]!, i));
         return total;
       }
-      return calculate(name, args.map(arg => visit(arg, x)), angle);
+      return calculateReal(name, args.map(arg => visit(arg, x)), angle);
     }
     if (expr.text === "x" && x !== undefined) return real(x);
     if (expr.text === "π") return rational(1n, 1n, "π");

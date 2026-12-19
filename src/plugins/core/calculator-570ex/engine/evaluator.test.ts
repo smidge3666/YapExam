@@ -66,3 +66,12 @@ it("walks nested template fields, deletes, clears and replays", () => {
   editor.replay(history, -1);
   expect(editor.tree).toEqual([]);
 });
+
+it("uses the reduced numerator sign parity for odd-denominator powers of negative numbers", () => {
+  expect(format(evaluate("(-8)^(1/3)"))).toBe("-2");
+  expect(format(evaluate("(-8)^(2/3)"))).toBe("4");
+  expect(format(evaluate("(-8)^(-2/6)"))).toBe("-0.5");
+  expect(format(evaluate("(-32)^0.2"))).toBe("-2");
+  expect(() => evaluate("(-8)^(1/4)")).toThrow("Math ERROR");
+  expect(() => evaluate("(-8)^π")).toThrow("Math ERROR");
+});

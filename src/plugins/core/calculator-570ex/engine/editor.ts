@@ -95,9 +95,10 @@ export class Editor {
     const fields: Row[] = Array.from({ length: arity[kind] }, () => []);
     // Wrap the preceding operand when the fraction key follows a number.
     let start = offset;
-    if (kind === "fraction") {
+    if (kind === "fraction" || kind === "mixed") {
       while (start > 0 && typeof row[start - 1] === "string" && /^[0-9.]$/.test(String(row[start - 1]))) start--;
-      if (start === offset && start && (typeof row[start - 1] !== "string" || /^(Ans|π|[A-FMxy])$/.test(String(row[start - 1])))) start--;
+      if (kind === "mixed" && row.slice(start, offset).includes(".")) start = offset;
+      if (kind === "fraction" && start === offset && start && (typeof row[start - 1] !== "string" || /^(Ans|π|[A-FMxy])$/.test(String(row[start - 1])))) start--;
       fields[0] = row.splice(start, offset - start);
     }
     row.splice(start, 0, { kind, fields });

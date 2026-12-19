@@ -8,6 +8,7 @@ import { evaluate, remember, type Memory } from "./engine/evaluator.js";
 import { fail, real } from "./engine/rational.js";
 import { letters, sheetValues } from "./engine/sheet.js";
 import { distribution, distributions, parameters, regression, statistics, statisticsTypes } from "./engine/statistics.js";
+import { hyperbolic } from "./ui/keypad.js";
 import type { Preferences } from "./ui/setup.js";
 
 export const modes = ["Calculate", "Complex", "Base-N", "Matrix", "Vector", "Statistics", "Distribution",
@@ -161,8 +162,10 @@ export class ModeSession {
       if (i < 2) this.define(i === 1);
       else if (editing) this.work();
       else {
+        const key = [...names, ...commands][i-2]!;
         if (previous) this.work();
-        this.insert([...names, ...commands][i-2]!);
+        if (key === "•" && previous?.kind === "grid" && previous.readOnly && previous.title === "VctAns") this.insert(previous.title);
+        this.insert(key);
       }
     }, 1, editing ? 4 : 6);
   }
@@ -272,9 +275,13 @@ export class ModeSession {
       case "Statistics": this.statsOptions(); break;
       case "Base-N": commands(["and","or","xor","xnor","Not","Neg"], ["and","or","xor","xnor","not","(−)"]); break;
       case "Complex":
-        this.choices("OPTN", ["Argument", "Conjugate", "Real Part", "Imaginary Part", "▸r∠θ", "▸a+bi"], i => {
+        this.choices("OPTN", ["Argument", "Conjugate", "Real Part", "Imaginary Part", "▸r∠θ", "▸a+bi", "Hyperbolic Func"], i => {
           this.page = previous;
           if (i < 4) this.insert(["arg","conj","real","imag"][i]!);
+          else if (i === 6) this.choices("Hyperbolic Func", hyperbolic, j => {
+            this.page = previous;
+            this.insert(hyperbolic[j]!);
+          });
           else {
             this.polar = i === 4;
             if (this.output && this.complexAns) this.output = complexText(this.complexAns, this.polar ? this.prefs.angle : undefined);
@@ -314,7 +321,7 @@ export class ModeSession {
   private insert(key: string) {
     if (this.output) {
       this.editor.reset();
-      if (["+", "−", "×", "÷", "x²", "x³", "x^□", "x⁻¹", "and", "or", "xor", "xnor"].includes(key)) this.editor.input("Ans");
+      if (["+", "−", "×", "÷", "x²", "x³", "x^□", "x⁻¹", "∠", "%", "!", "and", "or", "xor", "xnor"].includes(key)) this.editor.input("Ans");
       this.output = "";
     }
     enter(this.editor, key);
@@ -325,7 +332,7 @@ export class ModeSession {
       else p.col = Math.max(0, Math.min(p.headers.length-1, p.col + arrows[key]!));
     } else if (p.readOnly) {
       if (confirm(key)) p.back();
-      else if (p.title === this.prefix + "Ans" && ["+", "−", "×", "÷", "x²", "x³", "x⁻¹"].includes(key)) {
+      else if (p.title === this.prefix + "Ans" && ["+", "−", "×", "÷", "x²", "x³", "x⁻¹", "x^□"].includes(key)) {
         this.work();
         this.insert(p.title);
         this.insert(key);
@@ -342,7 +349,8 @@ export class ModeSession {
         if (this.variables.has(p.title)) this.variables.set(p.title, new Matrix(p.cells.map(row => row.map(Number))));
       }
     } else if (confirm(key)) {
-      if (!source && p.finish) { p.finish(); return; }
+      const last = p.row === p.cells.length - 1 && p.col === p.headers.length - 1;
+      if (!source && p.finish && (p.down || last)) { p.finish(); return true; }
       if (source) {
         if (p.raw) {
           p.raw[p.row]![p.col] = source;
@@ -361,6 +369,7 @@ export class ModeSession {
   }
 
   press(key: string) {
+    if (key === "S⇔D") return;
     const p = this.page, source = calculationText(this.editor.tree);
     if (key === "AC" || key === "ON") {
       if (!source && p?.kind === "fields" && this.mode === "Ratio") {
@@ -411,7 +420,7 @@ export class ModeSession {
       }
     }
     if (key === "equalsSign" && this.mode === "Spreadsheet") { this.insert("="); return; }
-    if (["equalsSign","M+","M−","STO","RCL","S⇔D","ENG","←ENG","SOLVE","CALC","FACT","Pol","Rec"].includes(key)) fail("Argument");
+    if (["equalsSign","M+","M−","STO","RCL","ENG","←ENG","SOLVE","CALC","FACT","Pol","Rec"].includes(key)) fail("Argument");
     if (confirm(key)) {
       if (p?.kind === "function") p.finish(this.editor.tree);
       else if (source) this.calculate(source);
@@ -426,7 +435,7 @@ export class ModeSession {
         this.editor.reset();
       }
     } else {
-      if (this.mode === "Base-N" && !/^(?:[0-9A-F()+−×÷]|Ans)$/.test(key)) fail("Syntax");
+      if (this.mode === "Base-N" && !/^(?:[0-9A-F()+−×÷]|\(−\)|Ans)$/.test(key)) fail("Syntax");
       this.insert(key);
     }
   }

@@ -59,10 +59,14 @@ function setupScreen(calc: Calculator, setup: Setup) {
   return screen;
 }
 
-export function calculatorKey(event: KeyboardEvent) {
+export function calculatorKey(event: KeyboardEvent, calc?: Calculator) {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
   if ((event.key === "Enter" || event.key === " ") && event.target !== event.currentTarget &&
       (event.target as Element)?.closest("button")) return;
+  if (calc?.menu) return event.key === "Escape" ? "History" : undefined;
+  if (event.key === "e" && calc?.session?.base !== "HEX" && calc?.mode !== "Spreadsheet") return "e";
+  if (event.key === "=" && calc?.mode === "Spreadsheet" && calc.session?.page?.kind === "grid" &&
+      !calc.editor.tree.length && !calc.setup && calc.menuIndex === undefined) return "equalsSign";
   if (/^[a-fA-F]$/.test(event.key)) return event.key.toUpperCase();
   if (/^[ixy:]$/.test(event.key)) return event.key;
   return keyboard[event.key] ?? (/^[0-9+().,%!=]$/.test(event.key) ? event.key : undefined);
@@ -143,7 +147,7 @@ export function mountCalculator(calc: Calculator): Mount {
     el.append(root);
 
     root.onkeydown = event => {
-      const action = calculatorKey(event);
+      const action = calculatorKey(event, calc);
       if (!action) return;
       event.preventDefault();
       event.stopPropagation();
@@ -167,8 +171,19 @@ export function mountCalculator(calc: Calculator): Mount {
       menu.hidden = !calc.menu;
       fn.inert = num.inert = !!calc.menu;
       menu.replaceChildren();
+      if (calc.menu === "History") {
+        const title = element("div", "ex-options");
+        title.append(element("strong", "", calc.menu), button("Close", () => calc.press([calc.menu])));
+        menu.append(title);
+        if (!calc.history.length) menu.append(element("small", "", "No calculations yet."));
+        for (const entry of calc.history) {
+          const item = button("", () => calc.recall(entry.tree), "ex-history");
+          item.append(expression(entry.tree), " = " + entry.result);
+          menu.append(item);
+        }
+      }
       lcd.querySelector(".ex-screen, .ex-mode-screen")?.remove();
-      if (!calc.setup && !calc.menu && (calc.menuIndex !== undefined || calc.session?.page)) {
+      if (!calc.setup && (calc.menuIndex !== undefined || calc.session?.page)) {
         status.hidden = input.hidden = output.hidden = true;
         const screen = calc.menuIndex !== undefined ? menuScreen(calc) : modeScreen(calc, calc.session!);
         lcd.append(screen);
@@ -212,17 +227,6 @@ export function mountCalculator(calc: Calculator): Mount {
         const rect = caret.getBoundingClientRect(), box = input.getBoundingClientRect();
         if (rect.right > box.right || rect.left < box.left) input.scrollLeft += rect.left - box.left - box.width / 2;
         if (rect.bottom > box.bottom || rect.top < box.top) input.scrollTop += rect.top - box.top - box.height / 2;
-      }
-      if (calc.menu === "History") {
-        const title = element("div", "ex-options");
-        title.append(element("strong", "", calc.menu), button("Close", () => calc.press([calc.menu])));
-        menu.append(title);
-        if (!calc.history.length) menu.append(element("small", "", "No calculations yet."));
-        for (const entry of calc.history) {
-          const item = button("", () => calc.recall(entry.tree), "ex-history");
-          item.append(expression(entry.tree), " = " + entry.result);
-          menu.append(item);
-        }
       }
     });
     return () => { dispose(); root.remove(); };
