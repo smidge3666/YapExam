@@ -270,7 +270,7 @@ export class ModeSession {
     switch (this.mode) {
       case "Matrix": case "Vector": this.matrixOptions(); break;
       case "Statistics": this.statsOptions(); break;
-      case "Base-N": commands(["and","or","xor","xnor","Not","Neg"], ["and","or","xor","xnor","not","−"]); break;
+      case "Base-N": commands(["and","or","xor","xnor","Not","Neg"], ["and","or","xor","xnor","not","(−)"]); break;
       case "Complex":
         this.choices("OPTN", ["Argument", "Conjugate", "Real Part", "Imaginary Part", "▸r∠θ", "▸a+bi"], i => {
           this.page = previous;

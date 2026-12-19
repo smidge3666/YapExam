@@ -4,7 +4,7 @@ export type Expr = { type: "atom"; text: string } | { type: "operation"; name: s
 const operation = (name: string, ...args: Expr[]): Expr => ({ type: "operation", name, args });
 const atom = (text: string): Expr => ({ type: "atom", text });
 const operators = new Map(Object.entries({ "∠": 3, "•": 2, and: 0.7, or: 0.5, xor: 0.5, xnor: 0.5, "+": 1, "-": 1, "*": 2, "/": 2, nCr: 3, nPr: 3, "^": 6, "ⁿ√": 6 }));
-const token = /(?:\d+\.?\d*|\.\d+)|(?:Mat|Vct)(?:Ans|[A-D])|xnor|xor|RanInt#|Ran#|PreAns|Ans|nCr|nPr|Abs|[A-FMxye]|[a-z]+|⁻¹|ⁿ√|[∠•π√∛()+*/^!²³%,°′″-]/y;
+const token = /(?:\d+\.?\d*|\.\d+)|(?:Mat|Vct)(?:Ans|[A-D])|xnor|xor|RanInt#|Ran#|PreAns|Ans|nCr|nPr|Abs|integral|identity|imag|[A-FMxyei]|[a-z]+|⁻¹|ⁿ√|[∠•π√∛()+*/^!²³%,°′″-]/y;
 
 /** Pratt parser. Prefix minus binds below powers, juxtaposition above division. */
 export function parse(input: string): Expr {

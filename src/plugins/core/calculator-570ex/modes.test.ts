@@ -76,6 +76,41 @@ it("calculates complex products, argument, conjugate and polar output", () => {
   expect(calc.text).toBe("2∠45");
 });
 
+it.each([
+  ["1+i√3", ["1","+","ENG","√","3"], "1+1.732050808i"],
+  ["i sin(30)", ["ENG","sin","3","0",")"], "0.5i"],
+  ["i ln(2)", ["ENG","ln","2",")"], "0.6931471806i"],
+  ["ii", ["ENG","ENG"], "-1"],
+  ["ie", ["ENG","ALPHA","×10ˣ"], "2.718281828i"],
+  ["ix", ["ENG","x"], "2i"],
+  ["imag(i)", ["OPTN","4","ENG",")"], "1"],
+  ["i^2", ["ENG","x^□","2"], "-1"],
+  ["i^3", ["ENG","x^□","3"], "−i"],
+  ["(1+i)^4", ["(","1","+","ENG",")","x^□","4"], "-4"],
+  ["rounded unit coefficient", [..."1.0000000001","ENG"], "i"],
+])("evaluates and formats %s in Complex mode", (_, keys, expected) => {
+  const { calc, press } = keypad();
+  calc.memory.x = { value: 2 };
+  press("MENU","2",...keys,"=");
+  expect(calc.text).toBe(expected);
+});
+
+it("displays negative real powers on the positive 180° polar axis", () => {
+  const { calc, press } = keypad();
+  press("MENU","2","ENG","x^□","2","=","OPTN","▼","1");
+  expect(calc.text).toBe("1∠180");
+  press("AC","SHIFT","ln","ENG","SHIFT","×10ˣ","=");
+  expect(calc.text).toBe("1∠180");
+  press("AC","SHIFT","ln","(−)","ENG","SHIFT","×10ˣ","=");
+  expect(calc.text).toBe("1∠180");
+});
+
+it("starts a new unary negation after a Base-N result", () => {
+  const { calc, press } = keypad();
+  press("MENU","3","5","=","OPTN","▼","2","3","=");
+  expect(calc.text).toBe("-3");
+});
+
 it("uses all four blue base keys, applies 32-bit limits and reads A–F directly", () => {
   const {calc,press} = keypad();
   press("MENU","3","x^□","tan","tan","=","x²");
@@ -98,6 +133,36 @@ it("defines two matrices, multiplies via OPTN, and takes a determinant", () => {
   expect(calc.session?.page).toMatchObject({title:"MatAns",cells:[["3","0"],["1","1"]]});
   press("AC","OPTN","▼","2","OPTN","3",")","=");
   expect(calc.text).toBe("1");
+});
+
+it("preserves a matrix under unary plus and recognizes identity", () => {
+  const { calc, press } = keypad();
+  press("MENU","4","1","1","2","3","=","4","=","AC","+","OPTN","3","=");
+  expect(calc.session?.page).toMatchObject({title:"MatAns", cells:[["3","4"]]});
+  press("AC","OPTN","▼","4","2",")","=");
+  expect(calc.session?.page).toMatchObject({title:"MatAns", cells:[["1","0"],["0","1"]]});
+});
+
+it.each(["4","5"])("binds x locally in calculus templates in MENU %s", mode => {
+  const { calc, press } = keypad();
+  press("x","CALC","7","=","MENU",mode,"AC","∫","x","▶","0","▶","2","=");
+  expect(calc.text).toBe("2");
+  press("SHIFT","x","x","▶","1","▶","3","=");
+  expect(calc.text).toBe("6");
+  press("SHIFT","∫","x","x²","▶","2","=");
+  expect(calc.text).toBe("4");
+  expect(calc.memory.x?.value).toBe(7);
+});
+
+it("reports a Math ERROR for zero vector normalization and angles in arithmetic", () => {
+  const { calc, press } = keypad();
+  press("MENU","5","1","2","OPTN","1","2","2","1","=","AC");
+  press("OPTN","▼","4","OPTN","3",")");
+  calc.press(["="]);
+  expect(calc.status).toBe("Math ERROR");
+  press("AC","OPTN","▼","3","OPTN","3","SHIFT",")","OPTN","4",")","+","1");
+  calc.press(["="]);
+  expect(calc.status).toBe("Math ERROR");
 });
 
 it("uses vector variables in dot and cross products", () => {
@@ -140,6 +205,14 @@ it("recalculates sheet formulas, detects cycles and recovers after edits", () =>
   expect(calc.text).toBe("ERROR");
   press("▲","5","=","▼");
   expect(calc.text).toBe("17");
+});
+
+it("enters a degree symbol in a Table expression", () => {
+  const { calc, press } = keypad();
+  press("MENU","9","sin","3","0","° ′ ″",")");
+  expect(calc.text).toBe("sin(30°)");
+  press("=","=","=","=","=","▶");
+  expect(calc.text).toBe("0.5");
 });
 
 it("makes a two-function table, accepting default range values", () => {

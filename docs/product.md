@@ -59,14 +59,14 @@ Press **MENU** for the twelve modes. Tap an icon, press its number or letter, or
 | Key | Mode | How to use it |
 | --- | --- | --- |
 | 1 | Calculate | Use **∫** for a definite integral, **SHIFT → ∫** for a numerical derivative at a point, or **SHIFT → x** for a finite sum. Enter the expression first, then use **▶** to enter the point or the lower and upper bounds. You can also tap the fields. |
-| 2 | Complex | **ENG** enters i. **SHIFT → ENG** enters ∠. Use **OPTN** for argument, conjugate, real and imaginary parts or polar and rectangular output. |
-| 3 | Base-N | Use the blue DEC, HEX, BIN and OCT legends to select the input base or convert a result. Enter A–F directly. **OPTN** offers logical operations. |
+| 2 | Complex | **ENG** enters i. For i√3, press **ENG → √ → 3 → =**. **SHIFT → ENG** enters ∠. Use **OPTN** for argument, conjugate, real and imaginary parts or polar and rectangular output. |
+| 3 | Base-N | Use the blue DEC, HEX, BIN and OCT legends to select the input base or convert a result. Enter A–F directly. **OPTN** offers logical operations. **OPTN → ▼ → 2** starts a new negation even after a result. |
 | 4 | Matrix | Choose MatA–MatD, rows and columns (up to 4 × 4). Press **=** after each element and **AC** for calculation. **OPTN** defines, edits and inserts matrices and includes determinant, transpose and identity. |
 | 5 | Vector | Define VctA–VctD with two or three components. Use **×** for a cross product and **OPTN** for dot product, angle, unit vector and magnitude. |
 | 6 | Statistics | Select one variable or a regression model. Fill columns with **=**, using the arrows or tapping to move between cells. From the editor, **OPTN → 3** shows statistics and **OPTN → 4** shows a regression for paired data. |
 | 7 | Distribution | Choose a normal, inverse normal, binomial or Poisson calculation. **▼** shows the second page. Binomial and Poisson accept a list or a single value. Single results update **Ans**. |
 | 8 | Spreadsheet | Enter values in A1–E45. Use **ALPHA → CALC** for =, **ALPHA** with a letter for cell references and **ALPHA → ∫** for a range separator. **OPTN** includes Min, Max, Mean and Sum. |
-| 9 | Table | Enter f(x) and optionally g(x). Press **=** to skip g(x). Accept or change Start, End and Step, then press **=** to generate the table. |
+| 9 | Table | Enter f(x) and optionally g(x). Use **° ′ ″** for degrees in expressions such as sin(30°). Press **=** to skip g(x). Accept or change Start, End and Step, then press **=** to generate the table. |
 | A | Equation/Func | Choose a system of 2–4 equations or a degree 2–4 polynomial. Enter coefficients beside the variables with **=**, then press **=** again to solve. Use **▼** to step through roots and, for quadratics, the vertex. **AC** returns to the coefficients. |
 | B | Inequality | Choose a degree from 2 to 4, select the inequality sign and enter coefficients as above. |
 | C | Ratio | Choose the position of X. Enter each known term with **=** and press **=** again to solve. **AC** in the editor resets the terms to one. |

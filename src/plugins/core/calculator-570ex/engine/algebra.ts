@@ -7,11 +7,14 @@ import { fail, real } from "./rational.js";
 export const unit = (angle: Angle) => angle === "Deg" ? Math.PI / 180 : angle === "Grad" ? Math.PI / 200 : 1;
 export function numberText(n: number) { return String(Number(real(n).value.toPrecision(10))); }
 export function complexText(z: Complex, polar?: Angle) {
-  if (polar) return numberText(z.abs()) + "∠" + numberText(z.arg() / unit(polar));
-  const { re, im } = z;
+  const magnitude = z.abs(), tolerance = 1e-12 * magnitude;
+  const re = Math.abs(z.re) <= tolerance ? 0 : z.re;
+  const im = Math.abs(z.im) <= tolerance ? 0 : z.im;
+  if (polar) return numberText(magnitude) + "∠" + numberText(Math.atan2(im, re) / unit(polar));
   if (!im) return numberText(re);
+  const coefficient = numberText(Math.abs(im));
   return (re ? numberText(re) : "") + (im < 0 ? "−" : re ? "+" : "") +
-    (Math.abs(im) === 1 ? "" : numberText(Math.abs(im))) + "i";
+    (coefficient === "1" ? "" : coefficient) + "i";
 }
 
 export function complex(input: string, angle: Angle, memory: Memory, ans?: Complex) {
@@ -123,14 +126,21 @@ export function linear(input: string, variables: Map<string, Matrix>, vector: bo
       return evaluateExpr(expr, angle, memory).value;
     }
     const { name, args } = expr;
+    // Keep x unbound until the scalar evaluator samples the expression.
+    if (name === "integral" || name === "sum" || name === "diff") return evaluateExpr(expr, angle, memory).value;
     const parts = args.map(visit);
     const a = parts[0], b = parts[1];
     if (parts.length === 1) {
       if (typeof a === "number" && name === "identity" && Number.isInteger(a) && a >= 1 && a <= 4) return Matrix.eye(a);
       if (a instanceof Matrix) {
+        if (name === "positive") return a;
         if (name === "negate") return Matrix.mul(a, -1);
         if (name === "Abs") return a.norm();
-        if (name === "unit" && a.norm()) return Matrix.mul(a, 1 / a.norm());
+        if (name === "unit") {
+          const norm = a.norm();
+          if (!norm) fail();
+          return Matrix.mul(a, 1 / norm);
+        }
         if (name === "trn") return a.transpose();
         if (a.rows !== a.columns) fail("Dimension");
         if (name === "det") return determinant(a);
@@ -147,7 +157,11 @@ export function linear(input: string, variables: Map<string, Matrix>, vector: bo
         if (name === "-") return Matrix.sub(a, b);
         if (name === "*" && vector) return cross(a, b);
         if (name === "•") return a.dot(b);
-        if (name === "angle") return Math.acos(Math.min(1, Math.max(-1, a.dot(b) / a.norm() / b.norm()))) / unit(angle);
+        if (name === "angle") {
+          const normA = a.norm(), normB = b.norm();
+          if (!normA || !normB) fail();
+          return Math.acos(Math.min(1, Math.max(-1, a.dot(b) / normA / normB))) / unit(angle);
+        }
       }
       if (name === "*" && typeof a === "number" && b instanceof Matrix) return Matrix.mul(b, a);
       if (a instanceof Matrix && typeof b === "number" && (name === "*" || name === "/")) return Matrix.mul(a, name === "*" ? b : 1 / b);
