@@ -224,7 +224,7 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
     const s = await open(paperName + " scheme", ".scheme-pane", schemePages, () => evaluate("document.querySelector('.paper-scheme-toggle, .pdf-pane-actions button').click()"));
     if (!baseline) {
       assert.deepEqual(await questionGeometry(), beforeScheme, "overlay must not resize or reposition question paper");
-      assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).position === 'absolute' && !!document.querySelector('.scheme-pane[data-open=true] .pdf-toolbar .paper-scheme-close') && !document.querySelector('.scheme-panel-navigation')"), true);
+      assert.equal(await evaluate("!!document.querySelector('#paper-controls > #paper-scheme[role=tabpanel]') && !!document.querySelector('.scheme-pane[data-open=true] .pdf-toolbar .paper-scheme-close') && !document.querySelector('.scheme-panel-navigation')"), true);
     }
     if (!baseline) {
       for (const [width,height] of [[800,600],[1024,540],[1440,900],[1920,1080]]) {
@@ -308,12 +308,12 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
     if (!baseline) {
       await eventually(() => evaluate(`document.querySelectorAll('.page-map-slot').length === 2 && document.querySelectorAll('.page-map-cell').length === ${questionPages + schemePages}`), "physical page map for both PDFs");
       assert.equal(await evaluate("document.querySelectorAll('.page-map-cell[data-status=pending]').length"), questionPages + schemePages, "unanalysed pages must not be falsely marked scanned");
-      assert.equal(await evaluate("Array.from(document.querySelectorAll('.page-map-cell')).every(c => !c.textContent.trim() && c.title && c.getAttribute('aria-label') && c.clientWidth <= 14) && !!document.querySelector('.page-map-legend')"), true, "small, unnumbered tiles with tooltips and a status legend");
+      assert.equal(await evaluate("Array.from(document.querySelectorAll('.page-map-cell')).every(c => !c.textContent.trim() && c.title && c.getAttribute('aria-label') && c.clientWidth <= 14) && !document.querySelector('.page-map-legend')"), true, "small, unnumbered tiles with individual status tooltips");
       // The inspector and scheme now share one overlay area. Configure the
       // filter with the inspector active, then reopen the scheme to verify it.
-      await evaluate("document.querySelector('.paper-controls-toggle').click()");
+      await evaluate("document.querySelector('#session-tab-analysis').click()");
       await eventually(() => evaluate("!document.querySelector('.scheme-pane') && !document.querySelector('#paper-controls').inert"), "return to paper controls");
-      await evaluate("document.querySelector('.pdf-filter-disclosure summary').click()");
+      assert.equal(await evaluate("document.querySelector('.pdf-filter-disclosure').open"), true);
       await eventually(() => evaluate("!!document.querySelector('.agent-log-panel')"), "shared log mounted");
       await evaluate(`(() => {
         const filter = document.querySelector('.pdf-filter-disclosure'), log = document.querySelector('.agent-log-panel');
@@ -326,12 +326,12 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
         assert.equal(await evaluate(`(() => {
           const filter = document.querySelector('.pdf-filter-disclosure'), log = document.querySelector('.agent-log-panel');
           return filter === window.viewerProbe.disclosures.filter && log === window.viewerProbe.disclosures.log &&
-            filter.open && log.open && document.querySelectorAll('.pdf-filter-disclosure').length === 1 &&
+            filter.checkVisibility() === ${tab === "analysis"} && filter.open && log.open && document.querySelectorAll('.pdf-filter-disclosure').length === 1 &&
             document.querySelectorAll('.agent-log-panel').length === 1 && document.querySelectorAll('.analysis-page-map').length === ${tab === "analysis" ? 1 : 0};
         })()`), true, "shared disclosures stay mounted and expanded across tabs");
       }
       await evaluate("document.querySelector('.agent-log-panel summary').click(); delete window.viewerProbe.disclosures");
-      console.log("PASS shared filter and agent log retain disclosure state across Analysis/Grading");
+      console.log("PASS Analysis-only filter and shared agent log retain disclosure state across tabs");
       await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
       await eventually(() => evaluate("Array.from(document.querySelectorAll('.question-pane canvas')).length > 0 && Array.from(document.querySelectorAll('.question-pane canvas')).every(c => getComputedStyle(c).filter.includes('invert(1)'))"), "question inversion");
       await evaluate(`(() => { const range = [...document.querySelectorAll('.pdf-display-filter input[type=range]')].at(-1);
@@ -339,7 +339,7 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
         range.dispatchEvent(new Event('input',{bubbles:true})); range.dispatchEvent(new Event('change',{bubbles:true})); })()`);
       await evaluate("document.querySelector('.paper-scheme-toggle').click()");
       await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas') && Array.from(document.querySelectorAll('.pdf-viewer canvas')).every(c => getComputedStyle(c).filter.includes('invert(1)') && getComputedStyle(c).filter.includes('contrast(0.65)'))"), "filter applied to both paper viewers");
-      assert.ok((await sample(".scheme-pane",1)).ink > 10, "display filter must not modify canvas pixels");
+      assert.ok((await visit(".scheme-pane",1)).ink > 10, "display filter must not modify canvas pixels");
       await evaluate("document.querySelector('.paper-scheme-close').click()");
       await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "close scheme overlay");
       assert.deepEqual(await questionGeometry(), beforeScheme, "close scheme must leave question scroll and geometry unchanged");
@@ -368,7 +368,10 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       console.log("PASS both viewer toolbars OFF/ON/OFF with independent nonzero events and rendered content in every state");
     }
     console.log(paperName + " page counts and sampled scroll access:", await count(".question-pane"), await count(".scheme-pane"));
-    const digital = await open("Digital control", ".question-pane", 40, () => evaluate(openSessionByName("Digital control")));
+    const digital = await open("Digital control", ".question-pane", 40, async () => {
+      await evaluate(openSessionByName("Digital control"));
+      await eventually(() => evaluate("document.querySelector('.question-paper-page h1')?.textContent === 'Digital control'"), "digital session selected");
+    });
     assert.ok(digital.ink > 10, "digital control rendered no content");
     if (!baseline) {
       await evaluate("document.querySelector('.page-bar-actions button.secondary-button').click()");
@@ -376,7 +379,7 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       await evaluate("document.querySelector('button[title=Settings]').click()");
       await eventually(() => evaluate("!!document.querySelector('.settings-window[role=dialog] .page-map-settings')"), "floating settings and page map colors");
       assert.equal(await evaluate("document.querySelector('.settings-nav').getAttribute('aria-orientation') === 'vertical' && document.querySelector('.app-shell').inert"), true);
-      assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.settings-nav button')).map(b=>b.firstChild.textContent)"), ["General","Appearance","Models","Providers","Agents","Schemas","Debug"]);
+      assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.settings-nav button')).map(b=>b.firstChild.textContent)"), ["General","Appearance","Models","Providers","Agents","Schemas","Plugins","Debug"]);
       await evaluate("[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent==='Agents').click()");
       await eventually(() => evaluate("JSON.stringify([...document.querySelectorAll('.schema-list-item')].map(b=>b.textContent.trim()).sort()) === JSON.stringify(['formatter.md','grader.md','vision.md'])"), "agent filename list");
       assert.equal(await evaluate("Array.from(document.querySelectorAll('.schema-list-item')).every(b=>b.textContent.trim().endsWith('.md') && !b.querySelector('small'))"), true);

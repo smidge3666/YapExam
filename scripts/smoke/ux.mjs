@@ -86,13 +86,13 @@ async function runRecentVoice(userData, launch, stop, check) {
     await invoke("deepgram:setProfile",{sttProfile:"nova-3-multilingual"});
     await evaluate("document.querySelector('.session-entry').click()");
     await poll("Boolean(document.querySelector('.agent-log-dock'))","agent log disclosure");
-    check("Agent log and Filter start collapsed",await evaluate(`(()=>{
+    check("Agent log starts collapsed and Analysis filter starts expanded",await evaluate(`(()=>{
       const dock=document.querySelector('.agent-log-dock'), filter=document.querySelector('.pdf-filter-disclosure');
       return dock.parentElement.classList.contains('session-side-panel') && dock.parentElement.lastElementChild===dock &&
-        !dock.querySelector('details').open && !dock.querySelector('.agent-log-recent') && !filter.open;
+        !dock.querySelector('details').open && !dock.querySelector('.agent-log-recent') && filter.open && !!filter.closest('#session-panel-analysis');
     })()`));
     await evaluate("document.querySelector('.pdf-filter-disclosure summary').click()");
-    check("Filter expands without changing the selected tab",await evaluate("document.querySelector('.pdf-filter-disclosure').open && Boolean(document.querySelector('.pdf-display-filter input[type=range]'))"));
+    check("Filter collapses without changing the selected tab",await evaluate("!document.querySelector('.pdf-filter-disclosure').open && Boolean(document.querySelector('.pdf-display-filter input[type=range]'))"));
     await evaluate("document.querySelector('.pdf-filter-disclosure summary').click()");
     await evaluate("document.querySelector('.agent-log-toggle').click()");
     await poll("document.querySelectorAll('.agent-log-recent li').length===5","expanded recent activity");
@@ -224,16 +224,16 @@ async function runUx(userData, launch, stop, check) {
     await click('.subject-sessions-head button[aria-label="New session"]');
     await poll("document.querySelector('.modal-header h2')?.textContent==='Import paper pair'","existing import workflow");
     check("Sessions add opens the existing question and scheme import workflow",await evaluate(`(() => {
-      const modal = document.querySelector('.modal-backdrop .modal');
+      const modal = document.querySelector('dialog.paper-operation-modal[open]');
       const slots = [...(modal?.querySelectorAll('.pdf-slot') ?? [])];
       const create = [...(modal?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Create session');
       return Boolean(modal?.querySelector('input[placeholder="Question paper filename"]'))
         && slots.length === 2 && slots[0].textContent.includes('Question paper')
         && slots[1].textContent.includes('Answer scheme') && slots.every(b => !b.disabled)
-        && create?.disabled && !modal.querySelector('select');
+        && create?.disabled && modal.querySelectorAll('select').length === 1 && modal.querySelector('select').value === 'auto';
     })()`));
-    await evaluate(`${button("Cancel","document.querySelector('.modal')")}.click()`);
-    await poll("!document.querySelector('.modal-backdrop') && document.querySelector('.subject-hero h1')?.textContent==='UX Physics' && document.querySelector('#subject-configuration')?.hidden","import cancelled on same subject");
+    await evaluate(`${button("Cancel","document.querySelector('dialog.paper-operation-modal[open]')")}.click()`);
+    await poll("!document.querySelector('dialog.paper-operation-modal[open]') && document.querySelector('.subject-hero h1')?.textContent==='UX Physics' && document.querySelector('#subject-configuration')?.hidden","import cancelled on same subject");
     await click(".subject-settings-toggle");
     check("Delete subject is within expanded settings",await poll("!document.querySelector('#subject-configuration').hidden && document.querySelector('.subject-danger-zone button').textContent==='Delete subject'","subject settings"));
     await click(".sidebar-subjects-tab");
@@ -375,9 +375,9 @@ async function runUx(userData, launch, stop, check) {
       return file.textContent.endsWith('.pdf') && file.scrollWidth<=file.clientWidth+1 && file.getBoundingClientRect().bottom<=actions.getBoundingClientRect().top;
     })`));
     await poll("Boolean(document.querySelector('.agent-log-panel'))","initial log");
-    check("Inspector disclosures initially closed",await evaluate("!document.querySelector('.agent-log-panel').open && !document.querySelector('.pdf-filter-disclosure').open && !document.querySelector('.agent-log-recent')"));
+    check("Agent log starts closed and Filter starts open",await evaluate("!document.querySelector('.agent-log-panel').open && document.querySelector('.pdf-filter-disclosure').open && !document.querySelector('.agent-log-recent')"));
     await click(".pdf-filter-disclosure summary");
-    check("Filter expands",await evaluate("document.querySelector('.pdf-filter-disclosure').open"));
+    check("Filter collapses",await evaluate("!document.querySelector('.pdf-filter-disclosure').open"));
     await click(".pdf-filter-disclosure summary");
     await click("#session-tab-grading");
     await poll("!document.querySelector('#session-panel-grading').hidden","grading tab");

@@ -59,12 +59,6 @@ export function AnalysisPageMap({ session, analysis, pageCounts, onNavigate }: A
         </div> : <p className="page-map-empty">{t.unavailable}</p>}
       </div>;
     })}
-    <div className="page-map-legend" aria-label={t.legend}>
-      {PAGE_MAP_STATES.map(status => <span key={status} className="page-map-legend-item">
-        <span className="page-map-swatch" data-status={status} style={colorStyle(colors[status])} aria-hidden="true" />
-        {t.states[status]}
-      </span>)}
-    </div>
   </section>;
 }
 

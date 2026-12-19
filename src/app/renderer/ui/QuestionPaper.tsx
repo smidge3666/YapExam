@@ -339,7 +339,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     return () => window.removeEventListener("keydown", keydown);
   }, [navigationEnabled, previous, next, questionShortcuts, overlay?.onSelect]);
   useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); coverDrawing?.setPenPreferences(penPreferences); }, [handwriting, coverDrawing, penPreferences]);
-  const panelOpen = activePanel === "controls" || (narrowMobile && schemeOpen);
+  const panelOpen = activePanel === "controls" || schemeOpen;
   const panelToggle = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(panelOpen);
   useLayoutEffect(() => {
@@ -428,15 +428,15 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   const showBottomBar = !questionRepair.active && (!mobile && showSelectQuestion || drawAllowed || hasComposer);
   const address = { subjectId, sessionId: session.id };
   // Keep the outgoing page visible as the pane slides away. Tab changes are immediate.
-  const showScheme = narrowMobile && hasSchemePane && (schemeOpen || (activePanel === null && (schemeSelected || schemeRetained)));
-  const scheme = hasSchemePane && (narrowMobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className={narrowMobile ? "pdf-pane scheme-pane" : "pdf-pane scheme-pane paper-overlay"} role={narrowMobile ? "tabpanel" : undefined}
-      aria-labelledby={narrowMobile ? "session-tab-scheme" : undefined} hidden={narrowMobile && !showScheme} data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
-      {!narrowMobile && <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />}
-      {(schemeOpen || (schemeRetained && (!narrowMobile || showScheme))) && (repairUnit && repairTarget && onRepairChanged
+  const renderScheme = hasSchemePane && (schemeOpen || (!panelOpen && schemeRetained));
+  const showScheme = renderScheme || (narrowMobile && activePanel === null && schemeSelected && hasScheme);
+  const scheme = hasSchemePane && (narrowMobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className="pdf-pane scheme-pane" role="tabpanel"
+      aria-labelledby="session-tab-scheme" hidden={!showScheme} data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
+      {renderScheme && (repairUnit && repairTarget && onRepairChanged
         ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
             subjectId={subjectId} session={session} unit={repairUnit} onError={onError}
             onChanged={onRepairChanged} onClose={() => onPanelChange(null)} endActions={schemeClose} mobileStartActions={mobile && !narrowMobile && schemeOpen ? mobileSidebarToggle : undefined} blocked={repairBlocked || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} />
-        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} readingPosition={narrowMobile ? schemePosition : undefined} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} mobileStartActions={mobile && !narrowMobile && schemeOpen ? mobileSidebarToggle : undefined} backgroundPaused={backgroundPaused || !schemeOpen} onCurrentPage={page => onPluginPage?.("scheme", page)} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} endActions={schemeClose} />)}
+        : <PdfViewer key={`scheme:${session.schemePdf?.sha256}`} readingPosition={schemePosition} documentKey={`${subjectId}/${session.id}/scheme`} url={schemePdfUrl(address)} label={S.markingScheme} session={session} onError={onError} mobileStartActions={mobile && !narrowMobile && schemeOpen ? mobileSidebarToggle : undefined} backgroundPaused={backgroundPaused || !schemeOpen} onCurrentPage={page => onPluginPage?.("scheme", page)} onPageCount={count => onPageCount?.("scheme", count)} targetPage={navigation?.slot === "scheme" ? navigation.page : undefined} navigationRevision={navigation?.revision} endActions={schemeClose} />)}
     </div>;
   // The question viewer is mounted whenever the session claims a question PDF — including one that
   // is missing or corrupt on disk. That is deliberate: the viewer is what detects and reports the
@@ -494,18 +494,17 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
         {panelNavigation}
         <button type="button" className="window-control paper-panel-close" aria-label={closeLabel} onClick={() => onPanelChange(null)}>×</button>
       </div> : <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeControls} onPointerDown={startResize} />}
+      {!narrowMobile && panelNavigation}
       <div className="session-side-panel controls-scroll" hidden={showScheme}>
-        {!narrowMobile && panelNavigation}
         {controls}
       </div>
-      {narrowMobile && scheme}
+      {scheme}
     </aside>
     {sheetOpen && handwriting && writingUnit && <div className="pdf-pane answer-sheet-pane">
       <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={ms ? "Ubah saiz helaian jawapan" : "Resize answer sheet"} onPointerDown={startResize} />
       {mobile && <button type="button" className="secondary-button mobile-sheet-peek" aria-pressed={sheetPeek} onClick={() => setSheetPeek(value => !value)}>{sheetPeek ? (ms ? "Kembali ke helaian jawapan" : "Return to answer sheet") : (ms ? "Lihat soalan" : "Peek question")}</button>}
       <AnswerSheet key={writingUnit} unitId={writingUnit} label={selected?.printedUnitId ?? writingUnit} handwriting={handwriting} language={ms ? "ms" : "en"} onClose={() => onPanelChange(null)} />
     </div>}
-    {!narrowMobile && scheme}
   </div>;
 }
 

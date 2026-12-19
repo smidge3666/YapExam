@@ -12,7 +12,7 @@
   grid-template-columns: repeat(auto-fill, 13px);
   gap: 4px;
 }
-.page-map-cell, .page-map-swatch {
+.page-map-cell {
   min-width: 0;
   width: 13px;
   height: 13px;
@@ -34,13 +34,9 @@ button.page-map-cell { cursor: pointer; }
 :root[data-mobile="true"] button.page-map-cell { width: 36px; height: 36px; }
 button.page-map-cell:hover { border-color: currentColor; }
 button.page-map-cell:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
-.page-map-cell[data-status="active"], .page-map-swatch[data-status="active"] { border: 2px solid currentColor; font-weight: 700; }
-.page-map-cell[data-status="unselected"], .page-map-swatch[data-status="unselected"] { border-style: dashed; border-color: currentColor; }
+.page-map-cell[data-status="active"] { border: 2px solid currentColor; font-weight: 700; }
+.page-map-cell[data-status="unselected"] { border-style: dashed; border-color: currentColor; }
 .page-map-empty { margin: 0; font-size: 0.75rem; }
 .page-map-settings { display: grid; gap: 8px; }
 .page-map-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .page-map-setting-row input[type="color"] { width: 42px; height: 26px; cursor: pointer; }
-
-.page-map-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 0.7rem; }
-.page-map-legend-item { display: inline-flex; align-items: center; gap: 4px; }
-.page-map-legend-item .page-map-swatch { flex: none; }

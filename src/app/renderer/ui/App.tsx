@@ -2583,9 +2583,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
   }, [sessionMenuOpen]);
-  const sidePanelHidden = paperPanel !== "controls";
   const schemeAvailable = !!session.schemePdf && removingSlot !== "scheme";
   const schemeOpen = paperPanel === "scheme" && removingSlot !== "scheme";
+  const sidePanelHidden = paperPanel !== "controls" && !schemeOpen;
   useLayoutEffect(() => registerMobilePaper({
     closeFloatingTool: plugins.closeMobileTool,
     closePanel: () => {
@@ -2635,7 +2635,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const sideTab = requested.startsWith("plugin:") && !pluginTab ? fallback : requested;
   const selectSideTab = (tab: SideTab) => setSideChoice({ key: sideKey, tab });
   const tabs: (SideTab | "scheme")[] = ["analysis", "grading"];
-  if (narrowMobile && (schemeAvailable || schemeOpen)) tabs.push("scheme");
+  if (schemeAvailable || schemeOpen) tabs.push("scheme");
   for (const item of paperTabs) tabs.push(`plugin:${item.key}`);
   // SessionScreen is keyed by session. Keep the tab selected after its reader is released.
   const [schemeSelected, setSchemeSelected] = useState(false);
@@ -2643,7 +2643,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     if (!schemeAvailable || paperPanel === "controls") setSchemeSelected(false);
     else if (schemeOpen) setSchemeSelected(true);
   }, [paperPanel, schemeAvailable, schemeOpen]);
-  const selectedTab = narrowMobile && (schemeOpen || (paperPanel === null && schemeAvailable && schemeSelected))
+  const selectedTab = schemeOpen || (narrowMobile && paperPanel === null && schemeAvailable && schemeSelected)
     ? "scheme" : sideTab;
   const chooseTab = (tab: typeof tabs[number]) => {
     if (tab !== "scheme") selectSideTab(tab);
@@ -2786,7 +2786,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         <h1>{session.name}</h1>
       </div>
       <div className="page-bar-actions">
-        {!narrowMobile && <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(value => value === "controls" ? null : "controls")}>◫</button>}
+        {!narrowMobile && <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(sidePanelHidden ? "controls" : null)}>◫</button>}
         <div className="paper-session-menu" ref={sessionMenu}>
           <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => setSessionMenuOpen(open => !open)}>⋯</button>
           {sessionMenuOpen && <div className="paper-session-options">
@@ -2879,7 +2879,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           narrowMobile={narrowMobile}
           panelNavigation={<div className={paperTabs.length ? "paper-side-navigation with-plugins" : "paper-side-navigation"}>
             <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
-              {tabs.map((tab, index) => <button key={tab} type="button" role="tab" id={`session-tab-${tab}`}
+              {tabs.map((tab, index) => <button key={tab} type="button" role="tab" className={tab === "scheme" ? "paper-scheme-toggle" : undefined} id={`session-tab-${tab}`}
                 aria-controls={tab === "scheme" ? "paper-scheme" : `session-panel-${tab}`} aria-selected={selectedTab === tab} tabIndex={selectedTab === tab ? 0 : -1}
                 onClick={() => chooseTab(tab)} onKeyDown={event => {
                   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -2890,7 +2890,6 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
                   document.getElementById(`session-tab-${next}`)?.focus();
                 }}>{tab === "scheme" ? t["viewer.markingScheme"] : tab === "analysis" || tab === "grading" ? t[`session.tabs.${tab}`] : paperTabs.find(item => "plugin:" + item.key === tab)?.def.label}</button>)}
             </div>
-            {!narrowMobile && schemeAvailable && <button type="button" className="paper-scheme-toggle" aria-controls="paper-scheme" onClick={() => setPaperPanel("scheme")}>{t["viewer.markingScheme"]}</button>}
           </div>}
           controls={<>
             {pluginTab && <div className="session-tab-panel" role="tabpanel" id={"session-panel-" + sideTab} aria-labelledby={"session-tab-" + sideTab}>
@@ -2921,6 +2920,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
               onError={setActionError}
               onSessionChanged={async () => { setActionError(null); await onSessionChanged(); }}
             />
+            <PdfDisplayFilter />
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
               <GradingControls grading={grading} busy={!!answerAddress && answerBusy || practiceBusy || removingQuestion} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} analysisPending={visionActive || pendingStage === "extracting" || pendingStage === "structuring" ||
@@ -2931,8 +2931,6 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
                 {!modelLabel && <button type="button" className="secondary-button" onClick={onConfigureModel}>{t["analysis.configureModel"]}</button>}
               </div>}
             </div>
-            <hr className="paper-controls-divider" />
-            <PdfDisplayFilter />
             <hr className="paper-controls-divider" />
             {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
             </>}

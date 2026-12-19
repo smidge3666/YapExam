@@ -5,7 +5,7 @@ import "./pdf-display-filter.css";
 export function PdfDisplayFilter() {
   const S = APP_STRINGS[currentAppLanguage()];
   const { invert, saturation, contrast } = usePdfDisplayPreferences();
-  return <details className="pdf-filter-disclosure">
+  return <details className="pdf-filter-disclosure" open>
     <summary>{S["viewer.filter"]}</summary>
     <fieldset className="pdf-display-filter" aria-label={S["viewer.filter"]}>
     <label className="pdf-display-filter-invert">
