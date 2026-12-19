@@ -103,3 +103,11 @@ The app is exam-agnostic in presentation. SPM is the main tested corpus; other b
 - [Providers](providers.md): models, authentication, role routing and speech.
 - [Testing](testing.md): development commands and measured validation.
 - [Known issues](known-issues.md): unresolved limitations and release status.
+
+## Android backup folder
+
+In **Settings → General → Backup folder**, choose a folder such as `Documents/YapExam`. Android grants YapExam access to that folder. The app keeps working from private storage and updates the backup about five seconds after changes settle. Leaving the app also starts a sync after the open paper flushes drafts and drawings. Active sessions can delay a backup. **Back up now** requests a sync, and the status shows the last successful backup or a folder-access problem.
+
+The backup includes subjects, papers and PDFs, drawings, session analysis, answers, drafts, grades, saved Practice cards, custom schemas and prompts, transcription and analysis preferences, and supported display and input settings. A person with access to the chosen folder can read the backed-up study data. API keys, OAuth tokens, provider connections and routing, and installed plugins stay on the device.
+
+After reinstalling, tap **Restore from backup folder** on an empty Home screen, or choose the folder in Settings. YapExam inspects it before enabling backup. An existing backup on a fresh installation offers restore. A device with local papers or Practice cards also offers explicit replacement of the remote backup. Restore requires confirmation, replaces local study data, and reloads the app. Stop analysis, grading, dictation and formatting before restoring. **Disconnect** stops automatic updates and keeps the files in the folder.

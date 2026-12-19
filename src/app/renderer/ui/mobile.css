@@ -838,3 +838,17 @@
 :root[data-mobile="true"] .plugin-card details[open] > p {
   margin: 4px 0 10px;
 }
+
+[data-mobile="true"] .backup-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+[data-mobile="true"] .backup-folder button {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-mobile="true"] .backup-folder .hint { overflow-wrap: anywhere; }
+[data-mobile="true"] .home-manage-subjects:has(.backup-folder) { flex-wrap: wrap; gap: .5rem; }

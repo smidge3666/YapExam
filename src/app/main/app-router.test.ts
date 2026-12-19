@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 import { INVOKABLE_CHANNELS, type IpcRequest, type IpcResponse } from "@shared/ipc.js";
 import type { Result } from "@shared/types.js";
-import { registerAppRouter } from "./app-router.js";
+import { registerAppRouter, toAppError } from "./app-router.js";
 import type { AppRouterChannel, ClientPeer, RouterRegistrar, ShellHost } from "./router-host.js";
 import { appPaths } from "./paths.js";
 import { ProviderStore } from "./provider-store.js";
@@ -73,6 +73,8 @@ describe("headless app router", () => {
     const router = await registerAppRouter(registrar, { paths, providers, subjects, sessions, settings }, host);
     try {
       expect([...handlers.keys()].sort()).toEqual(INVOKABLE_CHANNELS.filter(channel => !channel.startsWith("window:")).sort());
+      expect(await invoke("backup:status", undefined)).toMatchObject({ supported: false, configured: false });
+      await expect(invoke("backup:syncNow", undefined)).rejects.toThrow("not supported");
       const initial = await invoke("app:bootstrap", undefined);
       expect(initial).toMatchObject({ appVersion: "headless-test", subjects: [], safeStorage: { available: true, weak: false } });
       expect(initial.durableVersion).toBeTruthy();
@@ -140,4 +142,14 @@ describe("headless app router", () => {
       await closing;
     }
   });
+});
+
+it("keeps native backup diagnostics and hides unexpected errors", () => {
+  const message = "Folder access lost. Choose the folder again.";
+  expect(toAppError("backup:syncNow", Object.assign(new Error(message), { code: "E_BACKUP" })))
+    .toMatchObject({ code: "E_INVALID", message });
+  for (const error of [new Error("content://private"), { code: "E_BACKUP", message: " " },
+    { code: "E_OTHER", message: "/private/path" }]) {
+    expect(toAppError("backup:restore", error).message).toMatch(/^Could not complete the backup operation/);
+  }
 });

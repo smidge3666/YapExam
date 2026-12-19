@@ -59,6 +59,11 @@ const api: HarnessApi = {
     ipcRenderer.on("practice:voiceTranscript", handler);
     return () => { ipcRenderer.removeListener("practice:voiceTranscript", handler); };
   },
+  onBackupStatus(listener: (status: IpcRequest<"backup:statusChanged">) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, status: IpcRequest<"backup:statusChanged">) => listener(status);
+    ipcRenderer.on("backup:statusChanged", handler);
+    return () => { ipcRenderer.removeListener("backup:statusChanged", handler); };
+  },
   onPracticeState(listener: (event: IpcRequest<"practice:voiceState">) => void) {
     const handler = (_event: Electron.IpcRendererEvent, payload: IpcRequest<"practice:voiceState">) => listener(payload);
     ipcRenderer.on("practice:voiceState", handler);

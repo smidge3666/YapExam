@@ -312,6 +312,10 @@ export class PracticeStore {
       return (await this.exactCapture(identity)).exact;
     });
   }
+  async hasCards(): Promise<boolean> {
+    return !!await this.db.get("SELECT 1 AS present FROM cards LIMIT 1");
+  }
+
   async list(): Promise<PracticeCard[]> {
     const rows = (await this.db.all("SELECT id,data FROM cards ORDER BY rowid DESC")) as CardRow[];
     return rows.map(r => this.decode(r));

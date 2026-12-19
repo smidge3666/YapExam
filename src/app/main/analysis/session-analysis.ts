@@ -1134,6 +1134,14 @@ export class SessionAnalysisService {
     });
   }
 
+  activeSessionKeys(): ReadonlySet<string> {
+    const active = new Set([...this.#opening.keys(), ...this.#departures.keys(), ...this.#repairReads.keys()]);
+    for (const [key, session] of this.#sessions) {
+      if (session.runner.isRunning || session.admissions || session.grading?.busy || session.voice?.busy || session.closing) active.add(key);
+    }
+    return active;
+  }
+
   #key(subjectId: string, sessionId: string): string {
     return `${subjectId}/${sessionId}`;
   }

@@ -300,6 +300,7 @@ function openSpeech(bridge: CapacitorBridge, url: string, headers: Record<string
 
 export function createCapacitorNativePlugin(bridge: CapacitorBridge): YapExamNativePlugin {
   return {
+    backup: bridge,
     credentials: {
       describe: () => bridge.keystoreDescribe(),
       async encrypt(plaintext) {

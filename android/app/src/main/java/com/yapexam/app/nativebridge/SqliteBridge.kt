@@ -12,7 +12,11 @@ import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -284,6 +288,108 @@ class SqliteBridge(private val fs: FsBridge) {
             if (!connection.transaction) connection.transactionFailed = false
         }
         null
+    }
+
+    internal class SnapshotBusy : Exception()
+
+    private fun checkpoint(db: SQLiteDatabase) {
+        db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.getInt(0) != 0) throw SnapshotBusy()
+        }
+    }
+
+    /** Keep connection admission serialized with the owner-thread copy. */
+    internal fun checkpointAndCopy(virtualPath: String, destFile: File): Boolean {
+        require(virtualPath == "${FsBridge.DATA_ROOT}/practice/practice.sqlite")
+        val claimed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val future = synchronized(this) {
+            check(!disposed)
+            val file = try {
+                fs.resolve(virtualPath)
+            } catch (error: FsBridge.FsFailure) {
+                if (error.code == "ENOENT") return false
+                throw error
+            }
+            if (!file.exists()) return false
+            require(file.isFile)
+            val wal = fs.resolve(virtualPath + "-wal")
+            for (suffix in listOf("-wal", "-shm", "-journal")) {
+                require(!fs.resolve(virtualPath + suffix).isDirectory)
+            }
+            val connection = connections.values.singleOrNull { it.path == virtualPath }
+            if (connection == null) {
+                if (wal.length() > 0 || fs.resolve(virtualPath + "-journal").length() > 0) {
+                    SQLiteDatabase.openDatabase(file.path, null,
+                        SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
+                        DatabaseErrorHandler { _ -> }).use { checkpoint(it) }
+                }
+                publishSnapshot(file, destFile)
+                return true
+            }
+            if (connection.closing) throw SnapshotBusy()
+            connection.executor.submit copy@{
+                if (!claimed.compareAndSet(false, true)) return@copy
+                if (connection.transaction) throw SnapshotBusy()
+                checkpoint(checkNotNull(connection.db))
+                publishSnapshot(file, destFile)
+            }
+        }
+        // Admission is bounded, but never abandon a copy in flight. Its destination
+        // belongs to this operation until the owner thread has finished publishing.
+        try {
+            try {
+                future.get(10, TimeUnit.SECONDS)
+            } catch (_: java.util.concurrent.TimeoutException) {
+                if (claimed.compareAndSet(false, true)) throw SnapshotBusy()
+                future.get()
+            }
+        } catch (error: java.util.concurrent.ExecutionException) {
+            throw error.cause ?: error
+        }
+        return true
+    }
+
+    private fun publishSnapshot(source: File, destination: File) {
+        val temp = File.createTempFile("practice-", ".sqlite", requireNotNull(destination.parentFile))
+        try {
+            source.inputStream().use { input ->
+                temp.outputStream().use { output ->
+                    input.copyTo(output, 64 * 1024)
+                    output.fd.sync()
+                }
+            }
+            Files.move(temp.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    companion object {
+        internal fun snapshotHasCards(file: File): Boolean =
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY,
+                DatabaseErrorHandler { _ -> }).use { db ->
+                // Some older OS SQLite versions cannot initialize the Practice schema.
+                val tables = db.compileStatement("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='cards'").use { it.simpleQueryForLong() }
+                if (tables == 0L) {
+                    check(db.version == 0)
+                    false
+                } else db.compileStatement("SELECT EXISTS(SELECT 1 FROM cards)").use { it.simpleQueryForLong() == 1L }
+            }
+
+        internal fun verifySqliteIntegrity(file: File): Boolean {
+            val expected = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+            val header = ByteArray(expected.size)
+            if (file.length() < header.size) return false
+            java.io.DataInputStream(file.inputStream()).use { it.readFully(header) }
+            if (!header.contentEquals(expected)) return false
+            return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY,
+                DatabaseErrorHandler { _ -> }).use { db ->
+                db.rawQuery("PRAGMA integrity_check", null).use {
+                    it.moveToFirst() && it.getString(0) == "ok" && !it.moveToNext()
+                }
+            }
+        }
     }
 
     private fun release(connection: Connection) {
