@@ -20,7 +20,7 @@ import { sameCounters } from "./viewer-counters.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import { bindOverlayActivation, reanchorDisclosure, type DisclosureAnchor, type OverlayMark } from "./overlay-evidence.js";
 import type { Box } from "@shared/analysis.js";
-import { regionRevealOffset, type RegionFraming } from "./region-framing.js";
+import { regionHorizontalScroll, regionRevealOffset, type RegionFraming } from "./region-framing.js";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -1206,15 +1206,25 @@ export class PdfViewerController {
 
   scrollToPage(pageNumber: number, top?: number, topOffset = 16, smoothDurationMs = 0, region?: RegionFraming): boolean {
     const record = this.#pages.get(pageNumber);
-    if (!record || record.viewportHeight <= 0) return false;
+    if (!record || record.viewportHeight <= 0 || record.viewportWidth <= 0) return false;
     this.#cancelScrollAnimation?.();
-    const target = () => Math.max(0, Math.min(this.scrollableHeight, record.wrapper.offsetTop + (top === undefined ? 0 : top * record.viewportHeight - regionRevealOffset(top, topOffset, region, record.viewportHeight, this.#scroll.clientHeight))));
-    const start = this.#scroll.scrollTop;
-    const initialEnd = target();
-    const animate = smoothDurationMs > 0 && Math.abs(initialEnd - start) >= 1 &&
+    const targetY = () => {
+      const offset = regionRevealOffset(top, topOffset, region, record.viewportHeight, this.#scroll.clientHeight);
+      const y = record.wrapper.offsetTop + (top === undefined ? 0 : top * record.viewportHeight - offset);
+      return Math.max(0, Math.min(this.scrollableHeight, y));
+    };
+    const targetX = () => regionHorizontalScroll(record.wrapper.offsetLeft, record.viewportWidth,
+      this.#scroll.clientWidth, this.scrollableWidth, region?.left, region?.right);
+    const startY = this.#scroll.scrollTop;
+    const startX = this.#scroll.scrollLeft;
+    const initialEndY = targetY();
+    const initialEndX = targetX();
+    const animate = smoothDurationMs > 0 && (Math.abs(initialEndY - startY) >= 1 ||
+      (initialEndX !== null && Math.abs(initialEndX - startX) >= 1)) &&
       !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches && typeof requestAnimationFrame === "function";
     if (!animate) {
-      this.#scroll.scrollTop = initialEnd;
+      this.#scroll.scrollTop = initialEndY;
+      if (initialEndX !== null) this.#scroll.scrollLeft = initialEndX;
       this.onScroll();
       return true;
     }
@@ -1237,7 +1247,9 @@ export class PdfViewerController {
       if (this.#disposed || !record.wrapper.isConnected) { cancel(); return; }
       const progress = Math.min(1, Math.max(0, (now - startedAt) / smoothDurationMs));
       const eased = 1 - (1 - progress) ** 3;
-      this.#scroll.scrollTop = start + (target() - start) * eased;
+      const endX = targetX();
+      this.#scroll.scrollTop = startY + (targetY() - startY) * eased;
+      if (endX !== null) this.#scroll.scrollLeft = startX + (endX - startX) * eased;
       this.onScroll();
       if (progress < 1) raf = requestAnimationFrame(step);
       else cancel();
@@ -1267,6 +1279,10 @@ export class PdfViewerController {
 
   get scrollElement(): HTMLDivElement {
     return this.#scroll;
+  }
+
+  get scrollableWidth(): number {
+    return Math.max(0, this.#scroll.scrollWidth - this.#scroll.clientWidth);
   }
 
   get scrollableHeight(): number {
