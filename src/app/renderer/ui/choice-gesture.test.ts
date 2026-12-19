@@ -2,19 +2,46 @@ import { expect, it } from "vitest";
 import type { GradeRow } from "@shared/analysis.js";
 import { choiceAnswerRevision, emptyUnit } from "@shared/gradable-unit.js";
 import { savedChoiceGrade } from "./AnswerPanel.js";
-import { ChoiceGesture } from "./choice-gesture.js";
+import { ChoiceGesture, choiceOrbOffset } from "./choice-gesture.js";
 
-it("requires a neutral return before and after navigation in one hold", () => {
+it.each([
+  [-55, 300, "next"], [60, 300, "previous"],
+  [-26, 40, "next"], [26, 40, "previous"],
+  [-26, 300, undefined], [-15, 20, undefined],
+] as const)("checks vertical travel %i at release after %i ms", (dy, time, direction) => {
+  const g = new ChoiceGesture(1, 100, 100, 1000);
+  expect(g.move(1, 100, 100 + dy, 1020)).toBeUndefined();
+  expect(g.moved).toBe(true);
+  expect(g.end(1, 100, 100 + dy, 1000 + time)).toBe(direction);
+});
+
+it("ignores other pointers, cancellation, return to centre and off-axis releases", () => {
   const g = new ChoiceGesture(1, 100, 100);
   expect(g.move(2, 150, 50)).toBeUndefined();
   expect(g.moved).toBe(false);
-  expect(g.move(1, 150, 50)).toBe("B");
-  expect(g.move(1, 100, 165)).toBeUndefined();
-  for (const [dx, dy, action] of [[0,55,"next"],[-42,42,"C"],[0,-60,"previous"],[-40,-40,"A"],[45,45,"D"]] as const) {
-    expect(g.move(1, 103, 105)).toBeUndefined();
-    expect(g.move(1, 100+dx, 100+dy)).toBe(action);
-    expect(g.move(1, 100+dx, 100+dy)).toBeUndefined();
-  }
+  expect(g.move(1, 100, 40, 20)).toBeUndefined();
+  expect(g.end(2, 100, 40, 40)).toBeUndefined();
+  expect(g.end(1, 100, 40, 40, true)).toBeUndefined();
+  expect(g.end(1, 130, 40, 40)).toBeUndefined();
+  expect(g.end(1, 100, 98, 40)).toBeUndefined();
+});
+
+it("keeps taps within 12px eligible to pin", () => {
+  const g = new ChoiceGesture(1, 0, 0);
+  g.move(1, 0, 12, 10);
+  expect(g.moved).toBe(false);
+  expect(g.end(1, 0, 12, 20)).toBeUndefined();
+});
+
+it("damps both axes symmetrically and limits large drags", () => {
+  expect(choiceOrbOffset(0, 0)).toEqual({ x: 0, y: 0 });
+  expect(choiceOrbOffset(50, -50)).toEqual({ x: 20, y: -25 });
+  const { x, y } = choiceOrbOffset(10000, 10000);
+  expect(choiceOrbOffset(-10000, -10000)).toEqual({ x: -x, y: -y });
+  expect(x).toBeGreaterThan(28);
+  expect(x).toBeLessThan(35);
+  expect(y).toBeGreaterThan(38);
+  expect(y).toBeLessThan(47.5);
 });
 it("slides directly between letters without navigating across the arrows or repeating a choice", () => {
   const g = new ChoiceGesture(1, 0, 0);
@@ -28,8 +55,8 @@ it("slides directly between letters without navigating across the arrows or repe
   expect(g.move(1, -50, 50)).toBe("C");
   expect(g.move(1, -50, -50)).toBe("A");
   expect(g.move(1, 0, 0)).toBeUndefined();
-  expect(g.move(1, 0, 55)).toBe("next");
-  expect(g.move(1, 50, 50)).toBeUndefined();
+  expect(g.move(1, 0, 55)).toBeUndefined();
+  expect(g.end(1, 0, 55)).toBeUndefined();
 });
 it("does not reuse the old score after a fresh letter is saved without immediate grading", () => {
   const unit = emptyUnit("choice-item");

@@ -54,7 +54,7 @@ function draftFixture() {
 }
 
 describe("floating audio orb", () => {
-  it.each([false, true])("holds, scrubs down/up, and releases without reconnecting (destination reset: %s)", async (resetDestination) => {
+  it.each([false, true])("holds, swipes up and down, and releases without reconnecting (destination reset: %s)", async (resetDestination) => {
     const { controller, api, mic } = controllerFixture();
     const freshUnits = new Set<string>();
     if (resetDestination) {
@@ -65,6 +65,7 @@ describe("floating audio orb", () => {
       expect(undo).not.toBeNull();
     }
     const feedback = vi.fn(), show = vi.fn(), track = vi.fn();
+    const directions: string[] = [];
     let pending = Promise.resolve();
     const gesture = new OrbGesture({
       track,
@@ -74,6 +75,7 @@ describe("floating audio orb", () => {
         return controller.isStreaming;
       },
       navigate: direction => {
+        directions.push(direction);
         const target = direction === "next" && controller.getSnapshot().active?.unitId === first.unitId ? second :
           direction === "previous" && controller.getSnapshot().active?.unitId === second.unitId ? first : null;
         if (!target) return null;
@@ -89,15 +91,20 @@ describe("floating audio orb", () => {
       expect(api["voice:holdStart"]).toHaveBeenCalledWith(expect.objectContaining({ unitId: "1", fresh: false }));
       expect(gesture.down(2, 300, 200)).toBe(false);
       gesture.move(2, 300, 260);
-      gesture.move(1, 300, 247);
+      gesture.move(1, 300, 153);
       expect(api["voice:holdCut"]).not.toHaveBeenCalled();
-      gesture.move(1, 300, 248);
+      gesture.move(1, 300, 152);
       await pending;
       expect(api["voice:holdCut"]).toHaveBeenNthCalledWith(1, expect.objectContaining({
         reason: "switch", mode: "commit", nextUnitId: "2", nextFresh: resetDestination,
       }));
       expect(show).toHaveBeenLastCalledWith(true, false, "2");
+      gesture.move(1, 300, 100);
+      gesture.move(1, 300, 40);
       gesture.move(1, 300, 200);
+      expect(directions).toEqual(["next"]);
+      expect(api["voice:holdCut"]).toHaveBeenCalledTimes(1);
+      gesture.move(1, 300, 248);
       await pending;
       expect(api["voice:holdCut"]).toHaveBeenNthCalledWith(2, expect.objectContaining({
         reason: "switch", nextUnitId: "1", nextFresh: false,
@@ -109,7 +116,7 @@ describe("floating audio orb", () => {
       expect(api["voice:sessionOpen"]).toHaveBeenCalledTimes(1);
       expect(api["voice:sessionClose"]).not.toHaveBeenCalled();
       expect(mic).toHaveBeenCalledTimes(1);
-      expect(track.mock.calls).toEqual([[0, 47], [0, 48], [0, 0]]);
+      expect(track.mock.calls).toEqual([[0, -47], [0, -48], [0, -100], [0, -160], [0, 0], [0, 48]]);
       expect(feedback.mock.calls).toEqual([["tick"], ["tick"]]);
     } finally { await controller.close(); controller.dispose(); }
   });
