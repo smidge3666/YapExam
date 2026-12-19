@@ -21,7 +21,7 @@ import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { PageMapColorSettings } from "./AnalysisPageMap.js";
 import { PageMapThemeContext } from "./page-map-palette.js";
 import { SidebarBrand, SidebarToggle, WindowChrome } from "./WindowChrome.js";
-import { CloseIcon, HomeIcon, MoreHorizontalIcon, PanelRightIcon, PlusIcon, PracticeIcon, SearchIcon, SettingsIcon, SubjectsIcon } from "./icons.js";
+import { ChevronRightIcon, CloseIcon, HomeIcon, MoreHorizontalIcon, PanelRightIcon, PlusIcon, PracticeIcon, SearchIcon, SettingsIcon, SubjectsIcon } from "./icons.js";
 import type {
   AppNotification,
   CustomModel,
@@ -179,6 +179,8 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const [models, setModels] = useState<Record<string, readonly DiscoveredModel[]>>(() => Object.fromEntries(bootstrap.providers.map((provider) => [provider.id, provider.models])));
   const [roleRouting, setRoleRouting] = useState(bootstrap.roleRouting ?? {});
   const [selectedSubject, setSelectedSubject] = useState<string | null>(bootstrap.subjects[0]?.id ?? null);
+  const [paperOrigin, setPaperOrigin] = useState<"welcome" | "subject" | "practice">("subject");
+  const [initialPracticeUnitId, setInitialPracticeUnitId] = useState<string | null>(null);
   const [selectedSession, setSelectedSession] = useState<SessionSummary | null>(null);
   const [configurationSubject, setConfigurationSubject] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(isMobileDrawer);
@@ -512,15 +514,23 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const openSubjects = () => void leaveSession(() => { closeMobileDrawer(); setView("explorer"); setSelectedSession(null); setSelectedSubject(null); setConfigurationSubject(null); });
   const openHome = () => void leaveSession(() => { closeMobileDrawer(); setView("welcome"); setSelectedSession(null); });
   const openSubject = (id: string, configure = false) => void leaveSession(() => { closeMobileDrawer(); setView("explorer"); setSelectedSession(null); setSelectedSubject(id); setConfigurationSubject(configure ? id : null); });
-  const openSession = (session: SessionSummary) => {
-    if (selectedSession?.id === session.id && selectedSession.subjectId === session.subjectId) { closeMobileDrawer(); return; }
-    void leaveSession(() => { closeMobileDrawer(); bridge.allowSession(session.subjectId, session.id); setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); setConfigurationSubject(null); });
-  };
-  // Practice already persisted its draft before invoking this source action.
-  const openPracticeSource = (session: SessionSummary) => {
+  const enterPaper = (session: SessionSummary, origin: typeof paperOrigin, unitId: string | null = null) => {
     closeMobileDrawer();
     bridge.allowSession(session.subjectId, session.id);
+    setPaperOrigin(origin);
+    setInitialPracticeUnitId(unitId);
     setView("explorer"); setSelectedSubject(session.subjectId); setSelectedSession(session); setShowPaperSidebar(false); setConfigurationSubject(null);
+  };
+  const openSession = (session: SessionSummary, origin: "welcome" | "subject" = "subject") => {
+    if (selectedSession?.id === session.id && selectedSession.subjectId === session.subjectId) { closeMobileDrawer(); return; }
+    leaveSession(() => enterPaper(session, origin));
+  };
+  // Practice already persisted its draft before invoking this source action.
+  const openPracticeSource = (session: SessionSummary, unitId?: string) => enterPaper(session, "practice", unitId);
+  const returnFromPaper = () => {
+    setInitialPracticeUnitId(null);
+    setSelectedSession(null);
+    if (paperOrigin !== "subject") setView(paperOrigin);
   };
 
   const sessions = useSessions(subjects);
@@ -551,7 +561,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     },
     leaveSession: () => {
       if (!paperOpen) return false;
-      leaveSession(() => { setSelectedSession(null); }, false, true);
+      leaveSession(returnFromPaper, false, true);
       return true;
     },
     goHome: () => {
@@ -641,9 +651,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           {!mobilePaperToolbar && <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />}
           <main className="main-content">
             {activeView && <PluginMount item={activeView} />}
-            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={openSession} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
+            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={session => openSession(session, "welcome")} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
             {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => void leaveSession(() => setSelectedSession(null))} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => leaveSession(returnFromPaper)}
+              fromPractice={paperOrigin === "practice"} initialUnitId={initialPracticeUnitId} consumeInitialUnit={() => setInitialPracticeUnitId(null)}
+              onOpenSubject={() => selectedSession && openSubject(selectedSession.subjectId)} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}
 
           </main>
         </div>
@@ -815,6 +827,13 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
           </>}
         </button>
       </div>
+      {!mobile && recent.length > 1 && <section className="home-recent-strip">
+        <h2>Continue studying</h2>
+        {recent.slice(1, 4).map(({ session, subjectName }) => <button type="button" key={session.id} className="card" onClick={() => onOpenSession(session)}>
+          <SessionCoverPreview session={session} />
+          <span><strong>{session.name}</strong><small>{subjectName} · {formatDate(session.createdAt)}</small></span>
+        </button>)}
+      </section>}
       <div className="home-manage-subjects">
         <button type="button" className="secondary-button" onClick={onBrowse}>Manage subjects</button>
         {mobile && !subjects.length && !rows.length && <BackupFolderSettings home />}
@@ -830,11 +849,18 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
 
 /* ------------------------------------------------------------------ explorer */
 
-function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: {
+interface PaperLinks {
+  fromPractice: boolean;
+  initialUnitId: string | null;
+  consumeInitialUnit: () => void;
+  onOpenSubject: () => void;
+}
+
+function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: PaperLinks & {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
-  setSelectedSubject: (id: string) => void;
+  setSelectedSubject: (id: string | null) => void;
   configurationSubject: string | null;
   setConfigurationSubject: (id: string | null) => void;
   selectedSession: SessionSummary | null;
@@ -958,7 +984,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <SessionScreen key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobileSidebarToggle} />;
+    return <SessionScreen fromPractice={fromPractice} initialUnitId={initialUnitId} consumeInitialUnit={consumeInitialUnit} onOpenSubject={onOpenSubject} key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobileSidebarToggle} />;
   }
 
   if (subjects.length === 0) {
@@ -971,10 +997,11 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
 
   if (!subject) {
     return <div className="page">
-      <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Subjects</h1><p>Pick a subject from the sidebar.</p></header>
+      <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Subjects</h1><p>Organize papers and marking schemas by subject.</p></header>
       <div className="page-actions"><button type="button" className="primary-button" onClick={() => setShowSubject(true)}>New subject</button></div>
       {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (isMobile()) setSelectedSubject(created.id); }} />}
-      <div className="card-list">{subjects.map((value) => <button type="button" className="card" key={value.id} onClick={() => setSelectedSubject(value.id)}><span className="card-title">{value.name}</span><span className="card-sub">{value.sessionCount} session{value.sessionCount === 1 ? "" : "s"}</span></button>)}</div>
+      <div className="card-list subject-overview-grid">{subjects.map((value) => <button type="button" className="card" key={value.id} onClick={() => setSelectedSubject(value.id)}><span className="card-title">{value.name}</span><span className="card-sub">{value.sessionCount} session{value.sessionCount === 1 ? "" : "s"}</span>
+        <span className="schema-pill">{value.settings.schemaId || "No schema"}</span><ChevronRightIcon /></button>)}</div>
     </div>;
   }
 
@@ -982,7 +1009,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
   const subjectSessions = sessions.filter(session => session.subjectId === subject.id);
   return <div className="page" ref={subjectPage}>
     <header className="page-hero subject-hero">
-      <div className="section-label">SUBJECT</div>
+      <button type="button" className="breadcrumb-link" onClick={() => setSelectedSubject(null)}>← Subjects</button>
       <div className="subject-title-row"><h1>{subject.name}</h1>
         <button type="button" className="window-control subject-settings-toggle" title="Subject settings" aria-label="Subject settings" aria-expanded={configurationOpen} aria-controls="subject-configuration" onClick={() => setConfigurationSubject(configurationOpen ? null : subject.id)}>
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2h4l.6 3 2.1 1.2 2.9-1 2 3.5-2.3 2v2.5l2.3 2-2 3.5-2.9-1-2.1 1.2-.6 3h-4l-.6-3-2.1-1.2-2.9 1-2-3.5 2.3-2v-2.5l-2.3-2 2-3.5 2.9 1L9.4 5z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -2062,7 +2089,7 @@ function Toasts({ notifications, dismiss, actions, openSettings }: {
  * It holds no analysis state of its own, so there is exactly one place that can be wrong about
  * "which run is on screen".
  */
-function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: {
+function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: PaperLinks & {
   session: SessionSummary;
   subject: Subject;
   providers: readonly ProviderSummary[];
@@ -2782,6 +2809,24 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
     };
   }, [hidden, answerBusy, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress, sessionVoice, session.subjectId, session.id, handwriting]);
 
+  const [unitReveal, setUnitReveal] = useState<{ runId: string; unitId: string } | null>(null);
+  const jumpToUnit = (unitId: string) => {
+    if (!runId || !overlay?.onSelect || !overlay.units.some(unit => unit.unitId === unitId && !unit.structureReview)) return;
+    const reveal = () => {
+      if (narrowMobile) setPaperPanel(null);
+      setUnitReveal({ runId, unitId });
+    };
+    if (selectedUnit === unitId) reveal();
+    else overlay.onSelect(unitId, reveal);
+  };
+  useLayoutEffect(() => {
+    if (!initialUnitId) return;
+    if (selection) { consumeInitialUnit(); return; }
+    if (!overlay?.units.some(unit => unit.runId === runId && unit.unitId === initialUnitId && !unit.structureReview)) return;
+    consumeInitialUnit();
+    jumpToUnit(initialUnitId);
+  }, [initialUnitId, selection, overlay, runId, consumeInitialUnit]);
+
   return <div className="question-paper-page" onClickCapture={event => {
     // Pointer use should not leave a paper control primed for the next shortcut.
     // Keyboard activation (detail=0), editable fields and dialogs keep normal focus.
@@ -2805,6 +2850,10 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   }}>
     <header className="page-bar">
       <div className="page-bar-heading">
+        <div className="paper-links">
+          <button type="button" className="breadcrumb-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onOpenSubject}>{subject.name}</button>
+          {fromPractice && <button type="button" className="breadcrumb-link practice-return" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onClose}>{currentAppLanguage() === "ms" ? "Kembali ke Latihan" : "Back to Practice"}</button>}
+        </div>
         <h1>{session.name}</h1>
       </div>
       <div className="page-bar-actions">
@@ -2881,7 +2930,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             onCancel: () => setContextReview(null),
           } : undefined}
           onPageCount={recordPageCount}
-          navigation={pageNavigation}
+          navigation={pageNavigation} unitReveal={unitReveal}
           onRepairChanged={async () => {
             const previousUnits = new Map(analysis.units.map(unit => [unit.unitId, draftUnitRevision(unit)]));
             grading.refresh();
@@ -2945,7 +2994,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
             <PdfDisplayFilter />
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
-              <GradingControls grading={grading} busy={!!answerAddress && answerBusy || practiceBusy || removingQuestion} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} analysisPending={visionActive || pendingStage === "extracting" || pendingStage === "structuring" ||
+              <GradingControls onSelectUnit={jumpToUnit} grading={grading} busy={!!answerAddress && answerBusy || practiceBusy || removingQuestion} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} analysisPending={visionActive || pendingStage === "extracting" || pendingStage === "structuring" ||
                 structure?.state === "extracting" || structure?.state === "structuring" ? "active"
                 : !analysis.loading && !runId && status === "not_started" ? "notStarted" : undefined} />
               {!grading.enabled && !visionActive && !removingSlot && <div className="inspector-recovery">

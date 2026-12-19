@@ -414,5 +414,15 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await waitUnit(bottomOnly.unitId);
     await poll(aboveComposer, "measured PDF first selection revealed after composer mounts");
     console.log("PASS first-selection composer clearance and Write Mode toolbar clearance (including first-page top)");
+
+    await evaluate("document.querySelector('.answer-close').click()");
+    await poll("!document.querySelector('.pdf-composer-island')", "composer closed before Grading jump");
+    await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop = 0; document.querySelector('#session-tab-grading').click()");
+    await poll("!!document.querySelector('.grading-question-grid button')?.offsetWidth", "Grading question visible");
+    await evaluate("document.querySelector('.grading-question-grid button').click()");
+    await waitUnit(bottomOnly.unitId);
+    await poll(aboveComposer, "Grading jump reveals the question above the composer");
+    assert.equal(await evaluate("document.querySelector('.grading-question-grid button').getAttribute('aria-current')"), "true");
+    console.log("PASS Grading navigator selects and reveals the final-page question");
   } finally { page.close(); }
 });

@@ -26,12 +26,16 @@ describe("Home recent paper and new session", () => {
     expect(html).toContain('class="home-tile home-new-session-tile" aria-label="New session"');
     expect(html).not.toContain("Import PDFs");
     expect(html).not.toContain("Older paper");
+    expect(html).not.toContain("home-recent-strip");
     expect(html).toContain("Manage subjects");
   });
 
   it("retains desktop tile labels and metadata", () => {
     const html = render(false);
     expect(html).not.toContain("home-tile-subject");
+    expect(html).toContain("Continue studying");
+    expect(html).toContain("Older paper");
+    expect(render(false, rows.slice(1))).not.toContain("home-recent-strip");
     expect(html).toContain('class="home-tile-meta">2026-12-10 · Biology</span>');
     expect(html).toContain('class="home-tile-label">New session</span>');
     expect(html).toContain('class="home-tile-meta">Import PDFs</span>');

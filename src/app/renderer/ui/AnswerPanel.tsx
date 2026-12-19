@@ -10,7 +10,8 @@ import { drawingShortcutBlocked, voiceUsesDrawingKey } from "./drawing-shortcuts
 import { availableChoices, choiceAnswerRevision, CHOICES, correctnessOnly, type Choice, type GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer, VoicePipelineEvent } from "@shared/voice.js";
 import type { GradeRow, GradingState } from "@shared/analysis.js";
-import { currentAppLanguage, DRAFT_STRINGS, GRADING_STRINGS, HANDWRITING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
+import { savedMark } from "../pdf/overlay-evidence.js";
+import { APP_STRINGS, currentAppLanguage, DRAFT_STRINGS, GRADING_STRINGS, HANDWRITING_STRINGS, VOICE_STRINGS, type AppLanguage } from "../i18n.js";
 import { isMobile } from "../mobile-lifecycle.js";
 import { sameAnswer, WAVEFORM_BARS } from "../voice/capture.js";
 import { labelHoldShortcut } from "../voice/shortcut.js";
@@ -258,7 +259,42 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
   return code && Object.hasOwn(t.faults, code) ? t.faults[code as keyof typeof t.faults] : t.unavailable;
 }
 
-export function GradingControls({ grading, busy = false, units = [], selectedUnitId = null, runId = null, analysisPending }: { analysisPending?: "notStarted" | "active"; grading: GradingView; busy?: boolean; units?: readonly GradableUnit[]; selectedUnitId?: string | null; runId?: string | null }) {
+function GradingNavigator({ units, rows, selectedUnitId, onSelectUnit }: {
+  units: readonly GradableUnit[];
+  rows: readonly GradeRow[];
+  selectedUnitId: string | null;
+  onSelectUnit?: (unitId: string) => void;
+}) {
+  const language = currentAppLanguage();
+  const ms = language === "ms";
+  const labels = APP_STRINGS[language]["overlay.mark"];
+  const byUnit = new Map(rows.map(row => [row.unitId, row]));
+  const counts = { full: 0, partial: 0, zero: 0, answered: 0 };
+  const questions = units.filter(unit => !unit.structureReview).map(unit => {
+    const row = byUnit.get(unit.unitId);
+    const mark = row && savedMark(row, labels);
+    const status = structuredGradingNeedsReview(unit) || mark?.kind === "unknownMax" ? "review"
+      : mark?.kind ?? (row ? "answered" : "unanswered");
+    if (row) counts[status === "review" || status === "unanswered" ? "answered" : status]++;
+    const description = mark?.label ?? (status === "review" ? labels.review
+      : row ? (ms ? "Dijawab" : "Answered") : (ms ? "Belum dijawab" : "Unanswered"));
+    const id = unit.printedUnitId ?? unit.unitId;
+    return <button key={unit.unitId} type="button" data-grade={status} title={description}
+      aria-label={id + " · " + description} aria-current={unit.unitId === selectedUnitId ? "true" : undefined}
+      onClick={() => onSelectUnit?.(unit.unitId)}>{id}</button>;
+  });
+  if (!questions.length) return null;
+  const graded = counts.full + counts.partial + counts.zero;
+  return <>
+    <span className="field-note">{graded + counts.answered}/{questions.length} {ms ? "dijawab" : "answered"} · {graded} {ms ? "dinilai" : "graded"}</span>
+    <div className="grading-progress-bar" aria-hidden="true">
+      {Object.entries(counts).map(([status, count]) => <span key={status} data-grade={status} style={{ width: count / questions.length * 100 + "%" }} />)}
+    </div>
+    <div className="grading-question-grid">{questions}</div>
+  </>;
+}
+
+export function GradingControls({ onSelectUnit, grading, busy = false, units = [], selectedUnitId = null, runId = null, analysisPending }: { onSelectUnit?: (unitId: string) => void; analysisPending?: "notStarted" | "active"; grading: GradingView; busy?: boolean; units?: readonly GradableUnit[]; selectedUnitId?: string | null; runId?: string | null }) {
   const t = GRADING_STRINGS[currentAppLanguage()];
   const [confirmation, setConfirmation] = useState<{ row: GradeRow; runId: string | null } | null>(null);
   const blocked = (id: string) => units.some(unit => unit.unitId === id && structuredGradingNeedsReview(unit));
@@ -308,6 +344,7 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
       {practiceScores.length > 0 && <> · {ms ? "Pemarkahan latihan" : "Practice score"} {practiceScores.reduce((sum, g) => sum + g.finalMarks!, 0)}/{practiceScores.length}</>}
       {numeric.length > 0 && <> · {numeric.reduce((sum, g) => sum + g.award, 0)}/{numeric.reduce((sum, g) => sum + g.maximum, 0)} {ms ? "markah dinilai" : "graded marks"}</>}
     </p>}
+    {grading.state && <GradingNavigator units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />}
     {selected && <div className="grading-clear" data-testid="grade-clear-selected">
       <span><strong>{t.unit(displayId(selected.unitId))}</strong> · {savedScore(selected.grade!, currentAppLanguage())}</span>
       <button type="button" className="secondary-button" disabled={busy || grading.running} onClick={() => setConfirmation({ row: selected, runId })}>{t.clear}</button>

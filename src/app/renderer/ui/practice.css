@@ -24,3 +24,21 @@
 .practice-context{display:flex;gap:8px;flex-wrap:wrap;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);align-items:center}
 .practice-context p{margin:0;flex-basis:100%}
 @media(max-width:760px){.practice-layout{grid-template-columns:1fr}}
+
+.practice-card-choice[aria-pressed="true"] { background: var(--raised); box-shadow: inset 3px 0 var(--accent); }
+.practice-status { align-self: flex-start; padding: 4px 9px; font-size: 12px; color: var(--muted); border-radius: 99px; background: var(--panel); border: 1px solid var(--line); }
+.practice-status[data-status="correct"], .practice-done-block strong { color: var(--ok); }
+.practice-status[data-status="needs-practice"] { color: var(--warning,#d0b070); }
+.practice-done-block { display: grid; justify-items: center; gap: 12px; padding: 24px 12px; border-radius: 10px; background: var(--panel); }
+.practice-question-head { flex-wrap: wrap; overflow-wrap: anywhere; }
+.practice-question-head button { margin-left: auto; }
+.practice-outcome-bar .practice-known { --outcome: var(--ok); }
+.practice-outcome-bar .practice-again { --outcome: var(--warning,#d0b070); }
+.practice-outcome-bar button {
+  border-color: color-mix(in srgb,var(--outcome) 50%,var(--line));
+  background: color-mix(in srgb,var(--outcome) 10%,var(--panel));
+}
+.practice-outcome-bar button:hover { border-color: var(--outcome); background: color-mix(in srgb,var(--outcome) 20%,var(--panel)); }
+.practice-footer { display: flex; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 10px; }
+.practice-actions kbd { margin-left: 6px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; font-size: 11px; }
+.practice-actions kbd::before { content: attr(data-key); }

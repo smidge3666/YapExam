@@ -4,7 +4,7 @@ import { emptyUnit } from "@shared/gradable-unit.js";
 import type { PracticeCard, PracticeAsset, PracticeAssessment, PracticeVoiceTranscript } from "@shared/practice.js";
 import type { Subject } from "@shared/types.js";
 import type { HarnessApi } from "@shared/ipc.js";
-import { filterPractice, practiceSubjects, PracticePrompt, PracticeRubric, PracticeUpdatePreview } from "./Practice.js";
+import { practiceShortcut, PracticeEmpty, filterPractice, practiceSubjects, PracticePrompt, PracticeRubric, PracticeUpdatePreview } from "./Practice.js";
 import { practiceVoiceAdapter } from "./practice-voice.js";
 import { practiceMaximum } from "./practice-marks.js";
 
@@ -142,5 +142,55 @@ describe("Practice voice adapter", () => {
     expect(receive).not.toHaveBeenCalled();
     listener?.(event);
     expect(receive).toHaveBeenCalledWith({ ...event, ...address });
+  });
+});
+
+describe("Practice review loop", () => {
+  it("only consumes review keys on idle desktop outside editors and dialogs", () => {
+    vi.stubGlobal("Element", class {});
+    const active = { closest: (_selector: string) => false };
+    vi.stubGlobal("document", { activeElement: active });
+    try {
+      const key = (key: string) => ({ key } as KeyboardEvent);
+      for (const [input, action] of Object.entries({ ArrowLeft: "previous", ArrowRight: "next", " ": "reveal", "1": "again", "2": "known" })) {
+        expect(practiceShortcut(key(input), false, false, false)).toBe(action);
+        expect(practiceShortcut(key(input), true, false, false)).toBeNull();
+        expect(practiceShortcut(key(input), false, true, false)).toBeNull();
+        expect(practiceShortcut(key(input), false, false, true)).toBeNull();
+      }
+      for (const selector of ["input", "textarea", "select", "[contenteditable]", "dialog", '[role="dialog"]']) {
+        active.closest = selectors => selectors.split(", ").includes(selector);
+        expect(practiceShortcut(key("2"), false, false, false)).toBeNull();
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("reserves Space for keyboard-focused controls but reveals after pointer selection", () => {
+    class Button {
+      constructor(readonly keyboard: boolean) {}
+      closest(selector: string) {
+        return selector.includes("button") && (!selector.includes(":focus-visible") || this.keyboard) ? this : null;
+      }
+    }
+    vi.stubGlobal("Element", Button);
+    const page = { activeElement: new Button(true) };
+    vi.stubGlobal("document", page);
+    try {
+      const space = (target?: Button) => practiceShortcut({ key: " ", target } as unknown as KeyboardEvent, false, false, false);
+      expect(space()).toBeNull();
+      page.activeElement = new Button(false);
+      expect(space(page.activeElement)).toBe("reveal");
+      expect(space(new Button(true))).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("celebrates completed queues only when there are cards and no search", () => {
+    const render = (filter: "all" | "wrong" | "unpractised", query = "", hasCards = true) =>
+      renderToStaticMarkup(<PracticeEmpty filter={filter} query={query} hasCards={hasCards} busy={false} reset={vi.fn()} />);
+    expect(render("wrong")).toContain("All caught up");
+    expect(render("unpractised")).toContain(">All</button>");
+    expect(render("all")).not.toContain("practice-done-block");
+    expect(render("wrong", "query")).not.toContain("practice-done-block");
+    expect(render("wrong", "", false)).not.toContain("practice-done-block");
   });
 });

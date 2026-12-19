@@ -152,3 +152,7 @@ export function ArrowDownIcon(props: IconProps) {
     </StrokeIcon>
   );
 }
+
+export function ChevronRightIcon(props: IconProps) {
+  return <StrokeIcon {...props}><path d="m9 6 6 6-6 6" /></StrokeIcon>;
+}

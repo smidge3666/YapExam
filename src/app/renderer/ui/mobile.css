@@ -878,6 +878,8 @@
   min-height: 44px;
 }
 
+:root[data-mobile="true"] .session-row .session-entry { min-height: 48px; }
+:root[data-mobile="true"] .grading-question-grid button { min-width: 36px; height: 36px; }
 :root[data-mobile="true"] .settings-content .sound-settings :is(input[type="range"], button.secondary-button, label) {
   min-height: 44px;
 }
@@ -890,3 +892,6 @@
   justify-content: center;
 }
 :root[data-mobile="true"] .settings-content .sound-settings input[type="range"] { touch-action: none; }
+
+:root[data-mobile="true"] .subject-hero .breadcrumb-link { min-height: 44px; display: inline-flex; align-items: center; }
+:root[data-mobile="true"] .paper-links .breadcrumb-link { min-height: 32px; display: inline-flex; align-items: center; }

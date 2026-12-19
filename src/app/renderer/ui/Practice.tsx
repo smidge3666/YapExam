@@ -165,8 +165,40 @@ export function PracticeContextPreview({ address, regions, question, onClose, on
   </div></div>;
 }
 
-export function Practice({ subjects, openSource, departure }: { subjects: readonly Subject[]; openSource: (session: SessionSummary) => void; departure: PracticeDeparture }) {
+export function practiceShortcut(event: KeyboardEvent, mobile: boolean, busy: boolean, dialogOpen: boolean) {
+  if (mobile || busy || dialogOpen || event.defaultPrevented || event.isComposing || event.repeat ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+  const excluded = 'input, textarea, select, [contenteditable], [role="textbox"], dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+  if ((event.target instanceof Element && event.target.closest(excluded)) || document.activeElement?.closest(excluded)) return null;
+  if (event.key === " ") {
+    const focusedControl = ':is(button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="switch"]):focus-visible';
+    if ((event.target instanceof Element && event.target.closest(focusedControl)) || document.activeElement?.closest(focusedControl)) return null;
+  }
+  switch (event.key) {
+    case "ArrowLeft": return "previous";
+    case "ArrowRight": return "next";
+    case " ": return "reveal";
+    case "1": return "again";
+    case "2": return "known";
+    default: return null;
+  }
+}
+
+export function PracticeEmpty({ hasCards, query, filter, busy, reset }: {
+  hasCards: boolean; query: string; filter: PracticeFilter; busy: boolean; reset: () => void;
+}) {
   const t = PRACTICE_STRINGS[currentAppLanguage()];
+  if (!hasCards || query.trim() || filter === "all") return <p className="hint">{t.empty}</p>;
+  return <div className="practice-done-block">
+    <strong>{currentAppLanguage() === "ms" ? "Semua soalan telah disemak" : "All caught up"}</strong>
+    <button type="button" className="secondary-button" disabled={busy} onClick={reset}>{t.filters.all}</button>
+  </div>;
+}
+
+export function Practice({ subjects, openSource, departure }: { subjects: readonly Subject[]; openSource: (session: SessionSummary, unitId: string) => void; departure: PracticeDeparture }) {
+  const t = PRACTICE_STRINGS[currentAppLanguage()];
+  const [stats, setStats] = useState({ reviewed: 0, known: 0 });
+  const ms = currentAppLanguage() === "ms";
   const [cards, setCards] = useState<PracticeCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -175,6 +207,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
   const [filter, setFilter] = useState<PracticeFilter>("all");
   const [selected, setSelected] = useState<string | null>(null);
   const mobile = typeof document !== "undefined" && document.documentElement.dataset.mobile === "true";
+  const hint = (key: string) => !mobile && <kbd aria-hidden="true" data-key={key} />;
   const pageRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (mobile && window.matchMedia("(max-width: 767px)").matches) {
@@ -279,6 +312,10 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
   useLayoutEffect(() => {
     if (selected) return registerMobilePractice(navigate);
   });
+  const toggleReveal = () => {
+    if (!revealed) playSound("reveal");
+    setRevealed(!revealed);
+  };
   const review = (kind: "known" | "again" | "grade") => {
     if (!detail || recording) return;
     void run(async () => {
@@ -294,6 +331,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
           : await window.harness["practice:review"]({ ...request, kind });
         if (result.ok) {
           accept(result.value); setDraft(result.value.draft); setRevealed(true);
+          setStats(previous => ({ reviewed: previous.reviewed + 1, known: previous.known + Number(kind === "known") }));
           if (kind === "known") feedback("known", "success");
           else if (kind === "again") feedback("again", "tick");
           else if (result.value.latest?.grade) gradeFeedback(result.value.latest.grade);
@@ -305,6 +343,27 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
   const groups = practiceSubjects(cards, subjects);
   const visible = filterPractice(cards, key, query, filter);
   const index = visible.findIndex(card => card.id === selected);
+  useEffect(() => {
+    if (mobile || !detail || detail.id !== selected || controlsBusy || remove) return;
+    const keydown = (event: KeyboardEvent) => {
+      if (pageRef.current?.closest("[inert]")) return;
+      const action = practiceShortcut(event, mobile, controlsBusy || locked.current,
+        !!document.querySelector('dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]'));
+      if (!action) return;
+      if (action === "previous" || action === "next") {
+        const target = visible[index + (action === "previous" ? -1 : 1)];
+        if (!target) return;
+        event.preventDefault();
+        navigate(target.id);
+        return;
+      }
+      event.preventDefault();
+      if (action === "reveal") toggleReveal();
+      else review(action);
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  });
   const marks = detail ? practiceMaximum(detail.unit) : null;
   const schemaAvailable = !!detail?.liveSubjectId && !!detail.settings.schemaId && !!detail.schemaDigest && !!detail.schemaLanguage &&
     subjects.some(subject => subject.id === detail.liveSubjectId && subject.settings.schemaId === detail.settings.schemaId);
@@ -318,7 +377,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
     }
     // Revalidate at click time; the previous source check may predate a PDF replacement.
     const result = await window.harness["practice:source"]({ id: detail.id });
-    if (result.ok && result.value?.sessionId === source.id && result.value.subjectId === source.subjectId) openSource(source);
+    if (result.ok && result.value?.sessionId === source.id && result.value.subjectId === source.subjectId) openSource(source, detail.unit.unitId);
     else { setSource(null); setError(t.sourceMissing); }
   }); };
   const normalize = () => {
@@ -343,22 +402,25 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
         </select></label>
         <label>{t.search}<input value={query} disabled={controlsBusy} onChange={event => setQuery(event.target.value)} /></label>
         <div className="practice-actions" aria-label={t.filter}>{(["all", "wrong", "unpractised"] as const).map(value => <button type="button" key={value} disabled={controlsBusy} className="secondary-button" aria-pressed={filter === value} onClick={() => changeFilter(value)}>{t.filters[value]}</button>)}</div>
-        {loading ? <p role="status">{t.loading}</p> : !visible.length ? <p className="hint">{t.empty}</p> : visible.map(card => <button type="button" className="card practice-card-choice" key={card.id} disabled={controlsBusy} aria-pressed={selected === card.id} onClick={() => navigate(card.id)}>
+        {loading ? <p role="status">{t.loading}</p> : !visible.length ? <PracticeEmpty hasCards={cards.length > 0} query={query} filter={filter} busy={controlsBusy} reset={() => changeFilter("all")} /> : visible.map(card => <button type="button" className="card practice-card-choice" key={card.id} disabled={controlsBusy} aria-pressed={selected === card.id} onClick={() => navigate(card.id)}>
           <span className="card-title">{card.unit.printedUnitId ?? card.unit.unitId} · {card.source.sessionLabel}</span>
           <span className="card-sub">{card.unit.questionText.replace(/<figure[^>]*\/>/g, "").slice(0, 120)}</span>
-          <span className="card-sub">{t.statuses[card.status]}</span>
+          <span className="practice-status" data-status={card.status}>{card.latest?.kind === "known" ? t.known : t.statuses[card.status]}</span>
         </button>)}
       </aside>
       <section className="practice-review" aria-label={t.review}>
         {mobile && <button type="button" className="secondary-button mobile-practice-back" disabled={controlsBusy} onClick={() => navigate(null)}>{currentAppLanguage() === "ms" ? "← Kembali" : "← Back to cards"}</button>}
         {!detail ? <p className="hint" role="status">{selected ? t.loading : t.choose}</p> : <>
-          <div className="practice-actions"><button type="button" className="secondary-button" disabled={controlsBusy || index <= 0} onClick={() => navigate(visible[index - 1]!.id)}>{t.previous}</button>
+          <div className="practice-actions"><button type="button" className="secondary-button" disabled={controlsBusy || index <= 0} onClick={() => navigate(visible[index - 1]!.id)}>{t.previous}{hint("←")}</button>
             <span>{index < 0 ? "–" : index + 1} / {visible.length}</span>
-            <button type="button" className="secondary-button" disabled={controlsBusy || index >= visible.length - 1} onClick={() => navigate(visible[index + 1]!.id)}>{t.next}</button>
-            <button type="button" className="secondary-button" disabled={controlsBusy || visible.length < 2} onClick={() => { const others = visible.filter(card => card.id !== selected); const other = others[Math.floor(Math.random() * others.length)]; if (other) navigate(other.id); }}>{t.shuffle}</button></div>
-          <header className="practice-question-head"><h2>{detail.unit.printedUnitId ?? detail.unit.unitId}</h2><strong>{marks ?? "?"} {t.marks}</strong></header>
+            <button type="button" className="secondary-button" disabled={controlsBusy || index >= visible.length - 1} onClick={() => navigate(visible[index + 1]!.id)}>{t.next}{hint("→")}</button>
+            <button type="button" className="secondary-button" disabled={controlsBusy || visible.length < 2} onClick={() => { const others = visible.filter(card => card.id !== selected); const other = others[Math.floor(Math.random() * others.length)]; if (other) navigate(other.id); }}>{t.shuffle}</button>
+            {stats.reviewed > 0 && <span className="practice-status" role="status">{stats.reviewed} {ms ? "disemak" : "reviewed"} · {stats.known} {ms ? t.known : "known"}</span>}
+          </div>
+          <header className="practice-question-head"><h2>{detail.unit.printedUnitId ?? detail.unit.unitId}</h2><strong>{marks ?? "?"} {t.marks}</strong>
+            {source && <button type="button" className="secondary-button" disabled={controlsBusy} onClick={sourceClick}>{t.openOriginal}</button>}
+          </header>
           <p className="hint">{detail.source.sessionLabel} · {detail.capture === "reviewed" ? t.reviewedContext : t.captured}</p>
-          {source && <button type="button" className="secondary-button" disabled={controlsBusy} onClick={sourceClick}>{t.openOriginal}</button>}
           <PracticePrompt card={detail} images={detail.images} />
           {(detail.gradingBlock || !schemaAvailable || !evidenceAvailable) && <p className="banner" role="status">{t.selfReviewOnly} {detail.gradingBlock ?? t.noPolicy}</p>}
           <label className="practice-answer">{t.answer}<textarea value={draft} onChange={event => setDraft(event.target.value)} disabled={controlsBusy} rows={5} maxLength={20000} /></label>
@@ -373,16 +435,13 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
           {recording && <p role="status" className="hint">{t.recording} {captureView.final} {captureView.interim}</p>}
           <div className="practice-actions">
             <button type="button" className="secondary-button" disabled={controlsBusy || detail.draft === draft} onClick={() => void saveDraft()}>{t.saveDraft}</button>
-            <button type="button" className="secondary-button" disabled={controlsBusy} aria-expanded={revealed} onClick={() => {
-              if (!revealed) playSound("reveal");
-              setRevealed(!revealed);
-            }}>{revealed ? t.hide : t.reveal}</button>
+            <button type="button" className="secondary-button" disabled={controlsBusy} aria-expanded={revealed} onClick={toggleReveal}>{revealed ? t.hide : t.reveal}{hint(ms ? "Ruang" : "Space")}</button>
             <button type="button" className="primary-button" disabled={controlsBusy || !!detail.gradingBlock || !schemaAvailable || !evidenceAvailable || !draft.trim()} onClick={() => review("grade")}>{grading ? t.grading : t.grade}</button>
             {(grading || formatting) && <button type="button" className="secondary-button" onClick={() => void window.harness["practice:cancelGrade"]({ id: detail.id })}>{t.cancel}</button>}
           </div>
           {revealed && <PracticeRubric unit={detail.unit} images={detail.images} />}
-          <div className="practice-actions"><button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => review("known")}>{t.known}</button>
-            <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => review("again")}>{t.again}</button></div>
+          <div className="practice-actions practice-outcome-bar"><button type="button" className="secondary-button practice-known" disabled={controlsBusy} onClick={() => review("known")}>{t.known}{hint("2")}</button>
+            <button type="button" className="secondary-button practice-again" disabled={controlsBusy} onClick={() => review("again")}>{t.again}{hint("1")}</button></div>
           <div className="practice-result" aria-live="polite">
             <strong>{t.statuses[detail.status]} · {t.attempts}: {detail.attemptCount}</strong>
             {detail.latest && <p>{t.recent}: {detail.latest.grade ? `${detail.latest.grade.finalMarks} / ${savedMaximum(detail.latest.grade) ?? "?"}` : detail.latest.kind === "known" ? t.known : t.again}</p>}
@@ -390,7 +449,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
             {detail.best && <p>{t.best}: {detail.best.score} / {detail.best.max}</p>}
             {detail.originalGrade && <p>{t.original}: {detail.originalGrade.score} / {detail.originalGrade.max}</p>}
           </div>
-          <button type="button" className="danger-link" disabled={controlsBusy} onClick={() => setRemove(true)}>{t.remove}</button>
+          <footer className="practice-footer"><button type="button" className="danger-link" disabled={controlsBusy} onClick={() => setRemove(true)}>{t.remove}</button></footer>
           {remove && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={t.remove}>
             <p>{t.removeWarning}</p><div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus disabled={busy} onClick={() => setRemove(false)}>{t.cancel}</button><button type="button" className="danger-link" disabled={busy} onClick={() => void run(async () => {
               const result = await window.harness["practice:remove"]({ id: detail.id, revision: detail.revision });

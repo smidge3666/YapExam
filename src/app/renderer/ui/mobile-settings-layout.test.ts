@@ -21,6 +21,11 @@ describe("paper controls across mobile and desktop", () => {
   const shared = stylesheet("../styles.css");
   const desktop = ':root:not([data-mobile="true"]) ';
 
+  it("keeps mobile subject and paper breadcrumbs touch-sized", () => {
+    expect(rules(".subject-hero .breadcrumb-link")).toContain("min-height: 44px");
+    expect(rules(".paper-links .breadcrumb-link")).toContain("min-height: 32px");
+  });
+
   it("fades mobile menus without scaling their touch targets", () => {
     const fade = shared.match(/:root\[data-mobile=true\] :is\(([^{}]+)\)\s*\{\s*animation-name: backdrop-in;/);
     const selectors = fade?.[1]?.split(",").map(part => part.trim());
