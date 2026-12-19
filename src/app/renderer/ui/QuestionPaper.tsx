@@ -275,24 +275,44 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     if (mobile && selected?.choice && !writingEnabled) return writingTopOffset();
     return questionRevealTopOffset(scroll?.clientHeight ?? 0, writingTopOffset());
   };
-  // At the very beginning of the paper there is no earlier page to scroll
-  // into view. Reserve room above it too, including when the toolbar wraps.
+  // Add scroll range above page one without moving the paper under the pen.
   useLayoutEffect(() => {
-    const pane = questionPaneRef.current;
     const toolbar = writingToolbarRef.current;
-    const scroll = pane?.querySelector(".pdf-scroll");
-    if (!writingEnabled || !pane || !toolbar || !scroll) return;
+    const scroll = questionPaneRef.current?.querySelector<HTMLElement>(".pdf-scroll");
+    if (!scroll) return;
+    let clearance = parseFloat(scroll.style.getPropertyValue("--writing-clearance")) || 0;
+    const setClearance = (height: number) => {
+      const position = scroll.scrollTop - clearance;
+      // Keep any already visible space until the reader scrolls past it.
+      const next = Math.max(height, -position);
+      if (next === clearance) return;
+      clearance = next;
+      if (next) scroll.style.setProperty("--writing-clearance", `${next}px`);
+      else scroll.style.removeProperty("--writing-clearance");
+      scroll.scrollTop = position + next;
+    };
+    if (!writingEnabled || !toolbar) {
+      setClearance(0);
+      if (!clearance) return;
+      const release = () => {
+        if (scroll.scrollTop < clearance) return;
+        setClearance(0);
+        scroll.removeEventListener("scrollend", release);
+      };
+      scroll.addEventListener("scrollend", release);
+      return () => scroll.removeEventListener("scrollend", release);
+    }
     const host = hostRef.current;
     const update = () => {
-      pane.style.setProperty("--writing-clearance", `${Math.ceil(writingTopOffset())}px`);
+      setClearance(Math.ceil(writingTopOffset()));
       if (mobile) host?.style.setProperty("--mobile-writing-toolbar-height", `${Math.ceil(toolbar.getBoundingClientRect().height + 8)}px`);
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(toolbar);
     observer.observe(scroll);
-    return () => { observer.disconnect(); pane.style.removeProperty("--writing-clearance"); host?.style.removeProperty("--mobile-writing-toolbar-height"); };
-  }, [writingEnabled, overlay?.selectedUnitId, mobile]);
+    return () => { observer.disconnect(); host?.style.removeProperty("--mobile-writing-toolbar-height"); };
+  }, [writingEnabled, session.questionPdf?.sha256, mobile]);
   // Reserve resting orb room before revealing the selected question. CSS handles
   // the small-screen fallback without using the held orb position or moving its dock.
   useLayoutEffect(() => {
