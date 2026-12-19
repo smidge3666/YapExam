@@ -224,7 +224,7 @@ async function runUx(userData, launch, stop, check) {
     await click('.subject-sessions-head button[aria-label="New session"]');
     await poll("document.querySelector('.modal-header h2')?.textContent==='Import paper pair'","existing import workflow");
     check("Sessions add opens the existing question and scheme import workflow",await evaluate(`(() => {
-      const modal = document.querySelector('.modal-backdrop .modal');
+      const modal = document.querySelector('dialog.paper-operation-modal[open]');
       const slots = [...(modal?.querySelectorAll('.pdf-slot') ?? [])];
       const create = [...(modal?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Create session');
       return Boolean(modal?.querySelector('input[placeholder="Question paper filename"]'))
