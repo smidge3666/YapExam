@@ -978,3 +978,37 @@ button, summary, .settings-window label, .settings-help-label {
 :is(input, textarea, [contenteditable="true"]) {
   user-select: text;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .primary-button, .secondary-button, .icon-button, .window-control, .nav-item,
+  .session-row, .subject-folder-row, .card, .subject-session-card,
+  .theme-swatch-card, .pdf-slot, .home-tile, .subject-session-open {
+    transition-property: scale, translate, opacity, transform;
+    transition-duration: calc(140ms * var(--motion-factor, 1));
+    transition-timing-function: var(--motion-ease);
+  }
+  :is(.primary-button, .secondary-button, .icon-button, .window-control, .nav-item,
+      .session-row, .subject-folder-row, .card, .theme-swatch-card, .pdf-slot,
+      .home-tile, .subject-session-open):active:not(:disabled) { scale: .975; }
+  .card:hover, .subject-session-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+    translate: 0 -1px;
+  }
+  .modal-backdrop:not(.settings-backdrop) {
+    animation: backdrop-in calc(150ms * var(--motion-factor, 1)) ease-out;
+  }
+  .modal:not(.settings-window), .paper-operation-modal[open], .card-delete-dialog[open],
+  .paper-session-options, .provider-add-options, .subject-session-options, .model-picker-menu {
+    animation: surface-in calc(170ms * var(--motion-factor, 1)) var(--motion-ease);
+  }
+  /* Scaling the whole dialog would shrink 44px touch targets during entry. */
+  :root[data-mobile=true] :is(.modal:not(.settings-window), .paper-operation-modal[open], .card-delete-dialog[open]) {
+    animation-name: backdrop-in;
+  }
+  .toasts .toast {
+    animation: toast-in calc(180ms * var(--motion-factor, 1)) var(--motion-ease);
+  }
+}
+@keyframes backdrop-in { from { opacity: 0; } }
+@keyframes surface-in { from { opacity: 0; scale: .97; } }
+@keyframes toast-in { from { opacity: 0; translate: 14px 0; } }
