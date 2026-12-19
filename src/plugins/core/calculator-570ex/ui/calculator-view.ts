@@ -172,6 +172,12 @@ export function mountCalculator(calc: Calculator): Mount {
         status.hidden = input.hidden = output.hidden = true;
         const screen = calc.menuIndex !== undefined ? menuScreen(calc) : modeScreen(calc, calc.session!);
         lcd.append(screen);
+        const current = screen.querySelector<HTMLElement>(".ex-coefficients [aria-current]");
+        if (current) {
+          const line = current.parentElement!;
+          const x = current.getBoundingClientRect().right - line.getBoundingClientRect().right;
+          if (x > 0) line.scrollLeft = x + 28;
+        }
         const cursor = screen.querySelector(".ex-caret");
         if (cursor) {
           const line = cursor.closest<HTMLElement>(".ex-readout, button")!;

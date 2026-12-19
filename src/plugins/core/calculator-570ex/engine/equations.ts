@@ -1,7 +1,7 @@
 import Complex from "complex.js";
 import { Matrix, SingularValueDecomposition, solve } from "ml-matrix";
 import { complexText, numberText } from "./algebra.js";
-import { fail, real } from "./rational.js";
+import { add, fail, format, integer, multiply, rational, real, sqrt } from "./rational.js";
 
 export function simultaneous(rows: number[][]) {
   if (rows.flat().some(n => Math.abs(n) > 1e99)) fail();
@@ -74,8 +74,31 @@ function complexQuartic(b: number, c: number, d: number, e: number) {
   return [...quadratic(s, (p+z-delta)/2), ...quadratic(-s, (p+z+delta)/2)].map(x => x.sub(b/4));
 }
 
+// Reuse the Calculate formatter for integer-coefficient quadratics so that
+// roots like -1 ± √3 and -1 ± √2i survive in textbook form.
+function exactQuadratic(a: number, b: number, c: number) {
+  if (![a,b,c].every(n => Number.isInteger(n) && Math.abs(n) <= 1e6)) return;
+  const disc = b*b - 4*a*c;
+  if (Math.abs(disc) > 1e8) return;
+  const centre = rational(BigInt(-b), BigInt(2*a));
+  const offset = multiply(sqrt(integer(Math.abs(disc))), integer(2*Math.abs(a)), true);
+  const roots = [1,-1].map((sign,i) => {
+    const prefix = "x" + "₁₂"[i] + "=";
+    if (disc >= 0 && offset.exact?.factor === 1) return prefix + format(add(centre, offset, sign));
+    const head = centre.value ? format(centre) : "";
+    const op = sign < 0 ? "−" : head ? "+" : "";
+    const tail = disc < 0 && offset.value === 1 ? "" : format(offset);
+    return prefix + head + op + tail + (disc < 0 ? "i" : "");
+  });
+  return [...roots, "x=" + format(centre), "y=" + format(rational(BigInt(-disc), BigInt(4*a)))];
+}
+
 export function equation(coefficients: number[]) {
   let c = normalize(coefficients);
+  if (coefficients.length === 3) {
+    const exact = exactQuadratic(coefficients[0]!, coefficients[1]!, coefficients[2]!);
+    if (exact) return exact;
+  }
   const roots: Complex[] = [];
   while (c.length > 1) {
     const root = realRoots(c).at(-1);

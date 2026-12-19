@@ -4,7 +4,7 @@ import { baseText, baseValue, bases, complex, complexText, linear, numberText, t
 import { Editor, calculationText, serialize, type Row } from "./engine/editor.js";
 import { enter } from "./engine/entry.js";
 import { equation, inequality, signs, simultaneous } from "./engine/equations.js";
-import { evaluate, type Memory } from "./engine/evaluator.js";
+import { evaluate, remember, type Memory } from "./engine/evaluator.js";
 import { fail, real } from "./engine/rational.js";
 import { letters, sheetValues } from "./engine/sheet.js";
 import { distribution, distributions, parameters, regression, statistics, statisticsTypes } from "./engine/statistics.js";
@@ -20,13 +20,13 @@ type Fields = {
 };
 type Choices = {
   kind: "choices"; title: string; items: string[]; offset: number; index: number; size: number;
-  choose: (index: number) => void;
+  choose: (index: number) => void; prompt?: string;
 };
 export type Grid = {
   kind: "grid"; title: string; headers: string[]; cells: string[][]; row: number; col: number;
   raw?: string[][]; readOnly?: boolean; down?: boolean; finish?: () => void;
 };
-type Page = (Fields | Choices | Grid | { kind: "results"; lines: string[]; index: number } |
+type Page = (Fields | Choices | Grid | { kind: "results"; title: string; lines: string[]; index: number } |
   { kind: "function"; name: string; finish: (row: Row) => void }) & { back: () => void };
 
 const blank = (rows: number, cols: number, value = ""): string[][] =>
@@ -42,6 +42,7 @@ export class ModeSession {
   output = "";
   base: Base = "DEC";
   private baseAns = 0;
+  private scalarAns?: number;
   private complexAns?: Complex;
   private polar = false;
   private variables = new Map<string, Matrix>();
@@ -75,7 +76,7 @@ export class ModeSession {
           this.fields(i ? "A:B=C:X" : "A:B=X:D", ["A","B",i ? "C" : "D"], v => {
             const x = i ? v[1]! * v[2]! / v[0]! : v[0]! * v[2]! / v[1]!;
             this.results(["X=" + numberText(x)]);
-          });
+          }, [1,1,1]);
         });
     }
   };
@@ -84,9 +85,9 @@ export class ModeSession {
     this.editor.reset();
     this.output = "";
   };
-  choices(title: string, items: string[], choose: Choices["choose"], offset = 1, size = 4) {
+  choices(title: string, items: string[], choose: Choices["choose"], offset = 1, size = 4, prompt?: string) {
     const previous = this.page;
-    this.page = { kind: "choices", title, items, choose, index: 0, offset, size,
+    this.page = { kind: "choices", title, items, choose, index: 0, offset, size, prompt,
       back: () => {
         if (previous || ["Calculate","Complex","Base-N","Matrix","Vector","Statistics"].includes(this.mode)) this.page = previous;
       } };
@@ -99,7 +100,8 @@ export class ModeSession {
   private results(lines: string[]) {
     const previous = this.page;
     this.editor.reset();
-    this.page = { kind: "results", lines, index: 0, back: () => { this.page = previous; } };
+    const title = previous && "title" in previous ? previous.title : this.mode;
+    this.page = { kind: "results", title, lines, index: 0, back: () => { this.page = previous; } };
   }
   private grid(title: string, headers: string[], cells: string[][], back: () => void, down = false) {
     this.editor.reset();
@@ -111,7 +113,7 @@ export class ModeSession {
     return evaluate(source, this.prefs.angle, this.memory).value;
   }
   private degree(system: boolean) {
-    this.choices(system ? "Unknowns" : "Degree", ["2","3","4"], i => {
+    this.choices(system ? "Simul Equation" : this.mode === "Inequality" ? "Inequality" : "Polynomial", ["2","3","4"], i => {
       const n = i + 2;
       const edit = (sign: string) => {
         const headers = system ? [..."xyzt".slice(0,n), "="] : [..."abcde".slice(0,n+1)];
@@ -124,7 +126,7 @@ export class ModeSession {
       };
       if (this.mode === "Inequality") this.choices("Inequality", signs.map(s => polynomialLabel(n)+s+"0"), j => edit(signs[j]!));
       else edit("=");
-    }, 2);
+    }, 2, 4, system ? "Number of Unknowns?" : "Degree?");
   }
 
   private get vector() { return this.mode === "Vector"; }
@@ -141,9 +143,10 @@ export class ModeSession {
         const data = this.variables.get(name);
         if (!data) fail("Dimension");
         open(data.to2DArray().map(row => row.map(String)));
-      } else if (this.vector) this.choices("Dimensions", ["2","3"], j => open(blank(1,j+2,"0")), 2);
-      else this.choices("Rows", ["1","2","3","4"], row =>
-        this.choices("Columns", ["1","2","3","4"], col => open(blank(row+1,col+1,"0"))));
+      } else if (this.vector) this.choices(name, ["2","3"], j => open(blank(1,j+2,"0")), 2, 4, "Dimensions?");
+      else this.choices(name, ["1","2","3","4"], row =>
+        this.choices(name, ["1","2","3","4"], col => open(blank(row+1,col+1,"0")), 1, 4, "Number of Columns?"),
+        1, 4, "Number of Rows?");
     });
   }
   private matrixOptions() {
@@ -151,14 +154,17 @@ export class ModeSession {
     const commands = this.vector ? ["•", "angle", "unit", "Abs"] : ["det", "trn", "identity"];
     const labels = this.vector ? ["Dot Product", "Angle", "Unit Vector", "Abs"] : ["Determinant", "Transposition", "Identity"];
     const previous = this.page;
-    this.choices("OPTN", ["Define " + this.mode, "Edit " + this.mode, ...names, ...labels], i => {
+    const editing = previous?.kind === "grid" && !previous.readOnly;
+    const items = editing ? [this.mode + " Calc"] : [...names, ...labels];
+    this.choices("OPTN", ["Define " + this.mode, "Edit " + this.mode, ...items], i => {
       this.page = previous;
       if (i < 2) this.define(i === 1);
+      else if (editing) this.work();
       else {
         if (previous) this.work();
         this.insert([...names, ...commands][i-2]!);
       }
-    }, 1, 6);
+    }, 1, editing ? 4 : 6);
   }
 
   private stats(type: number) {
@@ -207,7 +213,11 @@ export class ModeSession {
           if (!rows.length) fail("Argument");
           const result = rows.map(([x]) => [x!, numberText(distribution(type, [Number(x), ...values]))]);
           this.grid(name, ["x","P"], result, () => { this.page = list; }).readOnly = true;
-        } else this.results([(type === 2 ? "x=" : "p=") + numberText(distribution(type, values))]);
+        } else {
+          const answer = real(distribution(type, values));
+          remember(this.memory, answer);
+          this.results([(type === 2 ? "x=" : "p=") + numberText(answer.value)]);
+        }
       }, labels.map(label => label === "σ" ? 1 : 0), this.start, false);
     };
     if (type < 3) prompt();
@@ -277,6 +287,7 @@ export class ModeSession {
     }
   }
   private calculate(source: string) {
+    const memory = this.scalarAns === undefined ? this.memory : { ...this.memory, Ans: real(this.scalarAns) };
     if (this.mode === "Complex") {
       const ans = complex(source, this.prefs.angle, this.memory, this.complexAns);
       this.output = complexText(ans, this.polar ? this.prefs.angle : undefined);
@@ -285,15 +296,20 @@ export class ModeSession {
       this.baseAns = baseValue(source, this.base, this.baseAns);
       this.output = baseText(this.baseAns, this.base);
     } else if (this.mode === "Matrix" || this.vector) {
-      const value = linear(source, this.variables, this.vector, this.prefs.angle, this.memory);
-      if (typeof value === "number") this.output = numberText(value);
-      else {
+      const value = linear(source, this.variables, this.vector, this.prefs.angle, memory);
+      if (typeof value === "number") {
+        this.scalarAns = value;
+        this.output = numberText(value);
+      } else {
         const name = this.prefix + "Ans";
         this.variables.set(name, value);
         this.grid(name, Array.from({ length: value.columns }, (_,i) => String(i+1)),
           value.to2DArray().map(row => row.map(numberText)), this.work).readOnly = true;
       }
-    } else this.output = numberText(this.value(source));
+    } else {
+      this.scalarAns = evaluate(source, this.prefs.angle, memory).value;
+      this.output = numberText(this.scalarAns);
+    }
   }
   private insert(key: string) {
     if (this.output) {
@@ -309,6 +325,11 @@ export class ModeSession {
       else p.col = Math.max(0, Math.min(p.headers.length-1, p.col + arrows[key]!));
     } else if (p.readOnly) {
       if (confirm(key)) p.back();
+      else if (p.title === this.prefix + "Ans" && ["+", "−", "×", "÷", "x²", "x³", "x⁻¹"].includes(key)) {
+        this.work();
+        this.insert(p.title);
+        this.insert(key);
+      }
     } else if (key === "DEL" && !source) {
       if (p.raw) {
         p.raw[p.row]![p.col] = "";
@@ -342,7 +363,13 @@ export class ModeSession {
   press(key: string) {
     const p = this.page, source = calculationText(this.editor.tree);
     if (key === "AC" || key === "ON") {
-      if (p && !source || p?.kind === "choices" || p?.kind === "results") p.back();
+      if (!source && p?.kind === "fields" && this.mode === "Ratio") {
+        p.values.fill(1);
+        p.index = 0;
+      } else if (!source && p?.kind === "grid" && (this.mode === "Equation/Func" || this.mode === "Inequality")) {
+        p.cells.forEach(row => row.fill("0"));
+        p.row = p.col = 0;
+      } else if (p && !source || p?.kind === "choices" || p?.kind === "results") p.back();
       else { this.editor.reset(); this.output = ""; }
       return;
     }

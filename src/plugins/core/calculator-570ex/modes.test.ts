@@ -187,3 +187,29 @@ it("preserves zero roots and distinguishes inclusive and strict quartic solution
   expect(inequality([1,0,-5,0,4],"≥")).toEqual(["x≤-2","-1≤x≤1","2≤x"]);
   expect(equation([1,0,2,0,1])).toEqual(["x₁=i","x₂=−i","x₃=i","x₄=−i"]);
 });
+
+it("retains exact quadratic solutions, including imaginary square roots and vertex fractions", () => {
+  expect(equation([1,2,-2])).toEqual(["x₁=-1+√3", "x₂=-1−√3", "x=-1", "y=-3"]);
+  expect(equation([1,2,3])).toEqual(["x₁=-1+√2i", "x₂=-1−√2i", "x=-1", "y=2"]);
+  expect(equation([2,1,-3])).toEqual(["x₁=1", "x₂=-3/2", "x=-1/4", "y=-25/8"]);
+});
+
+it("follows the matrix editor OPTN path and chains matrix and scalar answers", () => {
+  const {calc,press} = keypad();
+  press("MENU","4","1","2","2","1","=","2","=","3","=","4","=","OPTN");
+  expect(calc.session?.page).toMatchObject({items:["Define Matrix","Edit Matrix","Matrix Calc"]});
+  press("3","OPTN","3","=","×","2","=");
+  expect(calc.session?.page).toMatchObject({title:"MatAns", cells:[["2","4"],["6","8"]]});
+  press("AC","OPTN","▼","2","OPTN","3","=","+","1","=");
+  expect(calc.output).toBe("-1");
+});
+
+it("restores coefficient defaults on AC, and makes distribution results available as Ans", () => {
+  const {calc,press} = keypad();
+  press("MENU","C","2","6","=","AC");
+  expect(calc.session?.page).toMatchObject({values:[1,1,1],index:0});
+  press("MENU","A","2","2","8","=","AC");
+  expect(calc.session?.page).toMatchObject({cells:[["0","0","0"]],col:0});
+  press("MENU","7","4","2","1","=","2","=",".","5","=","MENU","1","Ans","×","4","=");
+  expect(calc.text).toBe("2");
+});

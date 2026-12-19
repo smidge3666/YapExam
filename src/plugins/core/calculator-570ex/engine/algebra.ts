@@ -35,7 +35,8 @@ export function complex(input: string, angle: Angle, memory: Memory, ans?: Compl
         case "∠": {
           if (a.im || b.im) fail();
           const theta = b.re * unit(angle);
-          return new Complex(a.re * Math.cos(theta), a.re * Math.sin(theta));
+          const sin = Math.sin(theta), cos = Math.cos(theta);
+          return new Complex(Math.abs(cos) < 1e-14 ? 0 : a.re*cos, Math.abs(sin) < 1e-14 ? 0 : a.re*sin);
         }
       }
     }
@@ -117,7 +118,10 @@ function cross(left: Matrix, right: Matrix) {
 
 export function linear(input: string, variables: Map<string, Matrix>, vector: boolean, angle: Angle, memory: Memory) {
   function visit(expr: Expr): Matrix | number {
-    if (expr.type === "atom") return variables.get(expr.text) ?? evaluateExpr(expr, angle, memory).value;
+    if (expr.type === "atom") {
+      if (/^(Mat|Vct)/.test(expr.text)) return variables.get(expr.text) ?? fail("Dimension");
+      return evaluateExpr(expr, angle, memory).value;
+    }
     const { name, args } = expr;
     const parts = args.map(visit);
     const a = parts[0], b = parts[1];

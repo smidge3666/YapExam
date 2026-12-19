@@ -247,7 +247,9 @@ export class Calculator {
         if (layer === "ALPHA" && face === "CALC") action = "equalsSign";
         if (this.mode === "Base-N") action = base ?? (alpha && /^[A-F]$/.test(alpha) ? alpha : key);
         if (this.mode === "Complex" && face === "ENG") action = layer === "SHIFT" ? "∠" : "i";
+        const previousAns = this.memory.Ans;
         this.session.press(action);
+        if (this.mode === "Distribution" && this.memory.Ans !== previousAns) void this.save();
         if (this.session?.mode === "Calculate" && !this.session.page) this.session = undefined;
       } else if (layer === "ALPHA" && face === "CALC") this.enter("=");
       else if (layer === "STO" || layer === "RCL") {

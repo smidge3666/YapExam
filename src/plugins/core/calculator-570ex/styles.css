@@ -390,3 +390,37 @@
 .ex-grid:has(.ex-readout .ex-fraction, .ex-readout .ex-limits) { grid-template-rows: 16% minmax(0,1fr) 40%; }
 .ex-field { cursor: text; }
 @media (hover: hover) { .ex-field:hover { background: #22382919; } }
+.ex-prompt { grid-template-rows: 19% 39% minmax(0, 1fr); }
+.ex-prompt .ex-readout { align-content: center; font-size: 1.15em; }
+.ex-prompt .ex-list { grid-template-columns: none; grid-auto-columns: 1fr; grid-auto-flow: column; }
+.ex-prompt .ex-list button { font-size: 1.25em; text-align: center; }
+.ex-array {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  margin: .12em .35em;
+  padding-inline: .3em;
+  border-inline: 2px solid;
+  background: linear-gradient(currentColor, currentColor) left top,
+    linear-gradient(currentColor, currentColor) right top,
+    linear-gradient(currentColor, currentColor) left bottom,
+    linear-gradient(currentColor, currentColor) right bottom;
+  background-repeat: no-repeat;
+  background-size: .38em 2px;
+}
+.ex-array button { overflow: hidden; text-overflow: ellipsis; font-size: .95em; }
+.ex-equations { display: grid; grid-auto-rows: minmax(0, 1fr); }
+.ex-coefficients {
+  display: flex;
+  gap: .08em;
+  align-items: center;
+  justify-content: safe center;
+  overflow: auto;
+  scrollbar-width: none;
+  font-size: 1.12em;
+  white-space: nowrap;
+}
+.ex-coefficients button { flex: none; min-width: 1.4em; min-height: 1.6em; padding-inline: .15em; border-bottom: 1px solid; }
+.ex-coefficients small { margin-right: .4em; font-size: .68em; }
+.ex-results .ex-solution { display: grid; font-size: 1.27em; text-align: left; padding: .2em; overflow: auto; }
+.ex-solution strong { justify-self: end; align-self: end; }
+.ex-data { grid-auto-rows: minmax(0, 1fr); font-size: .87em; }
