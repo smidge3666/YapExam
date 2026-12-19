@@ -28,6 +28,19 @@ npm run build
 
 Do not run a dependency installation or live provider tests as part of a documentation-only change. Use the existing pinned installation where available. Full application rebuilds are not required for documentation-only edits.
 
+### Linux launcher icons
+
+Run these commands on Linux with one freshly built package of each type in `dist/`.
+
+```bash
+npm run dist:linux
+node scripts/check-linux-icons.mjs dist/*.deb dist/*.AppImage
+```
+
+The [package check](../scripts/check-linux-icons.mjs) extracts both archives into a disposable directory. It checks `yapexam.desktop`, the window class, eight PNG sizes from 16 to 512 pixels and the AppImage’s two top-level icon links. The [builder configuration](../electron-builder.yml) points to the directory containing `icon.png` so the packager generates those sizes. Passing the PNG directly installs only a 1024×1024 icon, which Mint’s `hicolor` theme does not index.
+
+On Cinnamon, search for YapExam in the menu and check the running window in the panel. Also run the AppImage in a session without the DEB launcher to check the 64-pixel Linux window icon independently.
+
 ### Browser event listener tests on Node
 
 The focused Escape, touch-ink and pinch suites use a browser-style event target for teardown tests. It normalizes the capture option on Node 22/24 without changing which listeners are removed. Real browser interaction checks still use native events.
