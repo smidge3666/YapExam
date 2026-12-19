@@ -1,4 +1,4 @@
-export type Fault = "Math" | "Syntax" | "Stack" | "Argument";
+export type Fault = "Math" | "Syntax" | "Stack" | "Argument" | "Dimension";
 export class CalculatorError extends Error {
   constructor(readonly kind: Fault) { super(kind + " ERROR"); }
 }

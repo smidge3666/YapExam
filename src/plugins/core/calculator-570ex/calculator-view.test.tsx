@@ -126,7 +126,7 @@ describe("570EX keypad", () => {
   });
   it("keeps exponential keys separate and groups the mantissa before division", () => {
     const { calc, press } = fixture();
-    press("2", "SHIFT", "log", "3");
+    press("2", "SHIFT", "logₐ□", "3");
     expect(calc.text).toBe("2(10)^(3)");
     press("=");
     expect(calc.output).toBe("2000");
@@ -158,7 +158,7 @@ describe("570EX keypad", () => {
   });
   it("keeps base logs, combinations and the C register on the split top rows", () => {
     const { calc, press } = fixture();
-    press("SHIFT", "CALC", "2", "▶", "8", "=");
+    press("logₐ□", "2", "▶", "8", "=");
     expect(calc.output).toBe("3");
     press("STO", "x⁻¹", "AC", "5", "SHIFT", "÷", "ALPHA", "x⁻¹", "=");
     expect(calc.output).toBe("10");

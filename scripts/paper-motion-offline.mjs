@@ -301,7 +301,25 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await waitPanel("controls");
     const mobileGeometry = await geometry();
     await click('[role="tab"][id^="session-tab-plugin:core-calculator"]');
-    await eventually(() => evaluate("!!document.querySelector('.controls-pane .plugin-core-calculator-570ex')"), "calculator tab");
+    await eventually(() => evaluate("!!document.querySelector('.controls-pane .ex-key[data-key=MENU]')"), "calculator tab");
+    const press = async (...keys) => {
+      for (const key of keys) await click(`.controls-pane .ex-key[data-key="${key}"]`);
+    };
+    await press("MENU", "◀");
+    assert.equal(await evaluate("document.querySelector('.ex-launcher .ex-readout').textContent"), "C:Ratio");
+    assert.equal(await evaluate("document.querySelectorAll('.ex-launcher button').length"), 8);
+    await click('.ex-launcher button[aria-current=true]');
+    await press("1", "3", "=", "8", "=", "1", "2", "=", "=");
+    assert.equal(await evaluate("document.querySelector('.ex-results button').textContent"), "X=4.5");
+    await press("MENU", "(−)", "2", "2", "1", "=", "2", "=", "3", "=");
+    assert.equal(await evaluate("document.querySelector('.ex-coefficients').textContent"), "1x²+2x+3=0");
+    await press("=");
+    assert.equal(await evaluate("document.querySelector('.ex-solution').textContent"), "x₁=-1+√2i");
+    await press("▼");
+    assert.equal(await evaluate("document.querySelector('.ex-solution').textContent"), "x₂=-1−√2i");
+    await press("MENU", "1", "SHIFT", "∫", "x", "x²", "▶", "3", "=");
+    assert.equal(await evaluate("document.querySelector('.ex-output').textContent"), "6");
+    console.log("PASS calculator MENU scrolling, tap selection, ratio, quadratic roots and numerical derivative");
     await click("#session-tab-scheme");
     await waitPanel("scheme");
     await eventually(() => evaluate("!!document.querySelector('.controls-pane .scheme-pane canvas')"), "mobile scheme paint", 30000);
