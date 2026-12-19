@@ -73,6 +73,8 @@ describe("headless app router", () => {
     const router = await registerAppRouter(registrar, { paths, providers, subjects, sessions, settings }, host);
     try {
       expect([...handlers.keys()].sort()).toEqual(INVOKABLE_CHANNELS.filter(channel => !channel.startsWith("window:")).sort());
+      expect(await invoke("backup:status", undefined)).toMatchObject({ supported: false, configured: false });
+      await expect(invoke("backup:syncNow", undefined)).rejects.toThrow("not supported");
       const initial = await invoke("app:bootstrap", undefined);
       expect(initial).toMatchObject({ appVersion: "headless-test", subjects: [], safeStorage: { available: true, weak: false } });
       expect(initial.durableVersion).toBeTruthy();

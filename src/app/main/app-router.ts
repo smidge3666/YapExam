@@ -1,3 +1,4 @@
+import { UNSUPPORTED_BACKUP } from "@shared/backup-ipc.js";
 import type { IpcChannel, IpcRequest, IpcResponse } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
 import type { AppNotification, AppError, Bootstrap, ProviderInput, ProviderProbe, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
@@ -55,7 +56,9 @@ export interface CoreServices {
 }
 
 export async function registerAppRouter(registrar: RouterRegistrar, services: CoreServices, host: ShellHost):
-  Promise<{ sessionService: SessionAnalysisService; dispose(): Promise<void> }> {
+  Promise<{ sessionService: SessionAnalysisService; dispose(): Promise<void>; backupContext: {
+    active(): ReadonlySet<string>; busy(): boolean; hasPractice(): Promise<boolean | null>; close(): Promise<void>;
+  } }> {
   const { paths, providers, subjects, sessions, settings } = services;
   const { resourcesDir } = host;
 
@@ -268,7 +271,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || (channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:")) || channel === "analysis:removeUnit" || channel === "analysis:retryStructure" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
         const nativeSender = channel.startsWith("provider:native-");
-        const cacheSender = channel.startsWith("pdfCache:");
+        const cacheSender = channel.startsWith("pdfCache:") || channel.startsWith("backup:");
         const coverSender = channel === "session:getCoverPreview" || channel === "session:saveCoverInk" || channel === "session:saveCoverThumb";
         const practiceSender = channel.startsWith("practice:") || channel === "subject:delete";
         if ((channel.startsWith("deepgram:") || gradingSender || channel.startsWith("plugins:") || nativeSender || cacheSender || coverSender || practiceSender) &&
@@ -287,6 +290,18 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       }
     });
   };
+
+  function backup() {
+    if (!host.backup) throw appError(E.INVALID, "Backup folder is not supported on this platform.");
+    return host.backup;
+  }
+  handle("backup:status", async () => host.backup?.["backup:status"]() ?? UNSUPPORTED_BACKUP);
+  handle("backup:chooseFolder", () => backup()["backup:chooseFolder"]());
+  handle("backup:discardPick", req => backup()["backup:discardPick"](req));
+  handle("backup:linkFolder", req => backup()["backup:linkFolder"](req));
+  handle("backup:syncNow", () => backup()["backup:syncNow"]());
+  handle("backup:restore", req => backup()["backup:restore"](req));
+  handle("backup:disconnect", () => backup()["backup:disconnect"]());
 
   const plugins = services.plugins ?? new PluginStore(paths, host.appVersion);
   handle("plugins:state", () => plugins.state());
@@ -917,7 +932,12 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
 
   log.info("ipc.register", "IPC handlers registered", { channels: INVOKABLE_CHANNELS.length });
   let disposal: Promise<void> | undefined;
-  return { sessionService: analysis, dispose: () => disposal ??= (async () => {
+  return { sessionService: analysis, backupContext: {
+    active: () => analysis.activeSessionKeys(),
+    busy: () => !!(captureLease || formatLease || practiceVoice.busy || practiceGrades.size || practiceFormats.size || analysis.activeSessionKeys().size),
+    hasPractice: async () => practice ? practice.hasCards() : null,
+    close: async () => { await analysis.closeAll(true); await practice?.close(); },
+  }, dispose: () => disposal ??= (async () => {
     for (const controller of [...practiceGrades.values(), ...practiceFormats.values()]) controller.abort();
     practiceVoice.cancel();
     nativeInteractions.dispose();
@@ -953,6 +973,10 @@ function isAppError(value: unknown): value is AppError {
 }
 
 export function toAppError(channel: IpcChannel, error: unknown): AppError {
+  if (channel.startsWith("backup:")) {
+    if (isAppError(error) && [E.INVALID, E.ANSWER_BUSY].some(code => error.code === code)) return error;
+    return appError(E.INVALID, "Could not complete the backup operation. Check the backup status and folder.");
+  }
   if (channel.startsWith("plugins:")) {
     log.warn("plugins.ipc", "Plugin operation failed", { operation: channel, code: E.INVALID });
     return appError(E.INVALID, channel === "plugins:importZip"
