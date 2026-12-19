@@ -109,10 +109,10 @@ export function AnswerPreferenceControls() {
 export function QuestionPreferenceControls() {
   const { shortcut, drawingShortcuts, questionShortcuts, bindQuestion } = useContext(AnswerPreferencesContext);
   const ms = currentAppLanguage() === "ms";
-  const mobile = isMobile();
+  if (isMobile()) return null;
   return <div className="answer-preferences" role="group" aria-label={ms ? "Pintasan soalan" : "Question shortcuts"}>
-    {(["previous", "next"] as const).filter(direction => !mobile || direction === "next").map(direction => <div className="field" key={direction}>
-      {direction === "previous" || mobile ? <SettingsHelpLabel htmlFor={`${direction}-question-shortcut`} label={direction === "previous" ? (ms ? "Soalan sebelumnya" : "Previous question") : (ms ? "Soalan seterusnya" : "Next question")} help={ms ? "Pintasan soalan hanya aktif di luar medan teks. Draf disimpan secara automatik." : "Question shortcuts work outside text fields. Drafts are saved automatically."} />
+    {(["previous", "next"] as const).map(direction => <div className="field" key={direction}>
+      {direction === "previous" ? <SettingsHelpLabel htmlFor="previous-question-shortcut" label={ms ? "Soalan sebelumnya" : "Previous question"} help={ms ? "Pintasan soalan hanya aktif di luar medan teks. Draf disimpan secara automatik." : "Question shortcuts work outside text fields. Drafts are saved automatically."} />
         : <label htmlFor="next-question-shortcut">{ms ? "Soalan seterusnya" : "Next question"}</label>}
       <SettingsSelect label={direction === "previous" ? (ms ? "Soalan sebelumnya" : "Previous question") : (ms ? "Soalan seterusnya" : "Next question")} id={`${direction}-question-shortcut`} value={questionShortcuts[direction]} onValueChange={nextValue => bindQuestion(direction, nextValue)}>
         {QUESTION_KEYS.map(key => <option key={key} value={key} disabled={!questionBindingAvailable(direction, key, shortcut, drawingShortcuts, questionShortcuts)}>

@@ -77,7 +77,7 @@ export function bindPanelResize(host: Pick<HTMLElement, "getBoundingClientRect">
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, controls, panelNavigation, floatingTools, onPluginPage, narrowMobile = typeof window !== "undefined" && isMobileDrawer(), suspendedSlot, onError, headerEnd, composer, overlay, handwriting, coverInk, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false, practiceSelection, audioOrb, mobileSidebarToggle }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; panelNavigation?: React.ReactNode; floatingTools?: React.ReactNode; onPluginPage?: (slot: PdfSlot, page: number) => void; narrowMobile?: boolean; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; coverInk?: CoverInkController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps; mobileSidebarToggle?: React.ReactNode; audioOrb?: (navigate: (direction: "previous" | "next") => string | null) => React.ReactNode }) {
+export function QuestionPaper({ subjectId, session, activePanel, schemeSelected = false, onPanelChange, controls, panelNavigation, floatingTools, onPluginPage, narrowMobile = typeof window !== "undefined" && isMobileDrawer(), suspendedSlot, onError, headerEnd, composer, overlay, handwriting, coverInk, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false, practiceSelection, audioOrb, mobileSidebarToggle }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; schemeSelected?: boolean; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; panelNavigation?: React.ReactNode; floatingTools?: React.ReactNode; onPluginPage?: (slot: PdfSlot, page: number) => void; narrowMobile?: boolean; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; coverInk?: CoverInkController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps; mobileSidebarToggle?: React.ReactNode; audioOrb?: (navigate: (direction: "previous" | "next") => string | null) => React.ReactNode }) {
   const animationSpeed = useAnimationSpeed();
   const mobile = typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
   const [paperMenuOpen, setPaperMenuOpen] = useState(false);
@@ -348,11 +348,12 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     }
     wasOpen.current = panelOpen;
   }, [narrowMobile, panelOpen, activePanel, questionRepair.active]);
-  const panelSwipe = useRef({ available: false, panelOpen, onPanelChange, animationSpeed });
+  const reopenPanel = () => onPanelChange(hasScheme && schemeSelected ? "scheme" : "controls");
+  const panelSwipe = useRef({ available: false, panelOpen, onPanelChange, reopenPanel, animationSpeed });
   useLayoutEffect(() => {
     panelSwipe.current = {
       available: !sheetOpen && !writingEnabled && !questionRepair.active && !repairTarget && !practiceSelection && !suspendedSlot && !paperMenuOpen,
-      panelOpen, onPanelChange, animationSpeed,
+      panelOpen, onPanelChange, reopenPanel, animationSpeed,
     };
   });
   useLayoutEffect(() => {
@@ -361,7 +362,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     return bindMobilePanelSwipe(host, {
       available: () => isMobileDrawer() && isMobileAppActive() && panelSwipe.current.available,
       open: () => panelSwipe.current.panelOpen,
-      commit: open => panelSwipe.current.onPanelChange(open ? "controls" : null),
+      commit: open => open ? panelSwipe.current.reopenPanel() : panelSwipe.current.onPanelChange(null),
       settleMs: () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : animationDuration(280, panelSwipe.current.animationSpeed),
     });
   }, [narrowMobile]);
@@ -401,7 +402,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const drawToggle = drawAllowed && <button type="button" className="write-mode pdf-draw-toggle" aria-label={drawLabel} title={drawLabel} aria-pressed={writingEnabled} disabled={!questionPagesLoaded} onClick={toggleWriting}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>;
   const actions = navigationEnabled && targets.length > 0 ? <div className="pdf-question-navigation" role="group" aria-label={ms ? "Navigasi soalan" : "Question navigation"}>
     <button type="button" className="secondary-button" disabled={!previous} aria-keyshortcuts={mobile ? undefined : questionShortcuts.previous.length === 1 ? questionShortcuts.previous.toUpperCase() : questionShortcuts.previous} aria-label={ms ? "Soalan sebelumnya" : "Previous question"} title={(ms ? "Soalan sebelumnya" : "Previous question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.previous)})`)} onClick={() => previous && selectTarget(previous)}>↑</button>
-    <button type="button" className="secondary-button" disabled={!next} aria-keyshortcuts={questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={`${ms ? "Soalan seterusnya" : "Next question"} (${questionKeyLabel(questionShortcuts.next)})`} onClick={() => next && selectTarget(next)}>↓</button>
+    <button type="button" className="secondary-button" disabled={!next} aria-keyshortcuts={mobile ? undefined : questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={(ms ? "Soalan seterusnya" : "Next question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.next)})`)} onClick={() => next && selectTarget(next)}>↓</button>
     <span className="pdf-question-position">{questionPosition || "–"}/{targets.length}</span>
   </div> : null;
   const contextActions = <>{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions
@@ -421,16 +422,17 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const showLabel = ms ? "Tunjukkan panel" : "Show paper controls";
   const endActions = mobile ? <>{headerEnd}{menuTrigger}{narrowMobile &&
     <button type="button" ref={panelToggle} className="window-control paper-controls-toggle" aria-label={panelOpen ? closeLabel : showLabel}
-      aria-expanded={panelOpen} aria-controls="paper-controls" onClick={() => onPanelChange(panelOpen ? null : "controls")}>
+      aria-expanded={panelOpen} aria-controls="paper-controls" onClick={() => panelOpen ? onPanelChange(null) : reopenPanel()}>
       <SidebarIcon collapsed={!panelOpen} />
     </button>}</> : headerEnd;
   const showBottomBar = !questionRepair.active && (!mobile && showSelectQuestion || drawAllowed || hasComposer);
   const address = { subjectId, sessionId: session.id };
   // Keep the outgoing page visible as the pane slides away. Tab changes are immediate.
-  const showScheme = hasSchemePane && (schemeOpen || (!panelOpen && schemeRetained));
+  const renderScheme = hasSchemePane && (schemeOpen || (!panelOpen && schemeRetained));
+  const showScheme = renderScheme || (narrowMobile && activePanel === null && schemeSelected && hasScheme);
   const scheme = hasSchemePane && (narrowMobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className="pdf-pane scheme-pane" role="tabpanel"
       aria-labelledby="session-tab-scheme" hidden={!showScheme} data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
-      {showScheme && (repairUnit && repairTarget && onRepairChanged
+      {renderScheme && (repairUnit && repairTarget && onRepairChanged
         ? <SchemeRepairViewer key={JSON.stringify([repairUnit.runId, repairUnit.unitId, repairTarget.revision, session.schemePdf?.sha256])}
             subjectId={subjectId} session={session} unit={repairUnit} onError={onError}
             onChanged={onRepairChanged} onClose={() => onPanelChange(null)} endActions={schemeClose} mobileStartActions={mobile && !narrowMobile && schemeOpen ? mobileSidebarToggle : undefined} blocked={repairBlocked || !schemeOpen} onPageCount={count => onPageCount?.("scheme", count)} />
@@ -452,7 +454,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
         {showSelectQuestion && <button type="button" onClick={reselect}>{ms ? "Pilih semula soalan" : "Reselect question"}</button>}
         {navigationEnabled && targets.length > 0 && <>
           <button type="button" disabled={!previous} onClick={() => previous && selectTarget(previous)}>{ms ? "Soalan sebelumnya" : "Previous question"}</button>
-          <button type="button" disabled={!next} aria-keyshortcuts={questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} title={`${ms ? "Soalan seterusnya" : "Next question"} (${questionKeyLabel(questionShortcuts.next)})`} onClick={() => next && selectTarget(next)}>{ms ? "Soalan seterusnya" : "Next question"}</button>
+          <button type="button" disabled={!next} onClick={() => next && selectTarget(next)}>{ms ? "Soalan seterusnya" : "Next question"}</button>
         </>}
         {contextActions}
       </div>}

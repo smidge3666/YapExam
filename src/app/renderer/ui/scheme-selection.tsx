@@ -7,6 +7,7 @@ import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { currentAppLanguage, SCHEME_REPAIR_STRINGS, type AppLanguage } from "../i18n.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { allocationLine } from "./mark-display.js";
 import { SchemeMarkdown, UnitScheme } from "./SchemeMarkdown.js";
 
@@ -216,7 +217,7 @@ export function useSchemeSelection(
     };
     scroll.classList.add("scheme-selecting");
     scroll.tabIndex = 0;
-    scroll.setAttribute("aria-description", schemeStrings(currentAppLanguage()).keyboard);
+    if (!isMobile()) scroll.setAttribute("aria-description", schemeStrings(currentAppLanguage()).keyboard);
     scroll.addEventListener("pointerdown", down);
     scroll.addEventListener("pointermove", move);
     scroll.addEventListener("pointerup", finish);
@@ -420,7 +421,7 @@ export function useSchemeRepair({
       <button type="button" className="secondary-button" data-mobile-back disabled={busy === "save"} onClick={() => { reset(); onClose(); }}>{t.cancel}</button>
     </div>
     {blocked && <p role="status">{t.blocked}</p>}
-    {selecting && !blocked && <p role="status">{t.guidance}</p>}
+    {selecting && !blocked && <p role="status">{t.guidance}{!isMobile() && " " + t.keyboardGuidance}</p>}
     {busy && <p role="status">{busy === "crop" ? t.rendering : busy === "read" ? t.reading : t.saving}</p>}
     {error && <p role="alert" className="scheme-repair-error">{error}</p>}
     {changed && <p role="status">{t.gradeAgain}</p>}

@@ -1052,7 +1052,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
             <span className="composer-tool-label">{t.normalize}</span>
           </button>
       <button type="button" className="composer-icon primary-button answer-send" disabled={sendDisabled}
-        aria-label={t.send} title={t.sendTooltip} onClick={() => void run("send")}>
+        aria-label={t.send} title={isMobile() ? t.send : t.sendTooltip} onClick={() => void run("send")}>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
         <span className="composer-sr-only">{t.send}</span>
       </button>

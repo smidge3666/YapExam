@@ -11,7 +11,7 @@ export interface InteractiveSwipeOptions {
   end: (result: SwipeResult) => void;
 }
 
-export const SWIPE_SETTLE = "cubic-bezier(.22,.78,.22,1.04)";
+export const SWIPE_SETTLE = "cubic-bezier(.22,.78,.22,1)";
 const SLOP = 7;
 const DOMINANCE = 1.3;
 const VELOCITY_WINDOW = 100;

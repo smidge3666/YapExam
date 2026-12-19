@@ -1,3 +1,6 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import * as mounts from "./PluginMount.js";
+import { PluginsSettings } from "./PluginsSettings.js";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PluginContext, PluginModule } from "@shared/plugin-sdk.js";
 import type { PluginsHostSnapshot } from "@shared/plugin-ipc.js";
@@ -13,7 +16,7 @@ function config(): PluginsHostSnapshot {
   return { safeMode: false, thirdPartyEnabled: true, enabled: { example: true }, plugins: [manifest],
     shortcutOverrides: {}, crashDisabled: {}, warnings: [] };
 }
-function setup(module: PluginModule) {
+function setup(module: PluginModule, mobile = false) {
   const state = config();
   const crash = vi.fn(async ({ id }) => {
     state.enabled[id] = false;
@@ -22,9 +25,31 @@ function setup(module: PluginModule) {
   });
   vi.stubGlobal("window", { harness: { "plugins:recordBootCrash": crash } });
   const load = vi.fn(async () => ({ plugin: module }));
-  const host = new PluginHost("0.1.0", false, [], load);
+  const host = new PluginHost("0.1.0", mobile, [], load);
   return { state, crash, host, load, apply: (reload = false) => host.apply(async () => state, reload) };
 }
+it.each([true, false])("groups plugin details and hides shortcuts only on mobile (mobile=%s)", async mobile => {
+  const { host, state, apply } = setup({
+    onload(ctx) {
+      ctx.commands.registerCommand({ id: "run", title: "Run", defaultShortcut: "Alt+R", run() {} });
+    },
+  }, mobile);
+  state.plugins = [{ ...manifest, description: "Example description" }];
+  await apply();
+  const plugins = vi.spyOn(mounts, "usePlugins").mockReturnValue({ host, ...host.snapshot() });
+  try {
+    const html = renderToStaticMarkup(<PluginsSettings preview={false} />);
+    const details = html.match(/<details><summary>Plugin details<\/summary>(.*?)<\/details>/)?.[1];
+    expect(Boolean(details)).toBe(mobile);
+    expect(details ?? html).toContain("Example description");
+    expect(details ?? html).toContain("<code>commands</code>");
+    expect(html.includes('aria-label="Shortcut for Run"')).toBe(!mobile);
+  } finally {
+    plugins.mockRestore();
+    await host.stop();
+  }
+});
+
 it("disposes surfaces, commands, subscriptions, modals and stale actions on reload and Safe Mode", async () => {
   const listener = vi.fn(), cleanup = vi.fn(), onunload = vi.fn();
   let old!: PluginContext;
