@@ -33,6 +33,27 @@ export function ThemePresets({ theme, setTheme }: { theme: Theme; setTheme: (the
         {custom.length > 0 && <optgroup label="Saved">{custom.map(preset => <option key={preset.name} value={preset.name}>{preset.name}</option>)}</optgroup>}
       </SettingsSelect>
     </div>
+    <div className="theme-swatch-grid" role="group" aria-label="Theme swatches">
+      {presets.map(preset => {
+        const active = selected?.name === preset.name;
+        return <button
+          key={preset.name}
+          type="button"
+          className={`theme-swatch-card${active ? " selected" : ""}`}
+          title={preset.name}
+          aria-pressed={active}
+          onClick={() => setTheme(preset)}
+        >
+          <span className="theme-swatch-preview" style={{ background: preset.background, borderColor: preset.line }} aria-hidden="true">
+            <span className="theme-swatch-panel" style={{ background: preset.panel, borderColor: preset.line }}>
+              <span className="theme-swatch-dot" style={{ background: preset.accent }} />
+              <span className="theme-swatch-line" style={{ background: preset.text }} />
+            </span>
+          </span>
+          <span className="theme-swatch-name">{preset.name}</span>
+        </button>;
+      })}
+    </div>
     <div className="preset-save">
       <label className="field">New preset name
         <input type="text" data-testid="theme-preset-name" value={name} maxLength={64} onChange={event => setName(event.target.value)}

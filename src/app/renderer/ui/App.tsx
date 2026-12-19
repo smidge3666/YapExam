@@ -19,6 +19,7 @@ import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { PageMapColorSettings } from "./AnalysisPageMap.js";
 import { PageMapThemeContext } from "./page-map-palette.js";
 import { SidebarBrand, SidebarToggle, WindowChrome } from "./WindowChrome.js";
+import { CloseIcon, HomeIcon, MoreHorizontalIcon, PanelRightIcon, PlusIcon, PracticeIcon, SearchIcon, SettingsIcon, SubjectsIcon } from "./icons.js";
 import type {
   AppNotification,
   CustomModel,
@@ -608,9 +609,9 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <SidebarBrand onHome={openHome} />
           </div>
           <div className="sidebar-main-nav">
-            <button type="button" className={`nav-item ${view === "welcome" ? "active" : ""}`} onClick={openHome} title="Home"><span className="nav-glyph" aria-hidden="true">⌂</span><span>HOME</span></button>
-            <button type="button" className={`nav-item sidebar-subjects-tab ${view === "explorer" && !selectedSession && !selectedSubject ? "active" : ""}`} onClick={openSubjects} title="Subjects"><span className="nav-glyph" aria-hidden="true">▦</span><span>SUBJECTS</span></button>
-            <button type="button" className={`nav-item ${view === "practice" ? "active" : ""}`} onClick={() => { if (view !== "practice") leaveSession(() => { closeMobileDrawer(); setSelectedSession(null); setView("practice"); }); else closeMobileDrawer(); }} title={PRACTICE_STRINGS[currentAppLanguage()].title}><span className="nav-glyph" aria-hidden="true">☆</span><span>{PRACTICE_STRINGS[currentAppLanguage()].nav}</span></button>
+            <button type="button" className={`nav-item ${view === "welcome" ? "active" : ""}`} onClick={openHome} title="Home"><span className="nav-glyph" aria-hidden="true"><HomeIcon size={15} /></span><span>HOME</span></button>
+            <button type="button" className={`nav-item sidebar-subjects-tab ${view === "explorer" && !selectedSession && !selectedSubject ? "active" : ""}`} onClick={openSubjects} title="Subjects"><span className="nav-glyph" aria-hidden="true"><SubjectsIcon size={15} /></span><span>SUBJECTS</span></button>
+            <button type="button" className={`nav-item ${view === "practice" ? "active" : ""}`} onClick={() => { if (view !== "practice") leaveSession(() => { closeMobileDrawer(); setSelectedSession(null); setView("practice"); }); else closeMobileDrawer(); }} title={PRACTICE_STRINGS[currentAppLanguage()].title}><span className="nav-glyph" aria-hidden="true"><PracticeIcon size={15} /></span><span>{PRACTICE_STRINGS[currentAppLanguage()].nav}</span></button>
             {sidebarViews.map(item => <button key={item.key} type="button" className={"nav-item" + (activeView === item ? " active" : "")}
               onClick={() => void leaveSession(() => { closeMobileDrawer(); setSelectedSession(null); setView(`plugin:${item.key}`); })}>
               <span className="nav-glyph" aria-hidden="true">{item.def.icon ?? "◇"}</span><span>{item.def.label}</span>
@@ -619,13 +620,13 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
           <div className="sidebar-section-head">
             <span className="section-label">SESSIONS</span>
-            <label className="search-field"><span className="search-glyph" aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
+            <label className="search-field"><span className="search-glyph" aria-hidden="true"><SearchIcon size={13} /></span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
           <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevisions={statusRevisions} analysisRows={analysisRows} statusReadPaused={leaving || (isMobile() && sidebarCollapsed)} previewPaused={sidebarCollapsed || leaving} onSelectSession={openSession} onOpenSubject={openSubject} />
 
           <div className="sidebar-footer">
-            <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true">⚙</span><span>SETTINGS</span></button>
+            <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true"><SettingsIcon size={15} /></span><span>SETTINGS</span></button>
           </div>
           </div>
         </aside>
@@ -704,7 +705,7 @@ function SessionList({ rows, subjects, query, selectedSubject, selectedSession, 
           <button type="button" className="folder-toggle" aria-label={`${expanded ? "Collapse" : "Expand"} ${subject.name}`} aria-expanded={expanded}
             onClick={() => setCollapsed(previous => { const next = new Set(previous); if (next.has(subject.id)) next.delete(subject.id); else next.add(subject.id); return next; })}><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round">{expanded ? <><path d="M3 19V5a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v2"/><path d="M3 19l3-9h16l-3 9z"/></> : <path d="M3 6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>}</svg></button>
           <button type="button" className="folder-name" aria-current={selected ? "page" : undefined} onClick={() => onOpenSubject(subject.id)}>{subject.name}</button>
-          <button type="button" className="folder-toggle" title={`Settings for ${subject.name}`} aria-label={`Settings for ${subject.name}`} onClick={() => onOpenSubject(subject.id, true)}>⚙</button>
+          <button type="button" className="folder-toggle" title={`Settings for ${subject.name}`} aria-label={`Settings for ${subject.name}`} onClick={() => onOpenSubject(subject.id, true)}><SettingsIcon size={14} /></button>
         </div>
         {expanded && <div className="subject-folder-children">
           {children.length === 0 && <span className="session-list-empty">No sessions</span>}
@@ -1001,7 +1002,7 @@ function ExplorerContent({ providers, subjects, selectedSubject, setSelectedSubj
 
     <div className={`subject-layout${configurationOpen ? " configuration-open" : ""}`}>
     <section className="page-section">
-      <div className="section-head subject-sessions-head"><h2>Sessions</h2>{!isMobile() && <button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}>＋</button>}</div>
+      <div className="section-head subject-sessions-head"><h2>Sessions</h2>{!isMobile() && <button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}><PlusIcon size={16} /></button>}</div>
       {sessionDeleteError && !deletingSession && <div className="banner error" role="alert">{sessionDeleteError}</div>}
       <SubjectSessionCards key={subject.id} sessions={subjectSessions} addSession={isMobile() ? { ref: sessionAdd, onClick: () => setShowSession(true) } : undefined} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onDelete={session => void requestSessionDelete(session)} />
     </section>
@@ -1322,7 +1323,7 @@ function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture,
     }}>
     <header className="page-bar">
       <div className="page-bar-heading"><h1 id="settings-title">Settings</h1></div>
-      <button ref={closeRef} type="button" className="secondary-button" onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? <><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7" /></svg><span>Back</span></> : "✕ Close"}</button>
+      <button ref={closeRef} type="button" className="secondary-button settings-close-button" onClick={onClose} title={isMobile() ? "Back from settings" : "Close settings"}>{isMobile() ? <><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7" /></svg><span>Back</span></> : <><CloseIcon size={14} /><span>Close</span></>}</button>
     </header>
     <div className="settings-layout">
     <div ref={navRef} className="tabs settings-nav" role="tablist" aria-orientation={horizontalTabs ? "horizontal" : "vertical"} aria-label="Settings">
@@ -2788,9 +2789,9 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
         <h1>{session.name}</h1>
       </div>
       <div className="page-bar-actions">
-        {!narrowMobile && <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(sidePanelHidden ? "controls" : null)}>◫</button>}
+        {!narrowMobile && <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(sidePanelHidden ? "controls" : null)}><PanelRightIcon size={15} /></button>}
         <div className="paper-session-menu" ref={sessionMenu}>
-          <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => setSessionMenuOpen(open => !open)}>⋯</button>
+          <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => setSessionMenuOpen(open => !open)}><MoreHorizontalIcon size={15} /><span className="sr-only">⋯</span></button>
           {sessionMenuOpen && <div className="paper-session-options">
             <button type="button" className="danger-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); onDelete(); }}>{t["session.delete.confirm"]}</button>
           </div>}

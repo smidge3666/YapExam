@@ -15,6 +15,7 @@ import { sameAnswer, WAVEFORM_BARS } from "../voice/capture.js";
 import { labelHoldShortcut } from "../voice/shortcut.js";
 import type { SessionVoiceController } from "../voice/session-voice.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
+import { CloseIcon } from "./icons.js";
 import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
 import { allocationLine, reviewCode, savedScore, structuredGradingNeedsReview } from "./mark-display.js";
 import type { HandwritingController } from "./handwriting.js";
@@ -974,14 +975,16 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
             aria-pressed={letter === id} disabled={!canChoose()} onClick={() => choose(id)}>
             {id}{hint && <kbd>{key}</kbd>}</button>;
         })}</div>
-        <button type="button" disabled={!canSaveChoice() || (priorWritten ? !!pendingChoice : !letter)} onClick={() => choose(null)}>
+        <button type="button" className="secondary-button choice-clear" disabled={!canSaveChoice() || (priorWritten ? !!pendingChoice : !letter)} onClick={() => choose(null)}>
           {priorWritten ? (ms ? "Kosongkan jawapan lama" : "Clear previous answer") : (ms ? "Kosongkan" : "Clear")}
         </button>
-        <button type="button" className="composer-icon answer-close" aria-label={t.close} onClick={close}>×</button>
+        <button type="button" className="composer-icon answer-close" aria-label={t.close} onClick={close}>
+          <CloseIcon />
+        </button>
       </div>
-      {pendingChoice?.error === "reload" && <div role="alert">
-        {ms ? "Soalan atau jawapan telah berubah." : "The question or saved answer changed."}
-        <button type="button" disabled={!loaded} onClick={async () => {
+      {pendingChoice?.error === "reload" && <div className="choice-alert" role="alert">
+        <span>{ms ? "Soalan atau jawapan telah berubah." : "The question or saved answer changed."}</span>
+        <button type="button" className="secondary-button" disabled={!loaded} onClick={async () => {
           const visit = ++readRevision.current;
           setLoaded(false);
           try { await onReloadChoice?.(); }
@@ -996,8 +999,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           grading.refresh();
         }}>{ms ? "Buang pilihan dan muat semula" : "Discard selection and reload"}</button>
       </div>}
-      {pendingChoice?.error === "retry" && <button type="button" onClick={() => void drafts?.flush(address)}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
-      {(answerReadFailed || draftReadFailed) && <button type="button" onClick={() => { load(); hydrateDraft(); }}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
+      {pendingChoice?.error === "retry" && <button type="button" className="secondary-button choice-inline-action" onClick={() => void drafts?.flush(address)}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
+      {(answerReadFailed || draftReadFailed) && <button type="button" className="secondary-button choice-inline-action" onClick={() => { load(); hydrateDraft(); }}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
       {priorWritten ? <span role="alert">{ms ? "Kosongkan jawapan terdahulu sebelum memilih jawapan." : "Clear the previous answer before selecting a choice."}{saved?.text && ` ${saved.text}`}</span>
         : changed && <span role="alert">{ms ? "Soalan berubah. Semak jawapan." : "Question changed. Check the saved answer."} {saved?.text}</span>}
       {(unit.marks?.source === "practice" || unit.marks?.source === "schema") && <small>{allocationLine(unit.marks, currentAppLanguage())}</small>}

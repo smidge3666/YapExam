@@ -34,7 +34,12 @@
 :root[data-mobile="true"] .pdf-bottom-right { display: none; }
 :root[data-mobile="true"] .analysis-slot .analysis-slot-actions { grid-row: 1; }
 :root[data-mobile="true"] .analysis-slot .analysis-slot-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:root[data-mobile="true"] .analysis-slot .analysis-slot-actions button { min-height: 44px; }
+:root[data-mobile="true"] .analysis-slot .analysis-slot-actions button,
+:root[data-mobile="true"] .question-paper-page .page-bar-actions > .secondary-button {
+  min-height: 44px;
+  font-size: 14px;
+  border-radius: var(--mobile-pill-radius);
+}
 :root[data-mobile="true"] .question-pane .pdf-page-stack { padding-bottom: max(calc(max(24px, var(--composer-clearance, 24px)) + var(--mobile-keyboard-inset)), var(--choice-orb-clearance, 0px)); }
 :root[data-mobile="true"] .modal-backdrop { bottom: var(--mobile-keyboard-inset); }
 :root[data-mobile="true"] .modal { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
@@ -852,3 +857,23 @@
 }
 [data-mobile="true"] .backup-folder .hint { overflow-wrap: anywhere; }
 [data-mobile="true"] .home-manage-subjects:has(.backup-folder) { flex-wrap: wrap; gap: .5rem; }
+:root[data-mobile="true"] .settings-content .settings-card {
+  border-radius: var(--mobile-card-radius);
+  min-width: 0;
+  max-width: 100%;
+}
+:root[data-mobile="true"] .settings-content .settings-compact-field input[type="number"] { max-width: 100%; }
+:root[data-mobile="true"] .settings-content .theme-swatch-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+:root[data-mobile="true"] .settings-content .theme-swatch-card {
+  min-height: 44px;
+  border-radius: var(--mobile-pill-radius);
+  padding: 6px 12px;
+  font-size: 13px;
+}
+:root[data-mobile="true"] .settings-content .settings-actions button,
+:root[data-mobile="true"] .settings-content .settings-cache-row button {
+  min-height: 44px;
+}

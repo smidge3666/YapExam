@@ -57,7 +57,8 @@
 .pdf-toolbar-end{justify-self:end}
 .pdf-toolbar .secondary-button{padding:4px 10px;font-size:11px}
 .pdf-question-navigation{display:inline-flex;align-items:center;gap:4px}
-.pdf-question-position{font-variant-numeric:tabular-nums}
+.pdf-question-navigation .pdf-nav-step{display:inline-grid;place-items:center;width:26px;height:24px;padding:0}
+.pdf-question-position{font-variant-numeric:tabular-nums;padding-inline:3px}
 .pdf-toolbar .danger-link{padding:4px 10px;font-size:11px}
 .pdf-review-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 /* The paper stays full width; only its toolbar avoids the right overlay. */
@@ -102,7 +103,7 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
 .pdf-bottom-center{flex:0 1 auto;min-width:0;max-width:100%;display:flex;align-items:flex-end;justify-content:center;gap:10px}
 .pdf-bottom-center:has(.pdf-composer-island){flex:0 1 694px;width:694px}
 .pdf-bottom-right{flex:1 1 0;min-width:0}
-.pdf-select-question{pointer-events:auto;background:var(--panel);border-radius:999px;padding:7px 14px;box-shadow:0 8px 24px #0004}
+.pdf-select-question{pointer-events:auto;background:color-mix(in srgb,var(--panel) 94%,transparent);backdrop-filter:blur(8px);border-radius:999px;padding:7px 14px;box-shadow:0 10px 26px #0006,0 1px 0 #ffffff0a inset}
 .pdf-select-question:hover:not(:disabled){background:var(--raised)}
 .pdf-draw-toggle{pointer-events:auto;flex:none;display:inline-grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;border:1px solid var(--accent);background:var(--accent);color:var(--app-bg);box-shadow:0 10px 28px #0005;transition:transform 120ms ease,box-shadow 120ms ease,filter 120ms ease}
 .pdf-draw-toggle:hover:not(:disabled){filter:brightness(1.06)}
@@ -110,7 +111,7 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
 .pdf-draw-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 @media(prefers-reduced-motion:reduce){.pdf-draw-toggle,.pdf-bottom-bar,.question-pane > .pdf-viewer > .pdf-toolbar,.question-pane > .pdf-toolbar{transition:none}}
 .pdf-toolbar .paper-scheme-close{display:inline-grid;place-items:center;width:28px;height:28px;padding:0;font-size:18px;line-height:1}
-.pdf-writing-toolbar{position:absolute;z-index:12;top:46px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;max-width:calc(100% - 24px);padding:6px;border:1px solid var(--line);background:var(--panel);border-radius:8px;box-shadow:0 4px 14px #0004;font-size:11px;white-space:nowrap}
+.pdf-writing-toolbar{position:absolute;z-index:12;top:46px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;max-width:calc(100% - 24px);padding:6px 8px;border:1px solid color-mix(in srgb,var(--line) 90%,transparent);background:color-mix(in srgb,var(--panel) 94%,transparent);backdrop-filter:blur(10px);border-radius:12px;box-shadow:0 10px 28px #0006,0 1px 0 #ffffff0a inset;font-size:11px;white-space:nowrap}
 .pdf-writing-toolbar{flex-wrap:wrap;justify-content:center}
 .pdf-writing-toolbar .pdf-pen-size{display:flex;align-items:center;gap:3px}
 .pdf-writing-toolbar .pdf-pen-size input{width:64px;margin:0;accent-color:var(--accent)}

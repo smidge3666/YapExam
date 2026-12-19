@@ -1,3 +1,4 @@
+import { Children, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { SettingsSelect } from "./SettingsSelect.js";
@@ -6,7 +7,7 @@ import { compactAnswerPlaceholder } from "./AnswerPanel.js";
 import { ThemePresets } from "./ThemePresets.js";
 import { SessionHeatmapSettings } from "./SessionHeatmap.js";
 import { NativePrompt } from "./PiNativeSettings.js";
-import { DEFAULT_THEME } from "./palette.js";
+import { DEFAULT_THEME, THEME_PRESETS } from "./palette.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
 
 describe("mobile settings selectors", () => {
@@ -78,5 +79,35 @@ describe("mobile settings selectors", () => {
     expect(compactAnswerPlaceholder({...unit, printedUnitId: "5(c)(ii)"}, "q")).toBe("5C(II) (2M)");
     expect(compactAnswerPlaceholder({...unit, questionMarks: null}, "q")).toBe("1B");
     expect(compactAnswerPlaceholder({...unit, printedUnitId: undefined}, "q")).toBe("Q (2M)");
+  });
+  it("renders visual theme swatch cards reflecting the active preset", () => {
+    const html = renderToStaticMarkup(<ThemePresets theme={DEFAULT_THEME} setTheme={vi.fn()} />);
+    expect(html).toContain('class="theme-swatch-grid"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('title="Catppuccin Mocha"');
+    expect(html).toContain('title="Rosé Pine"');
+  });
+  it("applies the chosen preset when its swatch is clicked", () => {
+    const setTheme = vi.fn();
+    const name = "Rosé Pine";
+    let click: (() => void) | undefined;
+    // Capture the button handler during server rendering in the Node test environment.
+    function Capture() {
+      const presets = ThemePresets({ theme: DEFAULT_THEME, setTheme });
+      for (const group of Children.toArray(presets.props.children)) {
+        if (!isValidElement<{ className: string; children: ReactNode }>(group) || group.props.className !== "theme-swatch-grid") continue;
+        for (const button of Children.toArray(group.props.children)) {
+          if (isValidElement<{ title: string; onClick: () => void }>(button) && button.type === "button" && button.props.title === name) {
+            click = button.props.onClick;
+          }
+        }
+      }
+      return presets;
+    }
+    renderToStaticMarkup(<Capture />);
+    expect(setTheme).not.toHaveBeenCalled();
+    expect(click).toBeTypeOf("function");
+    click!();
+    expect(setTheme).toHaveBeenCalledExactlyOnceWith({ name, ...THEME_PRESETS[name] });
   });
 });

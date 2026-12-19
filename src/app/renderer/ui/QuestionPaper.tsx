@@ -24,6 +24,7 @@ import { boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllo
 import { adjacentQuestion, consumeQuestionShortcut, questionKeyLabel, questionRevealTopOffset, questionTargets, type QuestionTarget } from "./question-navigation.js";
 import { structuredGradingNeedsReview } from "./mark-display.js";
 import { SidebarIcon } from "./WindowChrome.js";
+import { ArrowDownIcon, ArrowUpIcon } from "./icons.js";
 import { bindMobilePanelSwipe } from "./mobile-panel-swipe.js";
 import { isMobileDrawer, isMobileAppActive } from "../mobile-lifecycle.js";
 
@@ -423,8 +424,8 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   const toggleWriting = () => { coverDrawing?.setEnabled(!writingEnabled); handwriting?.setEnabled(!writingEnabled); };
   const drawToggle = drawAllowed && <button type="button" className="write-mode pdf-draw-toggle" aria-label={drawLabel} title={drawLabel} aria-pressed={writingEnabled} disabled={!questionPagesLoaded} onClick={toggleWriting}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>;
   const actions = navigationEnabled && targets.length > 0 ? <div className="pdf-question-navigation" role="group" aria-label={ms ? "Navigasi soalan" : "Question navigation"}>
-    <button type="button" className="secondary-button" disabled={!previous} aria-keyshortcuts={mobile ? undefined : questionShortcuts.previous.length === 1 ? questionShortcuts.previous.toUpperCase() : questionShortcuts.previous} aria-label={ms ? "Soalan sebelumnya" : "Previous question"} title={(ms ? "Soalan sebelumnya" : "Previous question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.previous)})`)} onClick={() => previous && selectTarget(previous)}>↑</button>
-    <button type="button" className="secondary-button" disabled={!next} aria-keyshortcuts={mobile ? undefined : questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={(ms ? "Soalan seterusnya" : "Next question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.next)})`)} onClick={() => next && selectTarget(next)}>↓</button>
+    <button type="button" className="secondary-button pdf-nav-step" disabled={!previous} aria-keyshortcuts={mobile ? undefined : questionShortcuts.previous.length === 1 ? questionShortcuts.previous.toUpperCase() : questionShortcuts.previous} aria-label={ms ? "Soalan sebelumnya" : "Previous question"} title={(ms ? "Soalan sebelumnya" : "Previous question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.previous)})`)} onClick={() => previous && selectTarget(previous)}><ArrowUpIcon size={13} /></button>
+    <button type="button" className="secondary-button pdf-nav-step" disabled={!next} aria-keyshortcuts={mobile ? undefined : questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={(ms ? "Soalan seterusnya" : "Next question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.next)})`)} onClick={() => next && selectTarget(next)}><ArrowDownIcon size={13} /></button>
     <span className="pdf-question-position">{questionPosition || "–"}/{targets.length}</span>
   </div> : null;
   const contextActions = <>{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions

@@ -23,6 +23,9 @@
     gap: 1px;
     padding: 2px;
   }
+  :root[data-mobile="true"] .paper-panel-header .paper-side-navigation:not(.with-plugins) [role="tab"] {
+    flex: 1 1 auto;
+  }
   :root[data-mobile="true"] .paper-panel-header [role="tab"] {
     min-height: 44px;
     padding: 3px;
