@@ -2637,7 +2637,14 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
   const tabs: (SideTab | "scheme")[] = ["analysis", "grading"];
   if (narrowMobile && (schemeAvailable || schemeOpen)) tabs.push("scheme");
   for (const item of paperTabs) tabs.push(`plugin:${item.key}`);
-  const selectedTab = narrowMobile && schemeOpen ? "scheme" : sideTab;
+  // SessionScreen is keyed by session. Keep the tab selected after its reader is released.
+  const [schemeSelected, setSchemeSelected] = useState(false);
+  useLayoutEffect(() => {
+    if (!schemeAvailable || paperPanel === "controls") setSchemeSelected(false);
+    else if (schemeOpen) setSchemeSelected(true);
+  }, [paperPanel, schemeAvailable, schemeOpen]);
+  const selectedTab = narrowMobile && (schemeOpen || (paperPanel === null && schemeAvailable && schemeSelected))
+    ? "scheme" : sideTab;
   const chooseTab = (tab: typeof tabs[number]) => {
     if (tab !== "scheme") selectSideTab(tab);
     setPaperPanel(tab === "scheme" ? "scheme" : "controls");
@@ -2815,6 +2822,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
           subjectId={subject.id}
           session={session}
           activePanel={paperPanel === "sheet" ? "sheet" : schemeOpen ? "scheme" : sidePanelHidden ? null : "controls"}
+          schemeSelected={selectedTab === "scheme"}
           onPanelChange={setPaperPanel}
           onPluginPage={(slot, page) => setPages(prev => prev[slot] === page ? prev : { ...prev, [slot]: page })}
           headerEnd={<ToolsButton narrow={narrowMobile} />}

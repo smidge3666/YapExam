@@ -162,6 +162,7 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await button(".settings-nav", "Plugins");
     await poll("document.querySelector('.plugin-card details')", "mobile plugin details");
     assert.equal(await ev("document.querySelector('.plugin-card details').open"), false);
+    assert.ok(await ev("document.querySelector('.plugin-card summary').getBoundingClientRect().height >= 44"));
     await click(".plugin-card summary");
     assert.equal(await ev("document.querySelector('.plugin-card details[open] code').textContent"), "ui");
     await click(".plugin-card input[role=switch]");

@@ -505,7 +505,7 @@ class MobileNavigationLifecycleTest {
                         return document.activeElement===id;
                     })()
                 """))
-                click(".settings-nav [role=tab]:nth-child(2)")
+                click(".settings-nav [data-settings-tab=general]")
                 waitFor("Unsaved schema departure did not show confirmation") {
                     js(activity, "Boolean(document.querySelector('.schema-discard-dialog'))") == "true"
                 }
@@ -541,18 +541,18 @@ class MobileNavigationLifecycleTest {
                 waitFor("Keep editing must preserve the unsaved schema") {
                     js(activity, "!document.querySelector('.schema-discard-dialog') && Boolean(document.querySelector('.schema-id-input'))") == "true"
                 }
-                click(".settings-nav [role=tab]:nth-child(2)")
+                click(".settings-nav [data-settings-tab=general]")
                 waitFor("Discard confirmation did not reopen") {
                     js(activity, "Boolean(document.querySelector('.schema-discard-dialog'))") == "true"
                 }
                 click(".schema-discard-dialog .primary-button")
-                waitFor("Discard did not return to Appearance without saving") {
+                waitFor("Discard did not return to General without saving") {
                     js(activity, "!document.querySelector('.schema-discard-dialog') && Boolean(document.querySelector('#drawing-smoothing-setting'))") == "true"
                 }
             }
             try {
-                click(".settings-nav [role=tab]:nth-child(2)")
-                waitFor("Appearance controls missing") {
+                click(".settings-nav [data-settings-tab=general]")
+                waitFor("General controls missing") {
                     js(activity, "Boolean(document.querySelector('#drawing-smoothing-setting'))") == "true"
                 }
                 assertEquals("true", js(activity, """

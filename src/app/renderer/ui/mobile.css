@@ -829,3 +829,12 @@
 :root[data-mobile="true"] .mobile-pdf-menu .pdf-review-actions { display: block; }
 
 :root[data-mobile="true"] .paper-operation-modal .modal-actions button { min-width: 44px; min-height: 44px; }
+
+:root[data-mobile="true"] .plugin-card details > summary {
+  min-height: 44px;
+  line-height: 44px;
+  cursor: pointer;
+}
+:root[data-mobile="true"] .plugin-card details[open] > p {
+  margin: 4px 0 10px;
+}

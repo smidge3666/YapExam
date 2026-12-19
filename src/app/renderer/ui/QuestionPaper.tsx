@@ -77,7 +77,7 @@ export function bindPanelResize(host: Pick<HTMLElement, "getBoundingClientRect">
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, controls, panelNavigation, floatingTools, onPluginPage, narrowMobile = typeof window !== "undefined" && isMobileDrawer(), suspendedSlot, onError, headerEnd, composer, overlay, handwriting, coverInk, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false, practiceSelection, audioOrb, mobileSidebarToggle }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; panelNavigation?: React.ReactNode; floatingTools?: React.ReactNode; onPluginPage?: (slot: PdfSlot, page: number) => void; narrowMobile?: boolean; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; coverInk?: CoverInkController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps; mobileSidebarToggle?: React.ReactNode; audioOrb?: (navigate: (direction: "previous" | "next") => string | null) => React.ReactNode }) {
+export function QuestionPaper({ subjectId, session, activePanel, schemeSelected = false, onPanelChange, controls, panelNavigation, floatingTools, onPluginPage, narrowMobile = typeof window !== "undefined" && isMobileDrawer(), suspendedSlot, onError, headerEnd, composer, overlay, handwriting, coverInk, onRepairChanged, repairBlocked = false, onPageCount, navigation, backgroundPaused = false, practiceSelection, audioOrb, mobileSidebarToggle }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; schemeSelected?: boolean; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; panelNavigation?: React.ReactNode; floatingTools?: React.ReactNode; onPluginPage?: (slot: PdfSlot, page: number) => void; narrowMobile?: boolean; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; coverInk?: CoverInkController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps; mobileSidebarToggle?: React.ReactNode; audioOrb?: (navigate: (direction: "previous" | "next") => string | null) => React.ReactNode }) {
   const animationSpeed = useAnimationSpeed();
   const mobile = typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
   const [paperMenuOpen, setPaperMenuOpen] = useState(false);
@@ -348,12 +348,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     }
     wasOpen.current = panelOpen;
   }, [narrowMobile, panelOpen, activePanel, questionRepair.active]);
-  const lastSchemeSession = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    if (schemeOpen && hasScheme) lastSchemeSession.current = session.id;
-    else if (activePanel === "controls" || !hasScheme) lastSchemeSession.current = null;
-  }, [schemeOpen, hasScheme, activePanel, session.id]);
-  const reopenPanel = () => onPanelChange(hasScheme && lastSchemeSession.current === session.id ? "scheme" : "controls");
+  const reopenPanel = () => onPanelChange(hasScheme && schemeSelected ? "scheme" : "controls");
   const panelSwipe = useRef({ available: false, panelOpen, onPanelChange, reopenPanel, animationSpeed });
   useLayoutEffect(() => {
     panelSwipe.current = {
@@ -433,7 +428,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const showBottomBar = !questionRepair.active && (!mobile && showSelectQuestion || drawAllowed || hasComposer);
   const address = { subjectId, sessionId: session.id };
   // Keep the outgoing page visible as the pane slides away. Tab changes are immediate.
-  const showScheme = narrowMobile && hasSchemePane && (schemeOpen || (activePanel === null && schemeRetained));
+  const showScheme = narrowMobile && hasSchemePane && (schemeOpen || (activePanel === null && (schemeSelected || schemeRetained)));
   const scheme = hasSchemePane && (narrowMobile || schemeOpen || schemeRetained) && <div id="paper-scheme" className={narrowMobile ? "pdf-pane scheme-pane" : "pdf-pane scheme-pane paper-overlay"} role={narrowMobile ? "tabpanel" : undefined}
       aria-labelledby={narrowMobile ? "session-tab-scheme" : undefined} hidden={narrowMobile && !showScheme} data-open={schemeOpen} inert={!schemeOpen} aria-hidden={!schemeOpen}>
       {!narrowMobile && <div className="scheme-resize-handle" role="separator" aria-orientation="vertical" aria-label={S.resizeScheme} onPointerDown={startResize} />}

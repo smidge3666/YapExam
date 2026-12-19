@@ -62,7 +62,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
   })()`);
   const visible = selector => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).visibility === 'visible'`);
   const rect = selector => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })()`);
-  const touchSwipe = async (selector, dx, excluded = "") => {
+  const touchSwipe = async (selector, dx, excluded = "", duringDrag) => {
     const point = await evaluate(`(() => {
       const root = document.querySelector(${JSON.stringify(selector)});
       if (!root) return null;
@@ -82,6 +82,10 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     for (const progress of [.25,.5,.75,1]) {
       await new Promise(resolve => setTimeout(resolve, 18));
       await touch("touchMove", point.x + dx * progress);
+      if (progress === .5 && duringDrag && await duringDrag() === "cancel") {
+        await page.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+        return;
+      }
     }
     await touch("touchEnd", point.x + dx);
   };
@@ -306,6 +310,25 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
         pane.querySelectorAll('[role=tab]').length === 4 && pane.querySelector('#session-tab-scheme').ariaSelected === 'true';
     })()`), true, "single shared mobile pane with persistent tabs");
     assert.equal(await evaluate("/^\\d+\\/40$/.test(document.querySelector('.scheme-pane .pdf-page-indicator').textContent) && /^\\d+\\/40$/.test(document.querySelector('.question-pane .pdf-page-indicator').textContent)"), true, "compact mobile page indicators");
+    await click(".paper-panel-close");
+    await waitPanel("none");
+    const schemeReleased = () => evaluate("!document.querySelector('.question-paper').dataset.panelGesture && !document.querySelector('#paper-scheme .pdf-viewer')");
+    await eventually(schemeReleased, "scheme reader released after closing Calculator → Scheme");
+    const checkSchemeDrag = async () => {
+      assert.equal(await evaluate("document.querySelector('.question-paper').dataset.panelGesture"), "drag");
+      assert.equal((await overlayState()).selectedTab, "session-tab-scheme");
+      assert.equal(await evaluate("document.querySelector('.controls-scroll').hidden && !document.querySelector('#paper-scheme').hidden"), true);
+    };
+    await touchSwipe(".question-pane .pdf-scroll", -145, "", async () => {
+      await checkSchemeDrag();
+      return "cancel";
+    });
+    await eventually(schemeReleased, "cancelled peek settled without a scheme reader");
+    await waitPanel("none");
+    assert.equal((await overlayState()).selectedTab, "session-tab-scheme");
+    await touchSwipe(".question-pane .pdf-scroll", -145, "", checkSchemeDrag);
+    await waitPanel("scheme");
+    await eventually(() => evaluate("!!document.querySelector('#paper-scheme canvas')"), "scheme remount after drag", 30000);
     const schemeReading = () => evaluate(`(() => {
       const scroll = document.querySelector('.scheme-pane .pdf-scroll');
       return [document.querySelector('.scheme-pane select')?.value, scroll?.scrollTop, scroll?.scrollLeft];
