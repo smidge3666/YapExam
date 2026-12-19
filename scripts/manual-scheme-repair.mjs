@@ -606,6 +606,10 @@ async function main(profile, launch, stop, loop) {
       await close(); await ev("document.querySelector('button[title=\"Show sidebar\"]')?.click()"); assert.ok((await ev(openSessionByName(name))).clicked);
       await poll("[...document.querySelectorAll('.pdf-overlay-box')].some(b=>b.innerText.includes('Manually selected'))","manual question reopened");
       assert.ok(await answer(added.unitId));
+      assert.equal(await ev("document.querySelectorAll('.pdf-scheme-menu:not([hidden])').length"), 0);
+      await ev("document.querySelector("+JSON.stringify('.pdf-overlay-box[data-unit-id="'+added.unitId+'"]')+").click()");
+      await poll("document.querySelector('.answer-panel')?.getAttribute('aria-label').includes('4(a)')","manual question selected");
+      assert.equal(await ev("document.querySelectorAll('.pdf-scheme-menu:not([hidden])').length"), 1);
       await button("Question 4(a) actions"); await button("Remove manual question");
       await poll("!document.querySelector("+JSON.stringify('.pdf-overlay-box[data-unit-id="'+added.unitId+'"]')+")","manual addition removed");
       await quiet([1,0,0],"reopen and removal make no provider calls");
