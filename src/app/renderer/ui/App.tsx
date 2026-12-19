@@ -2749,7 +2749,7 @@ function SessionScreen({ session, subject: subjectSnapshot, providers, roleRouti
       },
       onDrawSelect: unitId => {
         if (structureBlocked || sessionVoice?.isStreaming || answerBusy || !analysis.units.some(unit =>
-          unit.runId === runId && unit.unitId === unitId && !unit.structureReview && !unit.choice)) return false;
+          unit.runId === runId && unit.unitId === unitId && !unit.structureReview)) return false;
         if (unitId === selectedUnit) return true;
         let switched = false;
         flushSync(() => {

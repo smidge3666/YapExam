@@ -4,11 +4,25 @@ import { HandwritingController, inkColor, insideBox, type InkPoint, type InkStro
 import { coverFragment, COVER_UNIT_ID, type CoverInkController } from "./cover-ink.js";
 
 import { compileStroke, toSvgPathData } from "./ink-geometry.js";
+import { questionTargets } from "./question-navigation.js";
 import { TouchInkGuard } from "./touch-ink.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 type Selection = { selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> };
+
+function drawTarget({ boxes, selectedUnitId }: Selection, page: number, point: InkPoint) {
+  const hits = boxes.get(page)?.filter(box => !box.reviewRegion && insideBox(point, box.box));
+  if (!hits?.length) return;
+  if (selectedUnitId && hits.some(box => box.unitId === selectedUnitId)) return selectedUnitId;
+  const direct = hits.find(box => box.unitId);
+  if (direct) return direct.unitId;
+
+  const linked = hits.flatMap(box => box.stimulusUnitIds ?? []);
+  if (selectedUnitId && linked.includes(selectedUnitId)) return selectedUnitId;
+  if (linked.length < 2) return linked[0];
+  return questionTargets(boxes).find(target => linked.includes(target.unitId))?.unitId ?? linked[0];
+}
 
 /** Project whole strokes onto current evidence without changing the persisted paper layer. */
 export function captureUnitStrokes(unitId: string, paperStrokes: readonly InkStroke[], boxesByPage: Selection["boxes"]): InkStroke[] {
@@ -53,7 +67,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
   let frame: number | null = null, disposed = false;
   type Layer = { svg: SVGSVGElement; paths: Map<InkStroke, SVGPathElement> };
   const layers = new Map<number, Layer>();
-  let active: { pointerId: number; pointerType: string; wrapper: HTMLElement; gesture: NonNullable<ReturnType<HandwritingController["begin"]>> } | null = null;
+  let active: { pointerId: number; pointerType: string; touchTarget?: string; wrapper: HTMLElement; gesture: NonNullable<ReturnType<HandwritingController["begin"]>> } | null = null;
   const wrapperFor = (page: number) => host.querySelector<HTMLElement>(`.pdf-page[data-page="${page}"]`);
   const point = (event: PointerEvent, wrapper: HTMLElement): InkPoint => {
     const rect = wrapper.getBoundingClientRect();
@@ -154,11 +168,15 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const gesture = drawing.begin(coverFragment(page), initial, eraser);
     if (!gesture) return;
     active = { pointerId: event.pointerId, pointerType: event.pointerType, wrapper, gesture };
-    if (!eraser && event.pointerType !== "touch") {
+    if (!eraser) {
+      // Selection also covers MCQs, whose ink is never eligible for submission.
       const current = selection();
-      const box = current.boxes.get(page.pageNumber)?.find(candidate =>
-        !candidate.stimulusUnitIds && admitsInk(candidate, candidate.unitId) && insideBox(initial, candidate.box));
-      if (box && box.unitId !== current.selectedUnitId) selectUnit(box.unitId);
+      const target = drawTarget(current, page.pageNumber, initial);
+      if (target && target !== current.selectedUnitId) {
+        // Wait for finger-up so a pinch cannot switch questions.
+        if (event.pointerType === "touch") active.touchTarget = target;
+        else selectUnit(target);
+      }
     }
     // A real drawing gesture moves keyboard focus from the text composer to the paper.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -186,7 +204,9 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
       event.preventDefault(); event.stopPropagation();
       if (drawing.enabled) stroke.gesture.move(point(event, stroke.wrapper));
     }
+    const selectTouch = event.type === "pointerup" && drawing.enabled && stroke.gesture.active() && stroke.touchTarget;
     finish(true, stroke.pointerType === "touch" && event.type === "pointercancel");
+    if (selectTouch) selectUnit(selectTouch);
   };
   const click = (event: MouseEvent) => {
     if (!drawingAllowed || !drawing.enabled || !event.detail || ((event as PointerEvent).pointerType === "touch" && !drawing.fingerDraw)) return;
