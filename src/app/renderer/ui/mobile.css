@@ -429,7 +429,7 @@
     padding: 6px 12px;
     overflow-x: auto;
     overflow-y: hidden;
-    overscroll-behavior-x: contain;
+    overscroll-behavior-x: none;
     touch-action: pan-x;
     border-right: 0;
     border-bottom: 1px solid var(--line);

@@ -348,11 +348,17 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     }
     wasOpen.current = panelOpen;
   }, [narrowMobile, panelOpen, activePanel, questionRepair.active]);
-  const panelSwipe = useRef({ available: false, panelOpen, onPanelChange, animationSpeed });
+  const lastSchemeSession = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (schemeOpen && hasScheme) lastSchemeSession.current = session.id;
+    else if (activePanel === "controls" || !hasScheme) lastSchemeSession.current = null;
+  }, [schemeOpen, hasScheme, activePanel, session.id]);
+  const reopenPanel = () => onPanelChange(hasScheme && lastSchemeSession.current === session.id ? "scheme" : "controls");
+  const panelSwipe = useRef({ available: false, panelOpen, onPanelChange, reopenPanel, animationSpeed });
   useLayoutEffect(() => {
     panelSwipe.current = {
       available: !sheetOpen && !writingEnabled && !questionRepair.active && !repairTarget && !practiceSelection && !suspendedSlot && !paperMenuOpen,
-      panelOpen, onPanelChange, animationSpeed,
+      panelOpen, onPanelChange, reopenPanel, animationSpeed,
     };
   });
   useLayoutEffect(() => {
@@ -361,7 +367,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
     return bindMobilePanelSwipe(host, {
       available: () => isMobileDrawer() && isMobileAppActive() && panelSwipe.current.available,
       open: () => panelSwipe.current.panelOpen,
-      commit: open => panelSwipe.current.onPanelChange(open ? "controls" : null),
+      commit: open => open ? panelSwipe.current.reopenPanel() : panelSwipe.current.onPanelChange(null),
       settleMs: () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : animationDuration(280, panelSwipe.current.animationSpeed),
     });
   }, [narrowMobile]);
@@ -401,7 +407,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const drawToggle = drawAllowed && <button type="button" className="write-mode pdf-draw-toggle" aria-label={drawLabel} title={drawLabel} aria-pressed={writingEnabled} disabled={!questionPagesLoaded} onClick={toggleWriting}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>;
   const actions = navigationEnabled && targets.length > 0 ? <div className="pdf-question-navigation" role="group" aria-label={ms ? "Navigasi soalan" : "Question navigation"}>
     <button type="button" className="secondary-button" disabled={!previous} aria-keyshortcuts={mobile ? undefined : questionShortcuts.previous.length === 1 ? questionShortcuts.previous.toUpperCase() : questionShortcuts.previous} aria-label={ms ? "Soalan sebelumnya" : "Previous question"} title={(ms ? "Soalan sebelumnya" : "Previous question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.previous)})`)} onClick={() => previous && selectTarget(previous)}>↑</button>
-    <button type="button" className="secondary-button" disabled={!next} aria-keyshortcuts={questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={`${ms ? "Soalan seterusnya" : "Next question"} (${questionKeyLabel(questionShortcuts.next)})`} onClick={() => next && selectTarget(next)}>↓</button>
+    <button type="button" className="secondary-button" disabled={!next} aria-keyshortcuts={mobile ? undefined : questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} aria-label={ms ? "Soalan seterusnya" : "Next question"} title={(ms ? "Soalan seterusnya" : "Next question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.next)})`)} onClick={() => next && selectTarget(next)}>↓</button>
     <span className="pdf-question-position">{questionPosition || "–"}/{targets.length}</span>
   </div> : null;
   const contextActions = <>{selected && structuredGradingNeedsReview(selected) && !questionRepair.active && <ReviewUnitActions
@@ -421,7 +427,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
   const showLabel = ms ? "Tunjukkan panel" : "Show paper controls";
   const endActions = mobile ? <>{headerEnd}{menuTrigger}{narrowMobile &&
     <button type="button" ref={panelToggle} className="window-control paper-controls-toggle" aria-label={panelOpen ? closeLabel : showLabel}
-      aria-expanded={panelOpen} aria-controls="paper-controls" onClick={() => onPanelChange(panelOpen ? null : "controls")}>
+      aria-expanded={panelOpen} aria-controls="paper-controls" onClick={() => panelOpen ? onPanelChange(null) : reopenPanel()}>
       <SidebarIcon collapsed={!panelOpen} />
     </button>}</> : headerEnd;
   const showBottomBar = !questionRepair.active && (!mobile && showSelectQuestion || drawAllowed || hasComposer);
@@ -453,7 +459,7 @@ export function QuestionPaper({ subjectId, session, activePanel, onPanelChange, 
         {showSelectQuestion && <button type="button" onClick={reselect}>{ms ? "Pilih semula soalan" : "Reselect question"}</button>}
         {navigationEnabled && targets.length > 0 && <>
           <button type="button" disabled={!previous} onClick={() => previous && selectTarget(previous)}>{ms ? "Soalan sebelumnya" : "Previous question"}</button>
-          <button type="button" disabled={!next} aria-keyshortcuts={questionShortcuts.next.length === 1 ? questionShortcuts.next.toUpperCase() : questionShortcuts.next} title={`${ms ? "Soalan seterusnya" : "Next question"} (${questionKeyLabel(questionShortcuts.next)})`} onClick={() => next && selectTarget(next)}>{ms ? "Soalan seterusnya" : "Next question"}</button>
+          <button type="button" disabled={!next} onClick={() => next && selectTarget(next)}>{ms ? "Soalan seterusnya" : "Next question"}</button>
         </>}
         {contextActions}
       </div>}

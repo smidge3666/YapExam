@@ -117,7 +117,7 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await click('button[title="Settings"]');
     await poll("document.querySelector('.settings-current[aria-label=appearance]')", "mobile settings");
     // Check the selection on release, without waiting for a transition between swipes.
-    const tabs = ["general", "appearance", "models", "providers", "agents", "schemas", "debug"];
+    const tabs = ["general", "appearance", "models", "providers", "agents", "schemas", "plugins", "debug"];
     const selected = () => ev("document.querySelector('.settings-nav [aria-selected=true]').dataset.settingsTab");
     for (const [dx, targets] of [[-155, tabs.slice(2)], [155, tabs.slice(0, -1).reverse()], [-155, ["appearance"]]]) {
       for (const tab of targets) {
@@ -136,7 +136,7 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await poll("document.querySelector('.schema-discard-dialog')", "guarded swipe");
     assert.equal(await selected(), "schemas");
     await click(".schema-discard-dialog .primary-button");
-    await poll("document.querySelector('.settings-current[aria-label=debug]')", "confirmed departure");
+    await poll("document.querySelector('.settings-current[aria-label=plugins]')", "confirmed departure");
     console.log("PASS drawer from Home tile, consecutive Settings swipes both ways and schema discard guard");
     await button(".settings-nav", "Appearance");
     await click('[data-testid="theme-preset-select"]');
@@ -157,7 +157,17 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     await poll("document.querySelector('[data-testid=theme-preset-select]').dataset.value === 'Ivory'", "theme applied");
     await button(".settings-nav", "General");
     await poll("document.querySelector('.settings-content[aria-label=general]')", "general settings");
-    assert.equal(await ev("document.querySelectorAll('.settings-content select, #pen-shortcut-setting, #eraser-shortcut-setting').length"), 0);
+    assert.equal(await ev("document.querySelectorAll('.settings-content select, #next-question-shortcut, #previous-question-shortcut, #pen-shortcut-setting, #eraser-shortcut-setting').length"), 0);
+    assert.equal(await ev("getComputedStyle(document.querySelector('.drawing-smoothing-setting label')).userSelect"), "none");
+    await button(".settings-nav", "Plugins");
+    await poll("document.querySelector('.plugin-card details')", "mobile plugin details");
+    assert.equal(await ev("document.querySelector('.plugin-card details').open"), false);
+    await click(".plugin-card summary");
+    assert.equal(await ev("document.querySelector('.plugin-card details[open] code').textContent"), "ui");
+    await click(".plugin-card input[role=switch]");
+    await poll("document.querySelector('.plugin-card button[aria-expanded]')", "calculator enabled");
+    assert.equal(await ev("document.querySelectorAll('.plugin-card input[aria-label^=Shortcut]').length"), 0);
+    await click(".plugin-card input[role=switch]");
     await button(".settings-nav", "Schemas");
     await poll("document.querySelectorAll('.schema-list-item').length > 1", "schemas listed");
     await click(".schema-list-item:first-child");

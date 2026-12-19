@@ -914,3 +914,14 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .card-delete-dialog::backdrop { background:#0a0a0acc; backdrop-filter:blur(2px); }
 .card-delete-dialog .modal-body { padding:0 22px; overflow-wrap:anywhere; }
 .card-delete-dialog .hint { overflow-wrap:anywhere; }
+
+:is(.pdf-scroll, .pdf-toolbar, .paper-side-navigation, .session-heatmap-scroll) {
+  overscroll-behavior-x: none;
+}
+:is(.page-hero, .page-bar, .panel-head, .section-head, .settings-window, .modal-header) :is(h1, h2, h3),
+button, summary, .settings-window label, .settings-help-label {
+  user-select: none;
+}
+:is(input, textarea, [contenteditable="true"]) {
+  user-select: text;
+}

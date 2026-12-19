@@ -237,6 +237,8 @@ class MobileNavigationLifecycleTest {
             key(KeyEvent.KEYCODE_BACK)
             waitFor("Back did not dismiss scheme") { yes("$paper.dataset.activePanel==='none'") }
             click(".paper-controls-toggle")
+            waitFor("Scheme selection was lost after Back") { yes("$paper.dataset.activePanel==='scheme'") }
+            click("#session-tab-grading")
             waitFor("Grading selection was lost") { yes("$controls.dataset.open==='true' && !document.querySelector('#session-panel-grading').hidden") }
             key(KeyEvent.KEYCODE_BACK)
             waitFor("Back did not dismiss controls without opening navigation") {
@@ -458,7 +460,7 @@ class MobileNavigationLifecycleTest {
                 val geometry = JSONObject(js(activity, """
                     (() => {
                         const content=document.querySelector('.settings-content');
-                        const last=content.querySelector('#next-question-shortcut');
+                        const last=content.querySelector('#drawing-smoothing-setting');
                         content.scrollTop=content.scrollHeight;
                         const r=last.getBoundingClientRect(), c=content.getBoundingClientRect();
                         const back=document.querySelector('button[title="Back from settings"]');
@@ -545,13 +547,13 @@ class MobileNavigationLifecycleTest {
                 }
                 click(".schema-discard-dialog .primary-button")
                 waitFor("Discard did not return to Appearance without saving") {
-                    js(activity, "!document.querySelector('.schema-discard-dialog') && Boolean(document.querySelector('#next-question-shortcut'))") == "true"
+                    js(activity, "!document.querySelector('.schema-discard-dialog') && Boolean(document.querySelector('#drawing-smoothing-setting'))") == "true"
                 }
             }
             try {
                 click(".settings-nav [role=tab]:nth-child(2)")
                 waitFor("Appearance controls missing") {
-                    js(activity, "Boolean(document.querySelector('#next-question-shortcut'))") == "true"
+                    js(activity, "Boolean(document.querySelector('#drawing-smoothing-setting'))") == "true"
                 }
                 assertEquals("true", js(activity, """
                     document.documentElement.style.setProperty('$inset','${keyboardHeight}px');

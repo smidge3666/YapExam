@@ -111,6 +111,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await waitPanel("controls");
     await eventually(() => evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "controls enter");
     assert.equal(await evaluate("document.querySelector('.question-pane .pdf-toolbar select').value"), "0.75");
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.question-pane .pdf-scroll')).overscrollBehaviorX"), "none");
     await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop = 600");
     let original = await geometry();
     for (const tab of ["analysis", "grading"]) {
@@ -184,6 +185,10 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await eventually(() => evaluate("document.querySelector('.sidebar-clip').clientWidth > 200"), "navigation visible");
     await click('button[title="Settings"]');
     await eventually(() => evaluate("!!document.querySelector('.settings-nav')"), "session settings");
+    await evaluate("[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent==='Plugins').click()");
+    await eventually(() => evaluate("!!document.querySelector('.plugin-card input[role=switch]')"), "calculator settings");
+    await click(".plugin-card input[role=switch]");
+    await eventually(() => evaluate("!!document.querySelector('.plugin-card input[aria-label^=Shortcut]')"), "desktop calculator shortcut");
     await evaluate("[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent==='Debug').click()");
     await eventually(() => evaluate("!!document.querySelector('[data-testid=animation-speed]')"), "Debug animation preference");
     assert.equal(await evaluate("!!document.querySelector('.question-pane canvas') && document.querySelector('.settings-content').getAttribute('aria-label') === 'debug'"), true, "Debug settings preserve the mounted paper");
@@ -290,14 +295,15 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await click(controls);
     await waitPanel("controls");
     const mobileGeometry = await geometry();
-    await click("#session-tab-grading");
+    await click('[role="tab"][id^="session-tab-plugin:core-calculator"]');
+    await eventually(() => evaluate("!!document.querySelector('.controls-pane .plugin-core-calculator-570ex')"), "calculator tab");
     await click("#session-tab-scheme");
     await waitPanel("scheme");
     await eventually(() => evaluate("!!document.querySelector('.controls-pane .scheme-pane canvas')"), "mobile scheme paint", 30000);
     assert.equal(await evaluate(`(() => {
       const pane = document.querySelector('.controls-pane'), close = pane.querySelector('.paper-panel-close');
       return close.getBoundingClientRect().width >= 44 && !pane.querySelector('.mobile-panel-handle-row, .paper-scheme-close') &&
-        pane.querySelectorAll('[role=tab]').length === 3 && pane.querySelector('#session-tab-scheme').ariaSelected === 'true';
+        pane.querySelectorAll('[role=tab]').length === 4 && pane.querySelector('#session-tab-scheme').ariaSelected === 'true';
     })()`), true, "single shared mobile pane with persistent tabs");
     assert.equal(await evaluate("/^\\d+\\/40$/.test(document.querySelector('.scheme-pane .pdf-page-indicator').textContent) && /^\\d+\\/40$/.test(document.querySelector('.question-pane .pdf-page-indicator').textContent)"), true, "compact mobile page indicators");
     const schemeReading = () => evaluate(`(() => {
@@ -312,6 +318,13 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
       scroll.scrollTop = scroll.querySelector('[data-page="8"]').offsetTop + 38;
       scroll.scrollLeft = 25;
     })()`);
+    await touchSwipe(".scheme-pane .pdf-scroll", -190);
+    await eventually(async () => (await schemeReading())[2] > 45, "one-finger pan moves the enlarged scheme");
+    await waitPanel("scheme");
+    await eventually(() => evaluate(`(() => {
+      const scroll = document.querySelector('.scheme-pane .pdf-scroll');
+      return Math.abs(scroll.scrollWidth - scroll.clientWidth - scroll.scrollLeft) < 2;
+    })()`), "horizontal pan stops at the scheme edge");
     const reading = await schemeReading();
     assert.ok(reading[0] === '1.5' && reading[1] > 500 && reading[2] > 0);
     await click("#session-tab-grading");
@@ -344,7 +357,10 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await waitPanel("none");
     assert.deepEqual(await geometry(), mobileGeometry, "tab changes and dismissal preserve the question PDF");
     assert.equal(await evaluate("document.activeElement.matches('.paper-controls-toggle')"), true, "return focus on dismiss");
-    await click(controls);
+    await touchSwipe(".question-pane .pdf-scroll", -145);
+    await waitPanel("scheme");
+    assert.equal((await overlayState()).selectedTab, "session-tab-scheme");
+    await click("#session-tab-analysis");
     await waitPanel("controls");
     await click("#session-panel-analysis .page-map-slot:nth-of-type(1) button[data-page='3']");
     await waitPanel("none");
@@ -445,7 +461,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     };
     await size(960);
     await size(959);
-    assert.equal(await evaluate("document.querySelectorAll('.paper-panel-header [role=tab]').length===2 && !document.querySelector('#session-tab-scheme')"), true);
+    assert.equal(await evaluate("document.querySelectorAll('.paper-panel-header [role=tab]').length===3 && !document.querySelector('#session-tab-scheme')"), true);
     assert.equal((await overlayState()).selectedTab, "session-tab-analysis");
     await click(".paper-panel-close");
     await waitPanel("none");
