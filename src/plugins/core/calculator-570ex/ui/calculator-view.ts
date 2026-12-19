@@ -1,6 +1,7 @@
 import type { Mount } from "@shared/plugin-sdk.js";
 import type { Calculator } from "../calculator.js";
-import { functions, hyperbolic, keyboard, numbers, options, type Key } from "./keypad.js";
+import { functions, keyboard, numbers, type Key } from "./keypad.js";
+import { menuScreen, modeScreen } from "./mode-screen.js";
 import { element, expression, resultLine } from "./display.js";
 import { angles, formats, fractions, type Setup } from "./setup.js";
 
@@ -30,7 +31,7 @@ function settings(calc: Calculator) {
   }
   group("Fraction", "mixed", fractions.map((label, i) => [label, i === 1]));
   pane.append(button("Clear history", () => { calc.history = []; void calc.save(); }),
-    button("Clear memories", () => { calc.memory = {}; void calc.save(); }));
+    button("Clear memories", () => { for (const key of Object.keys(calc.memory)) delete calc.memory[key as keyof typeof calc.memory]; void calc.save(); }));
   return pane;
 }
 
@@ -62,6 +63,8 @@ export function calculatorKey(event: KeyboardEvent) {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
   if ((event.key === "Enter" || event.key === " ") && event.target !== event.currentTarget &&
       (event.target as Element)?.closest("button")) return;
+  if (/^[a-fA-F]$/.test(event.key)) return event.key.toUpperCase();
+  if (/^[ixy:]$/.test(event.key)) return event.key;
   return keyboard[event.key] ?? (/^[0-9+().,%!=]$/.test(event.key) ? event.key : undefined);
 }
 
@@ -75,7 +78,12 @@ function keyFace(face: string) {
     const fraction = element("span", "ex-fraction");
     fraction.append(element("span", "", "□"), element("span", "", "□"));
     cap.replaceChildren(fraction);
-  } else if (face === "x^□") cap.replaceChildren("x", element("sup", "", "□"));
+  } else if (face === "∫") {
+    const bounds = element("span", "ex-bounds");
+    bounds.append(element("span","","□"),element("span","","□"));
+    cap.replaceChildren("∫", bounds, element("span","", "▬"));
+  } else if (face === "logₐ□") cap.replaceChildren("log", element("sub", "", "□"), "□");
+  else if (face === "x^□") cap.replaceChildren("x", element("sup", "", "□"));
   return cap;
 }
 
@@ -105,14 +113,18 @@ export function mountCalculator(calc: Calculator): Mount {
     actions.append(copy, history);
     const body = element("div", "ex-body"), menu = element("div", "ex-menu");
     const key = (spec: Key, round = false) => {
-      const [face, shift, alpha] = spec;
+      const [face, shift, alpha, base] = spec;
       const node = button("", () => calc.press(spec), round ? "ex-key ex-round" : "ex-key");
       node.dataset.key = face;
       node.setAttribute("aria-label", face);
-      if (round || shift || alpha) {
+      if (shift || alpha || base) node.title = [shift && "SHIFT  " + shift, alpha && "ALPHA  " + alpha, base && "Base-N  " + base].filter(Boolean).join("   ");
+      if (round || shift || alpha || base) {
         const legend = element("span", "ex-legend");
-        if (round) legend.textContent = face;
-        else legend.append(element("span", "", shift), element("span", "", alpha));
+        if (face === "MENU") legend.append("MENU", element("b", "", "SETUP"));
+        else if (round) legend.textContent = face;
+        else if (face === "ENG") legend.append("∠ ←", element("b", "", "i"));
+        else legend.append(element("span", "", shift === "RCL" ? "RECALL" : shift), element("span", "", alpha));
+        if (base) legend.append(element("b", "", base));
         node.append(legend);
       }
       node.append(keyFace(round ? "" : face));
@@ -120,7 +132,7 @@ export function mountCalculator(calc: Calculator): Mount {
     };
     const fn = element("div", "ex-functions"), dpad = element("div", "ex-pad"), num = element("div", "ex-numbers");
     for (const arrow of ["◀", "▲", "▼", "▶"]) dpad.append(key([arrow]));
-    const shift = key(["SHIFT"], true), alpha = key(["ALPHA"], true), setup = key(["SETUP"], true);
+    const shift = key(["SHIFT"], true), alpha = key(["ALPHA"], true), setup = key(["MENU", "SETUP"], true);
     fn.append(shift, alpha, dpad, setup, key(["ON"], true));
     for (const spec of functions) fn.append(key(spec));
     for (const spec of numbers) num.append(key(spec));
@@ -148,14 +160,25 @@ export function mountCalculator(calc: Calculator): Mount {
       const layer = calc.editor.layer;
       shift.setAttribute("aria-pressed", String(layer === "SHIFT"));
       alpha.setAttribute("aria-pressed", String(layer === "ALPHA"));
-      setup.setAttribute("aria-pressed", String(!!calc.setup));
+      setup.setAttribute("aria-pressed", String(!!calc.setup || calc.menuIndex !== undefined));
       history.setAttribute("aria-expanded", String(calc.menu === "History"));
-      copy.disabled = !calc.result && !calc.editor.tree.length;
+      copy.disabled = !calc.text;
       if (copy.textContent !== "Copy") copy.textContent = "Copy";
       menu.hidden = !calc.menu;
       fn.inert = num.inert = !!calc.menu;
       menu.replaceChildren();
-      lcd.querySelector(".ex-screen")?.remove();
+      lcd.querySelector(".ex-screen, .ex-mode-screen")?.remove();
+      if (!calc.setup && !calc.menu && (calc.menuIndex !== undefined || calc.session?.page)) {
+        status.hidden = input.hidden = output.hidden = true;
+        const screen = calc.menuIndex !== undefined ? menuScreen(calc) : modeScreen(calc, calc.session!);
+        lcd.append(screen);
+        const cursor = screen.querySelector(".ex-caret");
+        if (cursor) {
+          const line = cursor.closest<HTMLElement>(".ex-readout, button")!;
+          line.scrollLeft = cursor.getBoundingClientRect().left - line.getBoundingClientRect().left - line.clientWidth * .75;
+        }
+        return;
+      }
       status.hidden = input.hidden = output.hidden = !!calc.setup;
       if (calc.setup) {
         lcd.append(setupScreen(calc, calc.setup));
@@ -166,30 +189,34 @@ export function mountCalculator(calc: Calculator): Mount {
       const modifier = layer === "SHIFT" ? "S" : layer === "ALPHA" ? "A" : layer;
       indicator.textContent = [modifier, calc.memory.M?.value ? "M" : ""].filter(Boolean).join(" ");
       indicator.hidden = !!calc.status || !indicator.textContent;
-      mode.textContent = "Math  " + display + (display.startsWith("Norm") ? "" : digits);
+      mode.textContent = calc.mode === "Base-N" ? calc.session!.base : calc.session ? calc.mode :
+        "Math  " + display + (display.startsWith("Norm") ? "" : digits);
       unit.hidden = mode.hidden = !!calc.status;
       if (message.textContent !== calc.status) message.textContent = calc.status;
       const empty = !calc.editor.tree.length;
-      input.replaceChildren(empty && calc.result ? "" : expression(calc.editor.tree, calc.result ? undefined : calc.editor));
-      output.replaceChildren(calc.result || empty ? resultLine(calc.output || "0") : "");
+      input.replaceChildren(empty && calc.output ? "" : expression(calc.editor.tree, calc.output ? undefined : calc.editor, row => { calc.focusField(row); root.focus({ preventScroll: true }); }));
+      output.classList.toggle("ex-binary", calc.mode === "Base-N" && calc.session?.base === "BIN");
+      const binary = output.classList.contains("ex-binary");
+      const modeOutput = binary ? calc.output.match(/.{4}/g)?.join(" ").replace(/^(.{19}) /, "$1\n") ?? "" : calc.output;
+      const plain = calc.session || calc.output.includes("=");
+      output.replaceChildren(plain ? modeOutput : calc.output || empty ? resultLine(calc.output || "0") : "");
+      if (calc.output) input.scrollLeft = input.scrollTop = 0;
       const caret = input.querySelector(".ex-caret");
       if (caret) {
         const rect = caret.getBoundingClientRect(), box = input.getBoundingClientRect();
         if (rect.right > box.right || rect.left < box.left) input.scrollLeft += rect.left - box.left - box.width / 2;
         if (rect.bottom > box.bottom || rect.top < box.top) input.scrollTop += rect.top - box.top - box.height / 2;
       }
-      if (calc.menu) {
+      if (calc.menu === "History") {
         const title = element("div", "ex-options");
         title.append(element("strong", "", calc.menu), button("Close", () => calc.press([calc.menu])));
         menu.append(title);
-        if (calc.menu === "History") {
-          if (!calc.history.length) menu.append(element("small", "", "No calculations yet."));
-          for (const entry of calc.history) {
-            const item = button("", () => calc.recall(entry.tree), "ex-history");
-            item.append(expression(entry.tree), " = " + entry.result);
-            menu.append(item);
-          }
-        } else for (const item of calc.menu === "hyp" ? hyperbolic : options) menu.append(key([item]));
+        if (!calc.history.length) menu.append(element("small", "", "No calculations yet."));
+        for (const entry of calc.history) {
+          const item = button("", () => calc.recall(entry.tree), "ex-history");
+          item.append(expression(entry.tree), " = " + entry.result);
+          menu.append(item);
+        }
       }
     });
     return () => { dispose(); root.remove(); };

@@ -1,3 +1,4 @@
+import { derivative, integrate } from "./calculus.js";
 import { parse, type Expr } from "./ast.js";
 import { add, fail, integer, literal, multiply, power, rational, real, sqrt, type Value } from "./rational.js";
 
@@ -97,14 +98,38 @@ function calculate(name: string, values: Value[], angle: Angle): Value {
 }
 
 export function evaluate(input: string, angle: Angle = "Deg", memory: Memory = {}): Value {
-  const visit = (expr: Expr): Value => {
-    if (expr.type === "operation") return calculate(expr.name, expr.args.map(visit), angle);
+  return evaluateExpr(parse(input), angle, memory);
+}
+
+export function evaluateExpr(tree: Expr, angle: Angle, memory: Memory): Value {
+  let budget = 150_000;
+  const visit = (expr: Expr, x?: number): Value => {
+    if (--budget < 0) fail("Stack");
+    if (expr.type === "operation") {
+      const { name, args } = expr;
+      if (name === "integral" || name === "sum" || name === "diff") {
+        if (x !== undefined || args.length !== (name === "diff" ? 2 : 3)) fail("Argument");
+        const f = (point: number) => visit(args[0]!, point).value;
+        const a = visit(args[1]!).value;
+        if (name === "diff") return real(derivative(f, a));
+        const b = visit(args[2]!).value;
+        if (name === "integral") return real(integrate(f, a, b));
+        if (!Number.isInteger(a) || !Number.isInteger(b) || a > b ||
+            a <= -1e10 || b >= 1e10 || b - a >= 10000) fail("Argument");
+        let total = integer(0);
+        for (let i = a; i <= b; i++) total = add(total, visit(args[0]!, i));
+        return total;
+      }
+      return calculate(name, args.map(arg => visit(arg, x)), angle);
+    }
+    if (expr.text === "x" && x !== undefined) return real(x);
     if (expr.text === "π") return rational(1n, 1n, "π");
     if (expr.text === "e") return real(Math.E);
     if (registers.some(key => key === expr.text)) return memory[expr.text as Register] ?? integer(0);
+    if (!/^[+\d.-]/.test(expr.text)) fail("Syntax");
     return literal(expr.text);
   };
-  return visit(parse(input));
+  return visit(tree);
 }
 
 export function remember(memory: Memory, result: Value, target?: Register | "M+" | "M-") {

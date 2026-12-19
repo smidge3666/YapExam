@@ -31,7 +31,7 @@ function radical(body: HTMLElement, index?: HTMLElement) {
   return root;
 }
 
-export function expression(row: Row, editor?: Editor): HTMLElement {
+export function expression(row: Row, editor?: Editor, select?: (row: Row) => void): HTMLElement {
   const group = element("span", "ex-math");
   const caret = (i: number) => {
     if (editor?.cursor.row === row && editor.cursor.offset === i) group.append(element("i", "ex-caret"));
@@ -39,9 +39,31 @@ export function expression(row: Row, editor?: Editor): HTMLElement {
   row.forEach((node, i) => {
     caret(i);
     if (typeof node === "string") { group.append(tokenText(node, row[i - 1])); return; }
-    const fields = node.fields.map(field => expression(field, editor));
+    const fields = node.fields.map(field => {
+      const child = expression(field, editor, select);
+      if (editor && select) {
+        child.classList.add("ex-field");
+        child.onclick = event => { event.stopPropagation(); select(field); };
+      }
+      return child;
+    });
     const a = fields[0]!, b = fields[1]!, c = fields[2]!;
     switch (node.kind) {
+      case "integral": case "sum": {
+        const sum = node.kind === "sum";
+        const limits = element("span", "ex-limits");
+        const lower = element("span", "ex-math", sum ? "x=" : "");
+        lower.append(b);
+        limits.append(c, element("span", "", sum ? "Σ" : "∫"), lower);
+        group.append(limits, sum ? "(" : "", a, sum ? ")" : " dx");
+        break;
+      }
+      case "diff": {
+        const at = element("sub", "", "x=");
+        at.append(b);
+        group.append(fraction(element("span", "", "d"), element("span", "", "dx")), "(", a, ")│", at);
+        break;
+      }
       case "fraction": group.append(fraction(a, b)); break;
       case "mixed": group.append(a, fraction(b, c)); break;
       case "power": {

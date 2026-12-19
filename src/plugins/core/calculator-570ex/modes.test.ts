@@ -1,0 +1,189 @@
+import { expect, it } from "vitest";
+import type { PluginContext } from "@shared/plugin-sdk.js";
+import { Calculator } from "./calculator.js";
+import { functions, numbers } from "./ui/keypad.js";
+import { modes, shortcuts } from "./modes.js";
+import { baseValue } from "./engine/algebra.js";
+import { equation, inequality, simultaneous } from "./engine/equations.js";
+import { evaluate } from "./engine/evaluator.js";
+import { distribution, regression } from "./engine/statistics.js";
+
+function keypad() {
+  const calc = new Calculator({ storage: { save: async () => {} } } as unknown as PluginContext);
+  function press(...keys: string[]) {
+    for (const key of keys) {
+      calc.press([...functions, ...numbers].find(k => k[0] === key) ?? [key]);
+      if (calc.status.endsWith("ERROR")) throw Error(key + " " + calc.status + " " + calc.text);
+    }
+  }
+  return { calc, press };
+}
+
+it("scrolls the two-row viewport and restores an unfinished calculation on cancel", () => {
+  const { calc, press } = keypad();
+  press("3", "□/□", "MENU", "▶","▶","▶","▼","▼");
+  expect([calc.menuStart,calc.menuIndex]).toEqual([4,11]);
+  press("▲");
+  expect(calc.menuStart).toBe(4);
+  press("▲");
+  expect(calc.menuStart).toBe(0);
+  press("AC","SHIFT","MENU","1","2","4","=");
+  expect(calc.output).toBe("3/4");
+  expect(calc.prefs.angle).toBe("Rad");
+  press("MENU","◀","=");
+  expect(calc.mode).toBe("Ratio");
+  modes.forEach((mode,i) => {
+    press("MENU",shortcuts[i]!);
+    expect(calc.mode).toBe(mode);
+  });
+});
+
+it("uses ∫, SHIFT ∫, SHIFT x and the x key with editable bounds and history", () => {
+  const { calc, press } = keypad();
+  press("∫","x","x²","▶","0","▶","3","=");
+  expect(calc.output).toBe("9");
+  press("SHIFT","∫","x","x²","▶","4","=");
+  expect(calc.output).toBe("8");
+  press("SHIFT","x","x","+","1","▼","1","▲","5","=");
+  expect(calc.output).toBe("20");
+  press("AC","▲","=");
+  expect(calc.output).toBe("20");
+  expect(calc.memory.x).toBeUndefined();
+  expect(evaluate("integral(ln(x),1,e)").value).toBeCloseTo(1,9);
+  expect(evaluate("diff(sin(x),π/2)", "Rad").value).toBeCloseTo(0,9);
+  expect(() => evaluate("diff(Abs(x),0)")).toThrow();
+  expect(() => evaluate("sum(x,0,1000000)")).toThrow();
+  expect(() => evaluate("integral(1/x,-1,1)")).toThrow();
+});
+
+it("uses CALC for substitution and SHIFT CALC to solve an equation", () => {
+  const { calc, press } = keypad();
+  press("x","x²","CALC","3","=");
+  expect(calc.output).toBe("9");
+  press("AC","x","x²","ALPHA","CALC","4","SHIFT","CALC","3","=");
+  expect(calc.output).toBe("2");
+});
+
+it("calculates complex products, argument, conjugate and polar output", () => {
+  const {calc,press} = keypad();
+  press("MENU","2","(","1","+","ENG",")","x²","=");
+  expect(calc.text).toBe("2i");
+  press("AC","OPTN","2","2","+","3","ENG",")","=");
+  expect(calc.text).toBe("2−3i");
+  press("AC","OPTN","1","1","+","ENG",")","=");
+  expect(calc.text).toBe("45");
+  press("AC","2","SHIFT","ENG","4","5","=","OPTN","▼","1");
+  expect(calc.text).toBe("2∠45");
+});
+
+it("uses all four blue base keys, applies 32-bit limits and reads A–F directly", () => {
+  const {calc,press} = keypad();
+  press("MENU","3","x^□","tan","tan","=","x²");
+  expect(calc.text).toBe("255");
+  press("ln");
+  expect(calc.text).toBe("00000000377");
+  press("logₐ□");
+  expect(calc.text).toBe("1".repeat(8).padStart(32,"0"));
+  expect(baseValue("1010and1100","BIN",0)).toBe(8);
+  expect(baseValue("FFFFFFFF","HEX",0)).toBe(-1);
+  expect(() => baseValue("12","BIN",0)).toThrow();
+  expect(() => baseValue("2147483647+1","DEC",0)).toThrow();
+});
+
+it("defines two matrices, multiplies via OPTN, and takes a determinant", () => {
+  const {calc,press} = keypad();
+  press("MENU","4","1","2","2","2","=","1","=","1","=","1","=");
+  press("OPTN","1","2","2","2","2","=","(−)","1","=","(−)","1","=","2","=");
+  press("AC","OPTN","3","×","OPTN","4","=");
+  expect(calc.session?.page).toMatchObject({title:"MatAns",cells:[["3","0"],["1","1"]]});
+  press("AC","OPTN","▼","2","OPTN","3",")","=");
+  expect(calc.text).toBe("1");
+});
+
+it("uses vector variables in dot and cross products", () => {
+  const {calc,press} = keypad();
+  press("MENU","5","1","2","1","=","2","=","OPTN","1","2","2","3","=","4","=");
+  press("AC","OPTN","3","OPTN","▼","2","OPTN","4","=");
+  expect(calc.text).toBe("11");
+  press("AC","OPTN","3","×","OPTN","4","=");
+  expect(calc.session?.page).toMatchObject({title:"VctAns",cells:[["0","0","-2"]]});
+});
+
+it("edits statistics data, summarizes samples and fits a line", () => {
+  const {calc,press} = keypad();
+  press("MENU","6","1","1","=","3","=","5","=","OPTN","3");
+  expect(calc.text).toContain("sx=2");
+  press("MENU","6","2","1","=","2","=","▲","▲","▶","3","=","5","=","OPTN","4");
+  expect(calc.text).toBe("a=1\nb=2\nr=1");
+  expect(regression(2,[1,2,3],[6,17,34])).toEqual(["a=1","b=2","c=3"]);
+});
+
+it("handles distribution pages, variable and list entry", () => {
+  const {calc,press} = keypad();
+  press("MENU","7","▼","1","2","1","=","2","=",".","5","=");
+  expect(calc.text).toBe("p=0.75");
+  press("MENU","7","4","1","0","=","1","=","=","2","=",".","5","=");
+  expect(calc.session?.page).toMatchObject({cells:[["0","0.25"],["1","0.5"]]});
+  expect(distribution(0,[0,1,0])).toBeCloseTo(.39894228);
+  expect(distribution(1,[-1,1,1,0])).toBeCloseTo(.68268949);
+  expect(distribution(2,[.975,1,0])).toBeCloseTo(1.95996398);
+  expect(distribution(5,[0,1])).toBeCloseTo(1/Math.E);
+  expect(distribution(6,[1,1])).toBeCloseTo(2/Math.E);
+});
+
+it("recalculates sheet formulas, detects cycles and recovers after edits", () => {
+  const {calc,press} = keypad();
+  press("MENU","8","2","=","ALPHA","CALC","ALPHA","(−)","1","+","7","=");
+  press("ALPHA","CALC","OPTN","4","A","1","ALPHA","∫","A","2",")","=","▲");
+  expect(calc.text).toBe("11");
+  press("▲","▲","ALPHA","CALC","A","3","=");
+  expect(calc.text).toBe("ERROR");
+  press("▲","5","=","▼");
+  expect(calc.text).toBe("17");
+});
+
+it("makes a two-function table, accepting default range values", () => {
+  const {calc,press} = keypad();
+  press("MENU","9","x","x²","=","x","+","1","=","=","=","=");
+  expect(calc.session?.page).toMatchObject({kind:"grid",headers:["x","f(x)","g(x)"]});
+  press("▼","▼","▶");
+  expect(calc.text).toBe("9");
+});
+
+it("supports A, B, C via their labelled keys and advances through results", () => {
+  const {calc,press} = keypad();
+  press("MENU","(−)","1","2","1","=","2","=","3","=","2","=","3","=","4","=","=");
+  expect(calc.text).toBe("x=-1\ny=2");
+  press("MENU","° ′ ″","2","1","1","=","0","=","−","4","=","=");
+  expect(calc.text).toBe("x<-2\n2<x");
+  press("MENU","x⁻¹","1","3","=","8","=","1","2","=","=");
+  expect(calc.text).toBe("X=4.5");
+});
+
+it("handles repeated and nonreal roots, endpoints, and singular systems", () => {
+  expect(equation([1,0,1]).slice(0,2)).toEqual(["x₁=i","x₂=−i"]);
+  expect(equation([1,-6,11,-6])).toEqual(["x₁=3","x₂=2","x₃=1"]);
+  expect(equation([1,0,-5,0,4])).toEqual(["x₁=2","x₂=1","x₃=-1","x₄=-2"]);
+  expect(inequality([1,0,0],"≥")).toEqual(["All Real Numbers"]);
+  expect(inequality([1,0,0],"≤")).toEqual(["x=0"]);
+  expect(inequality([1,0,0],"<")).toEqual(["No Solution"]);
+  expect(inequality([1,0,-2,0,1],"≤")).toEqual(["x=-1","x=1"]);
+  expect(simultaneous([[1,2,3],[2,4,6]])).toEqual(["Infinite Solutions"]);
+  expect(simultaneous([[1,2,3],[2,4,7]])).toEqual(["No Solution"]);
+});
+
+it("keeps OPTN on the LCD, restores input and closes trailing parentheses at field boundaries", () => {
+  const { calc,press } = keypad();
+  press("2","+","OPTN","1","1","0","=");
+  expect(calc.output).toBe("2");
+  press("AC","∫","ln","x","▶","1","▶","ALPHA","×10ˣ","=");
+  expect(calc.output).toBe("1");
+  press("AC","SHIFT","+","3","=","4","=");
+  expect(calc.text).toBe("r=5  θ=53.13010235");
+});
+
+it("preserves zero roots and distinguishes inclusive and strict quartic solutions", () => {
+  expect(inequality([1,1,-2,0],">")).toEqual(["-2<x<0","1<x"]);
+  expect(inequality([1,0,-5,0,4],"≥")).toEqual(["x≤-2","-1≤x≤1","2≤x"]);
+  expect(equation([1,0,2,0,1])).toEqual(["x₁=i","x₂=−i","x₃=i","x₄=−i"]);
+});

@@ -3,8 +3,8 @@ import { fail } from "./rational.js";
 export type Expr = { type: "atom"; text: string } | { type: "operation"; name: string; args: Expr[] };
 const operation = (name: string, ...args: Expr[]): Expr => ({ type: "operation", name, args });
 const atom = (text: string): Expr => ({ type: "atom", text });
-const operators = new Map(Object.entries({ "+": 1, "-": 1, "*": 2, "/": 2, nCr: 3, nPr: 3, "^": 6, "ⁿ√": 6 }));
-const token = /(?:\d+\.?\d*|\.\d+)|RanInt#|Ran#|PreAns|Ans|nCr|nPr|Abs|[A-FMxye]|[a-z]+|⁻¹|ⁿ√|[π√∛()+*/^!²³%,°′″-]/y;
+const operators = new Map(Object.entries({ "∠": 3, "•": 2, and: 0.7, or: 0.5, xor: 0.5, xnor: 0.5, "+": 1, "-": 1, "*": 2, "/": 2, nCr: 3, nPr: 3, "^": 6, "ⁿ√": 6 }));
+const token = /(?:\d+\.?\d*|\.\d+)|(?:Mat|Vct)(?:Ans|[A-D])|xnor|xor|RanInt#|Ran#|PreAns|Ans|nCr|nPr|Abs|[A-FMxye]|[a-z]+|⁻¹|ⁿ√|[∠•π√∛()+*/^!²³%,°′″-]/y;
 
 /** Pratt parser. Prefix minus binds below powers, juxtaposition above division. */
 export function parse(input: string): Expr {
@@ -37,7 +37,7 @@ export function parse(input: string): Expr {
       if (take() !== ")") fail("Syntax");
     } else if (first === "-" || first === "+" || first === "√" || first === "∛") {
       left = operation(first === "-" ? "negate" : first === "+" ? "positive" : first, expression(5, depth + 1));
-    } else if (/^[\d.]|^(?:π|e|Ans|PreAns|[A-FMxy])$/.test(first)) left = atom(first);
+    } else if (/^[\d.]|^(?:π|e|Ans|PreAns|(?:Mat|Vct)(?:Ans|[A-D])|[A-FMxyi])$/.test(first)) left = atom(first);
     else if (first === "Ran#" && next() !== "(") left = operation(first);
     else if (/^[a-zA-Z]+#?$/.test(first) && take() === "(") {
       const args: Expr[] = [];
