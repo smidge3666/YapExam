@@ -1,3 +1,4 @@
+import { testSound, updateSoundPreferences, useSoundPreferences } from "./sound-effects.js";
 import { BackupFolderSettings } from "./BackupFolderSettings.js";
 import { isMobile } from "../mobile-lifecycle.js";
 import { SettingsSelect } from "./SettingsSelect.js";
@@ -144,6 +145,26 @@ export function AnalysisPreferencesForm(props: {
   </form>;
 }
 
+function SoundSettings() {
+  const { enabled, volume } = useSoundPreferences();
+  const percent = Math.round(volume * 100);
+  return <div className="settings-card sound-settings">
+    <h3 className="settings-card-title">Sound effects</h3>
+    <div className="sound-setting-row">
+      <SettingsHelpLabel htmlFor="sound-effects-enabled" label="Enable sound effects"
+        help="Play locally generated sounds for answers, navigation, dictation and completed work." />
+      <input id="sound-effects-enabled" type="checkbox" checked={enabled}
+        onChange={event => updateSoundPreferences({ enabled: event.currentTarget.checked })} />
+    </div>
+    <div className="sound-setting-row">
+      <label htmlFor="sound-effects-volume">Volume {percent}%</label>
+      <input id="sound-effects-volume" type="range" min={0} max={100} step={5} value={percent} disabled={!enabled}
+        onChange={event => updateSoundPreferences({ volume: event.currentTarget.valueAsNumber / 100 })} />
+      <button type="button" className="secondary-button" disabled={!enabled || !volume} onClick={testSound}>Test sound</button>
+    </div>
+  </div>;
+}
+
 export function GeneralSettings() {
   const preloadPages = usePdfPreloadPages();
   const [saved, setSaved] = useState<AnalysisPreferences | null>(null);
@@ -227,6 +248,7 @@ export function GeneralSettings() {
         <h3 className="settings-card-title">Analysis</h3>
         <AnalysisPreferencesForm saved={saved} draft={draft} busy={busy} error={error} onChange={setDraft} onSave={() => void save()} />
       </div>
+      <SoundSettings />
       {isMobile() && <BackupFolderSettings />}
       <AnswerPreferenceControls />
       <QuestionPreferenceControls />

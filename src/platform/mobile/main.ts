@@ -29,6 +29,9 @@ void (async () => {
     configureOrbHaptics({
       tick: () => Haptics.impact({ style: ImpactStyle.Light }),
       warning: () => Haptics.notification({ type: NotificationType.Warning }),
+      success: () => Haptics.notification({ type: NotificationType.Success }),
+      error: () => Haptics.notification({ type: NotificationType.Error }),
+      boundary: () => Haptics.impact({ style: ImpactStyle.Medium }),
     });
     installMobileLifecycle(App, Keyboard);
   }
