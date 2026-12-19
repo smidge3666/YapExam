@@ -878,9 +878,15 @@
   min-height: 44px;
 }
 
-:root[data-mobile="true"] .settings-content .sound-settings :is(input, button.secondary-button, label) {
+:root[data-mobile="true"] .settings-content .sound-settings :is(input[type="range"], button.secondary-button, label) {
   min-height: 44px;
-  display: flex;
+}
+:root[data-mobile="true"] .settings-content .sound-settings label {
+  display: inline-flex;
   align-items: center;
 }
-:root[data-mobile="true"] .settings-content .sound-settings input[type="checkbox"] { min-width: 44px; }
+:root[data-mobile="true"] .settings-content .sound-settings .sound-toggle {
+  min-width: 44px;
+  justify-content: center;
+}
+:root[data-mobile="true"] .settings-content .sound-settings input[type="range"] { touch-action: none; }

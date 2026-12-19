@@ -1,5 +1,5 @@
 import { playSound } from "./sound-effects.js";
-import { feedback } from "./study-feedback.js";
+import { boundaryFeedback } from "./study-feedback.js";
 import { createRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import type { GradableUnit } from "@shared/gradable-unit.js";
@@ -250,7 +250,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   useLayoutEffect(() => { orbSelection.current = overlay?.selectedUnitId; }, [overlay?.selectedUnitId, overlay?.runId]);
   const selectTarget = (target: QuestionTarget | undefined, direction: "previous" | "next") => {
     if (!target) {
-      feedback("boundary", "boundary");
+      boundaryFeedback(targets.length);
       return false;
     }
     let accepted = false;
@@ -263,13 +263,17 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     return accepted;
   };
   const navigateOrb = (direction: "previous" | "next") => {
-    if (!navigationEnabled) return null;
+    if (!navigationEnabled || !targets.length) return null;
     const target = adjacentQuestion(targets, orbSelection.current, direction);
+    if (!target) {
+      boundaryFeedback(targets.length);
+      return null;
+    }
     let accepted = false;
     // Pointer moves can arrive before an ordinary continuous-event update commits.
     // Publish the accepted unit now so the next scrub sees the current selection.
     flushSync(() => { accepted = selectTarget(target, direction); });
-    if (!accepted || !target) return null;
+    if (!accepted) return null;
     return overlay?.units.find(unit => unit.unitId === target.unitId)?.printedUnitId ?? target.unitId;
   };
   const writingTopOffset = () => {

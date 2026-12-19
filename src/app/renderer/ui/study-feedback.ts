@@ -1,4 +1,5 @@
 import type { GradingState, StoredGrade } from "@shared/analysis.js";
+import { isLiveAnalysis, type SidebarProgress } from "./session-status.js";
 import { savedMaximum } from "./mark-display.js";
 import { orbHaptic, type OrbHaptics } from "./orb-haptics.js";
 import { playSound, type SoundCue } from "./sound-effects.js";
@@ -6,6 +7,15 @@ import { playSound, type SoundCue } from "./sound-effects.js";
 export function feedback(cue: SoundCue, haptic: keyof OrbHaptics) {
   playSound(cue);
   if (typeof document === "undefined" || !document.hidden) orbHaptic(haptic);
+}
+
+export function analysisCompletedSuccessfully(previous: SidebarProgress | undefined, next: SidebarProgress) {
+  return previous !== undefined && previous.runId === next.runId && isLiveAnalysis(previous) &&
+    !isLiveAnalysis(next) && next.status === "complete" && (!next.structureState || next.structureState === "ready");
+}
+
+export function boundaryFeedback(targetCount: number) {
+  if (targetCount > 0) feedback("boundary", "boundary");
 }
 
 /** Compare the explicit action's result with its starting snapshot, never a passive poll. */

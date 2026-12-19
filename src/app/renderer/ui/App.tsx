@@ -1,5 +1,5 @@
 import { playSound } from "./sound-effects.js";
-import { feedback } from "./study-feedback.js";
+import { analysisCompletedSuccessfully, feedback } from "./study-feedback.js";
 import { BackupFolderSettings } from "./BackupFolderSettings.js";
 import { PluginHost } from "../plugins/host.js";
 import { PluginHostProvider, PluginMount, usePlugins } from "../plugins/PluginMount.js";
@@ -271,8 +271,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     const { runId, seq, status, structureState, pagesDone, pagesTotal, pagesFailed } = event;
     const next = advanceSidebarProgress(previous, { runId, seq, status, structureState, pagesDone, pagesTotal, pagesFailed });
     if (!next) return;
-    if (previous && previous.progress.runId === runId && isLiveAnalysis(previous.progress) &&
-        !isLiveAnalysis(next.progress) && (status === "complete" || structureState === "ready")) {
+    if (analysisCompletedSuccessfully(previous?.progress, next.progress)) {
       feedback("complete", "success");
     }
     const rows = new Map(analysisRowsRef.current);

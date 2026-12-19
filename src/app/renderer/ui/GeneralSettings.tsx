@@ -153,8 +153,10 @@ function SoundSettings() {
     <div className="sound-setting-row">
       <SettingsHelpLabel htmlFor="sound-effects-enabled" label="Enable sound effects"
         help="Play locally generated sounds for answers, navigation, dictation and completed work." />
-      <input id="sound-effects-enabled" type="checkbox" checked={enabled}
-        onChange={event => updateSoundPreferences({ enabled: event.currentTarget.checked })} />
+      <label className="sound-toggle">
+        <input id="sound-effects-enabled" type="checkbox" checked={enabled}
+          onChange={event => updateSoundPreferences({ enabled: event.currentTarget.checked })} />
+      </label>
     </div>
     <div className="sound-setting-row">
       <label htmlFor="sound-effects-volume">Volume {percent}%</label>
