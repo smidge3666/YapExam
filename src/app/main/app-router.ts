@@ -900,6 +900,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       ...roleChatDeps, provider: id => providers.get(id) ?? native.structureRoute(id),
     }, subjectId),
     pageTimeoutSeconds: () => settings.pageTimeoutSeconds,
+    visionPagesPerCall: () => settings.visionPagesPerCall,
     visionConcurrency: () => settings.visionConcurrency,
     clerk: { notify: (title, message, severity) => notify(title, message, severity) },
     hasProvider: () => providers.count() > 0 || native.list().some(provider => provider.connectionState === "connected"),

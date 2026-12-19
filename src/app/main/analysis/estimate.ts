@@ -11,14 +11,17 @@ export function buildEstimate(
   input: { question: Slot; scheme: Slot },
   includeStructure = false,
   visionConcurrency?: number,
+  visionPagesPerCall = 1,
 ): AnalysisEstimate {
   const slot = (s: Slot) => ({ pagesTotal: s.pageCount, pagesSelected: s.pages.length });
-  const modelCalls = input.question.pages.length + input.scheme.pages.length;
+  const totalPages = input.question.pages.length + input.scheme.pages.length;
+  const paired = includeStructure && visionPagesPerCall === 2;
+  const modelCalls = paired ? Math.ceil(input.question.pages.length / 2) + Math.ceil(input.scheme.pages.length / 2) : totalPages;
   // Calls and tokens are additive. With a v4 shared worker pool, elapsed waves scale
   // by configured concurrency; otherwise elapsed time follows the longer sequential lane.
   const waves = includeStructure && typeof visionConcurrency === "number" && Number.isInteger(visionConcurrency) && visionConcurrency >= 1
     ? (modelCalls === 0 ? 0 : Math.ceil(modelCalls / Math.min(visionConcurrency, modelCalls)))
-    : Math.max(input.question.pages.length, input.scheme.pages.length);
+    : Math.ceil(Math.max(input.question.pages.length, input.scheme.pages.length) / (paired ? 2 : 1));
   return {
     question: slot(input.question),
     scheme: slot(input.scheme),
@@ -26,8 +29,8 @@ export function buildEstimate(
     ...(includeStructure ? { structureCalls: { initial: 1, maxRepair: 1 } } : {}),
     timeMs: { p50: waves * ESTIMATE_SAMPLE.p50Ms, p95: waves * ESTIMATE_SAMPLE.p95Ms },
     tokens: {
-      input: modelCalls * ESTIMATE_SAMPLE.inputTokensPerCall,
-      output: modelCalls * ESTIMATE_SAMPLE.outputTokensPerCall,
+      input: totalPages * ESTIMATE_SAMPLE.inputTokensPerCall,
+      output: totalPages * ESTIMATE_SAMPLE.outputTokensPerCall,
     },
     cost: null,
     basis: "pages_only",

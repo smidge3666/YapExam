@@ -12,7 +12,7 @@ const sub = "a".repeat(32), ses = "b".repeat(32);
 const dir = `subjects/${sub}/sessions/${ses}`;
 const path = dir + "/analysis-idb.json";
 const name = "yapexam-v3-" + sub + "-" + ses;
-const settings = { pageTimeoutSeconds: 60, visionConcurrency: 4, analysisImageFormat: "webp" } as const;
+const settings = { pageTimeoutSeconds: 60, visionConcurrency: 4, visionPagesPerCall: 2, analysisImageFormat: "webp" } as const;
 
 async function fixture() {
   const fs = new MemoryMobileFsBackend();

@@ -308,7 +308,7 @@ export interface SlotEstimate {
 export interface AnalysisEstimate {
   readonly question: SlotEstimate;
   readonly scheme: SlotEstimate;
-  /** One initial Vision call per selected physical page. */
+  /** Initial Vision requests for selected pages, before retries and local blank detection. */
   readonly modelCalls: number;
   /** Separate whole-paper text call allowance; excludes Vision pages. */
   readonly structureCalls?: { readonly initial: number; readonly maxRepair: number };
