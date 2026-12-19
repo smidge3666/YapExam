@@ -105,6 +105,22 @@ describe("answer composer loading", () => {
     expect(html).toContain(expected);
     expect(html).not.toContain("<button");
   });
+  it("shows zero only after a committed MCQ and ignores grades on pending rows", () => {
+    const units = ["a", "b"].map(id => ({ ...emptyUnit(id), choice: { options: [], key: { id: "A" as const, source: "s" } } }));
+    const render = (committed: boolean) => {
+      const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: true,
+        state: { running: false, rows: units.map(({ unitId }) => ({
+          unitId, revision: 1, state: committed && unitId === "a" ? "committed" : "ungraded", code: null,
+          grade: { finalMarks: null, awardedMarks: null, effectiveMaximum: null, schemeMaxMarks: null,
+            confidence: null, items: [], route: { providerId: null, model: null, thinking: null },
+            choiceResult: { selected: unitId === "a" ? "B" : "A", correct: "A" }, gradingInputDigest: "fixture", committedAt: 1 },
+        })) }, error: null, running: false, stopping: false, started: false, clearing: false,
+        refresh: vi.fn(), run: vi.fn(), runUnit: vi.fn(), stop: vi.fn(), clear: vi.fn() };
+      return renderToStaticMarkup(<GradingControls grading={grading} units={units} />);
+    };
+    expect(render(false)).not.toContain('class="mcq-score"');
+    expect(render(true)).toMatch(/class="mcq-score"[^>]*>MCQ · 0\/2 correct/);
+  });
   it("keeps unscored correctness separate from numeric MCQ marks", () => {
     const units = ["a", "b"].map(id => ({ ...emptyUnit(id), choice: { options: [], key: { id: "A" as const, source: "s" } } }));
     const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: true,
