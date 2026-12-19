@@ -158,6 +158,14 @@
 [data-mobile=true] .question-pane[data-choice-orb] {
   --choice-orb-clearance: calc(var(--choice-orb-rest-bottom) + var(--choice-orb-size) + var(--choice-orb-fan-overhang) + 12px);
 }
+[data-mobile=true] .floating-audio-orb:where(.choice-orb) {
+  translate: 0px 0px;
+  transition: right var(--orb-return), bottom var(--orb-return), translate var(--orb-return);
+}
+[data-mobile=true] .floating-audio-orb.choice-orb[data-held=true] {
+  translate: var(--choice-x, 0px) var(--choice-y, 0px);
+  transition: none;
+}
 [data-mobile=true] .floating-audio-orb.choice-orb:not([data-held=true]) {
   right: max(72px, var(--mobile-paper-dock-right, 16px));
   bottom: var(--choice-orb-rest-bottom, calc(max(72px, var(--composer-clearance, 72px)) + 66px));
@@ -205,11 +213,6 @@
   content: "✓"; position: absolute; right: -4px; top: -5px;
   font-size: 13px; border-radius: 50%; background: var(--text); color: var(--panel);
   width: 18px; line-height: 18px;
-}
-.choice-contact {
-  position: absolute; pointer-events: none; width: 10px; height: 10px; border: 2px solid var(--text);
-  border-radius: 50%; background: color-mix(in srgb,var(--accent) 60%,transparent);
-  translate: var(--choice-x) var(--choice-y);
 }
 @media (max-height: 460px), (max-width: 300px) {
   [data-mobile=true] .choice-orb { display: none; }

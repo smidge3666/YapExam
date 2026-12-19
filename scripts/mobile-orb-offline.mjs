@@ -52,8 +52,10 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
     })()`);
     const touch = (type, point) => send("Input.dispatchTouchEvent", { type, touchPoints: point ? [point] : [] });
     const atFinger = async point => {
-      const actual = await center();
-      assert.ok(Math.hypot(actual.x - point.x, actual.y - point.y) < 1, JSON.stringify({ actual, point }));
+      await eventually(async () => {
+        const actual = await center();
+        return Math.hypot(actual.x - point.x, actual.y - point.y) < 1;
+      }, "orb tracks contact " + JSON.stringify(point), 500);
     };
     const state = name => poll(`document.querySelector('.audio-orb-button').dataset.state === '${name}'`, name);
     const begin = async () => {
@@ -86,7 +88,7 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
     await touch("touchMove", small);
     await atFinger(small);
     assert.deepEqual(await scroll(), offset);
-    const next = { x: origin.x - 5, y: origin.y + 60 };
+    const next = { x: origin.x - 5, y: origin.y - 60 };
     await touch("touchMove", next);
     await selected(second.unitId);
     await atFinger(next);
@@ -94,9 +96,18 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
     speech.finalText = "Second answer";
     const frames = speech.frameSizes.length;
     await eventually(() => speech.frameSizes.length > frames, "second PCM");
+    const further = { ...next, y: origin.y - 120 };
+    await touch("touchMove", further);
+    await atFinger(further);
+    await selected(second.unitId);
     await touch("touchMove", origin);
-    await selected(first.unitId);
     await atFinger(origin);
+    await selected(second.unitId);
+    assert.equal(speech.finalizes, 1);
+    const previous = { ...origin, y: origin.y + 60 };
+    await touch("touchMove", previous);
+    await selected(first.unitId);
+    await atFinger(previous);
     await eventually(() => speech.finalizes === 2, "second cut");
     speech.emptyFinal = true;
     await touch("touchEnd");
@@ -104,7 +115,7 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
     await eventually(async () => (await draft(first)).text === "First answer" && (await draft(second)).text === "Second answer", "isolated transcripts");
     console.log("PASS held tracking, next and previous, warm release and per-question drafts");
 
-    for (const cancel of [true, false]) {
+    for (const action of ["touchCancel", "back", "second finger", "reset"]) {
       await sleep(400);
       const point = await begin();
       const left = { x: point.x - 118, y: point.y };
@@ -112,11 +123,17 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
       await touch("touchMove", left);
       await poll("document.querySelector('.floating-audio-orb').dataset.armed === 'true'", "reset armed");
       await atFinger(left);
-      await touch(cancel ? "touchCancel" : "touchEnd");
+      if (action === "back") {
+        assert.equal(await evaluate("window.dispatchEvent(new Event('yapexam:choice-back',{cancelable:true}))"), false);
+      } else if (action === "second finger") {
+        await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [left, point] });
+      }
+      if (action === "back" || action === "second finger") await state("warm");
+      await touch(action === "touchCancel" ? "touchCancel" : "touchEnd");
       await state("warm");
       assert.deepEqual(await scroll(), before);
       assert.equal(await evaluate("document.querySelector('#app-sidebar').inert"), true);
-      if (cancel) {
+      if (action !== "reset") {
         assert.equal((await draft(first)).text, "First answer");
       } else {
         await poll("!!document.querySelector('.audio-orb-undo button')", "undo");
