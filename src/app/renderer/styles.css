@@ -1050,3 +1050,5 @@ button, summary, .settings-window label, .settings-help-label {
 }
 .grading-question-grid button:hover { background: var(--raised); }
 .grading-question-grid [aria-current] { outline: 2px solid var(--text); outline-offset: 1px; }
+.sound-setting-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;font-size:13px}
+.sound-setting-row input[type="range"]{flex:1 1 120px;min-width:0;max-width:100%}

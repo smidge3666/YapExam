@@ -57,6 +57,12 @@ Relevant source: [workspace-version.ts](../src/app/main/workspace-version.ts), [
 
 The session manifest pins the paper type alongside the analysis inputs. The shared desktop and mobile hosts accept `answer:choice` through the existing answer IPC boundary. It uses the same per-unit answer records and the same writer as other submissions. The mobile choice orb belongs to the paper pane so pointer capture survives a change of composer. The zoom value 1 is displayed as Fill and continues to use the PDF controller's width measurement.
 
+## Study feedback
+
+The renderer [sound module](../src/app/renderer/ui/sound-effects.ts) owns a lazy Web Audio context separate from microphone capture. It synthesizes short filtered tones with gain ramps, limits each cue to once per 25 ms and drops stale resume requests. Settings stores enabled and volume together under `STORAGE_KEYS.soundEffects`. The native Android adapter supplies optional impact and notification feedback independently of the sound preference.
+
+Only accepted interactions, active streaming changes, same-run analysis completion events and successful writes trigger feedback. Grading compares the explicit action’s final rows with the starting snapshot, including the requested unit and revision for instant grading. Passive reads never produce a verdict or completion cue.
+
 ## Renderer plugins
 
 The [public SDK](../src/shared/plugin-sdk.ts) is versioned independently of the app. Run `npm run build:plugin-sdk` to generate `dist/plugin-sdk/plugin-sdk.d.ts`. The desktop build also emits it. Plugins use standard browser ES modules. A bundle contains a UTF-8 `manifest.json`, pre-built `main.js`, optional `styles.css` and local assets. A manifest can point to another relative JS entry or stylesheet. There is no in-app TypeScript or JSX compiler.

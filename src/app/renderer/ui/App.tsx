@@ -1,3 +1,5 @@
+import { playSound } from "./sound-effects.js";
+import { analysisCompletedSuccessfully, feedback } from "./study-feedback.js";
 import { BackupFolderSettings } from "./BackupFolderSettings.js";
 import { PluginHost } from "../plugins/host.js";
 import { PluginHostProvider, PluginMount, usePlugins } from "../plugins/PluginMount.js";
@@ -271,6 +273,9 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     const { runId, seq, status, structureState, pagesDone, pagesTotal, pagesFailed } = event;
     const next = advanceSidebarProgress(previous, { runId, seq, status, structureState, pagesDone, pagesTotal, pagesFailed });
     if (!next) return;
+    if (analysisCompletedSuccessfully(previous?.progress, next.progress)) {
+      feedback("complete", "success");
+    }
     const rows = new Map(analysisRowsRef.current);
     rows.set(key, next);
     analysisRowsRef.current = rows;
@@ -2426,6 +2431,20 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     freshUnits.current.clear();
     return sessionVoice?.attach();
   }, [sessionVoice]);
+  // Observe one session across both mic controls and question changes.
+  useEffect(() => {
+    if (!sessionVoice) return;
+    const recording = () => {
+      const snapshot = sessionVoice.getSnapshot();
+      return !!snapshot.active && snapshot.sessionState === "streaming";
+    };
+    let streaming = recording();
+    return sessionVoice.subscribe(() => {
+      const next = recording();
+      if (streaming !== next) playSound(next ? "voiceStart" : "voiceStop");
+      streaming = next;
+    });
+  }, [sessionVoice]);
   const heldVoice = useRef<HeldKey | null>(null);
   const consumedVoiceKeys = useRef(new Set<string>());
   const voiceContext = useRef({ address: answerAddress, readOnly: !!selected?.structureReview || !!selected?.choice, leaving, handwriting });
@@ -2832,8 +2851,8 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     <header className="page-bar">
       <div className="page-bar-heading">
         <div className="paper-links">
-          <button type="button" className="breadcrumb-link" onClick={onOpenSubject}>{subject.name}</button>
-          {fromPractice && <button type="button" className="breadcrumb-link practice-return" onClick={onClose}>{currentAppLanguage() === "ms" ? "Kembali ke Latihan" : "Back to Practice"}</button>}
+          <button type="button" className="breadcrumb-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onOpenSubject}>{subject.name}</button>
+          {fromPractice && <button type="button" className="breadcrumb-link practice-return" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onClose}>{currentAppLanguage() === "ms" ? "Kembali ke Latihan" : "Back to Practice"}</button>}
         </div>
         <h1>{session.name}</h1>
       </div>

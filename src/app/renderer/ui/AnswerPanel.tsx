@@ -1,3 +1,4 @@
+import { feedback, gradeFeedback, newCommittedGrade } from "./study-feedback.js";
 import type { PluginContext } from "@shared/plugin-sdk.js";
 import { insertDraft } from "../plugins/draft.js";
 import { encodeBase64 } from "@shared/base64.js";
@@ -144,7 +145,14 @@ export function useGrading(address: AnswerRun | null) {
       const result = unitId
         ? await window.harness["grading:retry"]({ ...target.address, unitId })
         : await window.harness["grading:start"](target.address);
-      if (visit.current === target && !result.ok) setFailure({ address: target.address, code: result.error.code });
+      if (visit.current !== target) return;
+      if (!result.ok) setFailure({ address: target.address, code: result.error.code });
+      else if (!target.stopping) {
+        // The start promise spans the entire run, including batches faster than a poll.
+        const grade = newCommittedGrade(state, result.value, unitId);
+        if (grade && unitId) gradeFeedback(grade);
+        else if (grade) feedback("complete", "success");
+      }
     } catch {
       if (visit.current === target) setFailure({ address: target.address, code: E.GRADE_RESPONSE });
     } finally {
@@ -178,7 +186,10 @@ export function useGrading(address: AnswerRun | null) {
       const result = await window.harness[explicitRetry ? "grading:retry" : "grading:startUnit"]({ ...target.address, unitId, expectedAnswerRevision });
       if (!result.ok) return result.error.code;
       const row = result.value.rows.find(row => row.unitId === unitId && row.revision === expectedAnswerRevision);
-      return row?.state === "committed" && row.grade ? null : row?.code ?? E.GRADE_RESPONSE;
+      if (row?.state !== "committed" || !row.grade) return row?.code ?? E.GRADE_RESPONSE;
+      if (visit.current === target && !target.stopping && newCommittedGrade(state, result.value, unitId, expectedAnswerRevision))
+        gradeFeedback(row.grade);
+      return null;
     } catch { return E.GRADE_RESPONSE; }
     finally {
       if (visit.current === target) {
@@ -198,6 +209,8 @@ export function useGrading(address: AnswerRun | null) {
       const result = await window.harness["grading:startUnit"]({ ...target.address, unitId, expectedAnswerRevision, choiceOnly: true });
       if (visit.current !== target || target.generation !== generation) return;
       if (result.ok) {
+        const grade = newCommittedGrade(state, result.value, unitId, expectedAnswerRevision);
+        if (grade?.choiceResult) gradeFeedback(grade);
         setReadFailure(null);
         setView({ address: target.address, state: result.value });
         return;
@@ -331,7 +344,7 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
       {practiceScores.length > 0 && <> · {ms ? "Pemarkahan latihan" : "Practice score"} {practiceScores.reduce((sum, g) => sum + g.finalMarks!, 0)}/{practiceScores.length}</>}
       {numeric.length > 0 && <> · {numeric.reduce((sum, g) => sum + g.award, 0)}/{numeric.reduce((sum, g) => sum + g.maximum, 0)} {ms ? "markah dinilai" : "graded marks"}</>}
     </p>}
-    <GradingNavigator units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />
+    {grading.state && <GradingNavigator units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />}
     {selected && <div className="grading-clear" data-testid="grade-clear-selected">
       <span><strong>{t.unit(displayId(selected.unitId))}</strong> · {savedScore(selected.grade!, currentAppLanguage())}</span>
       <button type="button" className="secondary-button" disabled={busy || grading.running} onClick={() => setConfirmation({ row: selected, runId })}>{t.clear}</button>
@@ -762,8 +775,13 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const reserved = (key: string) => voiceUsesDrawingKey(shortcut, key) ||
     Object.values(drawingShortcuts).includes(key) || Object.values(questionShortcuts).includes(key);
   const choiceHost = useRef<HTMLElement>(null);
-  const choiceKeys = useRef({ choose, reserved });
-  useLayoutEffect(() => { choiceKeys.current = { choose, reserved }; }, [choose, reserved]);
+  const chooseInline = (choice: Choice) => {
+    if (!choose(choice)) return false;
+    feedback(`choice${choice}`, "tick");
+    return true;
+  };
+  const choiceKeys = useRef({ choose: chooseInline, reserved });
+  useLayoutEffect(() => { choiceKeys.current = { choose: chooseInline, reserved }; }, [chooseInline, reserved]);
   const enableChoiceKeys = !!unit.choice && !isMobile();
   useEffect(() => {
     if (!enableChoiceKeys) return;
@@ -876,6 +894,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       const result = await api["answer:send"](send);
       if (!live.current) return;
       if (result.ok) {
+        feedback("submit", "tick");
         setSaved({ revision: result.value.revision, text: send.finalText });
         sessionVoice?.clearPipeline(address.unitId);
         onVoiceFreshChange?.(address.unitId, false);
@@ -918,6 +937,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
         setInkError(result.error.message); if (result.error.code === E.ANSWER_CONFLICT) { load(); grading.refresh(); }
         return;
       }
+      feedback("submit", "tick");
       setSaved({ revision: result.value.revision, text: "", inputBasis: "handwriting", imageBase64: inkPreviewUrl(pngBytes).slice("data:image/png;base64,".length) });
       sessionVoice?.clearPipeline(address.unitId);
       if (attempt.inkRevision !== null && (!drafts || submittedDraftRevision !== undefined && result.value.draftRevision !== undefined &&
@@ -1009,7 +1029,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           const key = String(CHOICES.indexOf(id) + 1);
           const hint = !isMobile() && !reserved(key);
           return <button key={id} type="button" aria-keyshortcuts={hint ? key : undefined}
-            aria-pressed={letter === id} disabled={!canChoose()} onClick={() => choose(id)}>
+            aria-pressed={letter === id} disabled={!canChoose()} onClick={() => chooseInline(id)}>
             {id}{hint && <kbd>{key}</kbd>}</button>;
         })}</div>
         <button type="button" className="secondary-button choice-clear" disabled={!canSaveChoice() || (priorWritten ? !!pendingChoice : !letter)} onClick={() => choose(null)}>

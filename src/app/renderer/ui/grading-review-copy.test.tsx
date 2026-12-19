@@ -43,3 +43,10 @@ it("maps saved answers to navigable grading states and skips structure reviews",
   expect(grid).toMatch(/data-grade="answered"[^>]*aria-current="true"/);
   expect(grid).not.toContain("excluded");
 });
+
+it.each([null, E.GRADE_REVIEW])("hides question progress without grading state (error %s)", error => {
+  const grading = { enabled: true, state: null, error } as GradingView;
+  const html = renderToStaticMarkup(<GradingControls grading={grading} units={[emptyUnit("1")]} />);
+  expect(html).not.toContain("grading-progress-bar");
+  expect(html).not.toContain("grading-question-grid");
+});

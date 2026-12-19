@@ -48,6 +48,12 @@ describe("GeneralSettings analysis preferences", () => {
         return option![0].includes("disabled");
       };
       const html = render();
+      expect(html).toContain("Sound effects");
+      expect(html).toContain('aria-label="Help: Enable sound effects"');
+      expect(html).toMatch(/<input[^>]*id="sound-effects-enabled"[^>]*checked/);
+      expect(html).toMatch(/<input[^>]*id="sound-effects-volume"[^>]*min="0" max="100" step="5"[^>]*value="45"/);
+      expect(html).toContain("Volume 45%");
+      expect(html).toContain(">Test sound<");
       if (!mobile) {
         expect(html).toContain('aria-label="Help: Previous question"');
         expect(html).not.toContain('aria-label="Help: Next question"');

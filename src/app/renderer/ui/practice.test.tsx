@@ -165,6 +165,25 @@ describe("Practice review loop", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it("reserves Space for keyboard-focused controls but reveals after pointer selection", () => {
+    class Button {
+      constructor(readonly keyboard: boolean) {}
+      closest(selector: string) {
+        return selector.includes("button") && (!selector.includes(":focus-visible") || this.keyboard) ? this : null;
+      }
+    }
+    vi.stubGlobal("Element", Button);
+    const page = { activeElement: new Button(true) };
+    vi.stubGlobal("document", page);
+    try {
+      const space = (target?: Button) => practiceShortcut({ key: " ", target } as unknown as KeyboardEvent, false, false, false);
+      expect(space()).toBeNull();
+      page.activeElement = new Button(false);
+      expect(space(page.activeElement)).toBe("reveal");
+      expect(space(new Button(true))).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("celebrates completed queues only when there are cards and no search", () => {
     const render = (filter: "all" | "wrong" | "unpractised", query = "", hasCards = true) =>
       renderToStaticMarkup(<PracticeEmpty filter={filter} query={query} hasCards={hasCards} busy={false} reset={vi.fn()} />);

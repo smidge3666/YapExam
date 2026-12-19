@@ -1,3 +1,5 @@
+import { playSound } from "./sound-effects.js";
+import { feedback, gradeFeedback } from "./study-feedback.js";
 import { encodeBase64 } from "@shared/base64.js";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import type { PracticeAsset, PracticeCard, PracticeDetail, PracticePreview } from "@shared/practice.js";
@@ -168,6 +170,10 @@ export function practiceShortcut(event: KeyboardEvent, mobile: boolean, busy: bo
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
   const excluded = 'input, textarea, select, [contenteditable], [role="textbox"], dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
   if ((event.target instanceof Element && event.target.closest(excluded)) || document.activeElement?.closest(excluded)) return null;
+  if (event.key === " ") {
+    const focusedControl = ':is(button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="switch"]):focus-visible';
+    if ((event.target instanceof Element && event.target.closest(focusedControl)) || document.activeElement?.closest(focusedControl)) return null;
+  }
   switch (event.key) {
     case "ArrowLeft": return "previous";
     case "ArrowRight": return "next";
@@ -306,6 +312,10 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
   useLayoutEffect(() => {
     if (selected) return registerMobilePractice(navigate);
   });
+  const toggleReveal = () => {
+    if (!revealed) playSound("reveal");
+    setRevealed(!revealed);
+  };
   const review = (kind: "known" | "again" | "grade") => {
     if (!detail || recording) return;
     void run(async () => {
@@ -322,6 +332,9 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
         if (result.ok) {
           accept(result.value); setDraft(result.value.draft); setRevealed(true);
           setStats(previous => ({ reviewed: previous.reviewed + 1, known: previous.known + Number(kind === "known") }));
+          if (kind === "known") feedback("known", "success");
+          else if (kind === "again") feedback("again", "tick");
+          else if (result.value.latest?.grade) gradeFeedback(result.value.latest.grade);
         }
         else setError(result.error.message);
       } finally { setGrading(false); }
@@ -333,16 +346,20 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
   useEffect(() => {
     if (mobile || !detail || detail.id !== selected || controlsBusy || remove) return;
     const keydown = (event: KeyboardEvent) => {
+      if (pageRef.current?.closest("[inert]")) return;
       const action = practiceShortcut(event, mobile, controlsBusy || locked.current,
         !!document.querySelector('dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]'));
       if (!action) return;
-      event.preventDefault();
-      if (action === "reveal") setRevealed(value => !value);
-      else if (action === "known" || action === "again") review(action);
-      else {
+      if (action === "previous" || action === "next") {
         const target = visible[index + (action === "previous" ? -1 : 1)];
-        if (target) navigate(target.id);
+        if (!target) return;
+        event.preventDefault();
+        navigate(target.id);
+        return;
       }
+      event.preventDefault();
+      if (action === "reveal") toggleReveal();
+      else review(action);
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
@@ -418,7 +435,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
           {recording && <p role="status" className="hint">{t.recording} {captureView.final} {captureView.interim}</p>}
           <div className="practice-actions">
             <button type="button" className="secondary-button" disabled={controlsBusy || detail.draft === draft} onClick={() => void saveDraft()}>{t.saveDraft}</button>
-            <button type="button" className="secondary-button" disabled={controlsBusy} aria-expanded={revealed} onClick={() => setRevealed(value => !value)}>{revealed ? t.hide : t.reveal}{hint(ms ? "Ruang" : "Space")}</button>
+            <button type="button" className="secondary-button" disabled={controlsBusy} aria-expanded={revealed} onClick={toggleReveal}>{revealed ? t.hide : t.reveal}{hint(ms ? "Ruang" : "Space")}</button>
             <button type="button" className="primary-button" disabled={controlsBusy || !!detail.gradingBlock || !schemaAvailable || !evidenceAvailable || !draft.trim()} onClick={() => review("grade")}>{grading ? t.grading : t.grade}</button>
             {(grading || formatting) && <button type="button" className="secondary-button" onClick={() => void window.harness["practice:cancelGrade"]({ id: detail.id })}>{t.cancel}</button>}
           </div>

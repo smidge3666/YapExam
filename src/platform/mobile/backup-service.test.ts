@@ -11,6 +11,8 @@ import { UNSUPPORTED_BACKUP } from "@shared/backup-ipc.js";
 const sub = "a".repeat(32), ses = "b".repeat(32);
 const dir = `subjects/${sub}/sessions/${ses}`;
 const path = dir + "/analysis-idb.json";
+const restoredSound = JSON.stringify({ enabled: true, volume: 0.8 });
+const sound = JSON.stringify({ enabled: false, volume: 0.35 });
 const name = "yapexam-v3-" + sub + "-" + ses;
 const settings = { pageTimeoutSeconds: 60, visionConcurrency: 4, visionPagesPerCall: 2, analysisImageFormat: "webp" } as const;
 
@@ -20,7 +22,7 @@ async function fixture() {
   fs.writeFile(MOBILE_DATA_ROOT + "/" + dir + "/analysis-v5.sqlite", new TextEncoder().encode("yapexam-indexeddb-v1\n"), 0o600);
   const factory = new IDBFactory();
   await (await IndexedDbStorage.open(name, { indexedDB: factory })).close(BACKGROUND_CONTEXT);
-  const values = new Map([["yapexam-theme", "old"], ["other", "private"]]);
+  const values = new Map([["yapexam-theme", "old"], ["yapexam-sound-effects", sound], ["other", "private"]]);
   const storage: Storage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => { values.set(k, v); },
     removeItem: k => { values.delete(k); }, clear: () => values.clear(), key: () => null, get length() { return values.size; } };
   const files = new Map<string, string>();
@@ -32,7 +34,7 @@ async function fixture() {
     backupWriteStagedFile: vi.fn(async ({ path, text }: { path: string; text: string }) => { files.set(path, text); }),
     backupRunSync: vi.fn(async (_request: { deferred: string[] }) => status), backupLinkFolder: vi.fn(async () => status),
     backupStageRestore: vi.fn(async () => ({ stageId: "new", sessionIdbPaths: [path],
-      uiPreferencesJson: JSON.stringify({ version: 1, entries: { "yapexam-theme": "new" } }),
+      uiPreferencesJson: JSON.stringify({ version: 1, entries: { "yapexam-theme": "new", "yapexam-sound-effects": restoredSound } }),
       settingsPreferencesJson: JSON.stringify({ version: 1, ...settings }) })),
     backupReadStagedRestoreFile: vi.fn(async () => ({ text: files.get(path)! })),
     backupPrepareSwap: vi.fn(async () => {}), backupFinalizeSwap: vi.fn(async () => { committed.stageId = "new"; }),
@@ -55,7 +57,7 @@ it("skips unchanged IndexedDB exports and backs up only known UI keys", async ()
   const f = await fixture();
   await f.service["backup:syncNow"]();
   const snapshot = JSON.parse(f.files.get(path)!);
-  expect(JSON.parse(f.files.get("ui-preferences.json")!).entries).toEqual({ "yapexam-theme": "old" });
+  expect(JSON.parse(f.files.get("ui-preferences.json")!).entries).toEqual({ "yapexam-theme": "old", "yapexam-sound-effects": sound });
   expect(f.files.size).toBe(3);
   f.native.backupWriteStagedFile.mockClear();
   await f.service["backup:syncNow"]();
@@ -72,6 +74,7 @@ it("skips unchanged IndexedDB exports and backs up only known UI keys", async ()
   await recoverWebBackup(f.native, f.factory, f.storage);
   expect(await exportDurableIdb(name, f.factory)).toEqual(snapshot);
   expect(f.values.get("yapexam-theme")).toBe("new");
+  expect(f.values.get("yapexam-sound-effects")).toBe(restoredSound);
   expect(f.values.get("other")).toBe("private");
   f.service.dispose();
 });
@@ -93,6 +96,7 @@ it("restores old IndexedDB and UI preferences after interrupted finalization", a
   await recoverWebBackup(f.native, f.factory, f.storage);
   expect(await exportDurableIdb(name, f.factory)).toEqual(original);
   expect(f.values.get("yapexam-theme")).toBe("old");
+  expect(f.values.get("yapexam-sound-effects")).toBe(sound);
   f.service.dispose();
 });
 
