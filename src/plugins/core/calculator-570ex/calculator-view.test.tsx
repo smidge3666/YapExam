@@ -255,6 +255,45 @@ it("starts a sheet formula with keyboard = and commits with Enter or trailing ="
   expect(calc.text).toBe("3");
 });
 
+it("uses lowercase e for column E in Spreadsheet references and ranges", () => {
+  const { calc, press } = fixture();
+  const type = (keys: string) => {
+    for (const key of keys) press(calculatorKey({ key } as KeyboardEvent, calc)!);
+  };
+  press("MENU","8","2","=");
+  calc.select(0, 4);
+  press("7","=");
+  type("=e1");
+  press("=");
+  type("=");
+  press("OPTN","4");
+  type("a1:e1)");
+  press("=","▲");
+  expect(calc.text).toBe("9");
+  press("▲");
+  expect(calc.text).toBe("7");
+});
+
+it.each(["Calculate", "Spreadsheet"])("guards %s input while History is open", mode => {
+  const { calc, press } = fixture();
+  press("4","=","AC");
+  if (mode === "Spreadsheet") press("MENU","8","7","=","▲");
+  else press("2","+");
+  const session = calc.session;
+  const before = calc.text;
+  press("History");
+  const action = (key: string) => calculatorKey({ key } as KeyboardEvent, calc);
+  for (const key of ["=", "1", "e", "Backspace", "ArrowDown", "Tab", "Enter", " "]) {
+    expect(action(key)).toBeUndefined();
+  }
+  const escape = action("Escape");
+  expect(escape).toBe("History");
+  press(escape!);
+  expect(calc.menu).toBe("");
+  expect(calc.session).toBe(session);
+  expect(calc.text).toBe(before);
+});
+
 it("renders History alongside the current mode screen until recall", () => {
   const { calc, press, api } = fixture();
   press("4","=","MENU","4");

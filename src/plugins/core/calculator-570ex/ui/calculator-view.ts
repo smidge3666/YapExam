@@ -63,7 +63,8 @@ export function calculatorKey(event: KeyboardEvent, calc?: Calculator) {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
   if ((event.key === "Enter" || event.key === " ") && event.target !== event.currentTarget &&
       (event.target as Element)?.closest("button")) return;
-  if (event.key === "e" && calc?.session?.base !== "HEX") return "e";
+  if (calc?.menu) return event.key === "Escape" ? "History" : undefined;
+  if (event.key === "e" && calc?.session?.base !== "HEX" && calc?.mode !== "Spreadsheet") return "e";
   if (event.key === "=" && calc?.mode === "Spreadsheet" && calc.session?.page?.kind === "grid" &&
       !calc.editor.tree.length && !calc.setup && calc.menuIndex === undefined) return "equalsSign";
   if (/^[a-fA-F]$/.test(event.key)) return event.key.toUpperCase();
