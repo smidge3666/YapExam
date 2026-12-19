@@ -53,7 +53,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
   let frame: number | null = null, disposed = false;
   type Layer = { svg: SVGSVGElement; paths: Map<InkStroke, SVGPathElement> };
   const layers = new Map<number, Layer>();
-  let active: { pointerId: number; pointerType: string; wrapper: HTMLElement; gesture: NonNullable<ReturnType<HandwritingController["begin"]>> } | null = null;
+  let active: { pointerId: number; pointerType: string; touchTarget?: string; wrapper: HTMLElement; gesture: NonNullable<ReturnType<HandwritingController["begin"]>> } | null = null;
   const wrapperFor = (page: number) => host.querySelector<HTMLElement>(`.pdf-page[data-page="${page}"]`);
   const point = (event: PointerEvent, wrapper: HTMLElement): InkPoint => {
     const rect = wrapper.getBoundingClientRect();
@@ -154,11 +154,18 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     const gesture = drawing.begin(coverFragment(page), initial, eraser);
     if (!gesture) return;
     active = { pointerId: event.pointerId, pointerType: event.pointerType, wrapper, gesture };
-    if (!eraser && event.pointerType !== "touch") {
+    if (!eraser) {
+      // Selection also covers MCQs, whose ink is never eligible for submission.
       const current = selection();
-      const box = current.boxes.get(page.pageNumber)?.find(candidate =>
-        !candidate.stimulusUnitIds && admitsInk(candidate, candidate.unitId) && insideBox(initial, candidate.box));
-      if (box && box.unitId !== current.selectedUnitId) selectUnit(box.unitId);
+      const hits = current.boxes.get(page.pageNumber)?.filter(box => !box.reviewRegion && insideBox(initial, box.box));
+      const linked = hits?.find(box => box.stimulusUnitIds)?.stimulusUnitIds;
+      const target = hits?.find(box => box.unitId)?.unitId ??
+        (current.selectedUnitId && linked?.includes(current.selectedUnitId) ? current.selectedUnitId : linked?.[0]);
+      if (target && target !== current.selectedUnitId) {
+        // Wait for finger-up so a pinch cannot switch questions.
+        if (event.pointerType === "touch") active.touchTarget = target;
+        else selectUnit(target);
+      }
     }
     // A real drawing gesture moves keyboard focus from the text composer to the paper.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -186,7 +193,9 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
       event.preventDefault(); event.stopPropagation();
       if (drawing.enabled) stroke.gesture.move(point(event, stroke.wrapper));
     }
+    const selectTouch = event.type === "pointerup" && drawing.enabled && stroke.gesture.active() && stroke.touchTarget;
     finish(true, stroke.pointerType === "touch" && event.type === "pointercancel");
+    if (selectTouch) selectUnit(selectTouch);
   };
   const click = (event: MouseEvent) => {
     if (!drawingAllowed || !drawing.enabled || !event.detail || ((event as PointerEvent).pointerType === "touch" && !drawing.fingerDraw)) return;
