@@ -37,7 +37,7 @@ async function fixture(rasters: Raster[] = [], replies: (string | number)[] = []
       return {...size,bytes:Uint8Array.of(1,2),mimeType:forcePng ? "image/png":"image/webp"};
     }),
     caller:createFakeModelCaller(input => {
-      calls.push(input);
+      calls.push({ ...input, batchPages: input.batchPages?.slice() });
       const reply = replies.shift() ?? response;
       return typeof reply === "string" ? {text:reply} : {text:"",failure:{text:"",status:reply,stopReason:"error",
         errorMessage:null,latencyMs:10,usage:null,timedOut:false,retryAfterMs:5000}};
@@ -119,26 +119,45 @@ it("rejects the entire response, forwards only structural feedback and caps retr
   } finally { await f.close(); }
 });
 
-it("aborts both attempts with durable cursors and no failed pages or pending replay", async () => {
+it("does not create attempts or cursors when departure precedes the first phase", async () => {
+  const f = await fixture();
+  try {
+    f.deps.departureSignal = AbortSignal.abort();
+    expect(await f.run()).toMatchObject({status:"aborted"});
+    expect(f.deps.requestBitmap).not.toHaveBeenCalled();
+    for (const i of [0,1]) {
+      expect(await f.page(i)).toBeUndefined();
+      expect(await f.attempt(i)).toBeUndefined();
+      expect(await f.cursor(i)).toBeUndefined();
+    }
+  } finally { await f.close(); }
+});
+
+it.each(["bitmap", "model"])("interrupts a pending %s without recording an extraction error or replay", async phase => {
   const f = await fixture();
   try {
     let notify!: () => void;
     const started = new Promise<void>(resolve => { notify = resolve; });
-    f.deps.caller.call = vi.fn((_target, input) => new Promise<never>((_,reject) => {
+    const hold = (signal: AbortSignal) => new Promise<never>((_, reject) => {
       notify();
-      input.signal.addEventListener("abort",() => reject(new Error("cancelled")));
-    }));
+      signal.addEventListener("abort", () => reject(new Error("cancelled")));
+    });
+    const departure = new AbortController();
+    f.deps.departureSignal = departure.signal;
+    if (phase === "bitmap") f.deps.requestBitmap = (_, signal) => hold(signal!);
+    f.deps.caller.call = vi.fn((_target, input) => hold(input.signal));
     const pending = f.run();
     await started;
-    await f.harness.abortTask(f.id,ctx);
+    if (phase === "bitmap") departure.abort();
+    else await f.harness.abortTask(f.id,ctx);
     expect(await pending).toMatchObject({status:"aborted"});
     f.harness.resume();
     expect((await f.harness.inspect(ctx)).tasks).toHaveLength(0);
-    expect(f.deps.caller.call).toHaveBeenCalledOnce();
+    expect(f.deps.caller.call).toHaveBeenCalledTimes(phase === "model" ? 1 : 0);
     for (const i of [0,1]) {
       expect(await f.page(i)).toBeUndefined();
-      expect(await f.attempt(i)).toMatchObject({status:"interrupted",modelCalled:true});
-      expect(await f.cursor(i)).toMatchObject({attempts:1,modelCalls:i ? 0 : 1});
+      expect(await f.attempt(i)).toMatchObject({status:"interrupted",modelCalled:phase === "model",errorCode:null});
+      expect(await f.cursor(i)).toMatchObject({attempts:1,modelCalls:phase === "model" && i === 0 ? 1 : 0});
     }
   } finally { await f.close(); }
 });

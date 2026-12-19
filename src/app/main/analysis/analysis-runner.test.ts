@@ -1366,9 +1366,10 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
     }
   });
 
-  it("clears active state when a worker faults during admission so draining siblings publish no ghost active page", async () => {
-    const endpoint = await heldV4Endpoint();
-    const f = await openRun({ baseUrl: endpoint.baseUrl });
+  it.each([1, 2] as const)("clears every active key on admission failure with %i pages per call", async size => {
+    const f = await openRun();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
     const progress: RunProgress[] = [];
     const originalCommit = f.harness.commit.bind(f.harness);
     let injected = false;
@@ -1380,8 +1381,8 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
               const guardedTx = new Proxy(tx, {
                 get(txTarget, txProp, txReceiver) {
                   if (txProp === "createTask") {
-                    return (def: unknown, taskInput: { pageKey?: string }, opts: unknown) => {
-                      if (!injected && taskInput?.pageKey === "q:02") {
+                    return (def: unknown, taskInput: { pageKey?: string; pages?: {pageKey:string}[] }, opts: unknown) => {
+                      if (!injected && (size === 1 ? taskInput.pageKey === "q:02" : taskInput.pages?.[0]?.pageKey === "q:03")) {
                         injected = true;
                         throw new Error("synthetic admission fault");
                       }
@@ -1404,20 +1405,24 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
     let pending: Promise<RunProgress> | undefined;
     try {
       pending = runner.start(
-        v4InputFor(f.conversationId, "v4-worker-fault", [1, 2], [], 2),
-        { ...f.deps, requestBitmap: fastBitmap },
+        { ...v4InputFor(f.conversationId, "v4-worker-fault", size === 1 ? [1,2] : [1,2,3,4], [], 2),
+          visionPagesPerCall: size },
+        { ...f.deps, requestBitmap: async request => {
+          await gate;
+          return {kind:"blank", pageKey:request.pageKey, pixelWidth:10, pixelHeight:10, longEdgePx:10};
+        } },
       );
-      await endpoint.wait("q:01");
       await vi.waitFor(() => expect(injected).toBe(true));
-      endpoint.release("q:01");
+      release();
       await expect(pending).rejects.toThrow("synthetic admission fault");
       const q1Settled = progress.find(p => p.settledPage?.pageKey === "q:01");
+      expect(progress.some(p => p.activePageKeysBySlot?.question.length === size * 2)).toBe(true);
       expect(q1Settled).toBeDefined();
       expect(q1Settled?.activePageKeysBySlot?.question).toEqual([]);
       expect(q1Settled?.currentPageKeys.question).toBeNull();
     } finally {
       runner.stop();
-      await endpoint.close();
+      release();
       await pending?.catch(() => undefined);
       await f.close();
     }
@@ -1457,6 +1462,32 @@ describe("two pages per Vision request", () => {
       expect(await pending).toMatchObject({pagesDone:6,pagesFailed:0,modelCalls:4});
       expect(calls.sort()).toEqual(["question:1,3","question:5","scheme:2,4","scheme:6"]);
     } finally { release(); await pending.catch(() => {}); await f.close(); }
+  });
+
+  it("omits the persisted batch diagnostic on a manual single-page retry", async () => {
+    const endpoint = await heldV4Endpoint();
+    const f = await openRun({baseUrl:endpoint.baseUrl});
+    const runner = new AnalysisRunner({harness:f.harness});
+    const input = {...v4InputFor(f.conversationId, "batch-repair", [1,2], [], 1), visionPagesPerCall:2 as const};
+    let pending: Promise<RunProgress> | undefined;
+    try {
+      const invalid = createFakeModelCaller(() => ({text:JSON.stringify({version:4,pages:[]})}));
+      expect(await runner.start(input, {...f.deps, requestBitmap:bitmap, caller:invalid})).toMatchObject({pagesFailed:2});
+      const address = attemptDocKey(pageDocKey(input.runId, "q:01"), 1);
+      expect(await f.harness.snapshot(PageAttemptDocFamily, address, ctx)).toMatchObject({
+        validation:{checkName:"observation.pages",fieldPath:"$"},
+      });
+      pending = runner.start({...input, questionPages:[1], preserveRunTotals:true}, {...f.deps, requestBitmap:bitmap});
+      await endpoint.wait("q:01");
+      expect(endpoint.requests).toEqual([{version:4,slot:"question",pageNumber:1}]);
+      endpoint.release("q:01");
+      expect(await pending).toMatchObject({pagesFailed:1,modelCalls:2});
+    } finally {
+      runner.stop();
+      await endpoint.close();
+      await pending?.catch(() => undefined);
+      await f.close();
+    }
   });
 
   it("hands both kinds of split back to the single task and repairs failures individually in PNG", async () => {
@@ -1522,16 +1553,15 @@ describe("two pages per Vision request", () => {
     const harness = await Harness.open(await openNodeSqliteStorage(f.dbPath),
       {models:() => ({}) as never,registry:AnalysisRunner.registry(),onReport:() => {}},ctx);
     try {
-      const calls: PageCallInput[] = [];
+      const batchSizes: (number | undefined)[] = [];
       const runner = new AnalysisRunner({harness});
-      const deps: PageTaskDeps = {...f.deps,caller:createFakeModelCaller(request => { calls.push(request); return reply(request); }),
+      const deps: PageTaskDeps = {...f.deps,caller:createFakeModelCaller(request => { batchSizes.push(request.batchPages?.length); return reply(request); }),
         requestBitmap:async request => mode === "split" && request.pageNumber === 2
           ? {kind:"blank",pageKey:request.pageKey,pixelWidth:10,pixelHeight:10,longEdgePx:10} : bitmap(request)};
       for (let i=0;i<2;i++) expect(await runner.start(input,deps)).toMatchObject({
         pagesDone:2,pagesFailed:mode === "dispatched" ? 2 : 0,modelCalls:1,
       });
-      expect(calls).toHaveLength(mode === "dispatched" ? 0 : 1);
-      expect(calls[0]?.batchPages?.length).toBe(mode === "queued" ? 2 : undefined);
+      expect(batchSizes).toEqual(mode === "dispatched" ? [] : [mode === "queued" ? 2 : undefined]);
     } finally { await harness.close(ctx); }
   });
 });

@@ -87,6 +87,11 @@ export function createAnalyzePageBatchTask(host: (conversationId: string) => Pag
           await attempts(tx, "interrupted");
           return aborted;
         };
+        if (signal.aborted) {
+          if (!runtime.signal.aborted) await runtime.commit(() => aborted, context);
+          return;
+        }
+        let settled = false;
         inFlight.set(key, interrupt);
         const images: { pageNumber: number; image: PageBitmap }[] = [];
         let validation: ValidationDiagnostic | undefined;
@@ -111,6 +116,7 @@ export function createAnalyzePageBatchTask(host: (conversationId: string) => Pag
                   observation: bindPageObservation({ version: 4, fragments: [], figures: [] }, { runId, slot, pageNumber, attempt }) });
               }
             } catch (error) {
+              if (signal.aborted) return null;
               if (error instanceof BitmapRejected && error.code === "encode_format" && error.mimeType === "image/webp" &&
                   !forcePng && round <= config.retryCap) {
                 validationCheck = "encode_format";
@@ -192,7 +198,7 @@ export function createAnalyzePageBatchTask(host: (conversationId: string) => Pag
         };
         try {
           const failure = await extract();
-          if (failure) for (const page of records) Object.assign(page, { status: "failed",
+          if (!signal.aborted && failure) for (const page of records) Object.assign(page, { status: "failed",
             error: { code: failure.code, message: failure.message, ...(validation ? { validation } : {}) } });
           if (!signal.aborted && failure?.retryable && round <= config.retryCap) {
             const base = Math.min(config.backoffMaxMs, retryAfterMs ?? config.backoffBaseMs * 2 ** (round - 1));
@@ -209,25 +215,28 @@ export function createAnalyzePageBatchTask(host: (conversationId: string) => Pag
               return { status: "running", checkpoint: { phase: "call", round: round + 1, calls: calls + Number(modelCalled),
                 forcePng: forcePng || !keepsScanEncoding(failure.code) } };
             }, context);
+            settled = true;
             return;
           }
           if (runtime.signal.aborted) return;
           const survivor = !failure && images.length === 1 ? records.find(p => p.pageNumber === images[0]!.pageNumber) : undefined;
-          const settled = records.filter(page => page !== survivor);
+          const settledPages = records.filter(page => page !== survivor);
           let committed = false;
           await runtime.commit(async tx => {
             if (signal.aborted) return interrupt(tx);
-            for (const page of settled) await writePage(tx, { ...page, committedAt: now() }, modelCalled);
+            for (const page of settledPages) await writePage(tx, { ...page, committedAt: now() }, modelCalled);
             committed = true;
             return { status: "terminal", outcome: { status: "completed", result: { unsettledPageKeys: survivor ? [survivor.pageKey] : [] } } };
           }, context);
-          if (committed) for (const page of settled) event(page, "analysis.task.commit", {
+          settled = true;
+          if (committed) for (const page of settledPages) event(page, "analysis.task.commit", {
             status: page.status, rasterMs, imageCount: modelCalled ? 2 : 0, ...(page.usage ? { usage: page.usage } : {}),
             ...(page.latencyMs !== null ? { ms: page.latencyMs } : {}),
             ...(page.error ? { code: page.error.code, validationCheck } : {}),
           });
         } finally {
-          if (!runtime.signal.aborted) inFlight.delete(key);
+          images.length = 0;
+          if (settled || !runtime.signal.aborted) inFlight.delete(key);
         }
       },
     },

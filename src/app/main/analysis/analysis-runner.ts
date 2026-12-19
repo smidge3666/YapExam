@@ -584,16 +584,22 @@ export class AnalysisRunner {
     const processPair = async (pair: RunPage[]) => {
       await project(() => pair.forEach(page => activeBySlot[page.slot].add(page.pageKey)));
       const startedAt = performance.now();
-      const addresses: PageBatchTaskInput["pages"][number][] = [];
-      for (const { pageKey, pageNumber } of pair) {
-        const address = pageDocKey(input.runId, pageKey);
-        if (await harness.snapshot(PageAnalysisDoc, address, context)) throw new Error("Vision pair already settled.");
-        const cursor = await harness.snapshot(PageAttemptCursorDoc, address, context);
-        addresses.push({ pageKey, pageNumber, priorAttempts: cursor?.attempts ?? 0, priorModelCalls: cursor?.modelCalls ?? 0 });
+      let id: TaskId | null;
+      try {
+        const addresses: PageBatchTaskInput["pages"][number][] = [];
+        for (const { pageKey, pageNumber } of pair) {
+          const address = pageDocKey(input.runId, pageKey);
+          if (await harness.snapshot(PageAnalysisDoc, address, context)) throw new Error("Vision pair already settled.");
+          const cursor = await harness.snapshot(PageAttemptCursorDoc, address, context);
+          addresses.push({ pageKey, pageNumber, priorAttempts: cursor?.attempts ?? 0, priorModelCalls: cursor?.modelCalls ?? 0 });
+        }
+        id = await harness.commit(async tx => active.stop ? null : tx.createTask(AnalyzePageBatchTask,
+          { runId: input.runId, extractionVersion: 4, slot: pair[0]!.slot, pages: addresses },
+          { ownership: { kind: "conversation" }, conversationId: input.conversationId }), context);
+      } catch (error) {
+        pair.forEach(clearActive);
+        throw error;
       }
-      const id = await harness.commit(async tx => active.stop ? null : tx.createTask(AnalyzePageBatchTask,
-        { runId: input.runId, extractionVersion: 4, slot: pair[0]!.slot, pages: addresses },
-        { ownership: { kind: "conversation" }, conversationId: input.conversationId }), context);
       if (id === null) return project(() => pair.forEach(clearActive));
       this.#trackTask(active, id);
       await settlePair(pair, id, startedAt);

@@ -106,8 +106,9 @@ export type ApiKeyResolver = (providerId: string) => Promise<string | null>;
 
 // Fixed labels emitted by page-validation.ts. Unknown future checks are omitted until
 // explicitly supported, so this boundary never serializes arbitrary persisted strings.
+const BATCH_CHECK_NAMES = new Set(["observation batch fields", "observation.pages", "observation.pageNumber"]);
 const VALIDATION_CHECK_NAMES = new Set([
-  "observation batch fields", "observation.pages", "observation.pageNumber",
+  ...BATCH_CHECK_NAMES,
   "observation size", "observation page", "observation page fields", "observation.version", "observation.fragments",
   "observation.figures", "observation empty nonblank", "observation figure", "observation figure fields",
   "observation.id", "observation.caption", "observation.box", "observation fragment", "observation fragment fields",
@@ -147,17 +148,30 @@ export function canonicalClosedUnitId(value: unknown): string | undefined {
     value === value.trim() ? value : undefined;
 }
 
+function validObservationPath(path: string, isBatch: boolean): boolean {
+  if (path === "$") return true;
+  if (isBatch) {
+    if (/^pages(?:\[\d+\](?:\.pageNumber)?)?$/.test(path)) return true;
+    const prefix = /^pages\[\d+\]\./.exec(path);
+    if (!prefix) return false;
+    path = path.slice(prefix[0].length);
+  }
+  return /^(?:fragments|figures)(?:\[\d+\])?(?:\.(?:printedLabel|markdown|box|kind|marks|text|amounts|requiresVisualGrading|figureRefs|id|caption))*$/.test(path);
+}
+
 /** Preserve the same page-local framing and ordered, explicitly selected repair images on either transport. */
 function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
   const imagePart = (image: PageCallInput["image"]): ImageContent => ({
     type: "image", data: Buffer.from(image.bytes).toString("base64"), mimeType: image.mimeType,
   });
   if (input.extractionVersion === 4 && !input.manualQuestion && !input.manualScheme) {
+    const isBatch = Boolean(input.batchPages && input.batchPages.length >= 2 && !input.failedPageRepair);
     const bounded = boundedValidationFeedback(input.validationFeedback);
     const feedback = bounded && (bounded.checkName.startsWith("observation") ||
       ["JSON syntax", "empty reply", "duplicate figure ID", "duplicate figure reference"].includes(bounded.checkName)) &&
-      (bounded.fieldPath === "$" || /^(?:pages(?:\[\d+\](?:\.pageNumber)?)?|(?:pages\[\d+\]\.)?(?:fragments|figures)(?:\[\d+\])?(?:\.(?:printedLabel|markdown|box|kind|marks|text|amounts|requiresVisualGrading|figureRefs|id|caption))*)$/.test(bounded.fieldPath)) ? bounded : undefined;
-    if (input.batchPages && input.batchPages.length >= 2 && !input.failedPageRepair) {
+      (isBatch || !BATCH_CHECK_NAMES.has(bounded.checkName)) &&
+      validObservationPath(bounded.fieldPath, isBatch) ? bounded : undefined;
+    if (isBatch && input.batchPages) {
       return [
         { type: "text", text: JSON.stringify({ version: 4, mode: "page_batch", slot: input.slot,
           pageNumbers: input.batchPages.map(page => page.pageNumber), ...(feedback ? { validationFeedback: feedback } : {}) }) },

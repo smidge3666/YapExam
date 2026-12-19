@@ -533,3 +533,20 @@ it("sends separate ordered images with labels and bounded batch feedback", async
     {slot,pageNumber:4},"data:image/png;base64,BAUG",
   ]);
 });
+
+it.each([
+  ["observation.pageNumber", "$"],
+  ["observation.pages", "$"],
+  ["observation batch fields", "$"],
+  ["observation.box", "pages[1].fragments[0].box"],
+  ["observation.box", "pages[0]"],
+])("omits batch-only feedback %s at %s from a single v4 request", async (checkName, fieldPath) => {
+  const endpoint = await startFakeEndpoint(() => ({status:200,text:"{}"}));
+  targets.push(endpoint);
+  await createPageModelCaller(async () => "synthetic").call(targetFor(endpoint.baseUrl), {
+    extractionVersion:4, promptText:"fixture", image, slot:"question", pageNumber:2,
+    validationFeedback:{checkName,fieldPath}, signal:AbortSignal.timeout(5000), timeoutMs:5000, slowWarnMs:4000,
+  });
+  const messages = endpoint.requests[0]!.body.messages as {content:{text:string}[]}[];
+  expect(JSON.parse(messages.at(-1)!.content[0]!.text)).toEqual({version:4,slot:"question",pageNumber:2});
+});
