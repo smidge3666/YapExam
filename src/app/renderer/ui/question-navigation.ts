@@ -59,10 +59,77 @@ export function consumeQuestionShortcut(event: KeyboardEvent, bindings: Question
   return action;
 }
 
-export type QuestionTarget = {
-  unitId: string; page: number; top: number;
-  optionRegion?: { page: number; top: number; bottom: number; continuesNextPage?: boolean };
+export type FramedRegion = {
+  page: number; left: number; top: number; right: number; bottom: number;
+  continuesNextPage?: boolean;
 };
+
+export type QuestionTarget = {
+  unitId: string; page: number; top: number; left: number; right: number;
+  optionRegion?: FramedRegion;
+};
+
+const ranked = (item: OverlayBox) => typeof item.sourceOrder === "number" &&
+  Number.isSafeInteger(item.sourceOrder) && item.sourceOrder >= 0;
+
+function regionBounds(boxes: OverlayBox[]) {
+  return {
+    left: Math.min(...boxes.map(({ box }) => box[0])),
+    top: Math.min(...boxes.map(({ box }) => box[1])),
+    right: Math.max(...boxes.map(({ box }) => box[0] + box[2])),
+    bottom: Math.max(...boxes.map(({ box }) => box[1] + box[3])),
+  };
+}
+
+const wrapGap = .15;
+type DiscardedColumn = { splitX: number; side: "left" | "right" };
+
+/** Only split across an empty gutter with a substantial vertical restart. */
+function pickFirstColumnCluster(boxes: OverlayBox[], anchor?: OverlayBox, discarded: DiscardedColumn[] = []):
+    { cluster: OverlayBox[]; discarded: DiscardedColumn[] } {
+  for (const { box: [splitX] } of [...boxes].sort((a, b) => a.box[0] - b.box[0])) {
+    const left = boxes.filter(({ box }) => box[0] + box[2] <= splitX);
+    if (!left.length) continue;
+    const right = boxes.filter(({ box }) => box[0] >= splitX);
+    if (left.length + right.length !== boxes.length) continue;
+    const l = regionBounds(left), r = regionBounds(right);
+    const ltr = l.top >= r.bottom + wrapGap;
+    if (!ltr && r.top < l.bottom + wrapGap) continue;
+
+    // Filtering preserves committed order, so the first ranked box has the lowest rank.
+    const leftRank = left.find(ranked)?.sourceOrder;
+    const rightRank = right.find(ranked)?.sourceOrder;
+    const keepLeft = anchor ? left.includes(anchor) :
+      leftRank !== undefined && rightRank !== undefined && leftRank !== rightRank ? leftRank < rightRank : ltr;
+    discarded.push({ splitX, side: keepLeft ? "right" : "left" });
+    return pickFirstColumnCluster(keepLeft ? left : right, anchor, discarded);
+  }
+  return { cluster: boxes, discarded };
+}
+
+function collectSameColumnPrompts(options: OverlayBox[], prompts: OverlayBox[]) {
+  const { cluster, discarded } = pickFirstColumnCluster(options);
+  const remaining = new Set(prompts.filter(({ box }) => !discarded.some(({ splitX, side }) =>
+    side === "right" ? box[0] >= splitX : box[0] + box[2] <= splitX)));
+
+  // A wide stem may bridge a narrow choice and an otherwise disjoint diagram.
+  let bounds = regionBounds(cluster);
+  while (remaining.size) {
+    const connected = [...remaining].filter(({ box }) => box[0] < bounds.right && box[0] + box[2] > bounds.left);
+    if (!connected.length) break;
+    for (const item of connected) remaining.delete(item);
+    cluster.push(...connected);
+    bounds = regionBounds(cluster);
+  }
+  for (const item of remaining) {
+    const [, top, , height] = item.box;
+    const bottom = top + height;
+    if (top < bounds.bottom + wrapGap && bounds.top < bottom + wrapGap && bottom <= bounds.bottom + wrapGap) {
+      cluster.push(item);
+    }
+  }
+  return regionBounds(cluster);
+}
 
 function sameColumn(a: Box, b: Box): boolean {
   const overlap = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
@@ -72,13 +139,10 @@ function sameColumn(a: Box, b: Box): boolean {
 /** Match the drawable prompt boxes, not detached answer areas or review-only regions. */
 export function questionTargets(pages: ReadonlyMap<number, readonly OverlayBox[]>): QuestionTarget[] {
   const targets = new Map<string, QuestionTarget>();
-  const options = new Map<string, { page: number; boxes: OverlayBox[]; continues: boolean }>();
   for (const [page, boxes] of [...pages].sort(([a], [b]) => a - b)) {
     // Sort a navigation-only list. Paint and pointer/ink hit order remain geometric.
     const prompts = boxes.filter(item => item.unitId && !item.isAnswerSpace && !item.reviewRegion &&
       !item.stimulusUnitIds && isValidUnitBox(item.box));
-    const ranked = (item: OverlayBox) => typeof item.sourceOrder === "number" &&
-      Number.isSafeInteger(item.sourceOrder) && item.sourceOrder >= 0;
     const ordered = prompts.filter(ranked).sort((a, b) => a.sourceOrder! - b.sourceOrder!);
     if (ordered.length && ordered.length < prompts.length) {
       // A full-width header/footer is not a column peer. Detect its overlap
@@ -103,39 +167,25 @@ export function questionTargets(pages: ReadonlyMap<number, readonly OverlayBox[]
         ordered.splice(next >= 0 ? next : last >= 0 ? last + 1 : fallback >= 0 ? fallback : ordered.length, 0, box);
       }
     }
+    const byUnit = new Map<string, OverlayBox[]>();
     for (const item of ordered.length ? ordered : prompts) {
-      if (!targets.has(item.unitId)) targets.set(item.unitId, { unitId: item.unitId, page, top: item.box[1] });
-      if (!item.isChoiceOption) continue;
-      const region = options.get(item.unitId);
-      if (!region) options.set(item.unitId, { page, boxes: [item], continues: false });
-      else if (region.page === page) region.boxes.push(item);
-      else region.continues = true;
+      const group = byUnit.get(item.unitId);
+      if (group) group.push(item);
+      else byUnit.set(item.unitId, [item]);
     }
-  }
-  for (const [unitId, region] of options) {
-    const { page, boxes, continues } = region;
-    // A substantial upwards jump into a disjoint right column is a column wrap,
-    // not a single tall option block. Aligned side-by-side options still combine.
-    const ordered = [...boxes].sort((a, b) => a.box[0] - b.box[0]);
-    let cluster = boxes;
-    for (const right of ordered) {
-      const splitX = right.box[0];
-      const leftColumn = boxes.filter(item => item.box[0] + item.box[2] <= splitX);
-      if (!leftColumn.length) continue;
-      const rightColumn = boxes.filter(item => item.box[0] >= splitX);
-      if (leftColumn.length + rightColumn.length !== boxes.length) continue; // Straddles the split.
-      const leftMinTop = Math.min(...leftColumn.map(item => item.box[1]));
-      const rightMaxBottom = Math.max(...rightColumn.map(item => item.box[1] + item.box[3]));
-      if (leftMinTop >= rightMaxBottom + .15) {
-        cluster = leftColumn;
-        break;
+    for (const [unitId, group] of byUnit) {
+      let target = targets.get(unitId);
+      if (!target) {
+        const anchor = group[0]!;
+        const { left, right } = regionBounds(pickFirstColumnCluster(group, anchor).cluster);
+        target = { unitId, page, top: anchor.box[1], left, right };
+        targets.set(unitId, target);
       }
+      const options = group.filter(item => item.isChoiceOption);
+      if (!options.length) continue;
+      if (target.optionRegion) target.optionRegion.continuesNextPage = true;
+      else target.optionRegion = { page, ...collectSameColumnPrompts(options, group.filter(item => !item.isChoiceOption)) };
     }
-    targets.get(unitId)!.optionRegion = {
-      page, top: Math.min(...cluster.map(item => item.box[1])),
-      bottom: Math.max(...cluster.map(item => item.box[1] + item.box[3])),
-      ...(continues ? { continuesNextPage: true } : {}),
-    };
   }
   return [...targets.values()];
 }

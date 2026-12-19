@@ -1,3 +1,4 @@
+import { BackupFolderSettings } from "./BackupFolderSettings.js";
 import { PluginHost } from "../plugins/host.js";
 import { PluginHostProvider, PluginMount, usePlugins } from "../plugins/PluginMount.js";
 import { PluginsSettings } from "../plugins/PluginsSettings.js";
@@ -810,6 +811,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
       </div>
       <div className="home-manage-subjects">
         <button type="button" className="secondary-button" onClick={onBrowse}>Manage subjects</button>
+        {mobile && !subjects.length && !rows.length && <BackupFolderSettings home />}
       </div>
     </section>
 

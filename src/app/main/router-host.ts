@@ -33,6 +33,7 @@ export interface LogShareSink {
 }
 
 export interface ShellHost {
+  backup?: import("@shared/backup-ipc.js").BackupHost;
   readonly appVersion: string;
   readonly resourcesDir: string;
   readonly credentials: CredentialStorageAdapter;

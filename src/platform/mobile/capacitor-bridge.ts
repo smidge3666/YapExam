@@ -10,6 +10,7 @@ export type WireSqlValue = string | number | null | { __blob: string };
 export type WireSqlRow = Record<string, WireSqlValue>;
 type Statement = Id & { sql: string; params?: readonly WireSqlValue[] };
 export type BridgeEvents = {
+  "backup:statusChanged": import("@shared/backup-ipc.js").BackupStatus;
   "http:headers": Id & { status: number; statusText: string; headers: Record<string, string[]> };
   "http:chunk": Id & { data: string };
   "http:end": Id;
@@ -21,7 +22,9 @@ export type BridgeEvents = {
   "speech:close": Id & { code: number };
 };
 
-export interface CapacitorBridge {
+import type { BackupNative } from "./backup-native.js";
+
+export interface CapacitorBridge extends BackupNative {
   addListener<K extends keyof BridgeEvents>(event: K, listener: (event: BridgeEvents[K]) => void): Promise<PluginListenerHandle>;
   getAppVersion(): Promise<{ version: string }>;
   fsStat(options: Path): Promise<MobileFsMetadata>;
