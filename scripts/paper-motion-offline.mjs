@@ -403,7 +403,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     }
     // Returning to wide Android restores the two independently usable surfaces.
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: true });
-    await eventually(() => evaluate("innerWidth === 1100 && !matchMedia('(max-width: 959px)').matches"), "return to wide Android");
+    await eventually(() => evaluate("innerWidth === 1100 && !!document.querySelector('.page-bar .paper-controls-toggle')"), "return to wide Android");
     await click(".page-bar .paper-controls-toggle");
     await waitPanel("controls");
     await click(rail);
@@ -424,7 +424,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await click(".paper-panel-backdrop");
     await waitPanel("none");
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: true });
-    await eventually(() => evaluate("innerWidth === 1100"), "second return to wide Android");
+    await eventually(() => evaluate("innerWidth === 1100 && !!document.querySelector('.page-bar .paper-controls-toggle')"), "second return to wide Android");
     await click(".page-bar .paper-controls-toggle");
     await waitPanel("controls");
     await click(scheme);
