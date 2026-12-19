@@ -4,7 +4,7 @@ import { regionsBetween } from "../ui/scheme-selection.js";
 import { APP_STRINGS } from "../i18n.js";
 import { E } from "@shared/errors.js";
 import type { Box, GradeRow, StructureSummary } from "@shared/analysis.js";
-import { admitsInk, admitsStoredInk, bindOverlayActivation, boxesByPage, overlayHiddenReason, reviewRegionRepairable, reanchorDisclosure, type DisclosureAnchor } from "./overlay-evidence.js";
+import { admitsInk, admitsStoredInk, bindOverlayActivation, boxesByPage, overlayHiddenReason, primaryQuestionBoxes, reviewRegionRepairable, reanchorDisclosure, type DisclosureAnchor } from "./overlay-evidence.js";
 
 const top: Box = [0.15, 0.25, 0.4, 0.3];
 const bottom: Box = [0.15, 0.7, 0.4, 0.2];
@@ -384,6 +384,42 @@ describe("question fragments", () => {
     expect(overlayHiddenReason({ slot: "scheme", status: "complete", hasRun: true })).toBe("scheme_viewer");
     expect(overlayHiddenReason({ slot: "question", status: "running", hasRun: true })).toBeNull();
     expect(overlayHiddenReason({ slot: "question", status: "stale", hasRun: true })).toBe("stale");
+  });
+
+  it("picks only the highest first question box per unit across pages", () => {
+    const multi: GradableUnit = {
+      ...unit,
+      fragments: [
+        { pageKey: "q:02", box: bottom },
+        { pageKey: "q:02", box: top },
+        { pageKey: "q:03", box: top },
+      ],
+      answerSpaces: [{ pageKey: "q:01", box: top, fragmentId: "ans:1", requiresVisualGrading: false }],
+    };
+    const other: GradableUnit = {
+      ...emptyUnit("2(a)"),
+      runId: "current",
+      fragments: [
+        { pageKey: "q:02", box: [0.55, 0.25, 0.3, 0.2] },
+        { pageKey: "q:02", box: [0.15, 0.25, 0.3, 0.2] },
+      ],
+    };
+    const index = boxesByPage([multi, other], { runId: "current", hidden: null });
+    const primary = primaryQuestionBoxes(index);
+    expect(primary.size).toBe(2);
+    // For multi: skips page 1 answer space, picks highest box on page 2 (not bottom, not page 3).
+    expect(primary.has(index.get(1)![0]!)).toBe(false);
+    const multiPage2 = index.get(2)!.filter(box => box.unitId === "1(a)");
+    expect(multiPage2).toHaveLength(2);
+    expect(primary.has(multiPage2[0]!)).toBe(true);
+    expect(primary.has(multiPage2[1]!)).toBe(false);
+    expect(primary.has(index.get(3)![0]!)).toBe(false);
+    // For other: tie-breaks same-height boxes by leftmost position.
+    const otherPage2 = index.get(2)!.filter(box => box.unitId === "2(a)");
+    expect(otherPage2).toHaveLength(2);
+    expect(otherPage2[0]!.box[0]).toBe(0.15);
+    expect(primary.has(otherPage2[0]!)).toBe(true);
+    expect(primary.has(otherPage2[1]!)).toBe(false);
   });
 });
 

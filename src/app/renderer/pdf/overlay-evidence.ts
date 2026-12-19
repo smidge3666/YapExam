@@ -305,6 +305,26 @@ export function boxesByPage(
 }
 
 /**
+ * Pick the single highest/first question box per unit across the paper.
+ * Follows `boxesByPage` ordering: ascending page number, then top-to-bottom, left-to-right.
+ */
+export function primaryQuestionBoxes(
+  index: ReadonlyMap<number, readonly OverlayBox[]>,
+): ReadonlySet<OverlayBox> {
+  const seen = new Set<string>();
+  const primary = new Set<OverlayBox>();
+  for (const pageNumber of [...index.keys()].sort((a, b) => a - b)) {
+    for (const box of index.get(pageNumber) ?? []) {
+      if (box.reviewRegion || box.isAnswerSpace || box.stimulusUnitIds || !box.unitId) continue;
+      if (seen.has(box.unitId)) continue;
+      seen.add(box.unitId);
+      primary.add(box);
+    }
+  }
+  return primary;
+}
+
+/**
  * The one reason the overlay is hidden, or `null` when it is visible.
  *
  * Order matters: "the scheme viewer has no overlay" is a property of the viewer and is true
