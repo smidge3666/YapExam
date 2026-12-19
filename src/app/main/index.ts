@@ -8,7 +8,7 @@
  */
 
 import { version } from "../../../package.json";
-import { app, BrowserWindow, dialog, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, nativeImage, protocol, session, shell } from "electron";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdir } from "node:fs/promises";
@@ -161,7 +161,11 @@ async function createWindow(): Promise<void> {
     minWidth: 940,
     minHeight: 600,
     show: false,
-    icon: iconPath,
+    // Without an installed launcher (standalone AppImage), Cinnamon samples
+    // the window icon directly. Downsample here to retain the fine strokes.
+    icon: process.platform === "linux"
+      ? nativeImage.createFromPath(iconPath).resize({ width: 64, quality: "best" })
+      : iconPath,
     backgroundColor: "#12141a",
     // Frameless: the renderer draws the window chrome (spec §7 v3.7). The
     // native frame is removed on every platform; macOS is the reference design.
