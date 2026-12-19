@@ -105,7 +105,7 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
 .pdf-bottom-right{flex:1 1 0;min-width:0}
 .pdf-select-question{pointer-events:auto;background:color-mix(in srgb,var(--panel) 94%,transparent);backdrop-filter:blur(8px);border-radius:999px;padding:7px 14px;box-shadow:0 10px 26px #0006,0 1px 0 #ffffff0a inset}
 .pdf-select-question:hover:not(:disabled){background:var(--raised)}
-.pdf-draw-toggle{pointer-events:auto;flex:none;display:inline-grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;border:1px solid var(--accent);background:var(--accent);color:var(--app-bg);box-shadow:0 10px 28px #0005;transition:transform 120ms ease,box-shadow 120ms ease,filter 120ms ease}
+.pdf-draw-toggle{pointer-events:auto;flex:none;display:inline-grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;border:1px solid var(--accent);background:var(--accent);color:var(--app-bg);box-shadow:0 10px 28px #0005}
 .pdf-draw-toggle:hover:not(:disabled){filter:brightness(1.06)}
 .pdf-draw-toggle[aria-pressed="true"]{box-shadow:0 0 0 2px var(--app-bg),0 0 0 4px var(--accent),0 10px 28px #0005}
 .pdf-draw-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -249,7 +249,12 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
   .pdf-writing-toolbar {
     animation: tools-in calc(160ms * var(--motion-factor, 1)) var(--motion-ease);
   }
-  .pdf-overlay-box, .pdf-overlay-disclosure, .pdf-select-question, .pdf-draw-toggle {
+  .pdf-draw-toggle {
+    transition-property: scale, transform, box-shadow, filter;
+    transition-duration: calc(120ms * var(--motion-factor, 1));
+    transition-timing-function: ease;
+  }
+  .pdf-overlay-box, .pdf-overlay-disclosure, .pdf-select-question {
     transition: opacity calc(120ms * var(--motion-factor, 1)) ease, scale calc(120ms * var(--motion-factor, 1)) ease;
   }
   .pdf-overlay-box:not([data-stimulus], [data-review], [aria-pressed=true])::before {
@@ -263,7 +268,8 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
   }
   .pdf-overlay-box:not([data-stimulus], [data-review], [aria-pressed=true]):hover { box-shadow: none; }
   .pdf-overlay-box:hover::before { opacity: 1; }
-  .pdf-overlay-box:active, .pdf-overlay-disclosure:active:not(:disabled) { opacity: .82; }
+  .pdf-viewer:not([data-writing="true"]) .pdf-overlay-box:not([data-stimulus], [data-review-disabled]):active,
+  .pdf-overlay-disclosure:active:not(:disabled) { opacity: .82; }
   .pdf-overlay-disclosure:hover:not(:disabled), .pdf-select-question:hover:not(:disabled) { scale: 1.025; }
   .pdf-select-question:active:not(:disabled), .pdf-draw-toggle:active:not(:disabled) { scale: .94; }
   /* Fade a painted shadow independently of the selected inset and page coordinates. */

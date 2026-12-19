@@ -903,7 +903,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
   display: flex; flex-direction: column; align-items: stretch; gap: 8px;
   width: 176px; padding: 10px; text-align: left;
   border: 1px solid var(--line); border-radius: 11px; background: var(--panel);
-  color: var(--text); transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+  color: var(--text);
 }
 .home-tile:hover { border-color: var(--accent); background: var(--raised); transform: translateY(-1px); }
 .home-tile-preview { display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 210 / 297; overflow: hidden; border-radius: 6px; }
@@ -987,6 +987,7 @@ button, summary, .settings-window label, .settings-help-label {
     transition-duration: calc(140ms * var(--motion-factor, 1));
     transition-timing-function: var(--motion-ease);
   }
+  .home-tile { transition-property: scale, transform, background-color, border-color, color; }
   :is(.primary-button, .secondary-button, .icon-button, .window-control, .nav-item,
       .session-row, .subject-folder-row, .card, .theme-swatch-card, .pdf-slot,
       .home-tile, .subject-session-open):active:not(:disabled) { scale: .975; }
@@ -1001,8 +1002,9 @@ button, summary, .settings-window label, .settings-help-label {
   .paper-session-options, .provider-add-options, .subject-session-options, .model-picker-menu {
     animation: surface-in calc(170ms * var(--motion-factor, 1)) var(--motion-ease);
   }
-  /* Scaling the whole dialog would shrink 44px touch targets during entry. */
-  :root[data-mobile=true] :is(.modal:not(.settings-window), .paper-operation-modal[open], .card-delete-dialog[open]) {
+  /* Scaling dialogs or menus would shrink 44px touch targets during entry. */
+  :root[data-mobile=true] :is(.modal:not(.settings-window), .paper-operation-modal[open], .card-delete-dialog[open],
+      .paper-session-options, .provider-add-options, .subject-session-options, .model-picker-menu) {
     animation-name: backdrop-in;
   }
   .toasts .toast {
