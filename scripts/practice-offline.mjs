@@ -121,6 +121,9 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
   const pngDigest = async id => ev("(async()=>{const r=await window.harness['practice:detail']({id:"+q(id)+"});return {len:r.value.images[0].bytes.length,checksum:r.value.images[0].checksum,head:Array.from(r.value.images[0].bytes.slice(0,8))}})()");
   try {
     await start();
+    await click(".home-recent-tile");
+    await button("Close", ".page-bar-actions");
+    check("closing a Home paper returns to Home", await poll("!!document.querySelector('.home-recent-tile')", "Home return"));
     check("seeded session opens via real explorer", (await ev(openSessionByName(sessionName))).clicked);
     const overlay = '.pdf-overlay-box[data-unit-id="1(a)"]';
     await click(overlay);
@@ -161,6 +164,11 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     await choose();
     await imageLoaded();
     check("saved prompt shows native text and decoded crop without scheme even with marking debug enabled",await ev("document.querySelector('.practice-prompt').textContent.includes('Name the structure shown.') && "+rubricHidden));
+    const space = "new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })";
+    check("Practice leaves Space alone in the answer editor", await ev("document.querySelector('.practice-answer textarea').dispatchEvent(" + space + ")"));
+    check("Practice consumes Space outside editors", await ev("!document.body.dispatchEvent(" + space + ")"));
+    await poll("!!document.querySelector('.practice-rubric')", "shortcut reveal");
+    await button("Hide scheme", ".practice-review");
     await button("Reveal scheme",".practice-review");
     check("reveal displays original rubric and scheme crop",await poll("document.querySelector('.practice-rubric')?.textContent.includes("+q(rubric)+") && document.querySelector('.practice-rubric img')?.naturalWidth>0","revealed rubric"));
     await button("Hide scheme",".practice-review");
@@ -172,6 +180,11 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     await practiceNav(); await choose(); await imageLoaded();
     check("reopening the saved card resets reveal while marking debug remains enabled",await ev(rubricHidden+" && localStorage.getItem('yapexam-debug-mode')==='true'"));
     await setMarkingDebug(false);
+    await button("Open original", ".practice-question-head");
+    check("original selects the saved question", await poll(`document.querySelector('.pdf-overlay-box[aria-pressed="true"]')?.dataset.unitId === ${q(unitId)}`, "source selection"));
+    await button("Close", ".page-bar-actions");
+    await choose();
+    await imageLoaded();
     await button("Reveal scheme",".practice-review");
     await ev("(()=>{const t=document.querySelector('.practice-answer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'chloroplast');t.dispatchEvent(new Event('input',{bubbles:true}));})()");
     await button("Try again",".practice-review");
@@ -179,6 +192,7 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     check("offline self-check records answer and wrong status",(await detail(id)).status==="needs-practice"&&(await detail(id)).latest.answer==="chloroplast");
     await button("Known",".practice-review");
     await poll("document.querySelector('.practice-result')?.textContent.includes('Attempts: 2')","second review");
+    check("visit tracks both reviews", await ev("document.querySelector('.practice-actions .practice-status')?.textContent === '2 reviewed · 1 known'"));
     check("known review supersedes previous status",(await detail(id)).status==="correct");
     await click('button.nav-item[title="Home"]');
     await poll("document.querySelector('.page-hero h1')?.getAttribute('aria-label')==='YapExam'","home after practice departure");
