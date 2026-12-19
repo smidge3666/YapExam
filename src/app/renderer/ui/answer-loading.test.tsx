@@ -117,6 +117,9 @@ describe("answer composer loading", () => {
       })) }, error: null, running: false, stopping: false, started: false, clearing: false,
       refresh: vi.fn(), run: vi.fn(), runUnit: vi.fn(), stop: vi.fn(), clear: vi.fn() };
     const html = renderToStaticMarkup(<GradingControls grading={grading} units={units} />);
+    expect(html).toContain("MCQ · 2/2 correct");
+    const mixed = [...units, { ...units[0]!, unitId: "unanswered" }, emptyUnit("written")];
+    expect(renderToStaticMarkup(<GradingControls grading={grading} units={mixed} />)).toContain("MCQ · 2/3 correct");
     expect(html).toContain("1 correct of 1 unscored");
     expect(html).toContain("2/2 graded marks");
     expect(html).not.toContain("null");

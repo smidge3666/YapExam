@@ -250,9 +250,21 @@ try {
       const key=async n=>{for(const type of ["keyDown","keyUp"])await dispatchKey(type,String(n),"Digit"+n,48+n);};
       await key(1);
       await poll("document.querySelector('.choice-composer[data-result=incorrect] .choice-feedback')?.textContent.includes('0/1')","instant incorrect");
+      await poll(`(() => {
+        const boxes = [...document.querySelectorAll('.pdf-overlay-box[aria-pressed=true]')];
+        const button = document.querySelector('.pdf-choice-verdict:not([hidden])');
+        return boxes.filter(b => b.dataset.mark).length === 1 && button?.textContent === 'Incorrect' &&
+          boxes.every(b => !b.querySelector('.pdf-overlay-mark')?.getClientRects().length) &&
+          Math.abs(button.getBoundingClientRect().bottom - button.previousElementSibling.getBoundingClientRect().bottom) < 4 &&
+          document.querySelector('.mcq-score')?.textContent.includes('0/2');
+      })()`, "one bottom verdict and MCQ score");
+      await evaluate("document.querySelector('.pdf-choice-verdict:not([hidden])').click()");
+      await poll("document.querySelector('[data-testid=grade-review]')","bottom verdict opens feedback");
+      await evaluate("document.querySelector('.pdf-choice-verdict[aria-expanded=true]').click()");
       assert.equal(await evaluate("getComputedStyle(document.querySelector('.choice-buttons [aria-pressed=true]')).backgroundColor"),"rgb(179, 50, 56)");
       await key(2);
       await poll("document.querySelector('.choice-composer[data-result=correct] .choice-feedback')?.textContent.includes('1/1')","instant correct");
+      await poll("document.querySelector('.mcq-score')?.textContent.includes('1/2')","updated MCQ score");
       assert.equal(await evaluate("getComputedStyle(document.querySelector('.choice-buttons [aria-pressed=true]')).backgroundColor"),"rgb(22, 115, 68)");
       await click("Clear",".choice-row");
       await poll("!document.querySelector('.choice-feedback')","clear hides instant feedback");

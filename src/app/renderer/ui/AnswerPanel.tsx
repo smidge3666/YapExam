@@ -261,7 +261,8 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
   const remaining = rows.some(row => !blocked(row.unitId) && row.code !== E.GRADE_UNCONFIRMED && (row.state !== "committed" || row.grade === null));
   const mcqs = new Set(units.filter(u => u.choice).map(u => u.unitId));
   const answers = rows.filter(r => mcqs.has(r.unitId));
-  const scores = answers.flatMap(r => r.grade?.choiceResult ? [r.grade] : []);
+  const scores = answers.flatMap(r => r.state === "committed" && r.grade?.choiceResult ? [r.grade] : []);
+  const correct = scores.filter(g => g.choiceResult!.selected === g.choiceResult!.correct).length;
   const practiceScores = scores.filter(g => g.maximumSource === "practice");
   const unscored = scores.filter(g => g.finalMarks === null);
   const numeric = scores.flatMap(g => g.finalMarks !== null && g.maximumSource !== "practice" && g.effectiveMaximum != null
@@ -279,6 +280,9 @@ export function GradingControls({ grading, busy = false, units = [], selectedUni
         : <button type="button" className="primary-button" disabled={busy || !grading.state || !remaining}
           onClick={() => void grading.run()}>{continued ? t.resume : t.start}</button>}
     </div>
+    {scores.length > 0 && <strong className="mcq-score" role="status">
+      MCQ · {correct}/{mcqs.size} {ms ? "betul" : "correct"}
+    </strong>}
     {mcqs.size > 0 && <label className="instant-mcq">
       <input type="checkbox" role="switch" checked={grading.instant} disabled={busy || grading.running}
         onChange={event => grading.setInstant(event.currentTarget.checked)} />

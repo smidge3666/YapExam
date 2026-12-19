@@ -98,6 +98,16 @@ describe("verified v4 question structure", () => {
     expect(tagged({...mcq,runId:"stale"})).toEqual([]);
     expect(tagged({...mcq,manualQuestion:{revision:"r",unitId:mcq.unitId,originalUnitId:mcq.unitId,content:{printedUnitId:"5",questionText:"Choose.",questionMarks:2},regions:[{pageNumber:3,box:top}],stimulusRegions:[],contextComplete:true,requiresVisualGrading:false}})).toEqual([]);
   });
+  it("shows a single verdict on the first choice box across pages", () => {
+    const mcq: GradableUnit = { ...structured, choice: { options: [
+      { id: "A", sources: ["task:3"] }, { id: "B", sources: ["bilingual:4"] },
+    ] } };
+    const result = row(0, 2);
+    const grade = { ...result.grade!, choiceResult: { selected: "A", correct: "B" } };
+    const grades = { rows: [{ ...result, unitId: mcq.unitId, grade }], labels: APP_STRINGS.en["overlay.mark"] };
+    const marked = [...boxesByPage([mcq], options, grades).values()].flat().filter(box => box.mark);
+    expect(marked).toMatchObject([{ id: "task:3", mark: { kind: "zero", label: "Incorrect" } }]);
+  });
   it("coalesces contiguous same-page MCQ option fragments into one box without merging across column wraps or obstacles", () => {
     const splitOptions: GradableUnit = {
       ...structured, unitId: "q3", printedUnitId: "3", stimulusSources: [], duplicateSources: [], figureSources: [],
