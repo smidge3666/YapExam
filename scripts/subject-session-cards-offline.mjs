@@ -271,11 +271,16 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
     console.log("PASS drawer from Practice filter, subject card and question PDF without activating buttons");
     assert.equal(await ev("document.querySelectorAll('.pdf-toolbar .sidebar-toggle').length"), 1);
     assert.equal(await ev("document.querySelector('.question-pane .pdf-page-indicator').textContent"), "1/1");
+    const paperTop = () => ev("document.querySelector('.question-pane .pdf-page').getBoundingClientRect().top");
+    const initialTop = await paperTop();
     await click(".pdf-bottom-center .pdf-draw-toggle");
     await poll("document.querySelector('.pdf-bottom-center .pdf-draw-toggle')?.getAttribute('aria-pressed') === 'true'", "drawing enabled");
     assert.equal(await ev("document.querySelectorAll('.pdf-question-navigation button').length"), 0);
     assert.equal(await ev("!!document.querySelector('.mobile-writing-toolbar select[aria-label=\"Pen size\"]') && !document.querySelector('.pdf-writing-toolbar .pdf-pen-size input')"), true);
+    assert.ok(Math.abs(await paperTop() - initialTop) <= 1, "mobile paper stays put on Draw Mode entry");
     await click(".pdf-bottom-center .pdf-draw-toggle");
+    await poll("!document.querySelector('.mobile-writing-toolbar')", "drawing disabled");
+    assert.ok(Math.abs(await paperTop() - initialTop) <= 1, "mobile paper stays put on Draw Mode exit");
     console.log("PASS mobile PDF bottom-dock Draw Mode toggles and navigation arrows are absent");
     await button(".page-bar-actions", "Close");
     await poll("document.querySelector('.subject-session-open[title=\"Renamed paper\"]')", "return to cards");

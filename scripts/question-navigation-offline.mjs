@@ -359,8 +359,28 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     assert.equal(await evaluate(selected(third.unitId)), true, "last question boundary");
     console.log("PASS bound arrow boundaries, open-pane arrow yielding and letter navigation from either pane");
 
-    await evaluate("document.querySelector('.question-pane .write-mode').click(); document.activeElement.blur()");
-    await poll("!!document.querySelector('.pdf-writing-toolbar')", "writing toolbar mounted");
+    const pageTop = () => evaluate("document.querySelector('.question-pane .pdf-page').getBoundingClientRect().top");
+    const toggleDrawing = async enabled => {
+      const before = await pageTop();
+      await evaluate("document.querySelector('.question-pane .write-mode').click(); document.activeElement.blur()");
+      await poll(`!!document.querySelector('.pdf-writing-toolbar') === ${enabled}`, "writing toolbar toggle");
+      assert.ok(Math.abs(await pageTop() - before) <= 1, `paper stays put on Draw Mode ${enabled ? "entry" : "exit"}`);
+    };
+    await evaluate("document.querySelector('.question-pane .pdf-scroll').dispatchEvent(new Event('wheel'))");
+    await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop = 0");
+    await toggleDrawing(true);
+    await toggleDrawing(false);
+    await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop = 300");
+    await toggleDrawing(true);
+    await toggleDrawing(false);
+    await toggleDrawing(true);
+    const beforeWrap = await pageTop();
+    const toolbarHeight = () => evaluate("document.querySelector('.pdf-writing-toolbar').offsetHeight");
+    const initialHeight = await toolbarHeight();
+    await evaluate("document.querySelector('.pdf-writing-toolbar').style.width = '260px'");
+    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+    assert.ok(await toolbarHeight() > initialHeight, "toolbar wrapped");
+    assert.ok(Math.abs(await pageTop() - beforeWrap) <= 1, "wrapping the writing toolbar keeps the paper still");
     const aboveToolbar = `(() => { const b = document.querySelector('.pdf-overlay-box[aria-pressed="true"]'); const t = document.querySelector('.pdf-writing-toolbar'); return b && t && b.getBoundingClientRect().top >= t.getBoundingClientRect().bottom + 12; })()`;
     await press("ArrowUp");
     await waitUnit(second.unitId);
@@ -368,7 +388,10 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await press("ArrowUp");
     await waitUnit(address.unitId);
     await poll(aboveToolbar, "first-page top Write Mode reveal clearance");
-    await evaluate("document.querySelector('.question-pane .write-mode').click()");
+    await poll("document.querySelector('.question-pane .pdf-scroll').scrollTop === 0", "reveal reached the start of the paper");
+    await toggleDrawing(false);
+    await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop = 400");
+    await poll("getComputedStyle(document.querySelector('.question-pane .pdf-page-stack')).paddingTop === '0px'", "unused toolbar space released after scrolling");
     await openPaper("Bottom-only paper");
     await poll("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]')?.disabled === false", "bottom-only navigation available");
     assert.equal(await evaluate("!!document.querySelector('.pdf-composer-island')"), false, "first selection has no existing composer");
