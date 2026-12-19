@@ -1,6 +1,7 @@
 {
   "name": "yapexam",
   "productName": "YapExam",
+  "desktopName": "yapexam.desktop",
   "version": "0.1.0",
   "private": true,
   "description": "Desktop exam practice with verbal answers and AI-assisted grading",

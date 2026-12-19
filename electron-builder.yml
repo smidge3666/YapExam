@@ -11,7 +11,10 @@ extraResources:
   - from: resources
     to: app-resources
 linux:
-  icon: src/app/renderer/public/icon.png
+  # Point at the directory so electron-builder generates the hicolor sizes
+  # from icon.png. Mint's theme does not index a lone 1024x1024 PNG.
+  icon: src/app/renderer/public
+  syncDesktopName: true
   category: Education
   maintainer: smidge3666 <smidge3666@users.noreply.github.com>
   synopsis: Desktop exam practice with verbal answers and AI-assisted grading
@@ -28,3 +31,6 @@ linux:
     - target: deb
       arch:
         - x64
+appImage:
+  # Keep desktop integration from adding --no-sandbox to the launcher.
+  executableArgs: []
