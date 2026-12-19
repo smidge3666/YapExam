@@ -135,13 +135,14 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await eventually(() => evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "controls reopen");
     await click(scheme);
     await waitPanel("scheme");
-    assert.equal(await evaluate("document.querySelector('.controls-pane').inert"), true);
+    assert.equal(await evaluate("document.querySelector('.controls-pane').inert"), false);
     await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "scheme paint", 30000);
-    await eventually(() => evaluate("getComputedStyle(document.querySelector('.scheme-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "scheme enter");
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "scheme enter");
     assert.equal(await evaluate("document.querySelector('.scheme-pane .pdf-toolbar select').value"), "0.75");
-    assert.deepEqual(await rect(".scheme-pane"), controlsRect, "both overlays use same rectangle");
+    assert.deepEqual(await rect(".controls-pane"), controlsRect, "tab switch preserves the sidebar rectangle");
+    assert.ok((await rect(".scheme-pane"))[1] > controlsRect[1], "PDF sits below the sidebar tabs");
     assert.deepEqual(await geometry(), original, "scheme must preserve question geometry");
-    await click(controls);
+    await click("#session-tab-analysis");
     await waitPanel("controls");
     await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "scheme release");
     assert.deepEqual(await geometry(), original, "return to controls must preserve question geometry");
@@ -174,8 +175,8 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await eventually(() => evaluate("!!document.querySelector('.scheme-pane[data-open=true] canvas')"), "rapid toggles recover");
     assert.deepEqual(await geometry(), original);
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).transitionDuration"), "0s");
-    await click(controls);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.controls-pane')).transitionDuration"), "0s");
+    await click("#session-tab-analysis");
     await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "reduced-motion teardown");
     assert.deepEqual(await geometry(), original);
     // Animation playback speed is a separate setting from marking-scheme debug.
@@ -212,11 +213,11 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     original = await geometry();
     await click(scheme);
     await waitPanel("scheme");
-    await eventually(() => evaluate("getComputedStyle(document.querySelector('.scheme-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "slow scheme enters");
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('.scheme-pane')).transitionDuration"), "2.6s, 0s");
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "slow scheme enters");
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.controls-pane')).transitionDuration"), "2.6s, 0s");
     assert.deepEqual(await geometry(), original);
     await click(controls);
-    await waitPanel("controls");
+    await waitPanel("none");
     await new Promise(resolve => setTimeout(resolve, 400));
     assert.equal(await evaluate("!!document.querySelector('.scheme-pane[data-open=false]')"), true, "outgoing scheme must survive beyond normal-speed duration");
     await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "slow scheme release");

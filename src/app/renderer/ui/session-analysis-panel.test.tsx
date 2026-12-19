@@ -169,7 +169,7 @@ describe("v4 structure controls", () => {
     expect(html).toContain('data-status="active" data-page="3"');
     expect(html).toContain('data-status="pending" data-page="4"');
     expect(html).toContain('Marking scheme page 1: Scanning');
-    expect(html).toContain('Page status legend');
+    expect(html).not.toContain('Page status legend');
     expect(html).toMatch(/<\/section><button[^>]+analysis-stop[^>]*>Stop<\/button>/);
     expect(html).not.toContain("analysis-progress");
     expect(html).not.toContain("Analysis in progress");
