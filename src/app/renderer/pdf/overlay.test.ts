@@ -98,6 +98,37 @@ describe("verified v4 question structure", () => {
     expect(tagged({...mcq,runId:"stale"})).toEqual([]);
     expect(tagged({...mcq,manualQuestion:{revision:"r",unitId:mcq.unitId,originalUnitId:mcq.unitId,content:{printedUnitId:"5",questionText:"Choose.",questionMarks:2},regions:[{pageNumber:3,box:top}],stimulusRegions:[],contextComplete:true,requiresVisualGrading:false}})).toEqual([]);
   });
+  function gradedBoxes(mcq: GradableUnit) {
+    const result = row(0, 2);
+    const grade = { ...result.grade!, choiceResult: { selected: "A", correct: "B" } };
+    return boxesByPage([mcq], options, {
+      rows: [{ ...result, unitId: mcq.unitId, grade }], labels: APP_STRINGS.en["overlay.mark"],
+    });
+  }
+  it.each([false, true])("falls back to one question box without identified options (manual %s)", manual => {
+    const mcq: GradableUnit = {
+      ...structured,
+      choice: { options: manual ? [{ id: "A", sources: ["task:3"] }] : [], key: { id: "B", source: "direct" } },
+    };
+    if (manual) mcq.manualQuestion = {
+      revision: "r", unitId: mcq.unitId, originalUnitId: mcq.unitId,
+      content: { printedUnitId: "5", questionText: "Choose.", questionMarks: 2 },
+      regions: [{ pageNumber: 3, box: bottom }, { pageNumber: 3, box: top }],
+      stimulusRegions: [], contextComplete: true, requiresVisualGrading: false,
+    };
+    const boxes = [...gradedBoxes(mcq).values()].flat().filter(box => box.unitId === mcq.unitId);
+    expect(boxes.length).toBeGreaterThan(1);
+    expect(boxes.some(box => box.isChoiceOption)).toBe(false);
+    expect(boxes[0]).toMatchObject({ box: manual ? top : bottom, mark: { choiceVerdict: true, kind: "zero" } });
+    expect(boxes.slice(1).every(box => box.mark === null)).toBe(true);
+  });
+  it("shows a single verdict on the first choice box across pages", () => {
+    const mcq: GradableUnit = { ...structured, choice: { options: [
+      { id: "A", sources: ["task:3"] }, { id: "B", sources: ["bilingual:4"] },
+    ] } };
+    const marked = [...gradedBoxes(mcq).values()].flat().filter(box => box.mark);
+    expect(marked).toMatchObject([{ id: "task:3", mark: { kind: "zero", label: "Incorrect" } }]);
+  });
   it("coalesces contiguous same-page MCQ option fragments into one box without merging across column wraps or obstacles", () => {
     const splitOptions: GradableUnit = {
       ...structured, unitId: "q3", printedUnitId: "3", stimulusSources: [], duplicateSources: [], figureSources: [],
@@ -160,7 +191,11 @@ describe("verified v4 question structure", () => {
         { id: "C", sources: ["w:c"] }, { id: "D", sources: ["w:d"] },
       ] },
     };
-    const wrappedOpts = boxesByPage([wrapped], options).get(2)!.filter(b => b.isChoiceOption);
+    const wrappedBoxes = gradedBoxes(wrapped).get(2)!;
+    const wrappedOpts = wrappedBoxes.filter(b => b.isChoiceOption);
+    expect(wrappedBoxes.filter(box => box.mark)).toMatchObject([
+      { id: "w:a+w:b", sourceOrder: 1, mark: { choiceVerdict: true } },
+    ]);
     expect(wrappedOpts).toHaveLength(2);
     expect(wrappedOpts.map(b => b.id)).toEqual(["w:c+w:d", "w:a+w:b"]);
 

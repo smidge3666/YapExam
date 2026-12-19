@@ -105,6 +105,22 @@ describe("answer composer loading", () => {
     expect(html).toContain(expected);
     expect(html).not.toContain("<button");
   });
+  it("shows zero only after a committed MCQ and ignores grades on pending rows", () => {
+    const units = ["a", "b"].map(id => ({ ...emptyUnit(id), choice: { options: [], key: { id: "A" as const, source: "s" } } }));
+    const render = (committed: boolean) => {
+      const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: true,
+        state: { running: false, rows: units.map(({ unitId }) => ({
+          unitId, revision: 1, state: committed && unitId === "a" ? "committed" : "ungraded", code: null,
+          grade: { finalMarks: null, awardedMarks: null, effectiveMaximum: null, schemeMaxMarks: null,
+            confidence: null, items: [], route: { providerId: null, model: null, thinking: null },
+            choiceResult: { selected: unitId === "a" ? "B" : "A", correct: "A" }, gradingInputDigest: "fixture", committedAt: 1 },
+        })) }, error: null, running: false, stopping: false, started: false, clearing: false,
+        refresh: vi.fn(), run: vi.fn(), runUnit: vi.fn(), stop: vi.fn(), clear: vi.fn() };
+      return renderToStaticMarkup(<GradingControls grading={grading} units={units} />);
+    };
+    expect(render(false)).not.toContain('class="mcq-score"');
+    expect(render(true)).toMatch(/class="mcq-score"[^>]*>MCQ · 0\/2 correct/);
+  });
   it("keeps unscored correctness separate from numeric MCQ marks", () => {
     const units = ["a", "b"].map(id => ({ ...emptyUnit(id), choice: { options: [], key: { id: "A" as const, source: "s" } } }));
     const grading: GradingView = { instant: false, setInstant: vi.fn(), markChoice: vi.fn(), enabled: true,
@@ -117,6 +133,9 @@ describe("answer composer loading", () => {
       })) }, error: null, running: false, stopping: false, started: false, clearing: false,
       refresh: vi.fn(), run: vi.fn(), runUnit: vi.fn(), stop: vi.fn(), clear: vi.fn() };
     const html = renderToStaticMarkup(<GradingControls grading={grading} units={units} />);
+    expect(html).toContain("MCQ · 2/2 correct");
+    const mixed = [...units, { ...units[0]!, unitId: "unanswered" }, emptyUnit("written")];
+    expect(renderToStaticMarkup(<GradingControls grading={grading} units={mixed} />)).toContain("MCQ · 2/3 correct");
     expect(html).toContain("1 correct of 1 unscored");
     expect(html).toContain("2/2 graded marks");
     expect(html).not.toContain("null");

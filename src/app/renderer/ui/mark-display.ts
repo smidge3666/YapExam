@@ -8,11 +8,14 @@ export function savedMaximum(grade: StoredGrade): number | null {
   return grade.effectiveMaximum === undefined ? grade.schemeMaxMarks : grade.effectiveMaximum;
 }
 
+export function choiceVerdict(result: NonNullable<StoredGrade["choiceResult"]>, language: AppLanguage): string {
+  const correct = result.selected === result.correct;
+  return language === "ms" ? correct ? "Betul" : "Salah" : correct ? "Correct" : "Incorrect";
+}
+
 export function savedScore(grade: StoredGrade, language: AppLanguage = "en"): string {
   if (grade.finalMarks === null) {
-    if (!grade.choiceResult) return "—";
-    const correct = grade.choiceResult.selected === grade.choiceResult.correct;
-    return language === "ms" ? correct ? "Betul" : "Salah" : correct ? "Correct" : "Incorrect";
+    return grade.choiceResult ? choiceVerdict(grade.choiceResult, language) : "—";
   }
   const max = savedMaximum(grade);
   return max === null ? String(grade.finalMarks) : `${grade.finalMarks}/${max}`;

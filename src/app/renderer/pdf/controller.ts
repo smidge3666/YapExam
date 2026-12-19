@@ -510,7 +510,10 @@ export class PdfViewerController {
         button.dataset.disclosureKind = kind;
         button.hidden = item.unitId !== this.#selectedUnitId;
         button.style.left = kind === "grade" ? entry.style.left : `${(x + width) * record.viewportWidth}px`;
-        button.style.top = entry.style.top;
+        if (kind === "grade" && item.mark?.choiceVerdict) {
+          button.classList.add("pdf-choice-verdict");
+          button.style.top = `${(y + height) * record.viewportHeight}px`;
+        } else button.style.top = entry.style.top;
         button.textContent = text;
         button.setAttribute("aria-label", label);
         button.setAttribute("aria-expanded", "false");

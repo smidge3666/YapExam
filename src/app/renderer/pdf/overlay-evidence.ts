@@ -5,7 +5,7 @@ import type { GradableUnit } from "@shared/gradable-unit.js";
 import { isValidUnitBox, isVersion4Unit, sameUnitBox, unitAnswerSpaceRegions, unitAutoStimulusRegions, unitManualStimulusRegions, unitQuestionRegions } from "@shared/ink-regions.js";
 import { correctnessOnly } from "@shared/gradable-unit.js";
 import { currentAppLanguage } from "../i18n.js";
-import { reviewCode, savedMaximum, savedScore } from "../ui/mark-display.js";
+import { choiceVerdict, reviewCode, savedMaximum, savedScore } from "../ui/mark-display.js";
 
 /** Bind both activation paths to the same unit selection. */
 export function bindOverlayActivation(entry: EventTarget, unitId: string, selectUnit: (id: string) => void): void {
@@ -24,6 +24,7 @@ export function bindOverlayActivation(entry: EventTarget, unitId: string, select
 type MarkLabels = AppStrings["overlay.mark"];
 export interface OverlayMark {
   readonly kind: keyof MarkLabels;
+  readonly choiceVerdict?: boolean;
   readonly label: string;
 }
 
@@ -51,9 +52,9 @@ function savedMark(row: GradeRow, labels: MarkLabels): OverlayMark | null {
   if (reviewCode(undefined, row)) return { kind: "review", label: labels.review };
   if (row.state !== "committed" || !row.grade) return null;
   const { finalMarks } = row.grade;
-  if (finalMarks === null && row.grade.choiceResult) {
+  if (row.grade.choiceResult) {
     const { selected, correct } = row.grade.choiceResult;
-    return { kind: selected === correct ? "full" : "zero", label: savedScore(row.grade, currentAppLanguage()) };
+    return { kind: selected === correct ? "full" : "zero", label: choiceVerdict(row.grade.choiceResult, currentAppLanguage()), choiceVerdict: true };
   }
   const maximum = savedMaximum(row.grade);
   const kind = finalMarks === 0 ? "zero" : maximum === null ? "unknownMax"
@@ -81,7 +82,7 @@ export interface OverlayBox {
   readonly reviewRegion?: ReviewRegion;
   /** Explicit source identity for v4 ink admission. */
   readonly sourceId?: string;
-  /** Committed position within this PDF page, used only by question navigation. */
+  /** Committed position within this PDF page, used for reading order. */
   readonly sourceOrder?: number;
   readonly isAnswerSpace?: boolean;
   readonly isChoiceOption?: boolean;
@@ -147,6 +148,11 @@ function splitOptionColumns(boxes: readonly OverlayBox[]): OverlayBox[][] {
   return [boxes.slice()];
 }
 
+function compareReadingOrder(a: OverlayBox, b: OverlayBox): number {
+  return (a.sourceOrder ?? Infinity) - (b.sourceOrder ?? Infinity) ||
+    a.box[1] - b.box[1] || a.box[0] - b.box[0] || a.id.localeCompare(b.id);
+}
+
 /** Merge contiguous same-page MCQ option boxes of one unit into a single overlay box
  * when Vision split individual A–D options into separate fragments. */
 function coalesceChoiceOptions(list: OverlayBox[]): OverlayBox[] {
@@ -166,9 +172,7 @@ function coalesceChoiceOptions(list: OverlayBox[]): OverlayBox[] {
     const others = list.filter(box => !groupSet.has(box));
     for (const column of splitOptionColumns(group)) {
       if (column.length < 2) continue;
-      const ordered = [...column].sort((a, b) =>
-        (a.sourceOrder ?? Infinity) - (b.sourceOrder ?? Infinity) ||
-        a.box[1] - b.box[1] || a.box[0] - b.box[0] || a.id.localeCompare(b.id));
+      const ordered = [...column].sort(compareReadingOrder);
       let cluster: OverlayBox[] = [ordered[0]!];
       const flush = () => {
         if (cluster.length < 2) return;
@@ -296,10 +300,24 @@ export function boxesByPage(
   }
 
   // Stable order so a re-render cannot reshuffle a keyboard user's tab sequence.
-  for (const [page, list] of index) {
+  const verdictBoxes = new Map<string, OverlayBox>();
+  for (const page of [...index.keys()].sort((a, b) => a - b)) {
+    const list = index.get(page)!;
     const coalesced = coalesceChoiceOptions(list);
     coalesced.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0] || a.unitId.localeCompare(b.unitId));
     index.set(page, coalesced);
+
+    // A later page's first option supersedes a question-only fallback.
+    for (const box of coalesced.filter(box => box.mark?.choiceVerdict).sort(compareReadingOrder)) {
+      const previous = verdictBoxes.get(box.unitId);
+      if (!previous || (box.isChoiceOption && !previous.isChoiceOption)) verdictBoxes.set(box.unitId, box);
+    }
+  }
+  if (verdictBoxes.size) {
+    for (const [page, boxes] of index) {
+      index.set(page, boxes.map(box => box.mark?.choiceVerdict && verdictBoxes.get(box.unitId) !== box
+        ? { ...box, mark: null } : box));
+    }
   }
   return index;
 }

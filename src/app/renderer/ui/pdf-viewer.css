@@ -161,7 +161,7 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
 .pdf-overlay-box[data-review="true"]{border:1px dotted #888;background:#8080800c;box-shadow:none;cursor:pointer}
 .pdf-viewer[data-writing="true"] .pdf-overlay-box[data-review="true"]{cursor:crosshair}
 .pdf-overlay-box[data-review-disabled="true"]{pointer-events:none;cursor:default}
-.pdf-overlay-box[data-mark="full"]{
+.pdf-overlay-box[data-mark="full"],.pdf-overlay-box[data-mark="full"] + .pdf-choice-verdict{
   --box-border:var(--grade-full-border,#166534);--box-fill:var(--grade-full-fill,#dcfce7);
   --box-border-opacity:var(--grade-full-border-opacity,100%);--box-fill-opacity:var(--grade-full-fill-opacity,15%);
   --box-badge-ink:var(--grade-full-badge-ink,#000000)
@@ -171,7 +171,7 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
   --box-border-opacity:var(--grade-partial-border-opacity,100%);--box-fill-opacity:var(--grade-partial-fill-opacity,15%);
   --box-badge-ink:var(--grade-partial-badge-ink,#000000)
 }
-.pdf-overlay-box[data-mark="zero"]{
+.pdf-overlay-box[data-mark="zero"],.pdf-overlay-box[data-mark="zero"] + .pdf-choice-verdict{
   --box-border:var(--grade-zero-border,#991b1b);--box-fill:var(--grade-zero-fill,#fee2e2);
   --box-border-opacity:var(--grade-zero-border-opacity,100%);--box-fill-opacity:var(--grade-zero-fill-opacity,15%);
   --box-badge-ink:var(--grade-zero-badge-ink,#000000)
@@ -194,6 +194,10 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
 
 .pdf-overlay-saved-control{transform:translateX(-100%);background:var(--raised);border-color:var(--accent);font-weight:700}
 .pdf-overlay-disclosure:hover,.pdf-overlay-disclosure[aria-expanded="true"]{background:var(--raised);border-color:var(--accent)}
+/* The selected choice's feedback button takes the place of the static badge. */
+.pdf-overlay-box:has(+ .pdf-choice-verdict:not([hidden])) .pdf-overlay-mark{display:none}
+.pdf-overlay-disclosure.pdf-choice-verdict{transform:translate(2px,calc(-100% - 2px));border:0;border-radius:0;padding:2px 5px;background:var(--box-fill);color:var(--box-badge-ink)}
+.pdf-choice-verdict:hover{text-decoration:underline}
 .pdf-overlay-box[data-saved] .pdf-overlay-warning{top:auto;bottom:1px}
 .pdf-saved-answer .answer-saved{border:0;padding:0}
 .pdf-saved-answer .answer-saved p{white-space:pre-wrap;margin:6px 0 0;user-select:text;max-height:none;overflow:visible}

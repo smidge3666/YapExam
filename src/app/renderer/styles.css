@@ -491,6 +491,7 @@ dialog.modal.provider-form[open] { display: flex; flex-direction: column; overfl
 .answer-panel .answer-close{margin-inline-start:auto}
 .grading-controls{display:grid;gap:6px;border:1px solid var(--line);border-radius:6px;padding:8px;background:var(--panel)}
 .grading-controls .field-note{margin:0}
+.grading-controls .mcq-score{font-size:1.125rem;font-variant-numeric:tabular-nums}
 .grading-controls .answer-actions button{margin-inline-start:auto}
 .grading-failure{display:grid;gap:4px;border-top:1px solid var(--line);padding-top:6px;overflow-wrap:anywhere}
 .grading-failure button{justify-self:start}
