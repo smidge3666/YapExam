@@ -286,3 +286,111 @@ it("restores coefficient defaults on AC, and makes distribution results availabl
   press("MENU","7","4","2","1","=","2","=",".","5","=","MENU","1","Ans","×","4","=");
   expect(calc.text).toBe("2");
 });
+
+it("keeps zero coefficients until confirming the final polynomial or inequality cell", () => {
+  const { calc, press } = keypad();
+  press("MENU","A","2","2","1","=","=");
+  expect(calc.session?.page).toMatchObject({ kind: "grid", col: 2 });
+  press("(−)","4","=");
+  expect(calc.session?.page).toMatchObject({ cells: [["1","0","-4"]] });
+  press("=");
+  expect(calc.text).toContain("x₁=2\nx₂=-2");
+  press("MENU","B","2","1","1","=","=","(−)","4","=","=");
+  expect(calc.text).toBe("x<-2\n2<x");
+});
+
+it("advances past default zeros across simultaneous equation rows", () => {
+  const { calc, press } = keypad();
+  press("MENU","A","1","2","=","1","=","2","=");
+  expect(calc.session?.page).toMatchObject({ row: 1, col: 0 });
+  press("1","=","=","=");
+  expect(calc.text).toBe("x=0\ny=2");
+});
+
+it("reserves direct A–F entry for HEX and respects SHIFT over both Base-N legends", () => {
+  const { calc, press } = keypad();
+  press("MENU","3","(−)","5","=");
+  expect(calc.text).toBe("-5");
+  for (const base of ["logₐ□","ln"]) {
+    press("AC",base,"(−)","1","=","x²");
+    expect(calc.text).toBe("-1");
+  }
+  press("AC","x^□","(−)","5","=");
+  expect(calc.text).toBe("000000A5");
+  for (const key of ["x²","(−)"]) {
+    press("SHIFT");
+    calc.press(functions.find(k => k[0] === key)!);
+    expect(calc.session?.base).toBe("HEX");
+    expect(calc.text).toBe("000000A5");
+    expect(calc.status).toBe("Syntax ERROR");
+  }
+});
+
+it.each([
+  ["arg(−1)", ["OPTN","1","(−)","1"], "180"],
+  ["ln(−1)", ["ln","(−)","1"], "3.141592654i"],
+  ["(−1)^0.5", ["(","(−)","1",")","x^□",".","5"], "i"],
+  ["log", ["SHIFT","(−)","1","0","0"], "2"],
+  ["log base 2", ["logₐ□","2","▶","8"], "3"],
+  ["cube root", ["SHIFT","√","(−)","8"], "-2"],
+  ["nth root", ["SHIFT","x^□","4","▶","1","6"], "2"],
+  ["degrees", ["sin","3","0","° ′ ″"], "0.5"],
+  ["asin", ["SHIFT","sin","1"], "90"],
+  ["acos", ["SHIFT","cos","0"], "90"],
+  ["atan", ["SHIFT","tan","1"], "45"],
+  ["percent", ["5","0","SHIFT","Ans"], "0.5"],
+  ["factorial", ["5","SHIFT","x⁻¹"], "120"],
+  ["hyperbolic cosine", ["OPTN","▼","3","2","0"], "1"],
+  ["nested real argument", ["SHIFT","(−)","OPTN","4","1","0","ENG"], "1"],
+])("supports %s in Complex mode", (_, keys, expected) => {
+  const { calc, press } = keypad();
+  press("MENU","2",...keys,"=");
+  expect(calc.text).toBe(expected);
+});
+
+it("rejects undefined arguments and invalid real operations in Complex mode", () => {
+  const { calc, press } = keypad();
+  press("MENU","2");
+  for (const keys of [["OPTN","1","0"], ["SHIFT","(−)","0"], ["ENG","SHIFT","x⁻¹"], ["SHIFT","sin","2"]]) {
+    press("AC",...keys);
+    calc.press(["="]);
+    expect(calc.status).toBe("Math ERROR");
+  }
+});
+
+it("chains a polar angle from Ans and preserves the Complex result on S⇔D", () => {
+  const { calc, press } = keypad();
+  press("MENU","2","2","=","SHIFT","ENG","6","0","=","S⇔D");
+  expect(calc.text).toBe("1+1.732050808i");
+  press("OPTN","▼","1");
+  expect(calc.text).toBe("2∠60");
+  press("AC","(−)","ENG","=");
+  expect(calc.text).toBe("1∠−90");
+});
+
+it("raises MatA and MatAns to bounded integer powers", () => {
+  const { calc, press } = keypad();
+  press("MENU","4","1","2","2","1","=","2","=","=","1","=","AC","OPTN","3","x^□","2","=","S⇔D");
+  expect(calc.session?.page).toMatchObject({ title: "MatAns", cells: [["1","4"],["0","1"]] });
+  press("x^□","(−)","2","=");
+  expect(calc.session?.page).toMatchObject({ cells: [["1","-8"],["0","1"]] });
+  press("x^□","0","=");
+  expect(calc.session?.page).toMatchObject({ cells: [["1","0"],["0","1"]] });
+  for (const exponent of [".5","1025"]) {
+    press("AC","OPTN","3","x^□",...exponent);
+    calc.press(["="]);
+    expect(calc.status).toBe("Math ERROR");
+  }
+  press("MENU","4","1","1","2","AC","OPTN","3","x^□","2");
+  calc.press(["="]);
+  expect(calc.status).toBe("Dimension ERROR");
+});
+
+it("chains Dot Product from the cross product result grid", () => {
+  const { calc, press } = keypad();
+  press("MENU","5","1","3","1","=","=","=","OPTN","1","2","3","=","2","=","=","AC");
+  press("OPTN","3","×","OPTN","4","=","OPTN","▼","2");
+  expect(calc.text).toBe("VctAns•");
+  press("OPTN","3","=","S⇔D");
+  expect(calc.text).toBe("0");
+});

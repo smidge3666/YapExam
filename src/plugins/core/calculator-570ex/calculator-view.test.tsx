@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PluginContext } from "@shared/plugin-sdk.js";
 import calculator from "./index.js";
 import { manifest } from "./manifest.js";
-import { calculatorKey, keepActionFocus } from "./ui/calculator-view.js";
+import { calculatorKey, keepActionFocus, mountCalculator } from "./ui/calculator-view.js";
 import { Calculator } from "./calculator.js";
 import { functions, numbers, type Key } from "./ui/keypad.js";
 
@@ -211,4 +211,69 @@ describe("570EX keypad", () => {
     press("AC");
     expect(draw).not.toHaveBeenCalled();
   });
+});
+
+it("wraps a typed whole number or accepts a blank mixed fraction", () => {
+  const { calc, press } = fixture();
+  for (const keys of [["1","SHIFT","□/□"], ["SHIFT","□/□","1","▶"]]) {
+    press("AC",...keys,"2","▶","3","=");
+    expect(calc.output).toBe("5/3");
+  }
+  press("AC","2","+","1","2","SHIFT","□/□","1","▶","2","=");
+  expect(calc.output).toBe("29/2");
+});
+
+it("keeps both coordinate values on S⇔D", () => {
+  const { calc, press } = fixture();
+  press("SHIFT","+","3","=","4","=","S⇔D");
+  expect(calc.text).toBe("r=5  θ=53.13010235");
+  press("AC","SHIFT","−","2","=","0","=","S⇔D");
+  expect(calc.text).toBe("x=2  y=0");
+});
+
+it("distinguishes Euler's number from register E and hexadecimal E", () => {
+  const { calc, press } = fixture();
+  const type = (key: string) => press(calculatorKey({ key } as KeyboardEvent, calc)!);
+  type("e"); type("Enter");
+  expect(calc.output).toBe("2.718281828");
+  type("E"); type("Enter");
+  expect(calc.output).toBe("0");
+  press("MENU","3","x^□");
+  type("e"); type("Enter");
+  expect(calc.output).toBe("0000000E");
+});
+
+it("starts a sheet formula with keyboard = and commits with Enter or trailing =", () => {
+  const { calc, press } = fixture();
+  press("MENU","8");
+  for (const key of ["2","Enter","=","a","1","+","1","="]) {
+    press(calculatorKey({ key } as KeyboardEvent, calc)!);
+  }
+  const page = calc.session?.page;
+  expect(page?.kind === "grid" && page.raw?.[1]?.[0]).toBe("=A1+1");
+  press("▲");
+  expect(calc.text).toBe("3");
+});
+
+it("renders History alongside the current mode screen until recall", () => {
+  const { calc, press, api } = fixture();
+  press("4","=","MENU","4");
+  const appended: string[] = [];
+  const createElement = () => ({
+    dataset: {}, classList: { add() {}, toggle() {}, contains: () => false },
+    append(...nodes: HTMLElement[]) { for (const node of nodes) appended.push(node.className); },
+    replaceChildren() {}, setAttribute() {}, querySelector: () => null, remove() {},
+  });
+  vi.stubGlobal("document", { createElement });
+  try {
+    const dispose = mountCalculator(calc)(createElement() as unknown as HTMLElement, api);
+    appended.length = 0;
+    press("History");
+    expect(appended).toContain("ex-history");
+    expect(appended).toContain("ex-mode-screen ex-choices");
+    calc.recall(calc.history[0]!.tree);
+    expect(calc.mode).toBe("Calculate");
+    expect(calc.text).toBe("4");
+    dispose?.();
+  } finally { vi.unstubAllGlobals(); }
 });

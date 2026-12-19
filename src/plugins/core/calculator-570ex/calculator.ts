@@ -245,7 +245,9 @@ export class Calculator {
       } else if (this.session) {
         let action = key;
         if (layer === "ALPHA" && face === "CALC") action = "equalsSign";
-        if (this.mode === "Base-N") action = base ?? (alpha && /^[A-F]$/.test(alpha) ? alpha : key);
+        if (this.mode === "Base-N" && layer !== "SHIFT") {
+          action = base ?? (this.session.base === "HEX" && alpha && /^[A-F]$/.test(alpha) ? alpha : key);
+        }
         if (this.mode === "Complex" && face === "ENG") action = layer === "SHIFT" ? "∠" : "i";
         const previousAns = this.memory.Ans;
         this.session.press(action);
@@ -265,6 +267,8 @@ export class Calculator {
         this.options();
       } else {
         this.menu = "";
+        // Pol/Rec display two coordinates with no alternate fraction format.
+        if (key === "S⇔D" && this.override.includes("=")) { this.render(); return; }
         this.override = "";
         switch (key) {
           case "AC": case "ON": this.recall([]); break;

@@ -67,6 +67,11 @@ export function sqrt(x: Value) {
 }
 export function power(x: Value, y: Value): Value {
   if (!x.value && !y.value) fail();
+  const exponent = y.exact;
+  if (x.value < 0 && exponent?.factor === 1 && exponent.d > 1n && exponent.d % 2n === 1n) {
+    const sign = exponent.n % 2n === 0n ? 1 : -1;
+    return real(sign * Math.pow(-x.value, y.value));
+  }
   if (y.value === 0.5) return sqrt(x);
   if (Number.isInteger(y.value) && Math.abs(y.value) <= 1024) {
     let result = integer(1), base = x;
