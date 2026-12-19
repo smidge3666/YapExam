@@ -6,6 +6,7 @@ import type { TaskId } from "@earendil-works/pi-durable";
 import { loadDurable, registerDurableRuntimeFactory } from "../../app/main/durable.js";
 import { MemoryMobileFsBackend, MOBILE_DATA_ROOT } from "./fs-backend.js";
 import { mobileDurableDatabaseName, registerMobileDurableRuntime, withMobileDurableCleanup } from "./durable-mobile.js";
+import { exportDurableIdb, importDurableIdb } from "./durable-backup.js";
 import { mkdir, open, readFile, rm, setMobileFsBackend, writeFile } from "./shims/node-fs-promises.js";
 
 const subjectId = "a".repeat(32);
@@ -64,6 +65,9 @@ describe("mobile Durable runtime", () => {
       expect((await harness.waitForTask(taskId, ctx)).state.outcome).toEqual({ status: "completed", result: "done" });
       expect(await readFile(path, "utf8")).toBe("yapexam-indexeddb-v1\n");
     } finally { await harness.close(ctx); }
+    const dbName = mobileDurableDatabaseName(path);
+    const backup = await exportDurableIdb(dbName, indexedDB);
+    await importDurableIdb(dbName, JSON.parse(JSON.stringify(backup)), indexedDB);
     const reopened = await open();
     try {
       expect(await reopened.snapshot(doc, rootId, ctx)).toEqual({ value: "stored" });

@@ -69,7 +69,24 @@ function fixture(overrides: Partial<CapacitorBridge> = {}) {
     speechClose: vi.fn(async () => {}),
     speechTerminate: vi.fn(async () => {}),
   };
+  const unavailable = async (): Promise<never> => { throw new Error("Unexpected backup call"); };
   const bridge: CapacitorBridge = {
+    backupHasPractice: unavailable,
+    backupGetStatus: unavailable,
+    backupChooseFolder: unavailable,
+    backupDiscardPick: unavailable,
+    backupLinkFolder: unavailable,
+    backupDisconnect: unavailable,
+    backupGetCommitted: unavailable,
+    backupWriteStagedFile: unavailable,
+    backupRunSync: unavailable,
+    backupStageRestore: unavailable,
+    backupReadStagedRestoreFile: unavailable,
+    backupPrepareSwap: unavailable,
+    backupFinalizeSwap: unavailable,
+    backupRollbackSwap: unavailable,
+    backupAbortRestore: unavailable,
+
     ...rpc,
     async addListener<K extends keyof BridgeEvents>(name: K, callback: (event: BridgeEvents[K]) => void) {
       let set = listeners.get(name);

@@ -320,9 +320,11 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     const bottomOffset = stack ? parseFloat(getComputedStyle(stack).paddingBottom) || 0 : 0;
     const revealed = region
       ? questionRef.current?.scrollToPage(region.page, region.top, writingTopOffset(), duration, {
-          bottom: region.bottom, bottomOffset, align: region.continuesNextPage ? "top" : "center",
+          bottom: region.bottom, bottomOffset, left: region.left, right: region.right, overflow: "bottom",
         })
-      : target && questionRef.current?.scrollToPage(target.page, target.top, revealTopOffset(), duration);
+      : target && questionRef.current?.scrollToPage(target.page, target.top, revealTopOffset(), duration, {
+          left: target.left, right: target.right,
+        });
     if (!target || revealed) pendingReveal.current = null;
   });
   useEffect(() => {

@@ -19,9 +19,13 @@ class YapExamNativePlugin : Plugin() {
     private lateinit var pickers: PickersBridge
     private lateinit var logShare: DiagnosticLogShareBridge
 
+    private lateinit var backup: BackupFolderBridge
+
     override fun load() {
         fs = FsBridge(context)
         sqlite = SqliteBridge(fs)
+        backup = BackupFolderBridge(context, sqlite, ::emit)
+        backup.recoverInterruptedRestore()
         keystore = KeystoreBridge()
         http = HttpStreamBridge(::emit)
         oauth = OAuthLoopbackBridge(activity, ::emit)
@@ -165,11 +169,62 @@ class YapExamNativePlugin : Plugin() {
     @PluginMethod
     fun logShareAbort(call: PluginCall) { logShare.abort(call) }
 
+    @PluginMethod
+    fun backupHasPractice(call: PluginCall) = backup.run(call, "practice")
+
+    @PluginMethod
+    fun backupGetStatus(call: PluginCall) = backup.run(call, "status")
+
+    @PluginMethod
+    fun backupGetCommitted(call: PluginCall) = backup.run(call, "committed")
+
+    @PluginMethod
+    fun backupDiscardPick(call: PluginCall) = backup.run(call, "discard")
+
+    @PluginMethod
+    fun backupLinkFolder(call: PluginCall) = backup.run(call, "link")
+
+    @PluginMethod
+    fun backupDisconnect(call: PluginCall) = backup.run(call, "disconnect")
+
+    @PluginMethod
+    fun backupWriteStagedFile(call: PluginCall) = backup.run(call, "write")
+
+    @PluginMethod
+    fun backupRunSync(call: PluginCall) = backup.run(call, "sync")
+
+    @PluginMethod
+    fun backupStageRestore(call: PluginCall) = backup.run(call, "stage")
+
+    @PluginMethod
+    fun backupReadStagedRestoreFile(call: PluginCall) = backup.run(call, "read")
+
+    @PluginMethod
+    fun backupPrepareSwap(call: PluginCall) = backup.run(call, "prepare")
+
+    @PluginMethod
+    fun backupFinalizeSwap(call: PluginCall) = backup.run(call, "finalize")
+
+    @PluginMethod
+    fun backupRollbackSwap(call: PluginCall) = backup.run(call, "rollback")
+
+    @PluginMethod
+    fun backupAbortRestore(call: PluginCall) = backup.run(call, "abort")
+
+    @PluginMethod
+    fun backupChooseFolder(call: PluginCall) {
+        bridge.executeOnMainThread { startActivityForResult(call, backup.pickerIntent(), "backupFolderPicked") }
+    }
+
+    @ActivityCallback
+    fun backupFolderPicked(call: PluginCall?, result: ActivityResult) = backup.picked(call, result)
+
     internal fun resetDocument() {
         // Discard the old document's writer immediately, and drain any of its
         // already-queued plugin calls before the new document invokes IPC.
         oauth.resetDocument()
         logShare.resetDocument()
+        backup.reset()
         bridge.execute {
             oauth.resetDocument()
             logShare.resetDocument()
@@ -219,6 +274,7 @@ class YapExamNativePlugin : Plugin() {
         http.destroy()
         oauth.destroy()
         speech.destroy()
+        backup.close()
         sqlite.closeAll()
         pickers.close()
         logShare.close()

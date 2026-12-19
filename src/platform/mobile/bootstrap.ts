@@ -5,12 +5,25 @@ import { setPdfUrlResolver } from "@shared/pdf-viewer.js";
 import type { AppRouterChannel, ClientPeer, RouterRegistrar, ShellHost } from "../../app/main/router-host.js";
 import { registerDurableRuntimeFactory } from "../../app/main/durable.js";
 import { registerMobileDurableRuntime, withMobileDurableCleanup } from "./durable-mobile.js";
+import { MobileBackupService, recoverWebBackup } from "./backup-service.js";
 import { MOBILE_DATA_ROOT, type MobileFsBackend } from "./fs-backend.js";
 import { installMobileGlobals } from "./globals.js";
 import type { YapExamNativePlugin } from "./native-plugin.js";
 import { createMobileShellHost, type MobileWindow } from "./shell-host-mobile.js";
 import { lstat, mkdir, readdir, readFile, writeFile, setMobileFsBackend } from "./shims/node-fs-promises.js";
 import { serializePracticeStore } from "./capacitor-sql-database.js";
+
+const BACKUP_MUTATIONS = new Set<InvokableChannel>([
+  "subject:create", "subject:updateSettings", "subject:rename", "subject:delete", "session:create", "session:rename",
+  "session:delete", "session:setPdf", "session:removePdf", "session:setPageRanges", "session:saveCoverInk",
+  "practice:save", "practice:remove", "practice:review", "practice:draft", "practice:grade", "practice:normalize",
+  "schema:write", "schema:delete", "agent:write", "agent:restore", "deepgram:setProfile",
+  "settings:updateAnalysisPreferences", "settings:updatePageTimeout", "answer:draftSave", "answer:normalize",
+  "answer:send", "answer:choice", "handwriting:save", "schemeRepair:apply", "schemeRepair:restore",
+  "questionRepair:apply", "questionRepair:restore", "analysis:removeUnit", "analysis:start", "analysis:stop",
+  "analysis:retryPage", "analysis:retryFailed", "analysis:retryStructure", "grading:start", "grading:startUnit",
+  "grading:retry", "grading:clear", "grading:stop", "voice:sessionClose", "voice:stop", "voice:holdCut",
+]);
 
 const WORKSPACE_VERSION = "3\n"; // Same byte-for-byte contract as workspace-version.ts.
 const WORKSPACE_REJECTION_MESSAGE =
@@ -57,8 +70,12 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
   let router: Awaited<ReturnType<typeof import("../../app/main/app-router.js").registerAppRouter>> | undefined;
   let harnessInstalled = false;
   let fsInstalled = false;
+  let backup: MobileBackupService | undefined;
+  const unsubscribe: (() => void)[] = [];
   const previousHarness = Object.getOwnPropertyDescriptor(window, "harness");
   const cleanup = () => {
+    backup?.dispose();
+    for (const remove of unsubscribe) remove();
     shell?.depart();
     if (harnessInstalled) {
       if (previousHarness) Object.defineProperty(window, "harness", previousHarness);
@@ -79,6 +96,9 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
     fsInstalled = true;
     registerMobileDurableRuntime(options.indexedDB);
     setPdfUrlResolver((slot, addr) => `/_yapexam_pdf/${addr.subjectId}/${addr.sessionId}?slot=${slot}`);
+    const backupNative = options.native.backup;
+    const factory = options.indexedDB ?? globalThis.indexedDB;
+    if (backupNative) await recoverWebBackup(backupNative, factory, globalThis.localStorage);
     await ensureMobileWorkspaceVersion();
 
     // Evaluate the shared core only after its browser globals are available.
@@ -99,6 +119,25 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
     await providers.load();
     await settings.load();
     const mobile = shell = createMobileShellHost({ ...options, window });
+
+    if (backupNative) {
+      const publish = (status: import("@shared/backup-ipc.js").BackupStatus) => mobile.peer.send("backup:statusChanged", status);
+      backup = new MobileBackupService({ native: backupNative, fs: options.fs, factory, storage: globalThis.localStorage,
+        context: () => router!.backupContext, subjects: () => subjects.list(), sessions: id => sessions.list(id),
+        settings: () => settings.analysisPreferences, publish, reload: () => globalThis.location.reload() });
+      mobile.host.backup = backup;
+      const listener = await backupNative.addListener("backup:statusChanged", publish);
+      unsubscribe.push(() => { void listener.remove(); });
+      const dirty = () => backup!.markDirty();
+      const pause = () => backup!.syncOnPause();
+      window.addEventListener("yapexam:ui-preferences-changed", dirty);
+      window.addEventListener("yapexam:mobile-pause-flushed", pause);
+      unsubscribe.push(() => window.removeEventListener("yapexam:ui-preferences-changed", dirty),
+        () => window.removeEventListener("yapexam:mobile-pause-flushed", pause),
+        mobile.subscribe("analysis:progress", event => {
+          if (["complete", "complete_with_failures", "stopped", "failed", "partial", "completed", "needs_review"].includes(event.status)) dirty();
+        }), mobile.subscribe("voice:pipeline", dirty));
+    }
 
     const handlers = new Map<AppRouterChannel, Handler>();
     const registrar: RouterRegistrar = {
@@ -131,12 +170,19 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
       const handler = handlers.get(channel as AppRouterChannel);
       if (!handler) throw new Error("Missing mobile router channel: " + channel);
       // AppRouter handlers already return Result. Do not wrap it again.
-      return [channel, (request: never) => mobile.peer.isLive()
-        ? handler(request, mobile.peer)
-        : Promise.resolve({ ok: false, error: appError(E.INVALID, "Request denied.") })];
+      return [channel, async (request: never) => {
+        if (!mobile.peer.isLive()) return { ok: false, error: appError(E.INVALID, "Request denied.") };
+        if (!backup || channel.startsWith("backup:")) return handler(request, mobile.peer);
+        try {
+          const result = await backup.invoke(() => handler(request, mobile.peer), BACKUP_MUTATIONS.has(channel));
+          if (result.ok && BACKUP_MUTATIONS.has(channel)) backup.markDirty();
+          return result;
+        } catch { return { ok: false, error: appError(E.ANSWER_BUSY, "Restore is in progress.") }; }
+      }];
     })) as Pick<HarnessApi, InvokableChannel>;
     const harness: HarnessApi = {
       ...invokes,
+      onBackupStatus: listener => mobile.subscribe("backup:statusChanged", listener),
       onDraftFlush: listener => mobile.subscribe("window:prepareClose", listener),
       onCloseCancelled: listener => mobile.subscribe("window:closeCancelled", listener),
       onNotification: listener => mobile.subscribe("notify:push", listener),
@@ -152,6 +198,7 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
     };
     Object.defineProperty(window, "harness", { value: harness, configurable: true });
     harnessInstalled = true;
+    if (backup) backup.markDirty(); // Retry any settled changes left behind by process exit.
     const appRouter = router;
     let disposal: Promise<void> | undefined;
     return {
