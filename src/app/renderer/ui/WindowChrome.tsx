@@ -1,3 +1,4 @@
+import { paperOverlayOpen } from "./drawing-shortcuts.js";
 import { useCallback, useEffect, useState } from "react";
 import { CloseIcon, MaximizeIcon, MinimizeIcon } from "./icons.js";
 
@@ -39,7 +40,7 @@ export function WindowChrome({ collapsed, onToggleSidebar, onClose }: { collapse
     // Escape leaves full-screen the same way the chrome control does, so a
     // frameless window can never trap the user.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && fullScreen) void toggleFullScreen();
+      if (event.key === "Escape" && fullScreen && !event.defaultPrevented && !event.isComposing && !event.repeat && event.keyCode !== 229 && !paperOverlayOpen()) void toggleFullScreen();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

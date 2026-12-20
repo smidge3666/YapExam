@@ -153,6 +153,7 @@
 }
 .answer-island-panel .answer-editor textarea:focus-visible { outline: none; }
 .answer-island-panel .answer-editor:has(textarea:focus-visible),
+.answer-island-panel .graded-answer:focus-visible,
 .answer-island-panel summary:focus-visible,
 .answer-island-panel .composer-icon:focus-visible {
   outline: 2px solid var(--accent);
@@ -320,3 +321,27 @@
 }
 @keyframes composer-enter { from { opacity: 0; translate: 0 6px; } }
 @keyframes verdict-in { from { opacity: 0; scale: .96; } }
+
+.graded-answer {
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: min(28vh, 220px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  user-select: text;
+}
+.graded-text { white-space: pre-wrap; margin-block: 4px 8px; }
+.graded-text mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--highlight) 24%, transparent);
+  border-bottom: 2px solid var(--highlight);
+}
+.graded-text [data-grade="full"] { --highlight: var(--ok); }
+.graded-text [data-grade="partial"] { --highlight: var(--warning); }
+.graded-text [data-grade="zero"] { --highlight: var(--danger); }
+.graded-reason { margin-block: 4px; }
+.graded-answer small { color: var(--muted); }
+.scheme-toggle[aria-pressed=true] { color: var(--accent); background: var(--raised); }

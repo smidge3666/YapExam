@@ -215,7 +215,7 @@ describe("Saved grades and concurrent edits", () => {
     } finally { release(); }
     const outcome = await pending;
     expect(outcome.rows[0]).toMatchObject({ unitId: "1(a)", revision: 1, state: "committed" });
-    expect(outcome.rows[1]).toMatchObject({ unitId: "1(b)", revision: 3, state: "ungraded", grade: null });
+    expect(outcome.rows[1]).toMatchObject({ unitId: "1(b)", revision: 3, inputBasis: "handwriting", state: "ungraded", grade: null });
     expect(f.requests).toHaveLength(1);
   });
 

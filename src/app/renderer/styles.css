@@ -756,6 +756,8 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .schema-list-item.selected { border-left-color: var(--accent); }
 .schema-detail { min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 .schema-detail-title { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.schema-save-header { position: sticky; top: 0; z-index: 2; align-items: center; background: var(--app-bg); padding-block: 6px; }
+.schema-save-header button { flex-shrink: 0; }
 .schema-detail-title > div { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .schema-source-toggle { flex-shrink: 0; }
 .schema-edit-fields { display: flex; flex-direction: column; gap: 15px; border: 0; padding: 0; margin: 0; min-width: 0; }

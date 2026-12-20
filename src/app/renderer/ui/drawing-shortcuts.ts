@@ -45,3 +45,7 @@ export function drawingShortcutBlocked(event: KeyboardEvent, host: HTMLElement):
   return target.closest('input, textarea, select, [role="textbox"], [inert]') !== null ||
     editable instanceof HTMLElement && editable.isContentEditable;
 }
+
+export function paperOverlayOpen(): boolean {
+  return !!document.querySelector('[aria-modal="true"], dialog[open], [role="menu"]:not([hidden]), [role="listbox"]:not([hidden]), .paper-session-options, .mobile-pdf-menu, .scheme-repair, .pdf-grade-feedback, .pdf-saved-answer');
+}
