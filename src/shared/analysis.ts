@@ -321,7 +321,7 @@ export interface AnalysisEstimate {
 
 
 /** Durable grading results projected for the current saved answer revision. */
-export type MarkItem = { id: string; scope: string | null; availableMarks: number; awardedMarks: number; reason: string };
+export type MarkItem = { id: string; scope: string | null; availableMarks: number; awardedMarks: number; reason: string; answerQuote?: string };
 export type GradeEvidence = {
   items: MarkItem[];
   /** Null for correctness-only local comparisons. */

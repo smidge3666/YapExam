@@ -119,7 +119,9 @@ export function validateGrade(prepared: Prepared, value: unknown): GradeEvidence
   const labels = new Set(marks.children.map(c => c.label));
   const ids = new Set<string>();
   const items: MarkItem[] = r.items.map(value => {
-    const row = record(value, ["id", "scope", "availableMarks", "awardedMarks", "reason"], "item_shape");
+    const keys = ["id", "scope", "availableMarks", "awardedMarks", "reason"];
+    if (value && typeof value === "object" && Object.hasOwn(value, "answerQuote")) keys.push("answerQuote");
+    const row = record(value, keys, "item_shape");
     const id = boundedText(row.id, 128, "item_id");
     responseCheck(!ids.has(id), "item_id");
     ids.add(id);
@@ -128,7 +130,11 @@ export function validateGrade(prepared: Prepared, value: unknown): GradeEvidence
     const availableMarks = amount(row.availableMarks, "item_marks");
     const awardedMarks = amount(row.awardedMarks, "item_marks");
     responseCheck(awardedMarks <= availableMarks, "item_marks");
-    return { id, scope, availableMarks, awardedMarks, reason: boundedText(row.reason, 2000, "item_reason") };
+    const quote = row.answerQuote === undefined ? undefined : boundedText(row.answerQuote, 500, "item_shape");
+    // An ambiguous or invented quote cannot anchor a highlight or affect the award.
+    const anchored = quote && !prepared.handwriting && prepared.text.includes(quote) &&
+      prepared.text.indexOf(quote) === prepared.text.lastIndexOf(quote);
+    return { id, scope, availableMarks, awardedMarks, ...(anchored ? { answerQuote: quote } : {}), reason: boundedText(row.reason, 2000, "item_reason") };
   });
   const total = amount(r.totalAward, "total_award_format");
   responseCheck(items.reduce((n, item) => n + item.awardedMarks, 0) === total, "total_award_sum_mismatch");
