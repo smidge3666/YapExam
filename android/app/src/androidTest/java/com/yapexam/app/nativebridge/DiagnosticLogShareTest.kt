@@ -124,12 +124,57 @@ class DiagnosticLogShareTest {
         }
     }
 
-    @Suppress("DEPRECATION")
     @Test
-    fun receiverGetsOnlyReadGrantAndFirstExportSurvivesSecondAndChooserBack() {
+    fun cancellationKeepsTheActivityFocused() = withShareActivity { activity, native ->
+        val canceled = native.beginExport()
+        val abort = NativeOAuthFixtureCall(JSObject().put("id", canceled))
+        native.logShareAbort(abort)
+        abort.await()
+        assertEquals("canceled", native.finishExport(canceled))
+        assertTrue("Canceled export disturbed the activity", hasFocus(activity, requireResumed = true))
+    }
+
+    private fun withShareActivity(verify: (MainActivity, YapExamNativePlugin) -> Unit) {
         assumeTrue("Run only on the explicit isolated debug installation",
             context.packageName == "com.yapexam.app.oauthfixture" &&
                 InstrumentationRegistry.getArguments().getString("logShareFixture") == "true")
+        val activity = instrument.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) as MainActivity
+        // Use the Activity's loaded plugin. A standalone bridge starts with
+        // resumed=false and never receives Capacitor's pause/resume callbacks.
+        lateinit var native: YapExamNativePlugin
+        instrument.runOnMainSync {
+            native = activity.bridge.getPlugin("YapExamNative").instance as YapExamNativePlugin
+        }
+        try {
+            waitFor("YapExam did not gain focus") { hasFocus(activity, requireResumed = true) }
+            verify(activity, native)
+        } finally {
+            instrument.runOnMainSync { activity.finish() }
+        }
+    }
+
+    private fun YapExamNativePlugin.beginExport(): String {
+        val call = NativeOAuthFixtureCall(JSObject().put("defaultName", "diagnostic-fixture.json"))
+        logShareBegin(call)
+        return requireNotNull(call.await().getString("id"))
+    }
+    private fun YapExamNativePlugin.writeExport(id: String, body: String) {
+        val call = NativeOAuthFixtureCall(JSObject().put("id", id)
+            .put("base64", Base64.getEncoder().encodeToString(body.toByteArray())))
+        logShareWrite(call)
+        call.await()
+    }
+    private fun YapExamNativePlugin.finishExport(id: String): String {
+        val call = NativeOAuthFixtureCall(JSObject().put("id", id))
+        logShareFinish(call)
+        return requireNotNull(call.await().getString("outcome"))
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun receiverGetsOnlyReadGrantAndFirstExportSurvivesSecondAndChooserBack() = withShareActivity { activity, native ->
         // These are synthetic examples of the already-projected log rows. Host
         // tests cover the real snapshot projection and redaction before native
         // transport; Android verifies the exact bytes exposed to another UID.
@@ -173,41 +218,8 @@ class DiagnosticLogShareTest {
             return send
         }
 
-        val activity = instrument.startActivitySync(
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ) as MainActivity
-        // Use the Activity's loaded plugin. A standalone bridge starts with
-        // resumed=false and never receives Capacitor's pause/resume callbacks.
-        lateinit var native: YapExamNativePlugin
-        instrument.runOnMainSync {
-            native = activity.bridge.getPlugin("YapExamNative").instance as YapExamNativePlugin
-        }
-        fun nativeBegin(): String {
-            val call = NativeOAuthFixtureCall(JSObject().put("defaultName", "diagnostic-fixture.json"))
-            native.logShareBegin(call)
-            return requireNotNull(call.await().getString("id"))
-        }
-        fun nativeWrite(id: String, body: String) {
-            val call = NativeOAuthFixtureCall(JSObject().put("id", id)
-                .put("base64", Base64.getEncoder().encodeToString(body.toByteArray())))
-            native.logShareWrite(call)
-            call.await()
-        }
-        fun nativeFinish(id: String): String {
-            val call = NativeOAuthFixtureCall(JSObject().put("id", id))
-            native.logShareFinish(call)
-            return requireNotNull(call.await().getString("outcome"))
-        }
         var controls: ResultReceiver? = null
         try {
-            waitFor("YapExam did not gain focus") { hasFocus(activity, requireResumed = true) }
-            val canceled = nativeBegin()
-            val abort = NativeOAuthFixtureCall(JSObject().put("id", canceled))
-            native.logShareAbort(abort)
-            abort.await()
-            assertEquals("canceled", nativeFinish(canceled))
-            assertTrue("Canceled export disturbed the activity", hasFocus(activity, requireResumed = true))
-
             val firstId = staging.begin("diagnostic-fixture.json")
             staging.write(firstId, first.substring(0, 1).toByteArray())
             staging.write(firstId, first.substring(1).toByteArray())
@@ -233,8 +245,8 @@ class DiagnosticLogShareTest {
 
             // Keep the first receiver alive with its original grant. Publish a
             // second file but do not grant its URI to the receiver.
-            val secondId = nativeBegin()
-            nativeWrite(secondId, second)
+            val secondId = native.beginExport()
+            native.writeExport(secondId, second)
             val publish = NativeOAuthFixtureCall(JSObject().put("id", secondId))
             native.logSharePublish(publish)
             publish.await()
@@ -254,7 +266,7 @@ class DiagnosticLogShareTest {
             waitFor("YapExam did not regain focus after receiver closed") { hasFocus(activity, requireResumed = true) }
 
             // Open the real system chooser without selecting any destination.
-            assertEquals("shared", nativeFinish(secondId))
+            assertEquals("shared", native.finishExport(secondId))
             waitFor("Android chooser did not take focus") {
                 !hasFocus(activity, requireResumed = true) && instrument.uiAutomation.rootInActiveWindow?.packageName
                     ?.let { it.toString() != context.packageName } == true
@@ -265,7 +277,6 @@ class DiagnosticLogShareTest {
             assertEquals(second, files[1].readText())
         } finally {
             controls?.send(DiagnosticLogReceiverActivity.FINISH, null)
-            instrument.runOnMainSync { activity.finish() }
             staging.close()
             uris.forEach { context.revokeUriPermission(it,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
 import { join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 import { INVOKABLE_CHANNELS, type IpcRequest, type IpcResponse } from "@shared/ipc.js";
@@ -18,7 +18,7 @@ import { trackTempDir } from "./test-support/temp-dirs.js";
 vi.mock("electron", () => { throw new Error("Core router must not load Electron"); });
 
 describe("headless app router", () => {
-  it("registers the shared channels and performs local flows without Electron", async () => {
+  async function fixture() {
     const root = await trackTempDir("yapexam-router-");
     const paths = appPaths(join(root, "profile"));
     ensureWorkspaceVersion(paths.userData);
@@ -71,76 +71,90 @@ describe("headless app router", () => {
       return response.value;
     };
     const router = await registerAppRouter(registrar, { paths, providers, subjects, sessions, settings }, host);
-    try {
-      expect([...handlers.keys()].sort()).toEqual(INVOKABLE_CHANNELS.filter(channel => !channel.startsWith("window:")).sort());
-      expect(await invoke("backup:status", undefined)).toMatchObject({ supported: false, configured: false });
-      await expect(invoke("backup:syncNow", undefined)).rejects.toThrow("not supported");
-      const initial = await invoke("app:bootstrap", undefined);
-      expect(initial).toMatchObject({ appVersion: "headless-test", subjects: [], safeStorage: { available: true, weak: false } });
-      expect(initial.durableVersion).toBeTruthy();
-      const subject = await invoke("subject:create", { name: "Chemistry", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
-      expect(await invoke("subject:list", undefined)).toMatchObject([{ id: subject.id, name: "Chemistry" }]);
-      const schemaId = "test-delete";
-      const schemaSettings = { ...subject.settings, schemaId };
-      await invoke("schema:write", {id: schemaId, text: "---\nlanguage: en\n---\n"});
-      // Assignment admitted first prevents a racing deletion.
-      const assignment = invoke("subject:updateSettings", {subjectId: subject.id, settings: schemaSettings});
-      const deletion = invoke("schema:delete", {id: schemaId});
-      await expect(assignment).resolves.toMatchObject({settings: schemaSettings});
-      await expect(deletion).rejects.toThrow("assigned");
-      await invoke("subject:updateSettings", {subjectId: subject.id, settings: subject.settings});
-      // Deletion admitted first prevents a stale selection from becoming a dangling reference.
-      const removed = invoke("schema:delete", {id: schemaId});
-      const stale = invoke("subject:updateSettings", {subjectId: subject.id, settings: schemaSettings});
-      await expect(removed).resolves.toBeUndefined();
-      await expect(stale).rejects.toThrow("no longer available");
-      await expect(invoke("subject:create", {name: "Stale", settings: schemaSettings})).rejects.toThrow("no longer available");
-      expect((await invoke("subject:list", undefined))[0]?.settings.schemaId).toBeNull();
-      const q = await invoke("session:pickPdf", { slot: "question" });
-      const s = await invoke("session:pickPdf", { slot: "scheme" });
-      expect(q).toMatchObject({ fileName: "question.pdf" });
-      expect(q?.selectionId).toMatch(/^[0-9a-f]{36}$/);
-      expect(q).not.toHaveProperty("path");
-      const session = await invoke("session:create", {
-        subjectId: subject.id, name: "Test paper",
-        pdfs: [{ slot: "question", selectionId: q!.selectionId }, { slot: "scheme", selectionId: s!.selectionId }],
-      });
-      expect(await invoke("session:list", { subjectId: subject.id })).toMatchObject([{ id: session.id, name: "Test paper" }]);
-      const identity = { subjectId: subject.id, sessionId: session.id };
-      await invoke("analysis:state", identity);
-      expect(await invoke("agentLog:export", identity)).toBe("canceled");
-      const destination = join(root, "agent-log.json");
-      host.pickJsonFile = async () => destination;
-      expect(await invoke("agentLog:export", identity)).toBe("saved");
-      expect(JSON.parse(await readFile(destination, "utf8"))).toEqual(expect.any(Array));
-      const chunks: string[] = [];
-      const sink = {
-        write: vi.fn(async (chunk: string) => { chunks.push(chunk); }),
-        publish: vi.fn(async () => {}),
-        finish: vi.fn(async (): Promise<"shared" | "canceled"> => "shared"),
-        abort: vi.fn(async () => {}),
-      };
-      host.beginLogShare = vi.fn(async () => sink);
-      host.pickJsonFile = vi.fn(async () => { throw new Error("Unexpected desktop picker"); });
-      expect(await invoke("agentLog:export", identity)).toBe("shared");
-      expect(JSON.parse(chunks.join(""))).toEqual(expect.any(Array));
-      expect(host.beginLogShare).toHaveBeenCalledWith("agent-log.json", peer);
-      expect(host.pickJsonFile).not.toHaveBeenCalled();
-      sink.finish.mockResolvedValueOnce("canceled");
-      expect(await invoke("agentLog:export", identity)).toBe("canceled");
-      expect(sink.abort).toHaveBeenCalledOnce();
-      sink.finish.mockRejectedValueOnce(new Error("Share unavailable"));
-      expect(await handlers.get("agentLog:export")!(identity as never, peer)).toMatchObject({ok: false});
-      expect(sink.abort).toHaveBeenCalledTimes(2);
-      expect(await invoke("practice:list", undefined)).toEqual([]);
-      expect(await handlers.get("practice:list")!(undefined as never, null)).toMatchObject({ ok: false, error: { code: "E_INVALID" } });
-      expect(fetcher).not.toHaveBeenCalled();
-    } finally {
+    onTestFinished(async () => {
       await router.sessionService.closeAll(true);
       const closing = router.dispose();
       expect(router.dispose()).toBe(closing);
       await closing;
-    }
+      expect(fetcher).not.toHaveBeenCalled();
+    });
+    const createSubject = () => invoke("subject:create", { name: "Chemistry", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
+    return { root, invoke, handlers, peer, host, createSubject };
+  }
+
+  it("registers every non-window channel and bootstraps without Electron", async () => {
+    const { invoke, handlers } = await fixture();
+    expect([...handlers.keys()].sort()).toEqual(INVOKABLE_CHANNELS.filter(channel => !channel.startsWith("window:")).sort());
+    expect(await invoke("backup:status", undefined)).toMatchObject({ supported: false, configured: false });
+    await expect(invoke("backup:syncNow", undefined)).rejects.toThrow("not supported");
+    const initial = await invoke("app:bootstrap", undefined);
+    expect(initial).toMatchObject({ appVersion: "headless-test", subjects: [], safeStorage: { available: true, weak: false } });
+    expect(initial.durableVersion).toBeTruthy();
+    expect(await invoke("practice:list", undefined)).toEqual([]);
+    expect(await handlers.get("practice:list")!(undefined as never, null)).toMatchObject({ ok: false, error: { code: "E_INVALID" } });
+  });
+
+  it("serializes schema assignment and deletion in admission order", async () => {
+    const { invoke, createSubject } = await fixture();
+    const subject = await createSubject();
+    expect(await invoke("subject:list", undefined)).toMatchObject([{ id: subject.id, name: "Chemistry" }]);
+    const schemaId = "test-delete";
+    const schemaSettings = { ...subject.settings, schemaId };
+    await invoke("schema:write", {id: schemaId, text: "---\nlanguage: en\n---\n"});
+    // Assignment admitted first prevents a racing deletion.
+    const assignment = invoke("subject:updateSettings", {subjectId: subject.id, settings: schemaSettings});
+    const deletion = invoke("schema:delete", {id: schemaId});
+    await expect(assignment).resolves.toMatchObject({settings: schemaSettings});
+    await expect(deletion).rejects.toThrow("assigned");
+    await invoke("subject:updateSettings", {subjectId: subject.id, settings: subject.settings});
+    // Deletion admitted first prevents a stale selection from becoming a dangling reference.
+    const removed = invoke("schema:delete", {id: schemaId});
+    const stale = invoke("subject:updateSettings", {subjectId: subject.id, settings: schemaSettings});
+    await expect(removed).resolves.toBeUndefined();
+    await expect(stale).rejects.toThrow("no longer available");
+    await expect(invoke("subject:create", {name: "Stale", settings: schemaSettings})).rejects.toThrow("no longer available");
+    expect((await invoke("subject:list", undefined))[0]?.settings.schemaId).toBeNull();
+  });
+
+  it("imports opaque PDF selections and exports logs through desktop and native sinks", async () => {
+    const { root, invoke, createSubject, host, peer, handlers } = await fixture();
+    const subject = await createSubject();
+    const q = await invoke("session:pickPdf", { slot: "question" });
+    const s = await invoke("session:pickPdf", { slot: "scheme" });
+    expect(q).toMatchObject({ fileName: "question.pdf" });
+    expect(q?.selectionId).toMatch(/^[0-9a-f]{36}$/);
+    expect(q).not.toHaveProperty("path");
+    const session = await invoke("session:create", {
+      subjectId: subject.id, name: "Test paper",
+      pdfs: [{ slot: "question", selectionId: q!.selectionId }, { slot: "scheme", selectionId: s!.selectionId }],
+    });
+    expect(await invoke("session:list", { subjectId: subject.id })).toMatchObject([{ id: session.id, name: "Test paper" }]);
+    const identity = { subjectId: subject.id, sessionId: session.id };
+    await invoke("analysis:state", identity);
+    expect(await invoke("agentLog:export", identity)).toBe("canceled");
+    const destination = join(root, "agent-log.json");
+    host.pickJsonFile = async () => destination;
+    expect(await invoke("agentLog:export", identity)).toBe("saved");
+    expect(JSON.parse(await readFile(destination, "utf8"))).toEqual(expect.any(Array));
+    const chunks: string[] = [];
+    const sink = {
+      write: vi.fn(async (chunk: string) => { chunks.push(chunk); }),
+      publish: vi.fn(async () => {}),
+      finish: vi.fn(async (): Promise<"shared" | "canceled"> => "shared"),
+      abort: vi.fn(async () => {}),
+    };
+    host.beginLogShare = vi.fn(async () => sink);
+    host.pickJsonFile = vi.fn(async () => { throw new Error("Unexpected desktop picker"); });
+    expect(await invoke("agentLog:export", identity)).toBe("shared");
+    expect(JSON.parse(chunks.join(""))).toEqual(expect.any(Array));
+    expect(host.beginLogShare).toHaveBeenCalledWith("agent-log.json", peer);
+    expect(host.pickJsonFile).not.toHaveBeenCalled();
+    sink.finish.mockResolvedValueOnce("canceled");
+    expect(await invoke("agentLog:export", identity)).toBe("canceled");
+    expect(sink.abort).toHaveBeenCalledOnce();
+    sink.finish.mockRejectedValueOnce(new Error("Share unavailable"));
+    expect(await handlers.get("agentLog:export")!(identity as never, peer)).toMatchObject({ok: false});
+    expect(sink.abort).toHaveBeenCalledTimes(2);
   });
 });
 

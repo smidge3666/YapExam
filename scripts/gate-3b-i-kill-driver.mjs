@@ -26,17 +26,14 @@
 // itself. Run with Node 22+ supporting node:sqlite, on an isolated desktop with loopback only.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { access, mkdtemp, mkdir, writeFile, copyFile, readFile, readdir, readlink, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, mkdir, writeFile, copyFile, readFile, readdir, readlink } from "node:fs/promises";
 import { join } from "node:path";
-import { createServer as createNet } from "node:net";
 import { createServer as createHttp } from "node:http";
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
-import { connectTestPage, sessionDescriptors } from "./test-electron.mjs";
+import { clickEnabled, fixturePdfBytes, seedPdfSubject } from "./smoke/harness.mjs";
+import { connectTestPage, eventually, freePort, sessionDescriptors, withTestElectron } from "./test-electron.mjs";
 
 const mode = ["between-pages", "two-lane"].includes(process.argv[2]) ? process.argv[2] : "mid-call";
 const offlineLifecycle = process.argv.includes("--offline-lifecycle");
@@ -53,15 +50,6 @@ const pages = (() => {
 })();
 const PAGE_COUNT = 40;
 assert.ok(pages.length >= 2 && pages.every(p => Number.isInteger(p) && p >= 1 && p <= PAGE_COUNT), "select at least two valid pages per slot");
-
-const freePort = () =>
-  new Promise((resolve) => {
-    const s = createNet();
-    s.listen(0, "127.0.0.1", () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
-    });
-  });
 
 let received = 0, cancelled = 0;
 let withhold = false;
@@ -173,9 +161,7 @@ const modelPort = modelServer.address().port;
 const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
 const OTHER_SESSION = "d".repeat(32);
-const userData = await mkdtemp(join(tmpdir(), "spm-3bi-killdriver-"));
-await writeFile(join(userData, "workspace-version"), "3\n", { flag: "wx", mode: 0o600 });
-const liveApps = new Set();
+let userData, startElectron, stopElectron;
 const sessionFolder = (sessionId = SESSION) => join(userData, "subjects", SUBJECT, "sessions", sessionId);
 const pageKey = (slot, n) => `${slot === "question" ? "q" : "s"}:${String(n).padStart(2, "0")}`;
 const selectedKeys = pages.flatMap(n => [pageKey("question", n), pageKey("scheme", n)]).sort();
@@ -183,15 +169,7 @@ const firstKeys = [pageKey("question", pages[0]), pageKey("scheme", pages[0])];
 const secondKeys = [pageKey("question", pages[1]), pageKey("scheme", pages[1])];
 const sorted = keys => [...keys].sort();
 
-async function until(test, description, ms = 20_000) {
-  const deadline = performance.now() + ms;
-  do {
-    const value = await test();
-    if (value) return value;
-    await sleep(30);
-  } while (performance.now() < deadline);
-  throw new Error(`Timed out waiting for ${description}`);
-}
+const until = (test, description, timeout = 20_000) => eventually(test, description, timeout);
 
 // Read the latest durable revision of every page in the run, independently of the runner's
 // asynchronous projection or endpoint response counters. The read-only handle closes on every poll.
@@ -250,50 +228,21 @@ const releaseBitmap = app => app.evaluate(`window.driverBitmap?.release()`);
 
 async function killApp(app) {
   app.close();
-  if (app.child.exitCode === null && app.child.signalCode === null) {
-    const exited = once(app.child, "close");
-    if (process.platform === "linux") process.kill(-app.child.pid, "SIGKILL");
-    else app.child.kill("SIGKILL");
-    assert.deepEqual(await exited, [null, "SIGKILL"]);
-  }
-  liveApps.delete(app);
+  assert.deepEqual(await stopElectron(app.child), { code: null, signal: "SIGKILL" });
 }
 
 async function seed() {
-  const dir = join(userData, "subjects", SUBJECT, "sessions", SESSION);
-  await mkdir(dir, { recursive: true });
-  // A page-distinct PDF, generated here rather than copied from `fixtures/`.
-  //
-  // `fixtures/40-text.pdf` differs between pages only in its TEXT, and the analysis rasteriser
-  // renders without font data, so every page produced byte-identical bitmaps. That made a
-  // per-page audit impossible: the wire genuinely carried nothing that distinguished page 1
-  // from page 4, which is a property of the fixture, not of the product. Each page here carries
-  // a distinct filled rectangle, so the bitmap itself identifies the page.
-  // The two slots get DIFFERENT documents. If they shared one, a question page and a scheme
-  // page would carry the same bytes and the per-page audit could not tell them apart, which
-  // would show up as a false "already-done page re-sent".
-  await writeFile(join(dir, "question.pdf"), buildDistinctPdf(PAGE_COUNT, 0));
-  await writeFile(join(dir, "scheme.pdf"), buildDistinctPdf(PAGE_COUNT, 7));
-  await writeFile(
-    join(userData, "subjects", SUBJECT, "subject.json"),
-    JSON.stringify({ version: 1, id: SUBJECT, name: "Kill driver", createdAt: new Date().toISOString(), settings: { schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 1 }),
-  );
-  // Hash the REAL bytes: a fake digest would make the resulting analysis permanently stale,
-  // which is a seeding artefact rather than a product behaviour.
-  const hashOf = async (name) => createHash("sha256").update(await readFile(join(dir, name))).digest("hex");
-  await writeFile(
-    join(dir, "session.json"),
-    JSON.stringify({ version: 1, id: SESSION, subjectId: SUBJECT, name: offlineLifecycle ? "Gate 5 lifecycle" : "Kill driver", createdAt: new Date().toISOString(), questionPdf: { fileName: "question.pdf", bytes: 1, sha256: await hashOf("question.pdf") }, schemePdf: { fileName: "scheme.pdf", bytes: 1, sha256: await hashOf("scheme.pdf") }, pairing: "unknown", pairingNote: null, ...(offlineLifecycle ? { pageRanges: { question: "2-3", scheme: "2" } } : twoLaneDeparture ? { pageRanges: { question: pageRange, scheme: pageRange } } : {}) }),
-  );
-  if (offlineLifecycle || twoLaneDeparture) {
-    const other = join(dir, "..", OTHER_SESSION);
-    await mkdir(other, { recursive: true });
-    for (const slot of ["question", "scheme"]) await writeFile(join(other, `${slot}.pdf`), await readFile(join(dir, `${slot}.pdf`)));
-    const data = JSON.parse(await readFile(join(dir, "session.json"), "utf8"));
-    await writeFile(join(other, "session.json"), JSON.stringify({ ...data, id: OTHER_SESSION, name: "Switch target" }));
-    if (offlineLifecycle) return; // Assert the real app starts with no provider first.
-  }
-
+  // Offset the vector shapes on each page and slot so their raster digests
+  // remain distinct even when the analysis renderer has no fonts.
+  const fixture = {
+    question: buildDistinctPdf(PAGE_COUNT, 0),
+    scheme: buildDistinctPdf(PAGE_COUNT, 7),
+    pageRanges: offlineLifecycle ? { question: "2-3", scheme: "2" }
+      : twoLaneDeparture ? { question: pageRange, scheme: pageRange } : undefined,
+  };
+  const sessions = [{ ...fixture, id: SESSION, name: offlineLifecycle ? "Gate 5 lifecycle" : "Kill driver" }];
+  if (offlineLifecycle || twoLaneDeparture) sessions.push({ ...fixture, id: OTHER_SESSION, name: "Switch target" });
+  await seedPdfSubject(userData, SUBJECT, "Kill driver", sessions);
 }
 
 /**
@@ -329,18 +278,7 @@ function buildDistinctPdf(pageCount, seed = 0) {
   }
   objects.push(...pageObjects, ...contentObjects);
 
-  const header = "%PDF-1.7\n";
-  let body = "";
-  const offsets = [];
-  for (const [index, object] of objects.entries()) {
-    offsets.push(Buffer.byteLength(header + body, "latin1"));
-    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
-  }
-  const xrefOffset = Buffer.byteLength(header + body, "latin1");
-  let tail = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const offset of offsets) tail += `${String(offset).padStart(10, "0")} 00000 n \n`;
-  tail += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  return Buffer.from(header + body + tail, "latin1");
+  return fixturePdfBytes(objects, "%PDF-1.7\n");
 }
 
 async function configure(app) {
@@ -357,25 +295,11 @@ async function configure(app) {
 
 async function launch() {
   const cdpPort = await freePort();
-  const chromiumTemp = join(userData, "chromium-tmp");
-  await mkdir(chromiumTemp, { recursive: true });
-  const child = spawn("node_modules/electron/dist/electron", ["out/main/index.mjs", ...(process.env.YAPEXAM_TEST_HEADLESS === "1" ? ["--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1920,1080"] : []), `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userData}`, "--password-store=basic"], {
-    env: { ...process.env, NODE_ENV: "production", TMPDIR: chromiumTemp, TMP: chromiumTemp, TEMP: chromiumTemp },
-    detached: process.platform === "linux",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  child.stdout.on("data", () => {});
-  child.stderr.on("data", () => {});
-  const tracked = { child, close: () => {} };
-  liveApps.add(tracked);
-
+  const child = startElectron(cdpPort, "ignore", undefined, ["--password-store=basic"]);
   const page = await connectTestPage(cdpPort, child);
-  const { send, evaluate } = page;
-  await send("Runtime.enable");
-  await sleep(1500);
-  const workers = async () => (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).filter((target) => target.type === "worker").length;
-  Object.assign(tracked, { evaluate, send, workers, close: page.close });
-  return tracked;
+  await page.send("Runtime.enable");
+  await until(() => page.evaluate("Boolean(window.harness && document.querySelector('.session-entry'))"), "seeded sessions");
+  return { ...page, child, workers: async () => (await page.workers()).length };
 }
 
 const stateExpr = `window.harness["analysis:state"]({ subjectId: "${SUBJECT}", sessionId: "${SESSION}" })`;
@@ -393,21 +317,8 @@ async function checkOfflineLifecycle(app) {
     assert.equal(result?.ok, true, `${channel}: ${result?.error?.message ?? "no result"}`);
     return result.value;
   };
-  const until = async (test, name, ms = 15_000) => {
-    const timeout = performance.now() + ms;
-    do {
-      const value = await test();
-      if (value) return value;
-      await sleep(30);
-    } while (performance.now() < timeout);
-    throw new Error(`Timed out waiting for ${name}`);
-  };
-  const click = (selector, label) => app.evaluate(`(() => {
-    const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(b => !b.disabled && b.textContent.trim() === ${JSON.stringify(label)});
-    if (!button) return false;
-    button.click();
-    return true;
-  })()`);
+  const until = (test, name, timeout = 15_000) => eventually(test, name, timeout);
+  const click = (selector, label) => clickEnabled(app.evaluate, selector, label);
   // Session-entry text includes date/subject; scope by the seeded title instead.
   const openSession = (title = "Gate 5 lifecycle") => app.evaluate(`(() => {
     const entry = [...document.querySelectorAll('.session-entry')].find(b => b.querySelector('.session-entry-name')?.textContent === ${JSON.stringify(title)});
@@ -743,11 +654,7 @@ async function checkTwoLaneDeparture() {
   await configure(app);
   await app.send("Page.reload");
   await until(() => app.evaluate("!!document.querySelector('.sidebar-footer')").catch(() => false), "reloaded settings");
-  const click = (selector, label) => app.evaluate(`(() => {
-    const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(b => !b.disabled && b.textContent.trim() === ${JSON.stringify(label)});
-    if (!button) return false;
-    button.click(); return true;
-  })()`);
+  const click = (selector, label) => clickEnabled(app.evaluate, selector, label);
   const open = name => app.evaluate(`(() => {
     const entry = [...document.querySelectorAll('.session-entry')].find(b => b.querySelector('.session-entry-name')?.textContent === ${JSON.stringify(name)});
     if (!entry) return false;
@@ -920,20 +827,23 @@ async function checkTwoLaneDeparture() {
   await killApp(app);
 }
 
-let lifecycleApp;
 try {
-  await seed();
-  if (offlineLifecycle) {
-    lifecycleApp = await launch();
-    await checkOfflineLifecycle(lifecycleApp);
-  } else if (twoLaneDeparture) {
-    await checkTwoLaneDeparture();
-  } else {
-    await checkCrash();
-  }
+  await withTestElectron("yap-analysis-recovery-", async (profile, start, stop) => {
+    userData = profile;
+    startElectron = start;
+    stopElectron = stop;
+    await seed();
+    if (offlineLifecycle) {
+      const app = await launch();
+      try { await checkOfflineLifecycle(app); }
+      finally { await killApp(app); }
+    } else if (twoLaneDeparture) {
+      await checkTwoLaneDeparture();
+    } else {
+      await checkCrash();
+    }
+  });
 } finally {
-  for (const app of liveApps) await killApp(app);
   modelServer.closeAllConnections();
   await new Promise(resolve => modelServer.close(resolve));
-  await rm(userData, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
 }

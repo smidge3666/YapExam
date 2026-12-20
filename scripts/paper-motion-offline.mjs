@@ -1,37 +1,18 @@
 // Built Electron regression for the shared animated paper panels. Synthetic PDFs;
 // disposable profile and blocked external requests. Run after npm run build.
 import assert from "node:assert/strict";
-import { mkdir, copyFile, writeFile, readFile, stat } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { writeFile, readFile } from "node:fs/promises";
+import { seedPdfSubject } from "./smoke/harness.mjs";
 import { dirname, join } from "node:path";
 import { connectTestPage, eventually, freePort, openSessionByName, withTestElectron } from "./test-electron.mjs";
 
 await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
   const subjectId = "a".repeat(32), sessionId = "b".repeat(32);
-  const subject = join(profile, "subjects", subjectId);
-  const dir = join(subject, "sessions", sessionId);
   const source = "fixtures/40-text.pdf";
-  await mkdir(dir, { recursive: true });
-  const bytes = (await stat(source)).size;
-  const sha256 = createHash("sha256").update(await readFile(source)).digest("hex");
-  for (const slot of ["question", "scheme"]) await copyFile(source, join(dir, slot + ".pdf"));
-  await writeFile(join(subject, "subject.json"), JSON.stringify({
-    version: 1, id: subjectId, name: "Motion subject", createdAt: new Date().toISOString(),
-    settings: { schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: 2,
-  }));
-  await writeFile(join(dir, "session.json"), JSON.stringify({
-    version: 1, id: sessionId, subjectId, name: "Motion paper", createdAt: new Date().toISOString(),
-    questionPdf: { fileName: "question.pdf", bytes, sha256 },
-    schemePdf: { fileName: "scheme.pdf", bytes, sha256 }, pairing: "unknown", pairingNote: null,
-  }));
-  const singleId = "c".repeat(32);
-  const single = join(subject, "sessions", singleId);
-  await mkdir(single, { recursive: true });
-  await copyFile(source, join(single, "question.pdf"));
-  await writeFile(join(single, "session.json"), JSON.stringify({
-    version: 1, id: singleId, subjectId, name: "No scheme", createdAt: new Date().toISOString(),
-    questionPdf: { fileName: "question.pdf", bytes, sha256 }, schemePdf: null, pairing: "unknown", pairingNote: null,
-  }));
+  await seedPdfSubject(profile, subjectId, "Motion subject", [
+    { id: sessionId, name: "Motion paper", question: source, scheme: source },
+    { id: "c".repeat(32), name: "No scheme", question: source },
+  ]);
   const entry = join(dirname(profile), "offline-main.mjs");
   const blocked = join(dirname(profile), "blocked");
   await writeFile(blocked, "");
