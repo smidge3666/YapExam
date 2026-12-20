@@ -2539,13 +2539,13 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
       if (!matchesHoldShortcut(event, voiceShortcut)) return;
       if (context.handwriting.enabled && event.key === "Control" && voiceShortcut.key === "Control") return;
       consumeHoldKeyDown(event, consumedVoiceKeys.current);
-      if (event.repeat || heldVoice.current || sessionVoice.isStreaming || answerPanel.current?.draftWorkPending()) return;
+      if (event.repeat || heldVoice.current || sessionVoice.isStreaming || !answerPanel.current?.canStartOrb() || answerPanel.current.draftWorkPending()) return;
       const held = { code: event.code, shortcut: voiceShortcut };
       heldVoice.current = held;
       const current = () => {
         const context = voiceContext.current;
         return heldVoice.current === held && !context.readOnly && !context.leaving && !voiceBlocked() &&
-          !answerPanel.current?.draftWorkPending() ? context.address : null;
+          answerPanel.current?.canStartOrb() && !answerPanel.current.draftWorkPending() ? context.address : null;
       };
       void prepareHeldUnit(current, async address => {
         const ready = drafts.peek(address) && !drafts.hasPendingFor(address) ||
@@ -2553,7 +2553,11 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         // Ordinary navigation may be flushing this same outgoing draft. Let
         // it commit its latest target before prepareHeldUnit rechecks selection.
         const navigation = answerPanel.current?.whenNavigationSettled();
-        return !!ready && (!navigation || await navigation);
+        if (!ready || (navigation && !await navigation)) return false;
+        // A hold that began on a ready unit can follow a completed navigation.
+        // Wait for the new panel's saved answer before checking its grade lock.
+        if (voiceContext.current.address !== address) await answerPanel.current?.whenAnswerLoaded();
+        return true;
       }, address => {
         void sessionVoice.startStreaming(address, "hold", freshUnits.current.has(address.unitId));
       }).catch(() => { if (heldVoice.current === held) heldVoice.current = null; });
@@ -2801,7 +2805,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         if (unitId === selectedUnit || !nextUnit) return;
         const select = () => {
           const stopVoice = nextUnit.structureReview || nextUnit.choice || grading.state?.rows.some(row =>
-            row.unitId === unitId && row.state === "committed" && row.grade);
+            row.unitId === unitId && row.state === "committed" && !!row.grade && row.inputBasis !== "handwriting" && row.inputBasis !== "choice");
           if (stopVoice) heldVoice.current = null;
           if (sessionVoice?.isStreaming) {
             handwriting.finishGesture();

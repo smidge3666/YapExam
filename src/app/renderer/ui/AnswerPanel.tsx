@@ -34,7 +34,7 @@ export function compactAnswerPlaceholder(unit: Pick<GradableUnit, "printedUnitId
   return maximum === null || maximum === undefined ? id : `${id} (${maximum}M)`;
 }
 
-export type PanelHandle = { insertDraftText: PluginContext["paper"]["insertDraftText"]; choose(choice: Choice | null): boolean; canChoose(): boolean; requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
+export type PanelHandle = { insertDraftText: PluginContext["paper"]["insertDraftText"]; choose(choice: Choice | null): boolean; canChoose(): boolean; requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; whenAnswerLoaded(): Promise<void> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -673,6 +673,16 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const savedText = saved && hasSavedText && saved.inputBasis !== "choice" && !voiceFresh && draftLoaded ? saved.text : "";
   const editorText = draft?.text ?? savedText;
   const textGrade = savedTextGrade(grading.state?.rows, unit, saved);
+  const textGradeRef = useRef(textGrade);
+  useLayoutEffect(() => { textGradeRef.current = textGrade; }, [textGrade]);
+  const answerReady = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    if (loaded || answerReadFailed) {
+      answerReady.current?.();
+      answerReady.current = null;
+    }
+  }, [loaded, answerReadFailed]);
+  useLayoutEffect(() => () => answerReady.current?.(), []);
   const appendBase = hasText ? draft!.text : hasSavedText ? saved!.text : "";
   const requestDiscard = useCallback((after: () => void) => {
     if (lock.current || discard || pendingNavRef.current || inkAttempt.current?.phase === "saving") return;
@@ -832,6 +842,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     choose, canChoose,
     requestDiscard, requestNavigate, cancelReading,
     whenNavigationSettled: () => pendingNavRef.current?.settled,
+    whenAnswerLoaded: () => loaded || answerReadFailed ? undefined : new Promise<void>(resolve => {
+      answerReady.current?.();
+      answerReady.current = resolve;
+    }),
     savingInk: () => inkAttempt.current?.phase === "saving",
     draftWorkPending: () => capturePhase.current !== "idle" || lock.current || !!discard || !!pendingNavRef.current ||
       (!!inkAttempt.current && inkAttempt.current.phase !== "grading"),
@@ -841,13 +855,13 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     resetOrb,
   }));
   const startToggle = async () => {
-    if (!sessionVoice || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current) return;
+    if (!sessionVoice || textGradeRef.current || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current) return;
     if (active) {
       await sessionVoice.stopStreaming("commit", "release");
       return;
     }
     if (drafts && !await drafts.flush(address)) return;
-    if (!live.current || lock.current || pendingNavRef.current || sessionVoice.isStreaming) return;
+    if (!live.current || textGradeRef.current || lock.current || pendingNavRef.current || sessionVoice.isStreaming) return;
     setRetry(undefined);
     await sessionVoice.startStreaming(address, "toggle", voiceFresh);
   };
@@ -1137,7 +1151,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           {!isMobile() && <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
             data-warm={voice?.sessionState === "warm" ? "true" : undefined}
             title={voice?.sessionState === "warm" ? t.warmReady + " · " + t.holdTooltip(shortcutLabel) : t.holdTooltip(shortcutLabel)} aria-label={recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
-            aria-pressed={recording} disabled={!sessionVoice || !loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || navigationPending}
+            aria-pressed={recording} disabled={!sessionVoice || !!textGrade || !loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || navigationPending}
             onClick={event => {
               if (!event.nativeEvent.isTrusted) return;
               void startToggle();

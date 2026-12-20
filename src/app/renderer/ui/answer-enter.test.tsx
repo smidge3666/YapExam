@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import type { StitchedRubric, StoredGrade } from "@shared/analysis.js";
+import { SessionVoiceController } from "../voice/session-voice.js";
+import { AnswerDrafts } from "./answer-drafts.js";
+import { GradedAnswer } from "./GradedAnswer.js";
+import { WindowChrome } from "./WindowChrome.js";
+import { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { emptyUnit } from "@shared/gradable-unit.js";
-import { AnswerPanel, type GradingView } from "./AnswerPanel.js";
+import { AnswerPanel, type PanelHandle, type GradingView } from "./AnswerPanel.js";
 import { focusAnswerOnEnter } from "./QuestionPaper.js";
 
 const address = { subjectId: "subject", sessionId: "session", runId: "run", unitId: "1(a)" };
@@ -149,4 +154,102 @@ it("shows saved wording without a draft, locks only the graded revision and rest
   expect(host.querySelector(".graded-answer")?.textContent).toContain("unavailable");
   await render();
   expect(host.querySelector("textarea")?.value).toBe("my new draft");
+});
+
+const grade: StoredGrade = {
+  gradingInputDigest: "test", committedAt: 1, route: { providerId: null, model: null, thinking: null },
+  schemeMaxMarks: 2, awardedMarks: 1, finalMarks: 1, confidence: null, items: [],
+};
+
+it("leaves overlapping and zero-value evidence plain, highlights partial credit and toggles a complete scheme", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(document.body.appendChild(host));
+  const text = "light energy transfer produces heat";
+  const items = ["light energy", "energy transfer", "produces", "heat"].map((answerQuote, i) => ({
+    id: String(i), scope: null, answerQuote, reason: "Explanation " + i,
+    availableMarks: [1, 1, 0, 2][i]!, awardedMarks: i === 3 ? 1 : 0,
+  }));
+  const rubric: StitchedRubric = {
+    contractVersion: 3, unitId: unit.unitId, schemeText: "**Accept** thermal energy", fragments: [],
+    completeness: "complete", marks: { status: "resolved", maximum: 2, source: "scheme",
+      schemeMaximum: 2, questionMaximum: null, childrenMaximum: null },
+  };
+  await act(async () => root.render(<GradedAnswer unit={{ ...unit, rubric }} grade={{ ...grade, items }}
+    text={text} close={vi.fn()} />));
+  expect(host.querySelector(".graded-text")?.textContent).toBe(text);
+  expect(host.querySelectorAll("mark")).toHaveLength(1);
+  expect(host.querySelector('mark[data-grade="partial"]')?.textContent).toBe("heat");
+  for (const item of items) expect(host.textContent).toContain(item.reason);
+  const toggle = host.querySelector<HTMLButtonElement>(".scheme-toggle")!;
+  await act(async () => toggle.click());
+  expect(host.querySelector(".scheme-markdown")?.textContent).toBe("Accept thermal energy");
+  expect(host.querySelector(".graded-text")).toBeNull();
+  await act(async () => toggle.click());
+  expect(host.querySelector(".graded-text")?.textContent).toBe(text);
+});
+
+it("blocks voice during the saved answer read and if grading finishes during the toggle flush", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let finishRead!: () => void;
+  const pendingRead = new Promise<void>(resolve => { finishRead = resolve; });
+  vi.stubGlobal("harness", {
+    "answer:get": async () => {
+      await pendingRead;
+      return { ok: true, value: { answer: { revision: 2, finalText: "saved" } } };
+    },
+  });
+  const drafts = new AnswerDrafts(window.harness);
+  vi.spyOn(drafts, "peek").mockReturnValue({ revision: 0, structureRevision: "test", text: "", ink: [] });
+  let finishFlush!: (ready: boolean) => void;
+  const flush = vi.spyOn(drafts, "flush").mockImplementation(() => new Promise(resolve => { finishFlush = resolve; }));
+  const voice = new SessionVoiceController(address, window.harness);
+  const start = vi.spyOn(voice, "startStreaming");
+  const panel = createRef<PanelHandle>();
+  // jsdom clicks are always untrusted. Supply a trusted event to the delegated
+  // click listener so the test exercises the same admission path as a mouse.
+  const container = document.createElement("div");
+  const listeners = vi.spyOn(container, "addEventListener");
+  root = createRoot(document.body.appendChild(host).appendChild(container));
+  const click = listeners.mock.calls.find(([name, , capture]) => name === "click" && !capture)![1] as EventListener;
+  const render = (committed: boolean) => act(async () => {
+    const view: GradingView = { ...grading, enabled: true, state: { running: false, rows: committed ? [{
+      unitId: unit.unitId, revision: 2, state: "committed", code: null, grade,
+    }] : [] } };
+    root.render(<AnswerPanel ref={panel} address={address} unit={unit} hasFormatter={false} visionBlocksNormalize={false}
+      policyLanguage={null} policyKey="" close={vi.fn()} grading={view} sessionVoice={voice} drafts={drafts} />);
+  });
+  await render(true);
+  const mic = host.querySelector<HTMLButtonElement>(".hold-to-talk")!;
+  expect(mic.disabled).toBe(true);
+  expect(panel.current?.canStartOrb()).toBe(false);
+  await act(async () => finishRead());
+  expect(panel.current?.canStartOrb()).toBe(false);
+  expect(host.querySelector(".hold-to-talk")).toBeNull();
+  await render(false);
+  expect(panel.current?.canStartOrb()).toBe(true);
+  const target = host.querySelector<HTMLButtonElement>(".hold-to-talk")!;
+  await act(async () => click({ type: "click", target, isTrusted: true, button: 0 } as unknown as MouseEvent));
+  expect(flush).toHaveBeenCalledTimes(1);
+  await render(true);
+  await act(async () => finishFlush(true));
+  expect(panel.current?.canStartOrb()).toBe(false);
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("keeps full screen on handled Escape and open overlays, then exits on plain Escape", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const toggle = vi.fn(async () => ({ ok: true, value: { fullScreen: true } }));
+  vi.stubGlobal("harness", { "window:toggleFullScreen": toggle });
+  root = createRoot(document.body.appendChild(host));
+  await act(async () => root.render(<WindowChrome collapsed={false} onToggleSidebar={vi.fn()} />));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Toggle full screen"]')!.click());
+  host.addEventListener("keydown", event => event.preventDefault(), { once: true });
+  expect(await enter(host, { key: "Escape" })).toBe(true);
+  const menu = host.appendChild(document.createElement("div"));
+  menu.setAttribute("role", "menu");
+  await enter(host, { key: "Escape" });
+  expect(toggle).toHaveBeenCalledTimes(1);
+  menu.remove();
+  await enter(host, { key: "Escape" });
+  expect(toggle).toHaveBeenCalledTimes(2);
 });

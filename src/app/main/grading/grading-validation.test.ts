@@ -12,14 +12,16 @@ describe("contract 3 flat grading", () => {
   });
   const p = (u = flatUnit()) => prepareGrade(u, answer("normalized equivalent"), schema);
   it("anchors only bounded unique exact quotes without changing awards", () => {
-    const quoted = (answerQuote: string) => ({ ...flatReply(), items: [{ ...item("P1"), answerQuote }] });
+    const quoted = (answerQuote: unknown) => ({ ...flatReply(), items: [{ ...item("P1"), answerQuote }] });
     expect(validateGrade(p(), quoted("equivalent")).items[0]?.answerQuote).toBe("equivalent");
-    for (const quote of ["invented", "e"]) {
+    for (const quote of [undefined, null, "", "   ", "invented", "e"]) {
       const grade = validateGrade(p(), quoted(quote));
       expect(grade.items[0]?.answerQuote).toBeUndefined();
       expect(grade.finalMarks).toBe(1);
     }
-    expect(() => validateGrade(p(), quoted("x".repeat(501)))).toThrow(E.GRADE_RESPONSE);
+    for (const invalid of [123, false, {}, "x".repeat(501)]) {
+      expect(() => validateGrade(p(), quoted(invalid))).toThrow(E.GRADE_RESPONSE);
+    }
   });
   it("accepts equivalent reasoning and candidate points exceeding cap with net awards", () => {
     expect(validateGrade(p(), flatReply([item("P1"), item("P2", 0)]))).toMatchObject({ finalMarks: 1, awardedMarks: 1, schemeMaxMarks: 1 });

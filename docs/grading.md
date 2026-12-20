@@ -70,7 +70,7 @@ Both routes use one tool-free structured grade response. The payload identifies 
 
 ## v3 response and host checks
 
-A response is either graded with flat items and totalAward/confidence, or needs_review with a reason. Each graded item contains id, nullable scope, availableMarks, awardedMarks and reason. A text item may include an optional `answerQuote` of 1–500 characters. The host retains only unique exact matches in the submitted text. Quotes never affect marks. The composer highlights non-overlapping quotes by full, partial or zero credit. Absent, ambiguous and overlapping evidence leaves the wording uncolored and the reasons visible, including for older grades. The host validates:
+A response is either graded with flat items and totalAward/confidence, or needs_review with a reason. Each graded item contains id, nullable scope, availableMarks, awardedMarks and reason. A text item may include an optional `answerQuote` of 1–500 characters. Omitted, null and blank quotes are treated as absent. The host retains only unique exact matches in the submitted text. Quotes never affect marks. The composer highlights non-overlapping quotes by full, partial or zero credit. Absent, ambiguous and overlapping evidence leaves the wording uncolored and the reasons visible, including for older grades. The host validates:
 
 - Correct shape, unique nonempty IDs and valid nullable scopes (empty/unknown non-null scopes are invalid).
 - Whole nonnegative marks, each award bounded by availability, exact sum of awards equal to totalAward, and total/known child caps.

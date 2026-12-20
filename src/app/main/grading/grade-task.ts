@@ -600,6 +600,7 @@ export class GradeService {
     for (const unit of paper.units) {
       const answer = (await this.#h.snapshot(AnswerDoc, answerKey(unit), ctx))?.current;
       if (!answer?.answered) continue;
+      const current = { unitId: unit.unitId, revision: answer.revision, inputBasis: answer.inputBasis };
       const generation = (await this.#h.snapshot(GradeClearDoc, clearKey({ runId, unitId: unit.unitId, answerRevision: answer.revision }), ctx))?.generation ?? 0;
       try {
         const candidate = await this.#candidate(paper, unit, answer);
@@ -611,15 +612,15 @@ export class GradeService {
           else if (state === "admitted") state = "ungraded";
         }
         if (!paper.schemaCurrent && !grade) {
-          rows.push({ unitId: unit.unitId, revision: answer.revision, state: "ungraded", grade: null, code: E.GRADE_SCHEMA });
+          rows.push({ ...current, state: "ungraded", grade: null, code: E.GRADE_SCHEMA });
         } else {
-          rows.push({ unitId: unit.unitId, revision: answer.revision, state, grade,
+          rows.push({ ...current, state, grade,
             code: state === "uncertain" ? cell?.code ?? E.GRADE_INTERRUPTED : cell?.code ?? null,
             ...(cell?.code === E.GRADE_REVIEW && cell.reviewReason ? { reviewReason: cell.reviewReason } : {}) });
         }
       } catch (error) {
         const code = failure(error);
-        rows.push({ unitId: unit.unitId, revision: answer.revision, state: "ungraded", grade: null, code: paper.schemaCurrent ? code : E.GRADE_SCHEMA,
+        rows.push({ ...current, state: "ungraded", grade: null, code: paper.schemaCurrent ? code : E.GRADE_SCHEMA,
           ...(paper.schemaCurrent && error instanceof GradeFault && error.reviewReason ? { reviewReason: error.reviewReason } : {}) });
       }
     }

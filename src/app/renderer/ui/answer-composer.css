@@ -153,6 +153,7 @@
 }
 .answer-island-panel .answer-editor textarea:focus-visible { outline: none; }
 .answer-island-panel .answer-editor:has(textarea:focus-visible),
+.answer-island-panel .graded-answer:focus-visible,
 .answer-island-panel summary:focus-visible,
 .answer-island-panel .composer-icon:focus-visible {
   outline: 2px solid var(--accent);

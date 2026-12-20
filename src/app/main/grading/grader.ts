@@ -130,7 +130,9 @@ export function validateGrade(prepared: Prepared, value: unknown): GradeEvidence
     const availableMarks = amount(row.availableMarks, "item_marks");
     const awardedMarks = amount(row.awardedMarks, "item_marks");
     responseCheck(awardedMarks <= availableMarks, "item_marks");
-    const quote = row.answerQuote === undefined ? undefined : boundedText(row.answerQuote, 500, "item_shape");
+    const rawQuote = row.answerQuote;
+    const quote = rawQuote == null || (typeof rawQuote === "string" && !rawQuote.trim())
+      ? undefined : boundedText(rawQuote, 500, "item_shape");
     // An ambiguous or invented quote cannot anchor a highlight or affect the award.
     const anchored = quote && !prepared.handwriting && prepared.text.includes(quote) &&
       prepared.text.indexOf(quote) === prepared.text.lastIndexOf(quote);
