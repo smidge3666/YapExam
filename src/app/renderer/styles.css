@@ -533,7 +533,7 @@ dialog.modal.provider-form[open] { display: flex; flex-direction: column; overfl
 .session-tab-panel .grading-controls{border-radius:9px;padding:8px 6px}
 .session-tab-panel .grading-controls .answer-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .session-tab-panel .grading-controls .answer-actions button{grid-column:1/-1;width:100%;margin:0}
-.pdf-composer-island{pointer-events:auto;flex:1 1 0;min-width:0;max-width:640px;max-height:calc(100vh - 140px);overflow:auto;border-radius:24px;box-shadow:0 16px 42px #000a,0 2px 8px #0006;scrollbar-width:thin}
+.pdf-composer-island{pointer-events:auto;flex:1 1 0;min-width:0;max-width:640px;max-height:calc(100vh - 140px);overflow:auto;border-radius:28px;box-shadow:0 16px 42px #000a,0 2px 8px #0006;scrollbar-width:thin}
 .pdf-composer-island .answer-panel{max-height:min(42vh,320px);overflow:auto}
 .question-pane .pdf-page-stack{padding-bottom:max(24px,var(--composer-clearance,24px),var(--choice-orb-clearance,0px))}
 .agent-log-dock{margin-top:auto;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-size:12px;flex-shrink:0;min-width:0}
