@@ -506,6 +506,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     inkAttempt.current = null;
   }, [address]);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const advanceRef = useRef(onAdvance);
+  useLayoutEffect(() => { advanceRef.current = onAdvance; }, [onAdvance]);
   const [loaded, setLoaded] = useState(false);
   const [answerReadFailed, setAnswerReadFailed] = useState(false);
   const readRevision = useRef(0);
@@ -1098,7 +1100,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           event.preventDefault();
           if (sendDisabled || event.repeat) return;
           void run("send").then(sent => {
-            if (sent && advance && live.current) onAdvance?.();
+            if (sent && advance && live.current) advanceRef.current?.();
           });
         }} /></label>
           {(hasText || hasSavedText && !voiceFresh || pipelineBusy || recording) && drafts && <button type="button" className="composer-icon answer-reset"

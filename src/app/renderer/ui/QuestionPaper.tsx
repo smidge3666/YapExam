@@ -28,7 +28,7 @@ import { structuredGradingNeedsReview } from "./mark-display.js";
 import { SidebarIcon } from "./WindowChrome.js";
 import { ArrowDownIcon, ArrowUpIcon } from "./icons.js";
 import { bindMobilePanelSwipe } from "./mobile-panel-swipe.js";
-import { isMobileDrawer, isMobileAppActive } from "../mobile-lifecycle.js";
+import { isMobile, isMobileDrawer, isMobileAppActive } from "../mobile-lifecycle.js";
 
 /** Persisted scheme-panel width; user preference, not session data. */
 const emptySubscribe = () => () => {};
@@ -40,6 +40,17 @@ const QUESTION_VISIBLE_EDGE = 120;
 
 function storedSchemeWidth(): number {
   return readStoredNumber(SCHEME_WIDTH_KEY, SCHEME_DEFAULT_WIDTH, SCHEME_MIN_WIDTH, 4000);
+}
+
+export function focusAnswerOnEnter(event: KeyboardEvent, composer: HTMLElement | null): boolean {
+  if (event.key !== "Enter" || isMobile() || event.isComposing || event.repeat ||
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+  if (event.target !== document.body && !(event.target instanceof Element && event.target.matches(".question-pane .pdf-scroll"))) return false;
+  const editor = composer?.querySelector<HTMLTextAreaElement>(".answer-editor textarea:not([readonly])");
+  if (!editor) return false;
+  event.preventDefault();
+  editor.focus({ preventScroll: true });
+  return true;
 }
 
 /** Bind one pointer drag; the caller cancels it when unmounting. */
@@ -366,16 +377,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     const keydown = (event: KeyboardEvent) => {
       const host = hostRef.current;
       if (!event.isTrusted || !host || drawingShortcutBlocked(event, host)) return;
-      if (!mobile && event.key === "Enter" && !event.isComposing && !event.repeat &&
-          !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
-          (event.target === document.body || event.target instanceof Element && event.target.matches(".question-pane .pdf-scroll"))) {
-        const editor = composerRef.current?.querySelector<HTMLTextAreaElement>(".answer-editor textarea:not([readonly])");
-        if (editor) {
-          event.preventDefault();
-          editor.focus({ preventScroll: true });
-          return;
-        }
-      }
+      if (focusAnswerOnEnter(event, composerRef.current)) return;
       const action = consumeQuestionShortcut(event, questionShortcuts);
       if (!action) return;
       const target = action === "previous" ? previous : next;
@@ -383,7 +385,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [navigationEnabled, previous, next, questionShortcuts, overlay?.onSelect, mobile]);
+  }, [navigationEnabled, previous, next, questionShortcuts, overlay?.onSelect]);
   useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); coverDrawing?.setPenPreferences(penPreferences); }, [handwriting, coverDrawing, penPreferences]);
   const panelOpen = activePanel === "controls" || schemeOpen;
   const panelToggle = useRef<HTMLButtonElement>(null);
