@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { loadPiCatalog } from "./pi-catalog.js";
 import { join } from "node:path";
 import type { RoleRoutingTable } from "@shared/types.js";
 import { E } from "@shared/errors.js";
@@ -6,6 +7,16 @@ import { appPaths } from "./paths.js";
 import { createFormatterCaller, createRoleChatCaller, type DispatchNative, type RoleChatDeps } from "./voice/formatter-caller.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 import { NativeTransportFault } from "./pi-native-transport.js";
+
+describe("static Pi chat catalog", () => {
+  it("projects only safe fields, including distinct upstream entries with shared IDs", async () => {
+    const rows = await loadPiCatalog();
+    expect(rows.length).toBeGreaterThan(100);
+    const duplicate = rows.find(row => rows.some(other => other.id === row.id && other.provider !== row.provider));
+    expect(duplicate).toBeDefined();
+    for (const row of rows) expect(Object.keys(row).sort()).toEqual(["contextLength", "id", "inputModalities", "name", "provider", "source", "thinkingLevels"]);
+  });
+});
 
 const id = "native-connection";
 const model = { id: "listed-model", contextLength: 128_000, maxOutputTokens: 4096, inputModalities: ["text", "image"], metadataSource: "pi" as const, thinkingLevels: ["off", "low"] as const };
