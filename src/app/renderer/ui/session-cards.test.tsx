@@ -2,7 +2,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionSummary, Subject } from "@shared/types.js";
 import { RecentSessions } from "./App.js";
-import { readFileSync } from "node:fs";
 import { SubjectSessionCards } from "./SubjectSessionCards.js";
 
 const subject = { id: "subject", name: "Biology" } as Subject;
@@ -57,6 +56,7 @@ describe("Home recent paper and new session", () => {
   });
 });
 
+// Geometry and action sizes are exercised by scripts/subject-session-cards-offline.mjs.
 describe("subject session cards", () => {
   const rows = [
     { id: "one", subjectId: "subject", name: "Long name of the question paper", createdAt: "2026-12-10" },
@@ -91,14 +91,5 @@ describe("subject session cards", () => {
       expect(html).toContain("subject-new-session-card home-new-session-box");
       expect(html).not.toContain("empty-block");
     }
-  });
-  it("keeps the preview square, title on one line, and mobile actions touch sized", () => {
-    const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
-    const mobile = readFileSync(new URL("./mobile.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.subject-session-preview \{[^}]*aspect-ratio:1;/);
-    expect(css).toMatch(/\.subject-session-title \{[^}]*text-overflow:ellipsis; white-space:nowrap;/);
-    expect(css).toMatch(/\.subject-session-grid \{[^}]*auto-fill,minmax\(min\(100%, 160px\),1fr\)/);
-    expect(mobile).toMatch(/\.subject-session-grid \{[^}]*auto-fill,minmax\(min\(100%, 124px\),1fr\)/);
-    expect(mobile).toMatch(/\.subject-session-options button \{[^}]*min-height:44px/);
   });
 });

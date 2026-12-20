@@ -1,5 +1,4 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { ApiCompatibleProviderSummary, DiscoveredModel } from "@shared/types.js";
 import { ProviderForm } from "./App.js";
@@ -21,6 +20,7 @@ const render = (editing?: ApiCompatibleProviderSummary) => renderToStaticMarkup(
     onClose={vi.fn()} onDeleted={vi.fn(async () => {})} onSaved={vi.fn(async () => {})} />,
 );
 
+// scripts/custom-provider-layout-offline.mjs measures actual scroll and keyboard bounds.
 describe("custom provider dialog layout", () => {
   it("keeps the action footer outside the scrolling body even with a long catalogue", () => {
     const html = render(provider);
@@ -46,14 +46,4 @@ describe("custom provider dialog layout", () => {
     expect(html).not.toContain("Delete provider");
   });
 
-  it("keeps mobile-only provider scroll bounds and the footer outside the scroll area", () => {
-    const css = readFileSync(new URL("./mobile.css", import.meta.url), "utf8");
-    const rule = (selector: string) => css.split(`:root[data-mobile="true"] ${selector} {`)[1]?.split("}")[0] ?? "";
-    expect(rule("dialog.modal.provider-modal")).toContain("overflow: hidden");
-    expect(rule("dialog.modal.provider-modal")).toContain("var(--mobile-keyboard-inset)");
-    expect(rule(".provider-modal > .modal-header")).toContain("flex: none");
-    expect(rule(".provider-modal > .panel-body")).toMatch(/min-height: 0;[\s\S]*overflow-y: auto;/);
-    expect(rule(".provider-form > .modal-actions")).toMatch(/position: sticky;[\s\S]*bottom: 0;[\s\S]*flex: none;/);
-    expect(rule(".provider-modal .provider-model-list")).toMatch(/max-height: min\(32dvh, 260px\);[\s\S]*overflow-y: auto;[\s\S]*overscroll-behavior-y: contain;/);
-  });
 });

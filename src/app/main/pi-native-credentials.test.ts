@@ -15,13 +15,26 @@ beforeEach(() => vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("Off
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Native credentials and catalog", () => {
-  it("inventories all 43 factories and projects every enabled catalog without resolving credentials", async () => {
+  it("inventories the audited factories and projects every enabled catalog without resolving credentials", async () => {
     const f = await fixture(), rows = await f.service.inventory();
-    expect(rows).toHaveLength(43);
-    expect(new Set(rows.map(row => row.id)).size).toBe(43);
-    expect(rows.filter(row => row.available)).toHaveLength(37);
-    expect(rows.filter(row => row.oauthAvailable)).toHaveLength(9);
-    expect(rows.filter(row => row.apiKeyAvailable)).toHaveLength(36);
+    // Pin the reviewed access policy by identity. Equal-size substitutions also require review.
+    const ids = (key: boolean, oauth: boolean) => rows
+      .filter(row => row.apiKeyAvailable === key && row.oauthAvailable === oauth)
+      .map(row => row.id).sort();
+    expect(rows.every(row => row.available === (row.apiKeyAvailable || row.oauthAvailable))).toBe(true);
+    expect({
+      disabled: ids(false, false), keyOnly: ids(true, false), oauthOnly: ids(false, true), both: ids(true, true),
+    }).toEqual({
+      disabled: ["amazon-bedrock", "azure", "cloudflare-ai-gateway", "cloudflare-workers-ai", "google-vertex", "typesafe"],
+      keyOnly: [
+        "ant-ling", "baseten", "cerebras", "deepseek", "fireworks", "google", "groq", "huggingface", "minimax",
+        "minimax-cn", "mistral", "moonshotai", "moonshotai-cn", "nvidia", "opencode", "opencode-go", "qwen-token-plan",
+        "qwen-token-plan-cn", "qwen-token-plan-individual", "qwen-token-plan-individual-cn", "together", "vercel-ai-gateway",
+        "xiaomi", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn", "xiaomi-token-plan-sgp", "zai", "zai-coding-cn",
+      ],
+      oauthOnly: ["openai-codex"],
+      both: ["anthropic", "github-copilot", "kimi-coding", "meta", "openai", "openrouter", "radius", "xai"],
+    });
     expect(rows.find(row => row.id === "openai")).toMatchObject({ oauthLabel: "Sign in with ChatGPT", apiKeyLabel: "OpenAI API key", roles: ["formatter", "grader", "vision"] });
     expect(rows.find(row => row.id === "azure")?.reason).toContain("Custom Provider");
     expect(auditNativeFactory({ ...openrouterProvider(), id: "future-provider" }).available).toBe(false);
@@ -162,7 +175,7 @@ describe("Native credentials and catalog", () => {
     await writeFile(piNativeDeviceIdFile(paths), corrupt, { mode: 0o600 });
     const fetcher = vi.fn<typeof fetch>(async () => responsesSse());
     const service = new PiNativeService(paths, storage, fetcher);
-    await expect(service.inventory()).resolves.toHaveLength(43);
+    await expect(service.inventory()).resolves.toHaveLength(providers.length);
     expect(service.list()).toEqual([expect.objectContaining({ id, connectionState: "connected" })]);
     const prompt = vi.fn(async () => { throw new Error("Unexpected OAuth prompt"); });
     const notify = vi.fn();

@@ -245,7 +245,7 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
         const add = document.querySelector(".subject-new-session-card").getBoundingClientRect();
         const preview = cards.map(e => e.querySelector('.subject-session-preview').getBoundingClientRect());
         const images = cards.map(e => e.querySelector('img').getBoundingClientRect());
-        return { addSquare: Math.abs(add.width-add.height)<2 && add.left>=0 && add.right<=innerWidth, sideBySide: Math.abs(r[0].top-r[1].top)<2, fits: r.every(x => x.left>=0 && x.right<=innerWidth), square: preview.every(x => Math.abs(x.width-x.height)<2), unclipped: images.every((x,i) => x.width<=preview[i].width+1 && x.height<=preview[i].height+1), truncated: long.scrollWidth>long.clientWidth && getComputedStyle(long).textOverflow==='ellipsis', hitbox: cards.every(e=>e.querySelector('.subject-session-menu-toggle').getBoundingClientRect().width>=44) };
+        return { addSquare: Math.abs(add.width-add.height)<2 && add.left>=0 && add.right<=innerWidth, sideBySide: Math.abs(r[0].top-r[1].top)<2, fits: r.every(x => x.width>=124 && x.left>=0 && x.right<=innerWidth), square: preview.every(x => Math.abs(x.width-x.height)<2), unclipped: images.every((x,i) => x.width<=preview[i].width+1 && x.height<=preview[i].height+1), truncated: getComputedStyle(long).whiteSpace==="nowrap" && long.scrollWidth>long.clientWidth && getComputedStyle(long).textOverflow==='ellipsis', hitbox: cards.every(e=>e.querySelector('.subject-session-menu-toggle').getBoundingClientRect().width>=44) };
       })()`);
       assert.deepEqual(layout, { addSquare: true, sideBySide: true, fits: true, square: true, unclipped: true, truncated: true, hitbox: true }, JSON.stringify({ width, layout }));
     }
@@ -254,6 +254,9 @@ await withTestElectron("yapexam-subject-cards-", async (profile, launch) => {
 
     const menu = name => `button[aria-label=${JSON.stringify("Session actions for " + name)}]`;
     await click(menu(title));
+    await poll("document.querySelectorAll('.subject-session-options button').length === 2", "session actions");
+    assert.ok(await ev(`[...document.querySelectorAll('.subject-session-options button')].every(button =>
+      button.offsetHeight >= 44 && button.offsetWidth >= 44)`), "mobile Rename and Delete touch targets");
     await click(`button[aria-label=${JSON.stringify("Rename " + title)}]`);
     await fill(".modal input", "Renamed paper");
     await button(".modal", "Save");

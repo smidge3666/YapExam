@@ -1,11 +1,31 @@
 // Emulated touch input against the mobile paper layout using loopback speech and a fake Chromium mic.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
 import { eventually, withTestElectron } from "./test-electron.mjs";
-import { configureSpeech, invoke, pageHelpers, seedVoicePaper, sleep, voiceFixturePdf, withSpeechPage } from "./smoke/harness.mjs";
+import { configureSpeech, invoke, pageHelpers, seedVoicePaper, sleep, voiceFixturePdf, startFakeSpeech, withPage } from "./smoke/harness.mjs";
 
-await withTestElectron("yapexam-orb-", (profile, launch) =>
-  withSpeechPage(profile, launch, async (page, speech, errors) => {
+await withTestElectron("yapexam-orb-", async (profile, launch) => {
+  const { entry, stats: speech, close } = await startFakeSpeech(profile);
+  try {
+    // Observe only the synthetic destination and freshness bit at main's IPC boundary.
+    const cuts = join(profile, "switches.jsonl");
+    const main = await readFile(entry, "utf8");
+    await writeFile(entry, `import { ipcMain } from "electron";
+      import { appendFileSync } from "node:fs";
+      const register = ipcMain.handle.bind(ipcMain);
+      ipcMain.handle = (channel, handler) => register(channel, channel === "voice:holdCut"
+        ? (event, request) => {
+            if (request.reason === "switch") appendFileSync(${JSON.stringify(cuts)},
+              JSON.stringify([request.nextUnitId, request.nextFresh]) + "\\n");
+            return handler(event, request);
+          }
+        : handler);
+      ${main}`);
+    await withPage(launch, (page, errors) => exerciseOrb(page, errors, speech, cuts), { entry });
+  } finally { await close(); }
+
+  async function exerciseOrb(page, errors, speech, cuts) {
     const { evaluate, send, poll, openPaper, watchTracks, dispatchKey, space } = pageHelpers(page);
     const subject = await invoke(evaluate, "subject:create", { name: "Orb", settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] } });
     const first = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "orb-test", unitId: "1(a)" };
@@ -175,8 +195,26 @@ await withTestElectron("yapexam-orb-", (profile, launch) =>
     await evaluate("window.dispatchEvent(new Event('blur'))");
     await state("warm");
     console.log("PASS focused orb toggles dictation with Enter and Space and stops on blur");
+    // Clear the first draft, then switch into it from the unreset second question.
+    const reset = await begin();
+    await touch("touchMove", { x: reset.x - 118, y: reset.y });
+    await poll("document.querySelector('.floating-audio-orb').dataset.armed === 'true'", "reset armed");
+    await touch("touchEnd");
+    await state("warm");
+    await poll("!!document.querySelector('.audio-orb-undo button')", "first answer reset");
+    await evaluate("document.querySelectorAll('.pdf-overlay-box')[1].click()");
+    await selected(second.unitId);
+    const start = await begin();
+    await touch("touchMove", { ...start, y: start.y + 60 });
+    await selected(first.unitId);
+    await touch("touchEnd");
+    await state("warm");
+    const switches = (await readFile(cuts, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(switches, [[second.unitId, false], [first.unitId, false], [first.unitId, true]]);
+    console.log("PASS only the reset destination starts fresh after an orb switch");
     assert.equal(speech.takes, 1);
     assert.equal(await evaluate("window.__fakeAudioTracks.length"), 1);
     assert.deepEqual(errors, []);
     console.log("PASS cancel, reset, Undo, blur, PDF and drawer isolation on a single mic and connection");
-  }));
+  }
+});

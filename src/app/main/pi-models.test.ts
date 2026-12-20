@@ -1,3 +1,4 @@
+import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 import { describe, expect, it, vi } from "vitest";
 import { loadPiCatalog } from "./pi-catalog.js";
 import { join } from "node:path";
@@ -11,7 +12,9 @@ import { NativeTransportFault } from "./pi-native-transport.js";
 describe("static Pi chat catalog", () => {
   it("projects only safe fields, including distinct upstream entries with shared IDs", async () => {
     const rows = await loadPiCatalog();
-    expect(rows.length).toBeGreaterThan(100);
+    const catalog = getBuiltinProviders().flatMap(provider => getBuiltinModels(provider));
+    const identity = ({ provider, id }: { provider: string; id: string }) => JSON.stringify([provider, id]);
+    expect(rows.map(identity).sort()).toEqual(catalog.map(identity).sort());
     const duplicate = rows.find(row => rows.some(other => other.id === row.id && other.provider !== row.provider));
     expect(duplicate).toBeDefined();
     for (const row of rows) expect(Object.keys(row).sort()).toEqual(["contextLength", "id", "inputModalities", "name", "provider", "source", "thinkingLevels"]);

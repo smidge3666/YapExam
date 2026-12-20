@@ -4,6 +4,14 @@ import { visionPage, visionReply } from "../test-support/vision-page.js";
 import { parseVisionPage } from "./page-validation.js";
 
 const prompt = readFileSync(new URL("../../../../resources/agents/vision.md", import.meta.url), "utf8");
+// The v3 examples list enum alternatives. Select one legal value before validation.
+function example(slot: "question" | "scheme") {
+  const examples = prompt.split("`").filter(code => code.includes('"pageKind"')).map(code => JSON.parse(code));
+  const page = examples.find(item => item.pageKind?.split(/\s*\|\s*/).includes(slot));
+  expect(page.pageKind.split(/\s*\|\s*/)).toContain("cover_or_blank");
+  page.pageKind = slot;
+  return page;
+}
 const figureTag = '<figure id="fig_1"/>';
 
 function sharedPage() {
@@ -91,12 +99,22 @@ describe("benchmark extraction contracts", () => {
 });
 
 describe("Vision prompt / figure validation contract", () => {
-  it("documents shared links, non-shared placement, and page-local IDs", () => {
-    expect(prompt).toContain("sharedAcrossUnits");
-    expect(prompt).toContain('Non-shared figures need `<figure id="..."/>`');
-    expect(prompt).toContain("every inline tag must match a page figure listed in `figureRefs`");
+  it("validates the bundled question example with a local non-shared figure and scoped marks", () => {
+    const page = example("question");
+    const unit = page.units[0];
+    expect(page).toHaveProperty("sectionQuestionCount");
+    // The template uses null for this optional field. Omit it when no section count is printed.
+    if (page.sectionQuestionCount === null) delete page.sectionQuestionCount;
+    expect(unit.stimulusOnly).toBe(false);
+    expect(unit.questionScope.requirement.split(/\s*\|\s*/).sort()).toEqual(["optional", "required", "unclear"]);
+    unit.questionScope.requirement = "required";
+    const figure = page.figures[0];
+    expect(figure.sharedAcrossUnits).toBe(false);
+    expect(unit.figureRefs).toContain(figure.id);
+    expect(parseVisionPage(JSON.stringify(page), "question")).toMatchObject({ ok: true });
+    unit.figureRefs = [];
+    expect(parseVisionPage(JSON.stringify(page), "question")).toEqual(placeholderError);
   });
-
   it("accepts a shared figure placed in 3(a) and linked without a duplicate tag in 3(c)", () => {
     const page = sharedPage();
     const result = validate(page);
@@ -180,17 +198,16 @@ describe("v3 scheme continuation total contract", () => {
   });
 
   it("accepts an empty scheme envelope without fabricating rows", () => {
-    expect(prompt).toContain("cover_or_blank");
     const blank = { pageKind: "cover_or_blank", sectionHeading: null, openUnitAtPageEnd: null, units: [], parentTotals: [], confidence: 0.95 };
     expect(parseVisionPage(JSON.stringify(blank), "scheme")).toMatchObject({ ok: true, value: { units: [], parentTotals: [] } });
     const structured = visionPage("scheme", { unitId: "4(b)", schemeText: "A [1]" });
     expect(parseVisionPage(visionReply(structured), "scheme")).toMatchObject({ ok: true, value: { units: [{ schemeText: "A [1]" }] } });
   });
   it("documents only the six unit fields and page-level root totals", () => {
-    expect(prompt).not.toContain("trailingParentTotal");
-    for (const field of ["unitId", "isContinuation", "schemeMaxMarks", "schemeText", "box", "requiresVisualGrading", "parentTotals"]) {
-      expect(prompt).toContain(field);
-    }
+    const page = example("scheme");
+    expect(Object.keys(page.units[0]).sort()).toEqual(["box", "isContinuation", "requiresVisualGrading", "schemeMaxMarks", "schemeText", "unitId"]);
+    expect(page.parentTotals).toHaveLength(1);
+    expect(parseVisionPage(JSON.stringify(page), "scheme")).toMatchObject({ ok: true, value: { parentTotals: page.parentTotals } });
   });
   it.each([["6(b)", "6", 3, 9], ["10(b)", "10", 2, 20]] as const)("accepts continued %s with separate root total", (unitId, root, maximum, total) => {
     const prior = visionPage("scheme", { unitId });

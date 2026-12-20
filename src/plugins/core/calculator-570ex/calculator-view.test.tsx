@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import type { PluginContext } from "@shared/plugin-sdk.js";
 import calculator from "./index.js";
@@ -24,9 +24,14 @@ function fixture() {
 }
 describe("570EX keypad", () => {
   it("uses the neutral calculator badge", () => {
-    const source = readFileSync(new URL("./ui/calculator-view.ts", import.meta.url), "utf8");
-    expect(source).toMatch(/badge.append.*YAPEXAM.*570EX.*SCIENTIFIC/);
-    expect(source).not.toMatch(/casio|classwiz|fx-570ex/i);
+    const { calc, api } = fixture();
+    const host = document.createElement("div");
+    const dispose = mountCalculator(calc)(host, api);
+    try {
+      expect(Array.from(host.querySelectorAll(".ex-badge > *"), node => node.textContent))
+        .toEqual(["YAPEXAM", "570EX", "SCIENTIFIC"]);
+      expect(host.textContent).not.toMatch(/casio|classwiz|fx-570ex/i);
+    } finally { dispose?.(); }
   });
   it("retains keyboard focus only for mounted Copy and History actions", () => {
     const button = (parent: string) => ({ closest: (selector: string) => selector === parent }) as unknown as Element;
@@ -297,22 +302,14 @@ it.each(["Calculate", "Spreadsheet"])("guards %s input while History is open", m
 it("renders History alongside the current mode screen until recall", () => {
   const { calc, press, api } = fixture();
   press("4","=","MENU","4");
-  const appended: string[] = [];
-  const createElement = () => ({
-    dataset: {}, classList: { add() {}, toggle() {}, contains: () => false },
-    append(...nodes: HTMLElement[]) { for (const node of nodes) appended.push(node.className); },
-    replaceChildren() {}, setAttribute() {}, querySelector: () => null, remove() {},
-  });
-  vi.stubGlobal("document", { createElement });
+  const host = document.createElement("div");
+  const dispose = mountCalculator(calc)(host, api);
   try {
-    const dispose = mountCalculator(calc)(createElement() as unknown as HTMLElement, api);
-    appended.length = 0;
     press("History");
-    expect(appended).toContain("ex-history");
-    expect(appended).toContain("ex-mode-screen ex-choices");
+    expect(host.querySelector(".ex-history")).not.toBeNull();
+    expect(host.querySelector(".ex-mode-screen.ex-choices")).not.toBeNull();
     calc.recall(calc.history[0]!.tree);
     expect(calc.mode).toBe("Calculate");
     expect(calc.text).toBe("4");
-    dispose?.();
-  } finally { vi.unstubAllGlobals(); }
+  } finally { dispose?.(); }
 });
