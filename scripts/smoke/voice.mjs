@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withSpeechPage, pageHelpers, seedVoicePaper, voiceFixturePdf, invoke, canary, configureSpeech, sleep } from "./harness.mjs";
+import { withSpeechPage, pageHelpers, seedVoicePaper, voiceFixturePdf, invoke, canary, configureSpeech, eventually, sleep } from "./harness.mjs";
 async function exercise(userData, launch, stop, check) {
   await withSpeechPage(userData, launch, async (page, speech, runtimeErrors) => {
     const { evaluate, send, poll, watchTracks, space, openPaper, openAnswer, startHeld,
@@ -112,9 +112,9 @@ async function exercise(userData, launch, stop, check) {
     await poll(`document.querySelector(".answer-panel")?.textContent.includes("Listening")`, "fake mic and worklet ready");
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32, autoRepeat: true });
     const videoDenied = await evaluate(`navigator.mediaDevices.getUserMedia({video:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false;}, e=>e.name==="NotAllowedError")`);
-    check("built app denies video even while an audio capture lease is eligible", videoDenied);
+    check("built app denies video even during a microphone hold", videoDenied);
     const beforeCut = speech.finalizes;
-    await sleep(240);
+    await eventually(() => speech.frameSizes.length > 1, "worklet PCM reached loopback before release");
     await space("keyUp");
     await waitRaw(appended).catch(async error => {
       const state = await evaluate(`({ status: document.querySelector('.answer-status')?.textContent,
