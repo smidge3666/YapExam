@@ -1,3 +1,5 @@
+import type { GradableUnit } from "@shared/gradable-unit.js";
+import { structuredGradingNeedsReview } from "./mark-display.js";
 import type { PageGeometry } from "../pdf/controller.js";
 import { admitsInk, type OverlayBox } from "../pdf/overlay-evidence.js";
 import { HandwritingController, inkColor, insideBox, type InkPoint, type InkStroke } from "./handwriting.js";
@@ -9,19 +11,118 @@ import { TouchInkGuard } from "./touch-ink.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-type Selection = { selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> };
+export type Selection = {
+  selectedUnitId: string | null;
+  boxes: ReadonlyMap<number, readonly OverlayBox[]>;
+  units?: readonly GradableUnit[];
+  answeredUnitIds?: ReadonlySet<string>;
+};
 
-function drawTarget({ boxes, selectedUnitId }: Selection, page: number, point: InkPoint) {
-  const hits = boxes.get(page)?.filter(box => !box.reviewRegion && insideBox(point, box.box));
-  if (!hits?.length) return;
-  if (selectedUnitId && hits.some(box => box.unitId === selectedUnitId)) return selectedUnitId;
-  const direct = hits.find(box => box.unitId);
-  if (direct) return direct.unitId;
+function resolveStrokeRegion(points: readonly InkPoint[], { width, height }: Pick<PageGeometry, "width" | "height">,
+  boxes: readonly OverlayBox[], preferredUnitId?: string, manual = false) {
+  const start = points[0];
+  if (!start) return;
+  const hits = boxes.filter(box => insideBox(start, box.box));
+  if (hits.length) {
+    // Manual capture retains its original requested-unit precedence, including linked stimuli.
+    if (manual && preferredUnitId) return hits.find(box => admitsInk(box, preferredUnitId)) ?? hits[0];
+    return hits.find(box => box.unitId === preferredUnitId && !box.reviewRegion)
+      ?? hits.find(box => box.unitId && !box.reviewRegion) ?? hits[0];
+  }
+  let region: OverlayBox | undefined;
+  let left = start.x, right = start.x, top = start.y, bottom = start.y;
+  for (const point of points) {
+    left = Math.min(left, point.x); right = Math.max(right, point.x);
+    top = Math.min(top, point.y); bottom = Math.max(bottom, point.y);
+  }
+  // Measure the gap between rectangles in page units so a long tail cannot pull the center away.
+  let nearest = Infinity;
+  for (const candidate of boxes) {
+    const [bx, by, w, h] = candidate.box;
+    const dx = Math.max(0, bx - right, left - bx - w) * width;
+    const dy = Math.max(0, by - bottom, top - by - h) * height;
+    if (dx > .25 * width || dy > .12 * height) continue;
+    const distance = dx * dx + dy * dy;
+    if (distance < nearest) { nearest = distance; region = candidate; }
+  }
+  return region;
+}
 
-  const linked = hits.flatMap(box => box.stimulusUnitIds ?? []);
-  if (selectedUnitId && linked.includes(selectedUnitId)) return selectedUnitId;
-  if (linked.length < 2) return linked[0];
-  return questionTargets(boxes).find(target => linked.includes(target.unitId))?.unitId ?? linked[0];
+function project(stroke: InkStroke, region: OverlayBox, unitId: string): InkStroke {
+  const { pageNumber, width, height } = stroke.fragment;
+  return { ...stroke, fragment: { unitId, pageNumber, width, height, box: region.box,
+    ...(region.sourceId ? { sourceId: region.sourceId } : {}),
+    ...(region.isAnswerSpace ? { trimTrailing: !region.requiresVisualGrading } : {}) } };
+}
+
+function stimulusCandidates(boxes: Selection["boxes"], page: number, linked: readonly string[],
+  ordered: readonly string[], eligible: ReadonlyMap<string, GradableUnit>) {
+  const here = new Set(boxes.get(page)?.filter(box => !box.isAnswerSpace && !box.reviewRegion).map(box => box.unitId));
+  const ids = ordered.filter(id => linked.includes(id));
+  const local = ids.filter(id => here.has(id) && eligible.has(id));
+  const preferred = local.filter(id => eligible.get(id)?.answerSpaces?.length === 0);
+  return { ids, local, preferred };
+}
+
+export function drawTarget({ boxes, selectedUnitId, units, answeredUnitIds }: Selection, page: PageGeometry, point: InkPoint) {
+  const hit = resolveStrokeRegion([point], page, boxes.get(page.pageNumber) ?? [], selectedUnitId ?? undefined);
+  if (!hit || hit.reviewRegion) return;
+  if (hit.unitId) return hit.unitId;
+  const linked = insideBox(point, hit.box)
+    ? boxes.get(page.pageNumber)!.flatMap(box => !box.reviewRegion && insideBox(point, box.box) ? box.stimulusUnitIds ?? [] : [])
+    : hit.stimulusUnitIds ?? [];
+  const eligible = new Map(units?.filter(u => !u.choice && !u.structureReview && !answeredUnitIds?.has(u.unitId)).map(u => [u.unitId, u]));
+  const { ids, preferred } = stimulusCandidates(boxes, page.pageNumber, linked, questionTargets(boxes).map(t => t.unitId), eligible);
+  if (selectedUnitId && linked.includes(selectedUnitId) && (!preferred.length || preferred.includes(selectedUnitId))) return selectedUnitId;
+  return preferred[0] ?? ids[0] ?? linked[0];
+}
+
+function strokePathLength({ points, fragment }: InkStroke) {
+  let length = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!, b = points[i]!;
+    length += Math.hypot((b.x - a.x) * fragment.width, (b.y - a.y) * fragment.height);
+  }
+  return length;
+}
+
+export type DetectedPaperInk = { readonly unitId: string; readonly strokes: readonly InkStroke[] };
+
+export function detectPaperInkUnits({ units, paperStrokes, boxesByPage, answeredUnitIds, minStrokeLengthPt = 6 }: {
+  units: readonly GradableUnit[];
+  paperStrokes: readonly InkStroke[];
+  boxesByPage: Selection["boxes"];
+  answeredUnitIds: ReadonlySet<string>;
+  minStrokeLengthPt?: number;
+}): ReadonlyMap<string, readonly InkStroke[]> {
+  const eligible = new Map(units.filter(u => !u.choice && !structuredGradingNeedsReview(u) && !answeredUnitIds.has(u.unitId)).map(u => [u.unitId, u]));
+  const direct = new Map<string, InkStroke[]>();
+  const shared = new Map<OverlayBox, InkStroke[]>();
+  for (const stroke of paperStrokes) {
+    const page = stroke.fragment.pageNumber;
+    if (page < 1) continue;
+    const box = resolveStrokeRegion(stroke.points, stroke.fragment, boxesByPage.get(page) ?? []);
+    if (!box || box.isChoice || box.reviewRegion) continue;
+    if (box.stimulusUnitIds) {
+      const group = shared.get(box) ?? [];
+      group.push(stroke);
+      shared.set(box, group);
+    } else if (eligible.has(box.unitId)) {
+      const group = direct.get(box.unitId) ?? [];
+      group.push(project(stroke, box, box.unitId));
+      direct.set(box.unitId, group);
+    }
+  }
+  const meaningful = (group: InkStroke[]) => group.reduce((sum, stroke) => sum + strokePathLength(stroke), 0) >= minStrokeLengthPt;
+  const detected = new Map([...direct].filter(([, strokes]) => meaningful(strokes)));
+  const order = questionTargets(boxesByPage).map(t => t.unitId);
+  for (const [box, group] of shared) {
+    if (!meaningful(group)) continue;
+    const { ids, local, preferred } = stimulusCandidates(boxesByPage, group[0]!.fragment.pageNumber, box.stimulusUnitIds!, order, eligible);
+    const winners = preferred.length ? preferred : local.length ? local.slice(0, 1) : ids.filter(id => eligible.has(id)).slice(0, 1);
+    for (const id of winners) detected.set(id, [...detected.get(id) ?? [], ...group.map(stroke => project(stroke, box, id))]);
+  }
+  return detected;
 }
 
 /** Project whole strokes onto current evidence without changing the persisted paper layer. */
@@ -31,33 +132,13 @@ export function captureUnitStrokes(unitId: string, paperStrokes: readonly InkStr
     if (boxes.some(box => box.unitId === unitId && box.isChoice)) return [];
   }
   for (const stroke of paperStrokes) {
-    const { pageNumber, width, height } = stroke.fragment;
+    const { pageNumber } = stroke.fragment;
     const boxes = boxesByPage.get(pageNumber);
     const start = stroke.points[0];
     if (!start || !boxes?.length || pageNumber < 1) continue;
-    const hits = boxes.filter(box => insideBox(start, box.box));
-    let region = hits.find(box => admitsInk(box, unitId)) ?? hits[0];
-    if (!region) {
-      let left = start.x, right = start.x, top = start.y, bottom = start.y;
-      for (const point of stroke.points) {
-        left = Math.min(left, point.x); right = Math.max(right, point.x);
-        top = Math.min(top, point.y); bottom = Math.max(bottom, point.y);
-      }
-      // Measure the gap between rectangles in page units so a long tail cannot pull the center away.
-      let nearest = Infinity;
-      for (const candidate of boxes) {
-        const [bx, by, w, h] = candidate.box;
-        const dx = Math.max(0, bx - right, left - bx - w) * width;
-        const dy = Math.max(0, by - bottom, top - by - h) * height;
-        if (dx > .25 * width || dy > .12 * height) continue;
-        const distance = dx * dx + dy * dy;
-        if (distance < nearest) { nearest = distance; region = candidate; }
-      }
-    }
+    const region = resolveStrokeRegion(stroke.points, stroke.fragment, boxes, unitId, true);
     if (!region || !admitsInk(region, unitId)) continue;
-    captured.push({ ...stroke, fragment: { unitId, pageNumber, width, height, box: region.box,
-      ...(region.sourceId ? { sourceId: region.sourceId } : {}),
-      ...(region.isAnswerSpace ? { trimTrailing: !region.requiresVisualGrading } : {}) } });
+    captured.push(project(stroke, region, unitId));
   }
   return captured;
 }
@@ -171,7 +252,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     if (!eraser) {
       // Selection also covers MCQs, whose ink is never eligible for submission.
       const current = selection();
-      const target = drawTarget(current, page.pageNumber, initial);
+      const target = drawTarget(current, page, initial);
       if (target && target !== current.selectedUnitId) {
         // Wait for finger-up so a pinch cannot switch questions.
         if (event.pointerType === "touch") active.touchTarget = target;

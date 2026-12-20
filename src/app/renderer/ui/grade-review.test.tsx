@@ -1,3 +1,6 @@
+import { AnswerDrafts } from "./answer-drafts.js";
+import { gradePaperInk } from "./grade-paper-ink.js";
+import { answerSheetFragment, HandwritingController } from "./handwriting.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -275,4 +278,67 @@ it.each([null, E.GRADE_REVIEW])("hides question progress without grading state (
   const html = renderToStaticMarkup(<GradingControls grading={grading} units={[emptyUnit("1")]} />);
   expect(html).not.toContain("grading-progress-bar");
   expect(html).not.toContain("grading-question-grid");
+});
+
+it("shows drawn tiles and progress, enables grading without saved answers and exposes preparation errors", () => {
+  const grading = { enabled: true, state: { running: false, rows: [] as GradeRow[] } } as GradingView;
+  const props = { grading, units: [emptyUnit("a")], detectedInkUnitIds: new Set(["a"]) };
+  const html = renderToStaticMarkup(<GradingControls {...props} />);
+  expect(html).toContain("0/1 answered · 1 drawn · 0 graded");
+  expect(html).toContain('data-grade="drawn" title="Drawn — will be saved when grading"');
+  expect(html).toMatch(/<button type="button" class="primary-button">Grade/);
+  expect(html).not.toContain("No saved answers");
+  const busy = renderToStaticMarkup(<GradingControls {...props} preparingInk={{ current: 1, total: 2 }} />);
+  expect(busy).toContain("Preparing drawn answers (1/2)");
+  expect(busy).toContain(">Stop</button>");
+  expect(renderToStaticMarkup(<GradingControls {...props} prepareError="Failed" />)).toContain('role="alert">Failed');
+});
+
+it.each(["success", "conflict", "fatal", "export", "abort"])("prepares paper ink before grading (%s)", async scenario => {
+  const capture: NonNullable<typeof hooks.current> = { layout: [], effects: [], writes: [] };
+  hooks.current = capture;
+  const run = { subjectId: "subject", sessionId: "session", runId: "run" };
+  const controller = new AbortController();
+  const start = vi.fn().mockResolvedValue({ ok: true, value: { running: false, rows: [] } });
+  const save = vi.fn().mockResolvedValue({ ok: true, value: { revision: 1, draftRevision: 4 } });
+  if (scenario === "fatal" || scenario === "conflict") save.mockResolvedValueOnce({ ok: false,
+    error: { code: scenario === "conflict" ? E.ANSWER_CONFLICT : E.ANSWER_STALE } });
+  const sheet = { fragment: answerSheetFragment("a"), points: [{ x: .2, y: .2 }] };
+  vi.stubGlobal("window", { harness: {
+    "answer:draftGet": async ({ unitId }: { unitId: string }) => ({ ok: true, value: {
+      revision: 3, structureRevision: "s", text: "preserve", ink: unitId === "a" ? [sheet] : [],
+    } }),
+    "handwriting:save": save, "grading:start": start,
+  } });
+  try {
+    const grading = useGrading(run);
+    capture.layout.forEach(effect => effect());
+    const handwriting = new HandwritingController();
+    const drafts = new AnswerDrafts(window.harness);
+    drafts.subscribeSync((id, value) => handwriting.syncDraft(id, value.ink));
+    const entries = ["a", "b"].map(unitId => ({ unitId, strokes: [{
+      ...sheet, fragment: { ...sheet.fragment, unitId, pageNumber: 1 },
+    }] }));
+    handwriting.registerBatchExporter(async (merged, emit) => {
+      expect(merged[0]?.strokes).toEqual([...entries[0]!.strokes, sheet]);
+      if (scenario === "export") throw new Error("export");
+      if (scenario === "abort") controller.abort();
+      for (const { unitId } of merged) await emit(unitId, new ArrayBuffer(1));
+    });
+    const task = gradePaperInk(entries, run, handwriting, drafts, controller.signal, vi.fn(), grading.run);
+    if (scenario === "success" || scenario === "conflict") {
+      await task;
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(save.mock.calls[0]![0]).toMatchObject({ unitId: "a", expectedRevision: 0, submittedDraftRevision: 3 });
+      expect(save.mock.calls[1]![0]).toMatchObject({ unitId: "b", expectedRevision: 0 });
+      expect(save.mock.calls[1]![0]).not.toHaveProperty("submittedDraftRevision");
+      expect(start).toHaveBeenCalledWith(run);
+      expect(save.mock.invocationCallOrder[1]).toBeLessThan(start.mock.invocationCallOrder[0]!);
+      expect(drafts.peek({ ...run, unitId: "a" })).toMatchObject({ text: "preserve", ink: scenario === "success" ? [] : [sheet] });
+    } else {
+      await expect(task).rejects.toThrow();
+      expect(start).not.toHaveBeenCalled();
+      expect(save).toHaveBeenCalledTimes(scenario === "fatal" ? 1 : 0);
+    }
+  } finally { hooks.current = null; vi.unstubAllGlobals(); }
 });

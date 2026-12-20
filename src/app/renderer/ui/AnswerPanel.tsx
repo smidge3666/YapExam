@@ -33,7 +33,7 @@ export function compactAnswerPlaceholder(unit: Pick<GradableUnit, "printedUnitId
   return maximum === null || maximum === undefined ? id : `${id} (${maximum}M)`;
 }
 
-export type PanelHandle = { insertDraftText: PluginContext["paper"]["insertDraftText"]; choose(choice: Choice | null): boolean; canChoose(): boolean; requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
+export type PanelHandle = { reloadSaved(): void; insertDraftText: PluginContext["paper"]["insertDraftText"]; choose(choice: Choice | null): boolean; canChoose(): boolean; requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -259,7 +259,8 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
   return code && Object.hasOwn(t.faults, code) ? t.faults[code as keyof typeof t.faults] : t.unavailable;
 }
 
-function GradingNavigator({ units, rows, selectedUnitId, onSelectUnit }: {
+function GradingNavigator({ detectedInkUnitIds, units, rows, selectedUnitId, onSelectUnit }: {
+  detectedInkUnitIds?: ReadonlySet<string>;
   units: readonly GradableUnit[];
   rows: readonly GradeRow[];
   selectedUnitId: string | null;
@@ -269,14 +270,16 @@ function GradingNavigator({ units, rows, selectedUnitId, onSelectUnit }: {
   const ms = language === "ms";
   const labels = APP_STRINGS[language]["overlay.mark"];
   const byUnit = new Map(rows.map(row => [row.unitId, row]));
-  const counts = { full: 0, partial: 0, zero: 0, answered: 0 };
+  const counts = { full: 0, partial: 0, zero: 0, answered: 0, drawn: 0 };
   const questions = units.filter(unit => !unit.structureReview).map(unit => {
     const row = byUnit.get(unit.unitId);
     const mark = row && savedMark(row, labels);
     const status = structuredGradingNeedsReview(unit) || mark?.kind === "unknownMax" ? "review"
-      : mark?.kind ?? (row ? "answered" : "unanswered");
-    if (row) counts[status === "review" || status === "unanswered" ? "answered" : status]++;
+      : mark?.kind ?? (row ? "answered" : !unit.choice && detectedInkUnitIds?.has(unit.unitId) ? "drawn" : "unanswered");
+    if (status === "drawn") counts.drawn++;
+    else if (row) counts[status === "review" || status === "unanswered" ? "answered" : status]++;
     const description = mark?.label ?? (status === "review" ? labels.review
+      : status === "drawn" ? GRADING_STRINGS[language].drawnTooltip
       : row ? (ms ? "Dijawab" : "Answered") : (ms ? "Belum dijawab" : "Unanswered"));
     const id = unit.printedUnitId ?? unit.unitId;
     return <button key={unit.unitId} type="button" data-grade={status} title={description}
@@ -286,7 +289,7 @@ function GradingNavigator({ units, rows, selectedUnitId, onSelectUnit }: {
   if (!questions.length) return null;
   const graded = counts.full + counts.partial + counts.zero;
   return <>
-    <span className="field-note">{graded + counts.answered}/{questions.length} {ms ? "dijawab" : "answered"} · {graded} {ms ? "dinilai" : "graded"}</span>
+    <span className="field-note">{graded + counts.answered}/{questions.length} {ms ? "dijawab" : "answered"} · {counts.drawn > 0 && GRADING_STRINGS[language].drawnCount(counts.drawn) + " · "}{graded} {ms ? "dinilai" : "graded"}</span>
     <div className="grading-progress-bar" aria-hidden="true">
       {Object.entries(counts).map(([status, count]) => <span key={status} data-grade={status} style={{ width: count / questions.length * 100 + "%" }} />)}
     </div>
@@ -294,7 +297,21 @@ function GradingNavigator({ units, rows, selectedUnitId, onSelectUnit }: {
   </>;
 }
 
-export function GradingControls({ onSelectUnit, grading, busy = false, units = [], selectedUnitId = null, runId = null, analysisPending }: { onSelectUnit?: (unitId: string) => void; analysisPending?: "notStarted" | "active"; grading: GradingView; busy?: boolean; units?: readonly GradableUnit[]; selectedUnitId?: string | null; runId?: string | null }) {
+export function GradingControls({ onSelectUnit, grading, busy = false, units = [], selectedUnitId = null, runId = null,
+  analysisPending, detectedInkUnitIds, preparingInk, onGradeAll, onCancelPrepare, prepareError }: {
+  onSelectUnit?: (unitId: string) => void;
+  analysisPending?: "notStarted" | "active";
+  grading: GradingView;
+  busy?: boolean;
+  units?: readonly GradableUnit[];
+  selectedUnitId?: string | null;
+  runId?: string | null;
+  detectedInkUnitIds?: ReadonlySet<string>;
+  preparingInk?: { current: number; total: number } | null;
+  onGradeAll?: () => void;
+  onCancelPrepare?: () => void;
+  prepareError?: string | null;
+}) {
   const t = GRADING_STRINGS[currentAppLanguage()];
   const [confirmation, setConfirmation] = useState<{ row: GradeRow; runId: string | null } | null>(null);
   const blocked = (id: string) => units.some(unit => unit.unitId === id && structuredGradingNeedsReview(unit));
@@ -308,7 +325,9 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
   const displayId = (id: string) => units.find(unit => unit.unitId === id)?.printedUnitId ?? id;
   const marked = rows.filter(row => row.state === "committed" && row.grade !== null).length;
   const retryable = rows.filter(row => row.state === "failed" || row.state === "uncertain");
-  const remaining = rows.some(row => !blocked(row.unitId) && row.code !== E.GRADE_UNCONFIRMED && (row.state !== "committed" || row.grade === null));
+  const drawn = units.some(u => detectedInkUnitIds?.has(u.unitId) && !u.choice && !structuredGradingNeedsReview(u) &&
+    !rows.some(row => row.unitId === u.unitId));
+  const remaining = drawn || rows.some(row => !blocked(row.unitId) && row.code !== E.GRADE_UNCONFIRMED && (row.state !== "committed" || row.grade === null));
   const mcqs = new Set(units.filter(u => u.choice).map(u => u.unitId));
   const answers = rows.filter(r => mcqs.has(r.unitId));
   const scores = answers.flatMap(r => r.state === "committed" && r.grade?.choiceResult ? [r.grade] : []);
@@ -324,11 +343,12 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
   return <div className="grading-controls" aria-label={t.panel}>
     <div className="answer-actions">
       <strong>{t.panel}</strong>
-      {grading.state && <span data-testid="grading-progress" role="status">{t.progress(marked, rows.length)}</span>}
-      {grading.clearing ? <button type="button" className="secondary-button" disabled>{t.clearing}</button>
+      {preparingInk ? <span role="status">{t.preparingInk(preparingInk.current, preparingInk.total)}</span> : grading.state && <span data-testid="grading-progress" role="status">{t.progress(marked, rows.length)}</span>}
+      {preparingInk ? <button type="button" className="secondary-button" onClick={onCancelPrepare}>{t.stop}</button>
+        : grading.clearing ? <button type="button" className="secondary-button" disabled>{t.clearing}</button>
         : grading.running ? <button type="button" className="secondary-button" onClick={() => void grading.stop()} disabled={grading.stopping}>{t.stop}</button>
         : <button type="button" className="primary-button" disabled={busy || !grading.state || !remaining}
-          onClick={() => void grading.run()}>{continued ? t.resume : t.start}</button>}
+          onClick={onGradeAll ?? (() => void grading.run())}>{continued ? t.resume : drawn ? HANDWRITING_STRINGS[currentAppLanguage()].grade : t.start}</button>}
     </div>
     {scores.length > 0 && <strong className="mcq-score" role="status">
       MCQ · {correct}/{mcqs.size} {ms ? "betul" : "correct"}
@@ -344,7 +364,7 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
       {practiceScores.length > 0 && <> · {ms ? "Pemarkahan latihan" : "Practice score"} {practiceScores.reduce((sum, g) => sum + g.finalMarks!, 0)}/{practiceScores.length}</>}
       {numeric.length > 0 && <> · {numeric.reduce((sum, g) => sum + g.award, 0)}/{numeric.reduce((sum, g) => sum + g.maximum, 0)} {ms ? "markah dinilai" : "graded marks"}</>}
     </p>}
-    {grading.state && <GradingNavigator units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />}
+    {grading.state && <GradingNavigator detectedInkUnitIds={detectedInkUnitIds} units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />}
     {selected && <div className="grading-clear" data-testid="grade-clear-selected">
       <span><strong>{t.unit(displayId(selected.unitId))}</strong> · {savedScore(selected.grade!, currentAppLanguage())}</span>
       <button type="button" className="secondary-button" disabled={busy || grading.running} onClick={() => setConfirmation({ row: selected, runId })}>{t.clear}</button>
@@ -366,11 +386,12 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
     </div></div>, document.body)}
     {grading.stopping && grading.running && <p className="field-note" role="status">{t.stopping}</p>}
     {!grading.state && !grading.error && <p className="field-note" role="status">{t.loading}</p>}
+    {prepareError && <p className="field-note" role="alert">{prepareError}</p>}
     {grading.error && <p className="field-note" role="alert">{gradeFault(grading.error, t)}</p>}
     {!grading.state && grading.error && !grading.running && <button type="button" className="secondary-button"
       onClick={grading.refresh}>{t.refresh}</button>}
-    {grading.state && rows.length === 0 && <p className="field-note">{t.noAnswers}</p>}
-    {rows.length > 0 && marked === rows.length && <p className="field-note">{t.complete}</p>}
+    {grading.state && rows.length === 0 && !drawn && !preparingInk && <p className="field-note">{t.noAnswers}</p>}
+    {!drawn && !preparingInk && rows.length > 0 && marked === rows.length && <p className="field-note">{t.complete}</p>}
     {rows.filter(row => row.state === "failed" || row.state === "uncertain" || row.state === "ungraded" && row.code).map(row => {
       const marks = units.find(unit => unit.unitId === row.unitId)?.marks;
       const needsReview = reviewCode(undefined, row);
@@ -812,6 +833,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     if (pipelineBusy || voice?.sessionState === "warm") void drafts?.flush(address);
   };
   useImperativeHandle(ref, () => ({
+    reloadSaved: load,
     insertDraftText: (text, mode) => insertDraft(text, {
       choice: !!unit.choice, review: !!unit.structureReview,
       voice: !!sessionVoice?.isStreaming || capturePhase.current !== "idle" || pipelineBusy,

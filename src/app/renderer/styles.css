@@ -1038,6 +1038,8 @@ button, summary, .settings-window label, .settings-help-label {
 .grading-controls [data-grade="full"] { --grade-color: var(--ok); }
 .grading-controls [data-grade="partial"] { --grade-color: var(--warning,#d0b070); }
 .grading-controls [data-grade="zero"] { --grade-color: var(--danger); }
+.grading-controls [data-grade="drawn"] { --grade-color: color-mix(in srgb, var(--accent) 55%, var(--ok)); }
+.grading-question-grid button[data-grade="drawn"] { border-style: dashed; }
 .grading-controls [data-grade="answered"] { --grade-color: var(--accent); }
 .grading-controls [data-grade="review"] { --grade-color: var(--warning,#d0b070); border-style: dashed; }
 .grading-progress-bar { display: flex; background: var(--line); height: 6px; border-radius: 6px; overflow: hidden; }
