@@ -9,8 +9,9 @@ export function focusZoom(pageWidth: number, widest: number, width: number, left
   const desired = fit * (span >= .8 ? 1 : (1 - 2 * margin / width) / span);
   const zoom = Math.min(C.zoomSteps.at(-1)!, Math.max(1, desired));
   // Retain the last scale only while both edges still have breathing room.
-  return previous && span < .8 && Math.abs(previous / zoom - 1) <= .05 &&
+  const stable = previous && span < .8 && Math.abs(previous / zoom - 1) <= .05 &&
     previous * span / fit <= 1 - margin / width ? previous : zoom;
+  return Math.round(stable * 100) / 100;
 }
 
 export type RegionFraming = {

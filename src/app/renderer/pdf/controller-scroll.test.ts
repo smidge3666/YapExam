@@ -61,8 +61,9 @@ async function openViewer(reduced = false) {
     clientWidth:600, clientHeight:600, scrollWidth:1200, scrollHeight:3200,
     scrollLeft:0, scrollTop:0, querySelector: () => stack,
   });
+  const onScale = vi.fn();
   viewer = new PdfViewerController({ querySelector: () => scroll } as unknown as HTMLDivElement, "test", {
-    onPages: vi.fn(), onScale: vi.fn(), onError: (_, message) => { throw new Error(message); },
+    onPages: vi.fn(), onScale, onError: (_, message) => { throw new Error(message); },
     onMetrics: vi.fn(), onCurrentPage: vi.fn(),
   });
   viewer.setZoom(2);
@@ -77,7 +78,7 @@ async function openViewer(reduced = false) {
     callback(ms);
   };
   const boxes = () => pages[0]!.querySelectorAll<HTMLElement>(".pdf-overlay-box");
-  return {scroll, frames, page, tick, boxes, resize};
+  return {scroll, frames, page, tick, boxes, resize, onScale};
 }
 
 const region = {left:.5, right:.75, bottom:.5, bottomOffset:100, overflow:"bottom"} as const;
@@ -162,6 +163,83 @@ it("pulses only on selection changes, never on same-unit redraws", async () => {
 });
 
 describe("Focus", () => {
+  it("retains framing when the browser clamps the right edge before resize measurement", async () => {
+    const {scroll, resize} = await openViewer();
+    viewer.scrollToPage(1, .5, 16, 0, {focus:true,left:.68,right:.98});
+    expect(scroll.scrollLeft).toBe(600);
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+    try {
+      scroll.clientWidth = 750;
+      scroll.scrollLeft = scroll.scrollWidth - scroll.clientWidth;
+      viewer.onScroll();
+      resize();
+      scroll.scrollWidth = 1500;
+      vi.advanceTimersByTime(150);
+      expect(scroll.scrollLeft).toBe(750);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["pan", "read", "wheel", "pointerdown", "touchstart"])("releases resize framing after %s until the next reveal", async action => {
+    const {scroll, resize, tick, frames} = await openViewer();
+    const manual = action === "pan" || action === "read";
+    const target = {focus:true, left:.68, right:.98};
+    viewer.scrollToPage(1, .5, 16, 100, target);
+    tick(manual ? 100 : 40);
+    if (manual) {
+      if (action === "pan") scroll.scrollLeft = 60;
+      else scroll.scrollTop += 200;
+      viewer.onScroll();
+    } else scroll.dispatchEvent(new Event(action));
+    expect(frames.size).toBe(0);
+    const {scrollLeft,scrollTop} = scroll;
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+    try {
+      scroll.clientHeight = 400;
+      resize();
+      vi.advanceTimersByTime(150);
+      expect([scroll.scrollLeft, scroll.scrollTop]).toEqual([scrollLeft,scrollTop]);
+      scroll.clientWidth = 450;
+      resize();
+      vi.advanceTimersByTime(150);
+      expect(scroll.scrollLeft).toBeCloseTo(scrollLeft * .75);
+      expect(scroll.scrollTop).toBe(scrollTop);
+      viewer.scrollToPage(1, .5, 16, 0, target);
+      expect(scroll.scrollLeft).toBeCloseTo(522);
+      expect(scroll.scrollTop).toBe(584);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("places a scale change directly at the target and measures once per width change", async () => {
+    const {scroll, resize, onScale, frames} = await openViewer();
+    const writes: number[] = [];
+    Object.defineProperty(scroll, "scrollLeft", {
+      get: () => writes.at(-1) ?? 0, set: (x:number) => writes.push(x),
+    });
+    const manualZoom = vi.spyOn(viewer, "setZoom");
+    const update = vi.spyOn(viewer, "onScroll");
+    onScale.mockClear();
+    viewer.scrollToPage(1, .5, 16, 100, {focus:true, left:.05, right:.55});
+    expect(manualZoom).not.toHaveBeenCalled();
+    expect(frames.size).toBe(0);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toBeCloseTo(31.2);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(onScale).toHaveBeenCalledExactlyOnceWith(1.84);
+    viewer.onScroll(); // A delayed native scroll event for our own write.
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+    try {
+      for (const [width,zoom] of [[1600,1.94],[360,1.8]] as const) {
+        onScale.mockClear();
+        update.mockClear();
+        scroll.clientWidth = width;
+        resize();
+        vi.advanceTimersByTime(150);
+        expect(onScale).toHaveBeenCalledExactlyOnceWith(width / 600 * zoom);
+        expect(update).toHaveBeenCalledTimes(1);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each([1, 1.25, 1.6, 2])("reframes on pane resize until a manual zoom of %s overrides it", async zoom => {
     const {scroll, page, resize} = await openViewer();
     vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});

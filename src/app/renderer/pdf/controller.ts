@@ -61,7 +61,7 @@ export interface ViewerMetrics {
   readonly warmFailedPages: number;
 }
 
-type FocusTarget = { height: number; page: number; top: number | undefined; offset: number; region: RegionFraming };
+type FocusTarget = { x: number; y: number; height: number; page: number; top: number | undefined; offset: number; region: RegionFraming };
 
 export interface ViewerCallbacks {
   readonly onPages: (pages: readonly PageGeometry[]) => void;
@@ -208,7 +208,7 @@ export class PdfViewerController {
   #document: PDFDocumentProxy | null = null;
   #generation = 0;
   #focus: FocusTarget | null = null;
-  #readingWidth = 0;
+  #freePan = false;
   #widest = 0;
   #zoom: number = C.defaultZoom;
   #scale: number = C.defaultZoom;
@@ -742,22 +742,25 @@ export class PdfViewerController {
     this.#resizeTimer = setTimeout(() => {
       this.#resizeTimer = null;
       const focus = this.#focus;
-      if (this.#scroll.clientWidth === this.#measuredWidth) {
+      const widthChanged = this.#scroll.clientWidth !== this.#measuredWidth;
+      if (focus && (widthChanged || focus.height !== this.#scroll.clientHeight)) {
+        this.#refocus(focus);
+        return;
+      }
+      if (!widthChanged) {
         // A height-only change needs no new raster or fit-width measurement.
-        if (focus && focus.height !== this.#scroll.clientHeight) this.#refocus(focus);
         this.#positionFeedback();
         this.#schedule();
         return;
       }
       this.#cancelScrollAnimation?.();
       const anchor = this.captureAnchor();
+      const pan = this.#scroll.scrollLeft / this.#scale;
       this.#invalidateRenders();
       this.#measure();
-      if (focus) this.#refocus(focus);
-      else {
-        this.#restoreAnchor(anchor);
-        this.#centerHorizontally();
-      }
+      this.#restoreAnchor(anchor);
+      if (this.#freePan) this.#scroll.scrollLeft = pan * this.#scale;
+      else this.#centerHorizontally();
       this.#positionFeedback();
       this.#refreshPriorities();
       this.#schedule();
@@ -771,7 +774,14 @@ export class PdfViewerController {
     });
   }
 
+  #releaseFocus(): void {
+    if (!this.#focus) return;
+    this.#focus = null;
+    this.#freePan = true;
+  }
+
   cancelReveal(): void {
+    this.#freePan = false;
     this.#focus = null;
     this.#cancelScrollAnimation?.();
   }
@@ -808,14 +818,16 @@ export class PdfViewerController {
     this.#schedule();
   }
 
-  /** Fit-to-width, multiplied by the discrete zoom step. */
-  #measure(): void {
-    this.#measuredWidth = this.#scroll.clientWidth;
+  #availableWidth(): number {
     const { paddingLeft, paddingRight } = getComputedStyle(this.#stack);
-    const width = Math.max(1, this.#measuredWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
+    return Math.max(1, this.#scroll.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
+  }
+
+  /** Fit-to-width, multiplied by the discrete zoom step. */
+  #measure(width = this.#availableWidth()): void {
+    this.#measuredWidth = this.#scroll.clientWidth;
     let widest = 0;
     for (const record of this.#pages.values()) widest = Math.max(widest, record.geometry.width);
-    this.#readingWidth = width;
     this.#widest = widest;
     this.#scale = (widest > 0 ? width / widest : 1) * this.#zoom;
     for (const record of this.#pages.values()) {
@@ -1261,17 +1273,33 @@ export class PdfViewerController {
     record.canvasHost.replaceChildren();
   }
 
+  // Commit the new geometry before framing. Only the final scroll position
+  // should drive render priorities when the scale changes.
+  #applyFocusZoom(next: number, width: number): boolean {
+    const changed = next !== this.#zoom || this.#measuredWidth !== this.#scroll.clientWidth;
+    if (changed) {
+      if (this.#wheelTimer) clearTimeout(this.#wheelTimer);
+      this.#wheelTimer = null;
+      this.#zoom = next;
+      this.#invalidateRenders();
+      this.#measure(width);
+    }
+    this.#callbacks.onFocusZoom?.(next);
+    return changed;
+  }
+
   scrollToPage(pageNumber: number, top?: number, topOffset = 16, smoothDurationMs = 0, region?: RegionFraming): boolean {
     const record = this.#pages.get(pageNumber);
     if (!record || record.viewportHeight <= 0 || record.viewportWidth <= 0) return false;
     const previous = this.#focus;
     this.cancelReveal();
     if (region?.focus && region.left !== undefined && region.right !== undefined) {
-      const next = focusZoom(record.geometry.width, this.#widest, this.#readingWidth,
+      const width = this.#availableWidth();
+      const next = focusZoom(record.geometry.width, this.#widest, width,
         region.left, region.right, previous ? this.#zoom : undefined);
-      this.setZoom(next);
-      this.#callbacks.onFocusZoom?.(next);
-      this.#focus = { height: this.#scroll.clientHeight, page: pageNumber, top, offset: topOffset, region };
+      if (this.#applyFocusZoom(next, width)) smoothDurationMs = 0;
+      this.#focus = { x: this.#scroll.scrollLeft, y: this.#scroll.scrollTop,
+        height: this.#scroll.clientHeight, page: pageNumber, top, offset: topOffset, region };
     }
     const targetY = () => {
       const offset = regionRevealOffset(top, topOffset, region, record.viewportHeight, this.#scroll.clientHeight);
@@ -1280,6 +1308,16 @@ export class PdfViewerController {
     };
     const targetX = () => regionHorizontalScroll(record.wrapper.offsetLeft, record.viewportWidth,
       this.#scroll.clientWidth, this.scrollableWidth, region?.left, region?.right);
+    const position = (x: number | null, y: number) => {
+      this.#scroll.scrollTop = y;
+      if (x !== null) this.#scroll.scrollLeft = x;
+      // Read back browser clamping and fractional pixel rounding before scroll events arrive.
+      if (this.#focus) {
+        this.#focus.x = this.#scroll.scrollLeft;
+        this.#focus.y = this.#scroll.scrollTop;
+      }
+      this.onScroll();
+    };
     const startY = this.#scroll.scrollTop;
     const startX = this.#scroll.scrollLeft;
     const initialEndY = targetY();
@@ -1288,14 +1326,13 @@ export class PdfViewerController {
       (initialEndX !== null && Math.abs(initialEndX - startX) >= 1)) &&
       !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches && typeof requestAnimationFrame === "function";
     if (!animate) {
-      this.#scroll.scrollTop = initialEndY;
-      if (initialEndX !== null) this.#scroll.scrollLeft = initialEndX;
-      this.onScroll();
+      position(initialEndX, initialEndY);
       return true;
     }
     const startedAt = performance.now();
     let raf = 0;
-    const cancel = () => {
+    const cancel = (event?: Event) => {
+      if (event) this.#releaseFocus();
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
       this.#scroll.removeEventListener("wheel", cancel);
@@ -1313,9 +1350,7 @@ export class PdfViewerController {
       const progress = Math.min(1, Math.max(0, (now - startedAt) / smoothDurationMs));
       const eased = 1 - (1 - progress) ** 3;
       const endX = targetX();
-      this.#scroll.scrollTop = startY + (targetY() - startY) * eased;
-      if (endX !== null) this.#scroll.scrollLeft = startX + (endX - startX) * eased;
-      this.onScroll();
+      position(endX === null ? null : startX + (endX - startX) * eased, startY + (targetY() - startY) * eased);
       if (progress < 1) raf = requestAnimationFrame(step);
       else cancel();
     };
@@ -1326,6 +1361,19 @@ export class PdfViewerController {
   onScroll(): void {
     this.#positionFeedback();
     if (this.#programmaticScrollDepth > 0) return;
+    const focus = this.#focus;
+    if (focus) {
+      // Before the debounced resize, the browser can clamp an edge column
+      // against the old page stack. Only movement beyond that clamp is user pan.
+      const movedX = focus.x !== this.#scroll.scrollLeft &&
+        Math.abs(Math.min(focus.x, this.scrollableWidth) - this.#scroll.scrollLeft) > 1;
+      const movedY = focus.y !== this.#scroll.scrollTop &&
+        Math.abs(Math.min(focus.y, this.scrollableHeight) - this.#scroll.scrollTop) > 1;
+      if (movedX || movedY) {
+        this.#releaseFocus();
+        this.#cancelScrollAnimation?.();
+      }
+    }
     this.#stopWarm();
     if (this.#idleCleanupTimer) clearTimeout(this.#idleCleanupTimer);
     this.#idleCleanupTimer = setTimeout(() => {

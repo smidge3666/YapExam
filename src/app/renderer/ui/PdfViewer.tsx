@@ -176,7 +176,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         setPages(loadedPages);
         if (loadedPages.length) onPageCountRef.current?.(loadedPages.length);
       },
-      onFocusZoom: next => { zoomRef.current = next; setZoom(next); },
+      onFocusZoom: next => {
+        zoomRef.current = Math.round(next * 100) / 100;
+        setZoom(zoomRef.current);
+      },
       onScale: setScale,
       onCurrentPage: page => { setCurrent(page); onCurrentPageRef.current?.(page); },
       onPagePainted: page => previewRefresh.current?.(page),
@@ -442,7 +445,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
   const writing = drawingAllowed && (coverInk?.drawing.enabled ?? handwriting?.enabled ?? false);
   const mobile = typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
-  const zoomOptions = [...new Set([...(mobile ? [] : [MIN_WHEEL_ZOOM]), ...C.zoomSteps, zoom])].sort((a, b) => a - b);
+  const zoomOptions = [...new Set([...(mobile ? [] : [MIN_WHEEL_ZOOM]), ...C.zoomSteps, ...(focus ? [] : [zoom])])].sort((a, b) => a - b);
   const controls = <div className="pdf-toolbar" data-compact={mobile || undefined}>{mobile && mobileStartActions && <div className="pdf-mobile-sidebar">{mobileStartActions}</div>}<div className="pdf-toolbar-start"><span className="pdf-page-indicator" aria-hidden="true" title={S.pageOf(current, pages.length || null)}>{current}/{pages.length || "…"}</span><span className="sr-only">{S.pageOf(current, pages.length || null)}</span><select value={focus ? "focus" : zoom} onChange={(event) => changeZoom(event.target.value)} aria-label={S.zoom}>
     {onFocusChange && <option value="focus">{S.focus}</option>}{zoomOptions.map((step) => <option key={step} value={step} aria-label={step === 1 ? (currentAppLanguage() === "ms" ? "Isi lebar (100%)" : "Fill width (100%)") : undefined}>{step === 1 ? (currentAppLanguage() === "ms" ? "Isi lebar" : "Fill") : Math.round(step * 100) + "%"}</option>)}</select>{actions}{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>;
 

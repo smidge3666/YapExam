@@ -33,3 +33,11 @@ it("uses the first option cluster without widening for shared material, detached
   expect(region).toMatchObject({page:1, left:.05, right:.45, top:.6, continuesNextPage:true});
   expect(focusZoom(600,600,360,region.left,region.right)).toBe(2);
 });
+
+it("rounds to whole percentages after fitting, hysteresis and clamping", () => {
+  expect(focusZoom(600,600,412,0,.43)).toBe(2);
+  expect(focusZoom(600,600,412,0,.53)).toBe(1.7);
+  expect(focusZoom(600,600,713,0,.54)).toBe(1.73);
+  expect(focusZoom(600,600,713,0,.54,1.713)).toBe(1.71);
+  expect(focusZoom(479,600,412,0,1)).toBe(1.25);
+});
