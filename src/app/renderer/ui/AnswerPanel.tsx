@@ -855,7 +855,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     resetOrb,
   }));
   const startToggle = async () => {
-    if (!sessionVoice || textGradeRef.current || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current) return;
+    if (!sessionVoice || (!active && textGradeRef.current) || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current) return;
     if (active) {
       await sessionVoice.stopStreaming("commit", "release");
       return;
@@ -1151,7 +1151,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           {!isMobile() && <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
             data-warm={voice?.sessionState === "warm" ? "true" : undefined}
             title={voice?.sessionState === "warm" ? t.warmReady + " · " + t.holdTooltip(shortcutLabel) : t.holdTooltip(shortcutLabel)} aria-label={recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
-            aria-pressed={recording} disabled={!sessionVoice || !!textGrade || !loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || navigationPending}
+            aria-pressed={recording} disabled={!sessionVoice || (!recording && !!textGrade) || !loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || navigationPending}
             onClick={event => {
               if (!event.nativeEvent.isTrusted) return;
               void startToggle();

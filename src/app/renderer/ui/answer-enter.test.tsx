@@ -188,7 +188,7 @@ it("leaves overlapping and zero-value evidence plain, highlights partial credit 
   expect(host.querySelector(".graded-text")?.textContent).toBe(text);
 });
 
-it("blocks voice during the saved answer read and if grading finishes during the toggle flush", async () => {
+it("blocks new dictation during loading and grading but lets a graded recording stop", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let finishRead!: () => void;
   const pendingRead = new Promise<void>(resolve => { finishRead = resolve; });
@@ -233,6 +233,25 @@ it("blocks voice during the saved answer read and if grading finishes during the
   await render(true);
   await act(async () => finishFlush(true));
   expect(panel.current?.canStartOrb()).toBe(false);
+  expect(start).not.toHaveBeenCalled();
+
+  // A grade arriving after capture starts must leave the same toggle usable as Stop.
+  const stop = vi.spyOn(voice, "stopStreaming").mockResolvedValue(undefined);
+  vi.spyOn(voice, "getSnapshot").mockReturnValue({
+    sessionState: "streaming", pipelines: new Map(),
+    active: { unitId: unit.unitId, utteranceId: "take", mode: "toggle", fresh: false,
+      final: "", interim: "", waveform: [] },
+  });
+  await render(false);
+  const recording = host.querySelector<HTMLButtonElement>(".hold-to-talk")!;
+  expect(recording.getAttribute("aria-pressed")).toBe("true");
+  await render(true);
+  expect(panel.current?.canStartOrb()).toBe(false);
+  expect(host.querySelector(".hold-to-talk")).toBe(recording);
+  expect(recording.disabled).toBe(false);
+  await act(async () => click({ type: "click", target: recording, isTrusted: true, button: 0 } as unknown as MouseEvent));
+  expect(stop).toHaveBeenCalledExactlyOnceWith("commit", "release");
+  expect(flush).toHaveBeenCalledTimes(1);
   expect(start).not.toHaveBeenCalled();
 });
 
