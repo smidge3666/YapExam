@@ -6,14 +6,15 @@ import { DEEPGRAM_PROFILES, type DeepgramProfile } from "@shared/types.js";
 import { DeepgramProfileControl, DeepgramSettings } from "./DeepgramSettings.js";
 
 const host = document.createElement("div");
-let root: ReturnType<typeof createRoot>;
+let root: ReturnType<typeof createRoot> | null = null;
 function mount(control: React.ReactNode) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   root = createRoot(host);
-  return act(async () => { root.render(control); });
+  return act(async () => { root?.render(control); });
 }
 afterEach(() => {
-  act(() => root.unmount());
+  act(() => root?.unmount());
+  root = null;
   vi.unstubAllGlobals();
 });
 
@@ -67,7 +68,7 @@ describe("Deepgram transcription profile control", () => {
     expect(select.selectedOptions[0]?.text).toBe("Select a profile");
     expect(host.querySelector('[type="radio"]')).toBeNull();
     for (const profile of DEEPGRAM_PROFILES) {
-      act(() => root.render(control(profile)));
+      act(() => root?.render(control(profile)));
       expect(select.value).toBe(profile);
       expect(select.selectedOptions[0]?.text).toBe(profile);
     }

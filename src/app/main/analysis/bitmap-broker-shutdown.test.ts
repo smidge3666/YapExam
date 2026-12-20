@@ -71,7 +71,7 @@ describe("shutdown cannot be slipped past by an in-flight validation", () => {
   });
 
   it("reset cannot resurrect a validation started before shutdown", async () => {
-    const { broker: b, release, entered } = barrierBroker();
+    const { broker: b, release } = barrierBroker();
     const stale = b.request(REQUEST);
     const result = expect(stale).rejects.toMatchObject({ code: "unknown_run" });
     b.abortAll("closed");

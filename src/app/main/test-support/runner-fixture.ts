@@ -2,7 +2,7 @@ import { openRunnerFixture } from "./analysis.js";
 import { listenLoopback, streamChat } from "./loopback.js";
 import { visionPage, visionReply } from "./vision-page.js";
 import { createServer, type ServerResponse } from "node:http";
-import { expect, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { pageKeyFor } from "../analysis/run-manifest.js";
 import { AnalysisRunner } from "../analysis/analysis-runner.js";
@@ -33,6 +33,7 @@ type CallContext = Pick<PageCallInput, "slot" | "pageNumber" | "previousOpenUnit
 export async function heldEndpoint(autoDelayMs?: number) {
   const requests: CallContext[] = [];
   const held = new Map<string, ServerResponse>();
+  const timers = new Set<ReturnType<typeof setTimeout>>();
   const disconnected: string[] = [];
   let peak = 0;
   const slotPeak = { question: 0, scheme: 0 };
@@ -55,7 +56,13 @@ export async function heldEndpoint(autoDelayMs?: number) {
       for (const slot of ["question", "scheme"] as const) {
         slotPeak[slot] = Math.max(slotPeak[slot], [...held.keys()].filter(k => k.startsWith(slot === "question" ? "q:" : "s:")).length);
       }
-      if (autoDelayMs !== undefined) setTimeout(() => endpoint.release(pageKeyFor(input.slot, input.pageNumber)), autoDelayMs);
+      if (autoDelayMs !== undefined) {
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          if (held.get(key) === res) endpoint.release(key);
+        }, autoDelayMs);
+        timers.add(timer);
+      }
     });
   });
   const { baseUrl, close } = await listenLoopback(server);
@@ -78,8 +85,13 @@ export async function heldEndpoint(autoDelayMs?: number) {
         ...(input.slot === "question" ? { sectionInstruction: `question instruction ${input.pageNumber}` } : {}) };
       streamChat(res, { id: "chatcmpl-test", model: "m", text: fail ? "invalid" : visionReply(page) });
     },
-    close,
+    close() {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      return close();
+    },
   };
+  onTestFinished(endpoint.close);
   return endpoint;
 }
 

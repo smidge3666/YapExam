@@ -7,10 +7,10 @@
 //                           worst case for a scanned past paper.
 //
 // Output is gitignored; regenerate with `node scripts/generate-pdf-fixtures.mjs`.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 
@@ -177,6 +177,12 @@ for (const [name, generate] of [["40-text.pdf", buildTextPaper], ["40-scan.pdf",
   const path = join(OUT, name);
   if (missingOnly && existsSync(path)) continue;
   const bytes = await generate();
-  await writeFile(path, bytes, { flag: missingOnly ? "wx" : "w" });
+  const temporary = path + "." + randomUUID() + ".tmp";
+  try {
+    await writeFile(temporary, bytes, { flag: "wx" });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
   console.log(`fixtures/${name}  ${(bytes.length / 1024).toFixed(0)} KiB`);
 }

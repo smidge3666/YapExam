@@ -5,13 +5,19 @@ import { existsSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { SUBJECT, SESSION, deps, service, liveSession } from "../test-support/session-fixture.js";
 
-async function heldSession() {
+async function heldSession(runId: string, questionPages: number[]) {
   const entered = requestGate(), finish = requestGate();
   const real = await liveSession({ holdCall: () => {
     entered.release();
     return finish.pending;
   } });
-  return { real, entered, finish };
+  const started = real.service.start({
+    subjectId: SUBJECT, sessionId: SESSION, runId, questionPages, schemePages: [],
+    questionSha256: "q", schemeSha256: "s", pageRanges: { question: null, scheme: null },
+  });
+  let closing: Promise<void> | undefined;
+  const close = () => closing ??= real.service.closeForDeletion(SUBJECT, SESSION);
+  return { real, entered, finish, started, close };
 }
 
 describe("shutdown and deletion", () => {
@@ -108,25 +114,14 @@ describe("shutdown and deletion", () => {
   });
 
   it("delete during a LIVE run: the run is stopped before storage is released", async () => {
-    const { real, entered, finish } = await heldSession();
+    const { real, entered, finish, started, close } = await heldSession("run-live", [1, 2, 3]);
     try {
-      const started = real.service.start({
-        subjectId: SUBJECT,
-        sessionId: SESSION,
-        runId: "run-live",
-        questionPages: [1, 2, 3],
-        schemePages: [],
-        questionSha256: "q",
-        schemeSha256: "s",
-        pageRanges: { question: null, scheme: null },
-      });
-
       // Wait until the first page is genuinely inside its model call.
       await entered.pending;
       expect(real.entered).toBeGreaterThan(0);
 
       // Delete while the run is live: it must stop the run, then release storage, then remove.
-      const closing = real.service.closeForDeletion(SUBJECT, SESSION);
+      const closing = close();
       finish.release();
       await closing;
       expect(real.service.isOpen(SUBJECT, SESSION)).toBe(false);
@@ -136,24 +131,16 @@ describe("shutdown and deletion", () => {
       // The run settles rather than hanging.
       await expect(started).resolves.toBeDefined();
     } finally {
+      finish.release();
+      await Promise.all([close(), started.catch(() => undefined)]);
       await rm(real.root, { recursive: true, force: true });
     }
   });
 
   it("no new page is admitted after close starts", async () => {
     // A stopped run must not sneak one more page in.
-    const { real, entered, finish } = await heldSession();
+    const { real, entered, finish, started, close } = await heldSession("run-stop", [1, 2, 3, 4, 5]);
     try {
-      const started = real.service.start({
-        subjectId: SUBJECT,
-        sessionId: SESSION,
-        runId: "run-stop",
-        questionPages: [1, 2, 3, 4, 5],
-        schemePages: [],
-        questionSha256: "q",
-        schemeSha256: "s",
-        pageRanges: { question: null, scheme: null },
-      });
       // Stop as soon as the FIRST page is inside its call, so the run is genuinely mid-flight
       // when the stop lands.
       await entered.pending;
@@ -164,7 +151,8 @@ describe("shutdown and deletion", () => {
       expect(progress.status).toBe("stopped");
       expect(real.entered).toBe(1);
     } finally {
-      await real.service.closeForDeletion(SUBJECT, SESSION);
+      finish.release();
+      await Promise.all([close(), started.catch(() => undefined)]);
       await rm(real.root, { recursive: true, force: true });
     }
   });
@@ -173,22 +161,12 @@ describe("shutdown and deletion", () => {
     // The previous order awaited runner idle BEFORE any closing state
     // existed, so a caller arriving during the drain could still start work in a Harness that
     // was being torn down. The state is now published synchronously, so this must refuse.
-    const { real, entered, finish } = await heldSession();
+    const { real, entered, finish, started, close } = await heldSession("run-late", [1, 2, 3]);
     try {
-      const started = real.service.start({
-        subjectId: SUBJECT,
-        sessionId: SESSION,
-        runId: "run-late",
-        questionPages: [1, 2, 3],
-        schemePages: [],
-        questionSha256: "q",
-        schemeSha256: "s",
-        pageRanges: { question: null, scheme: null },
-      });
       await entered.pending;
 
       // Start the shutdown WITHOUT awaiting it: the session is now closing but still draining.
-      const closing = real.service.closeForDeletion(SUBJECT, SESSION);
+      const closing = close();
 
       // A late start and a late retry must both be refused while that is in flight.
       await expect(
@@ -215,8 +193,9 @@ describe("shutdown and deletion", () => {
 
       finish.release();
       await closing;
-      await started.catch(() => undefined);
     } finally {
+      finish.release();
+      await Promise.all([close(), started.catch(() => undefined)]);
       await rm(real.root, { recursive: true, force: true });
     }
   });

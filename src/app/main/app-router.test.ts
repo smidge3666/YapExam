@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, onTestFinished } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
 import { join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 import { INVOKABLE_CHANNELS, type IpcRequest, type IpcResponse } from "@shared/ipc.js";
@@ -18,6 +18,13 @@ import { trackTempDir } from "./test-support/temp-dirs.js";
 vi.mock("electron", () => { throw new Error("Core router must not load Electron"); });
 
 describe("headless app router", () => {
+  let teardown: (() => Promise<void>) | undefined;
+  afterEach(async () => {
+    const close = teardown;
+    teardown = undefined;
+    await close?.();
+  });
+
   async function fixture() {
     const root = await trackTempDir("yapexam-router-");
     const paths = appPaths(join(root, "profile"));
@@ -71,13 +78,17 @@ describe("headless app router", () => {
       return response.value;
     };
     const router = await registerAppRouter(registrar, { paths, providers, subjects, sessions, settings }, host);
-    onTestFinished(async () => {
-      await router.sessionService.closeAll(true);
-      const closing = router.dispose();
-      expect(router.dispose()).toBe(closing);
-      await closing;
-      expect(fetcher).not.toHaveBeenCalled();
-    });
+    teardown = async () => {
+      try {
+        await router.sessionService.closeAll(true);
+      } finally {
+        const closing = router.dispose();
+        const repeated = router.dispose();
+        await closing;
+        expect(repeated).toBe(closing);
+        expect(fetcher).not.toHaveBeenCalled();
+      }
+    };
     const createSubject = () => invoke("subject:create", { name: "Chemistry", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
     return { root, invoke, handlers, peer, host, createSubject };
   }

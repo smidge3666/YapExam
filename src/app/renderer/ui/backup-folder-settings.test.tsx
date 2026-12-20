@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import type { BackupStatus } from "@shared/backup-ipc.js";
 import { BackupFolderSettings } from "./BackupFolderSettings.js";
 
@@ -11,6 +11,8 @@ const initial: BackupStatus = {
   lastSyncedAt: null, lastError: null, pendingChanges: false,
 };
 
+let root: ReturnType<typeof createRoot> | null = null;
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // jsdom lacks the native dialog methods. Real placement and reload run in Electron.
@@ -18,6 +20,8 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
 afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
@@ -36,9 +40,9 @@ async function mount({ home = false, supported = true, localHasData = false } = 
     "backup:restore": vi.fn(async () => ok({ reloadRequired: false })),
   };
   vi.stubGlobal("harness", api);
-  const root = createRoot(document.body.appendChild(document.createElement("main")));
-  await act(async () => root.render(<BackupFolderSettings home={home}/>));
-  return { api, linked, update, unmount: () => act(() => root.unmount()) };
+  root = createRoot(document.body.appendChild(document.createElement("main")));
+  await act(async () => root?.render(<BackupFolderSettings home={home}/>));
+  return { api, linked, update };
 }
 
 const button = (label: string) => [...document.querySelectorAll("button")].find(b => b.textContent === label);
@@ -58,7 +62,7 @@ async function click(label: string) {
 }
 
 it("hides unsupported storage and discards a cancelled pick without overwriting remote data", async () => {
-  const { api, update, unmount } = await mount({ supported: false });
+  const { api, update } = await mount({ supported: false });
   expect(document.querySelector("button")).toBeNull();
   act(() => update(initial));
   await click("Choose backup folder");
@@ -67,11 +71,10 @@ it("hides unsupported storage and discards a cancelled pick without overwriting 
   await click("Cancel");
   expect(api["backup:discardPick"]).toHaveBeenCalledExactlyOnceWith({ token: "pick" });
   expect(api["backup:linkFolder"]).not.toHaveBeenCalled();
-  unmount();
 });
 
 it("links the chosen folder, reports sync failures and confirms disconnection", async () => {
-  const { api, linked, update, unmount } = await mount({ localHasData: true });
+  const { api, linked, update } = await mount({ localHasData: true });
   await click("Choose backup folder");
   await click("Overwrite backup with this device’s data");
   expect(api["backup:linkFolder"]).toHaveBeenCalledExactlyOnceWith({ token: "pick", mode: "overwrite_remote" });
@@ -88,15 +91,13 @@ it("links the chosen folder, reports sync failures and confirms disconnection", 
   await click("Disconnect folder");
   expect(api["backup:disconnect"]).toHaveBeenCalledOnce();
   expect(button("Choose backup folder")).toBeDefined();
-  unmount();
 });
 
 it("restores from Home only after confirmation and consumes the pick", async () => {
-  const { api, unmount } = await mount({ home: true });
+  const { api } = await mount({ home: true });
   await click("Restore from backup folder");
   expect(api["backup:restore"]).not.toHaveBeenCalled();
   await click("Restore & enable auto-backup");
   expect(api["backup:restore"]).toHaveBeenCalledExactlyOnceWith({ token: "pick", confirmedOverwriteLocal: true });
-  unmount();
-  expect(api["backup:discardPick"]).not.toHaveBeenCalled();
+  onTestFinished(() => { expect(api["backup:discardPick"]).not.toHaveBeenCalled(); });
 });

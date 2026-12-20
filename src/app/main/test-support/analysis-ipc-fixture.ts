@@ -2,7 +2,7 @@ import { listenLoopback } from "./loopback.js";
 import { fixturePage, sessionDeps } from "./analysis.js";
 import { visionPage } from "./vision-page.js";
 import { createServer, type Server } from "node:http";
-import { mkdir, open, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { appPaths } from "../paths.js";

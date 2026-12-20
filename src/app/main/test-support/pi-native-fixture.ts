@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getSupportedThinkingLevels, type Api, type Model, type OAuthCredential } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
-import { describe, vi } from "vitest";
+import { vi } from "vitest";
 import { appPaths, chatGPTPlanHostFile } from "../paths.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { PiNativeService } from "../pi-native-service.js";

@@ -120,15 +120,13 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
         v4InputFor(f.conversationId, "v4-pool-1", [1, 2], [1], 1),
         { ...f.deps, requestBitmap: fastBitmap },
       );
-      await endpoint.wait("q:01");
-      expect(endpoint.peak).toBe(1);
-      endpoint.release("q:01");
-      await endpoint.wait("s:01");
-      expect(endpoint.peak).toBe(1);
-      endpoint.release("s:01");
-      await endpoint.wait("q:02");
-      expect(endpoint.peak).toBe(1);
-      endpoint.release("q:02");
+      for (const key of ["q:01", "s:01", "q:02"]) {
+        await endpoint.wait(key);
+        // Count admitted work even if an extra worker has not reached HTTP yet.
+        expect((await f.harness.inspect(ctx)).tasks).toHaveLength(1);
+        expect(endpoint.peak).toBe(1);
+        endpoint.release(key);
+      }
       expect(await pending).toMatchObject({ status: "complete", pagesDone: 3, modelCalls: 3 });
     } finally {
       runner.stop();
@@ -295,14 +293,14 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
     let pending: Promise<RunProgress> | undefined;
     try {
       pending = runner.start({ ...inputFor(f.conversationId, "v3-ignores-concurrency", [1, 2], [1, 2]), visionPagesPerCall: 2, visionConcurrency: 4 }, f.deps);
-      await Promise.all([endpoint.wait("q:01"), endpoint.wait("s:01")]);
-      expect(endpoint.peak).toBe(2);
-      expect(endpoint.slotPeak).toEqual({ question: 1, scheme: 1 });
-      endpoint.release("q:01");
-      endpoint.release("s:01");
-      await Promise.all([endpoint.wait("q:02"), endpoint.wait("s:02")]);
-      endpoint.release("q:02");
-      endpoint.release("s:02");
+      for (const [question, scheme] of [["q:01", "s:01"], ["q:02", "s:02"]] as const) {
+        await Promise.all([endpoint.wait(question), endpoint.wait(scheme)]);
+        expect((await f.harness.inspect(ctx)).tasks).toHaveLength(2);
+        expect(endpoint.peak).toBe(2);
+        expect(endpoint.slotPeak).toEqual({ question: 1, scheme: 1 });
+        endpoint.release(question);
+        endpoint.release(scheme);
+      }
       expect(await pending).toMatchObject({ status: "complete", pagesDone: 4, modelCalls: 4 });
     } finally {
       runner.stop();

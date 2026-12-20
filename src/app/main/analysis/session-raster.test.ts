@@ -1,7 +1,8 @@
 import { requestGate } from "../test-support/loopback.js";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { pageTaskDeps } from "./analysis-host.js";
+import { describe, expect, it, vi } from "vitest";
 import { appPaths } from "../paths.js";
 import { SessionAnalysisService } from "./session-analysis.js";
 import { NativeTransportFault } from "../pi-native-transport.js";
@@ -257,12 +258,9 @@ describe("v4 parallel raster queue and WebP / PNG-on-retry encoding", () => {
   it("unblocks queued workers inside the per-slot raster queue immediately on close with no late onRequestPage", async () => {
     const service = await rasterService(() => "webp");
     const requestedPages: string[] = [];
-    let firstRequested!: () => void;
-    const gotFirst = new Promise<void>(resolve => { firstRequested = resolve; });
 
     service.setPageRequester(request => {
       requestedPages.push(request.pageKey);
-      if (requestedPages.length === 1) firstRequested();
       // Intentionally never submit a bitmap so q:02..q:04 stay queued behind q:01.
       return 1;
     });
@@ -293,26 +291,36 @@ describe("v4 parallel raster queue and WebP / PNG-on-retry encoding", () => {
     });
 
     const sha = createHash("sha256").update(Buffer.from("%PDF-1.4\n")).digest("hex");
-    const { running } = await service.startAdmitted({
-      subjectId: SUBJECT,
-      sessionId: SESSION,
-      runId: "v4-queue-abort",
-      questionPages: [1, 2, 3, 4],
-      schemePages: [],
-      questionSha256: sha,
-      schemeSha256: sha,
-      pageRanges: { question: "1-4", scheme: null },
-      extractionVersion: 4,
-      visionConcurrency: 4,
-      pageCounts: { question: 4, scheme: 1 },
-    });
-    await gotFirst;
-    expect(requestedPages).toEqual(["q:01"]);
-
-    const startedClose = Date.now();
-    await service.close(SUBJECT, SESSION);
-    expect(Date.now() - startedClose).toBeLessThan(2_000);
-    await running.catch(() => undefined);
+    // Observe entry to the real per-slot queue, before the broker calls the renderer.
+    const conversation = await service.conversationIdForTest(SUBJECT, SESSION);
+    const queued = vi.spyOn(pageTaskDeps(String(conversation)), "requestBitmap");
+    let running: Promise<unknown> | undefined;
+    try {
+      ({ running } = await service.startAdmitted({
+        subjectId: SUBJECT,
+        sessionId: SESSION,
+        runId: "v4-queue-abort",
+        questionPages: [1, 2, 3, 4],
+        schemePages: [],
+        questionSha256: sha,
+        schemeSha256: sha,
+        pageRanges: { question: "1-4", scheme: null },
+        extractionVersion: 4,
+        visionConcurrency: 4,
+        pageCounts: { question: 4, scheme: 1 },
+      }));
+      await vi.waitFor(() => {
+        expect(queued.mock.calls.map(([request]) => request.pageKey).sort()).toEqual(["q:01", "q:02", "q:03", "q:04"]);
+        expect(requestedPages).toEqual(["q:01"]);
+      }, { timeout: 2_000 });
+    } finally {
+      queued.mockRestore();
+      const startedClose = Date.now();
+      await service.close(SUBJECT, SESSION);
+      const elapsed = Date.now() - startedClose;
+      await running?.catch(() => undefined);
+      expect(elapsed).toBeLessThan(2_000);
+    }
     expect(requestedPages).toEqual(["q:01"]);
   });
 
