@@ -1016,7 +1016,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     const editor = editorRef.current;
     if (!editor) return;
     editor.style.height = "auto";
-    editor.style.height = `${draft?.text ? Math.min(120, Math.max(32, editor.scrollHeight)) : 32}px`;
+    editor.style.height = `${draft?.text ? Math.min(120, Math.max(44, editor.scrollHeight)) : 44}px`;
   }, [draft?.text, address.unitId]);
   if (unit.choice) {
     const ms = currentAppLanguage() === "ms";
@@ -1069,8 +1069,12 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       {grade && result && <small role="status" className="choice-feedback">{result.selected === result.correct ? ms ? "Betul" : "Correct" : ms ? "Salah" : "Incorrect"}{grade.finalMarks !== null && " · " + savedScore(grade)} · {ms ? "Skema" : "Key"} {result.correct}</small>}
     </section>;
   }
+  const allocation = unit.marks ? allocationLine(unit.marks, currentAppLanguage()) : null;
+  const mobile = isMobile();
+  const showInlineAllocation = !!allocation && !mobile;
+  const inlineAllocationVisible = showInlineAllocation && loaded && draftLoaded && !draft?.text;
   return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(unit.printedUnitId ?? address.unitId)}`}>
-    {unit.marks && <p className="field-note answer-allocation" data-testid="answer-allocation">{allocationLine(unit.marks, currentAppLanguage())}</p>}
+    {allocation && mobile && <p className="field-note answer-allocation" data-testid="answer-allocation">{allocation}</p>}
     {reviewReason && <p className="field-note answer-allocation" role="status">
       <strong>{GRADING_STRINGS[currentAppLanguage()].needsReview}:</strong>{" "}
       {gradeFault(reviewReason, GRADING_STRINGS[currentAppLanguage()])}
@@ -1088,7 +1092,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     </div>}
     <div className="answer-composer">
       <div className="composer-row">
-      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? (isMobile() ? compactAnswerPlaceholder(unit, address.unitId) : t.questionPlaceholder(unit.printedUnitId ?? address.unitId)) : loadStatus} rows={1} readOnly={busy || !draftLoaded}
+      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? (mobile ? compactAnswerPlaceholder(unit, address.unitId) : t.questionPlaceholder(unit.printedUnitId ?? address.unitId)) : loadStatus} rows={1} readOnly={busy || !draftLoaded}
         onChange={event => {
           const text = event.target.value;
           if (!draftLoaded || lock.current || pendingNavRef.current || capture.phase !== "idle") return;
@@ -1102,7 +1106,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           void run("send").then(sent => {
             if (sent && advance && live.current) advanceRef.current?.();
           });
-        }} /></label>
+        }} />{showInlineAllocation && <span className={`answer-allocation-inline${inlineAllocationVisible ? "" : " composer-sr-only"}`} data-testid="answer-allocation" title={inlineAllocationVisible ? allocation : undefined}>{allocation}</span>}</label>
           {(hasText || hasSavedText && !voiceFresh || pipelineBusy || recording) && drafts && <button type="button" className="composer-icon answer-reset"
             title={t.resetVoice} aria-label={t.resetVoice} disabled={!loaded || !draftLoaded || operation !== null || !!discard || !!inkPhase || navigationPending}
             onClick={() => void clearText()}>
