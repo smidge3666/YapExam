@@ -8,6 +8,10 @@ import { withTestElectron, freePort, connectTestPage, eventually } from "./test-
 import { fixturePdfBytes, invoke, loopbackMainEntry, pageHelpers, seedPdfSubject, waitForRenderer } from "./smoke/harness.mjs";
 
 const address = {subjectId:"a".repeat(32),sessionId:"b".repeat(32)};
+const diagramAddress = {...address,sessionId:"c".repeat(32)};
+const diagramName = "Diagram options";
+let schemePage = 0;
+const batch = await readFile("resources/agents/vision-batch.md", "utf8");
 const name = "MCQ fixture";
 const schemaId = process.argv.includes("--with-schema") ? "general" : null;
 const calls = [], errors = [];
@@ -24,7 +28,7 @@ const pages = {
   "scheme:1":[obs(null,"| 1 | B | 2 | C |",[.1,.1,.8,.1],null)]
 };
 // Match the physical page inventory to the selected scope so pairing can be ready.
-function fixturePdf(count){
+function fixturePdf(count, variant){
   const questions=[
     ["Which colour has a shorter wavelength than green?", "Red", "Blue", "Orange", "Yellow"],
     ["Which direction is opposite to north?", "North", "East", "South"]
@@ -34,7 +38,15 @@ function fixturePdf(count){
     `<< /Type /Pages /Count ${count} /Kids [${Array.from({length:count},(_,i)=>3+2*i+" 0 R").join(" ")}] >>`];
   for(let i=0;i<count;i++){
     const [stem,...options]=questions[i];
-    const content=count===1 ? text(50,700,20,"1   |   B   |   2   |   C") :
+    const content=variant==="scheme" ? text(50,700,20,i ? "1. B    2. C" : "Marking scheme") :
+      variant==="grid" && i===1 ? [
+        text(60,661,18,"2    Which arrow points south?"),
+        ...["A","B","C","D"].map((label,j)=>{
+          const x=110+200*(j%2), y=j<2?510:425;
+          const rotation=["1 0 0 1","0 -1 1 0","-1 0 0 -1","0 1 -1 0"][j];
+          return text(x,y,18,label)+"\nq "+rotation+" "+(x+60)+" "+y+" cm 0 -20 m 0 20 l -7 10 l 0 20 m 7 10 l S Q";
+        }),
+      ].join("\n") : count===1 ? text(50,700,20,"1   |   B   |   2   |   C") :
       [text(50,745,16,"PHYSICS     /     Multiple choice"),text(510,745,16,(i+1)+" / 2"),
         "0.4 G 50 729 m 550 729 l S",text(60,661,18,(i+1)+"    "+stem),
         ...options.map((o,j)=>text(92,(i===1?205:608)-j*46,19,"ABCD"[j]+"       "+o)),
@@ -56,7 +68,44 @@ const server = createServer(async (req,res) => {
     const meta=JSON.parse(content.split("\nClean source evidence in attachment order: ")[0]);
     const images=parts.filter(p=>p.type==="image_url");
     let result;
-    if(meta.input){
+    if(schemePage){
+      const system=request.messages.find(m=>m.role==="system" || m.role==="developer");
+      if(meta.input){
+        calls.push("structure");
+        assert.equal(images.length,0);
+        assert.equal(meta.repair,null);
+        assert.equal(meta.input.paperType,"objective");
+        result={version:5,inputDigest:meta.input.inputDigest,units:["B","C"].map((id,i)=>{
+          const question=["Q"+(i+1)+".1","Q"+(i+1)+".2"];
+          return {label:String(i+1),question,scheme:schemePage===1?[]:["S2.1"],marks:1,
+            choice:{options:[..."ABCD"].map(letter=>({id:letter,sources:[question[1]]})),
+              ...(schemePage===2?{key:{id,source:"S2.1"}}:{})}};
+        })};
+      }else if(meta.slot==="question"){
+        calls.push("pair");
+        assert.equal(meta.mode,"page_batch");
+        assert.deepEqual(meta.pageNumbers,[1,2]);
+        assert.equal(images.length,2);
+        assert.equal(system?.content,vision+"\n"+batch);
+        const box=[.12,.3,.75,.23];
+        result={version:4,pages:[
+          {pageNumber:1,fragments:pages["question:1"],figures:[]},
+          {pageNumber:2,figures:[{id:"grid",caption:null,box}],fragments:[
+            obs("2","2 Which arrow points south?",[.075,.13,.85,.08],1),
+            {...obs(null,'A  B\n\nC  D\n\n<figure id="grid"/>',box,null,"figure"),figureRefs:["grid"]},
+          ]},
+        ]};
+      }else{
+        calls.push("scheme:"+meta.pageNumber);
+        assert.equal(meta.slot,"scheme");
+        assert.equal(meta.pageNumber,schemePage);
+        assert.equal(images.length,1);
+        assert.equal(system?.content,vision+"\n"+mcq);
+        result={version:4,figures:[],fragments:[schemePage===1
+          ? obs(null,"Marking scheme",[.1,.1,.8,.1],null,"heading")
+          : obs(null,"1. B\n2. C",[.1,.1,.8,.1],null,"table")]};
+      }
+    }else if(meta.input){
       calls.push("structure"); assert.equal(images.length,0); assert.equal(meta.repair,null);
       assert.equal(meta.input.paperType,paperType);
       result={version:5,inputDigest:meta.input.inputDigest,units:[paperType === "objective" ? "A" : "B","C"].map((id,i)=>{
@@ -108,6 +157,9 @@ try {
     await seedPdfSubject(profile, address.subjectId, "Maths fixture", [{
       id: address.sessionId, name, question: fixturePdf(2), scheme: fixturePdf(1),
       pageRanges: { question: "1-2", scheme: "1" },
+    },{
+      id:diagramAddress.sessionId, name:diagramName, question:fixturePdf(2,"grid"), scheme:fixturePdf(2,"scheme"),
+      pageRanges:{question:"1-2",scheme:"1"},
     }], schemaId);
     const port=await freePort(), entry=await loopbackMainEntry(profile);
     const page=await connectTestPage(port,launch(port,"ignore",entry,["--password-store=basic"]));
@@ -271,7 +323,7 @@ try {
       await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
       await send("Emulation.setTouchEmulationEnabled",{enabled:true});
       await send("Page.enable");
-      await send("Page.addScriptToEvaluateOnNewDocument",{source:`
+      const mobileScript=await send("Page.addScriptToEvaluateOnNewDocument",{source:`
         document.addEventListener("readystatechange",()=>{
           if(document.readyState!=="interactive")return;
           document.documentElement.dataset.mobile="true";
@@ -567,6 +619,71 @@ try {
       }
       assert.equal(calls.length,schemaId ? 17 : 16); assert.deepEqual(errors,[]);
       console.log("PASS one and two choices on original diagonals, forced paper types, duplicate save, review for ungrounded key and MCQ to written transition on release");
+
+      await send("Page.removeScriptToEvaluateOnNewDocument",{identifier:mobileScript.identifier});
+      await send("Emulation.setTouchEmulationEnabled",{enabled:false});
+      await send("Emulation.clearDeviceMetricsOverride");
+      await value("settings:updateAnalysisPreferences",{visionPagesPerCall:2});
+      await send("Page.reload");
+      await openPaper(diagramName);
+      const beforeDiagram=calls.length;
+      for(schemePage of [1,2]){
+        const scheme=String(schemePage);
+        if(schemePage===2) await value("session:setPageRanges",{...diagramAddress,question:"1-2",scheme});
+        const fresh=await value("analysis:start",{...diagramAddress,questionPageRange:"1-2",schemePageRange:scheme,
+          questionPageCount:2,schemePageCount:2,fresh:true,paperType:"objective"});
+        const state=await eventually(async()=>{
+          const s=await value("analysis:state",diagramAddress);
+          return s.runId===fresh.runId && ["ready","review"].includes(s.structure?.state) && s.status==="complete" ? s:null;
+        },"Objective scheme page "+scheme,30000);
+        assert.deepEqual(state.structure.reviewRegions,[]);
+        assert.equal(state.structure.unitCount,2);
+        assert.equal(state.structure.state,schemePage===1?"review":"ready");
+        const summary=await eventually(async()=>{
+          const paper=(await value("session:list",{subjectId:address.subjectId})).find(s=>s.id===diagramAddress.sessionId);
+          return paper?.pairing===(schemePage===1?"suspicious":"paired") ? paper:null;
+        },"persisted pairing");
+        assert.equal(summary.pairingNote,schemePage===1?"question_only":null);
+        await send("Page.reload");
+        await openPaper(diagramName);
+        if(await evaluate("document.querySelector('.paper-controls-toggle')?.getAttribute('aria-expanded')==='false'")) await click("Show paper controls");
+        await evaluate("document.querySelector('#session-tab-analysis').click()");
+        const current=await value("analysis:units",diagramAddress);
+        if(schemePage===1){
+          assert.deepEqual(current.map(u=>u.schemeRegions),[[],[]]);
+          await poll("document.querySelector('.analysis-panel')?.innerText.includes('Check the marking-scheme page range')","cover guidance");
+          const panel=await evaluate("document.querySelector('.analysis-panel').innerText");
+          assert.match(panel,/No marking-scheme entries matched/);
+          assert.doesNotMatch(panel,/Review the marked source regions|group_unresolved/);
+          console.log("PASS Objective cover-only scheme points to the page range");
+          continue;
+        }
+        await poll("document.querySelector('.analysis-status-head strong')?.textContent==='Ready'","Objective Ready");
+        assert.deepEqual(current.map(u=>u.choice?.key?.id),["B","C"]);
+        const diagram=current[1];
+        assert.deepEqual(diagram.choice.options.map(o=>o.sources),Array(4).fill([diagram.fragments[1].fragmentId]));
+        await evaluate("document.querySelector('#session-tab-grading').click()");
+        await poll("document.querySelector('.instant-mcq input:enabled')","instant switch");
+        if(!await evaluate("document.querySelector('.instant-mcq input').checked")) await toggle(true);
+        await select(current[0]);
+        await navKey("s");
+        await optionsVisible(diagram);
+        const target={...diagramAddress,runId:state.runId};
+        for(const [letter,verdict] of [["A","incorrect"],["C","correct"]]){
+          const index="ABCD".indexOf(letter)+1;
+          await poll("document.querySelectorAll('.choice-buttons button:enabled').length===4","clickable diagram options");
+          await evaluate("document.querySelector('.choice-buttons button:nth-child("+index+")').click()");
+          await poll("document.querySelector('.choice-composer[data-result="+verdict+"] .choice-feedback')","diagram "+verdict);
+          const row=(await value("grading:state",target)).rows.find(r=>r.unitId===diagram.unitId);
+          assert.deepEqual(row.grade.choiceResult,{selected:letter,correct:"C"});
+          assert.equal(row.grade.route.providerId,null);
+          assert.equal(row.grade.finalMarks,letter==="C"?1:0);
+          await poll("document.querySelectorAll('.pdf-overlay-box[data-unit-id=\""+diagram.unitId+"\"][aria-pressed=true]')[1]?.dataset.mark","highlighted diagram verdict");
+        }
+        console.log("PASS paired Objective batch, clickable diagram grid and instant local verdicts");
+      }
+      assert.deepEqual(calls.slice(beforeDiagram).sort(),["pair","pair","scheme:1","scheme:2","structure","structure"]);
+      assert.deepEqual(errors,[]);
     }catch(e){console.error({errors,calls,ui:await pageHelpers(page).evaluate("document.body.innerText.slice(-700)")});throw e;}
     finally{page.close();}
   });
