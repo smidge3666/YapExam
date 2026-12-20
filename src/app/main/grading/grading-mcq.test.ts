@@ -41,12 +41,22 @@ describe("Structured paper capture and MCQ grading", () => {
       .rejects.toMatchObject({ code: E.GRADE_SCHEMA });
     expect(f.requests).toHaveLength(0);
   });
-  async function saveKeyedChoice(f: Awaited<ReturnType<typeof durableSetup>>, unitId: string) {
+  async function saveKeyedChoice(f: Awaited<ReturnType<typeof durableSetup>>, unitId: string, choice: "A" | "B" = "B") {
     const [unit] = await f.service().readUnits(ids.subjectId, ids.sessionId);
     const voice = f.service().voice(ids.subjectId, ids.sessionId);
     await voice.saveChoice({ identity: {}, live: () => true, send: vi.fn() },
-      { ...ids, unitId, choice: "B", structureRevision: unit!.structureRevision!, expectedRevision: 0, submissionId: "mcq-save" });
+      { ...ids, unitId, choice, structureRevision: unit!.structureRevision!, expectedRevision: 0, submissionId: "mcq-save" });
   }
+  it.each([["B", 1], ["A", 0]] as const)("grades diagram selection %s locally", async (selected, marks) => {
+    const f = await durableSetup(false, null, true);
+    const unitId = await seedVerifiedUnit(f, "objective", { pinned:false, keyed:true, grid:true });
+    await saveKeyedChoice(f, unitId, selected);
+    const result = await f.grading().startUnit(ids.runId, unitId, 1, true);
+    expect(result.rows).toMatchObject([{unitId, state:"committed", grade:{
+      choiceResult:{selected, correct:"B"}, finalMarks:marks, route:{providerId:null},
+    }}]);
+    expect(f.requests).toEqual([]);
+  });
   it.each([1, 2])("grades only the MCQ and warns once for %i written answers without a schema", async extraWritten => {
     const f = await durableSetup(false, null);
     const unitId = await seedVerifiedUnit(f, "auto", { pinned: false, keyed: true, extraWritten });

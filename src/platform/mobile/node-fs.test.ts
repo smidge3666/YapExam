@@ -126,6 +126,7 @@ describe("mobile filesystem parity", () => {
         expect(Buffer.from(packed), key).toEqual(actual);
       }
     }
+    expect(keys).toContain(resources + "/agents/vision.md");
     expect(Object.keys(mobileResources).sort()).toEqual(keys.sort());
   });
 

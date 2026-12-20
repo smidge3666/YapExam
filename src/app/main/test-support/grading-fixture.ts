@@ -56,7 +56,7 @@ export const reply = (_p: ReturnType<typeof prepareGrade>, spans: (string | null
 
 export const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
-export async function setup() {
+export async function setup(localOnly = false) {
   const paths = appPaths(await trackTempDir("spm5a-"));
   const resourcesDir = join(process.cwd(), "resources");
   const requests: Record<string, unknown>[] = [];
@@ -74,7 +74,7 @@ export async function setup() {
     if (status !== 200) { res.writeHead(status); res.end("PRIVATE_PROVIDER_ERROR"); return; }
     streamChat(res, { id: "test", model: "grader", text: raw, finish, usage: { prompt_tokens: 4, completion_tokens: 2 } });
   });
-  const { baseUrl: url } = await listenLoopback(server);
+  const url = localOnly ? "http://127.0.0.1:1" : (await listenLoopback(server)).baseUrl;
   let image = true;
   const routing: RoleRoutingTable = { grader: { model: { providerId: "local", modelId: "grader" }, thinking: { kind: "preset", level: "low" }, temperature: 0.2, maxOutputTokens: 512 }, vision: { model: { providerId: "local", modelId: "visual" }, thinking: { kind: "preset", level: "low" }, temperature: 0.1, maxOutputTokens: 512 } };
   const call = createGrader({ paths, resourcesDir, global: () => routing, subject: async () => ({ roleOverrides: {
@@ -83,6 +83,7 @@ export async function setup() {
     { id: "override", contextLength: 4096, inputModalities: image ? ["text", "image"] : ["text"] },
     { id: "visual", contextLength: 4096, inputModalities: image ? ["text", "image"] : ["text"] },
   ] }), credential: async () => "PRIVATE_KEY", timeoutMs: 1000, fetch: (input, init) => {
+    if (localOnly) throw new Error("Local grading must not fetch");
     if (!String(input instanceof Request ? input.url : input).startsWith(url + "/")) throw new Error("external fetch forbidden");
     return fetch(input, init);
   } });
@@ -138,8 +139,8 @@ export async function seedPaper(service: SessionAnalysisService, paths: ReturnTy
   }, ctx);
   return { dir, harness };
 }
-export async function durableSetup(diagram = false, schemaId: string | null = "general") {
-  const f = await setup();
+export async function durableSetup(diagram = false, schemaId: string | null = "general", localOnly = false) {
+  const f = await setup(localOnly);
   const host = { grader: f.call, schemaId: async () => schemaId };
   const voiceHost: VoiceHost = {
     policy: async () => ({ schema, digest: "fixture-policy", language: schema.language, schemaDigest: schema.digest }),
@@ -171,7 +172,7 @@ export async function durableSetup(diagram = false, schemaId: string | null = "g
   return { ...f, ...seeded, host, notify, grading, service: () => service, reopen, make, cropCalls };
 }
 export async function seedVerifiedUnit(f: Awaited<ReturnType<typeof durableSetup>>, paperType: "subjective" | "objective" | "auto",
-    { pinned = true, keyed = false, extraWritten = 0, unallocated = false } = {}) {
+    { pinned = true, keyed = false, extraWritten = 0, unallocated = false, grid = false } = {}) {
   let target = "";
   const labels = Array.from({ length: 1 + extraWritten }, (_, i) => String(i + 1));
   await f.harness.commit(async tx => {
@@ -180,11 +181,13 @@ export async function seedVerifiedUnit(f: Awaited<ReturnType<typeof durableSetup
     for (const slot of ["question", "scheme"] as const) {
       const pageKey = slot === "question" ? "q:01" : "s:01";
       const p = await tx.doc(PageAnalysisDoc, pageDocKey(ids.runId,pageKey),pageKey);
+      const diagram = grid && slot === "question";
       Object.assign(p,{extractionVersion:4,attempts:1,committedAt:100,units:[],observation:bindPageObservation({version:4,fragments:labels.map((printedLabel, i) => ({
-        printedLabel, markdown:keyed && i === 0 ? (slot === "question" ? "1. Choose. A Red B Blue" : "1. B")
+        printedLabel, markdown:diagram && i === 0 ? '1. Choose.\nA  B\n\nC  D\n\n<figure id="grid"/>' : keyed && i === 0 ? (slot === "question" ? "1. Choose. A Red B Blue" : "1. B")
           : slot === "question" ? "Explain." : "P1: light energy [1]",
-        box:[.1,.1 + .3 * i,.5,.2],kind:"text",marks:unallocated ? null : {text:"[1]",amounts:[1]},requiresVisualGrading:slot === "question",figureRefs:[],
-      })),figures:[]},{runId:ids.runId,slot,pageNumber:1,attempt:1})});
+        box:[.1,.1 + .3 * i,.5,.2],kind:diagram && i === 0 ? "figure" : "text",marks:unallocated ? null : {text:"[1]",amounts:[1]},requiresVisualGrading:slot === "question",
+        figureRefs:diagram && i === 0 ? ["grid"] : [],
+      })),figures:diagram ? [{id:"grid",caption:null,box:[.1,.1,.5,.2]}] : []},{runId:ids.runId,slot,pageNumber:1,attempt:1})});
       pages.push(JSON.parse(JSON.stringify(p)));
     }
     manifest.extractionVersion = 4;
@@ -193,7 +196,7 @@ export async function seedVerifiedUnit(f: Awaited<ReturnType<typeof durableSetup
     const promptHash = "a".repeat(64);
     const pageCounts = {question:1,scheme:1};
     const snapshot = buildStructureSnapshot({manifest,pages,pageCounts,promptHash});
-    const choice = keyed ? { options: ["A", "B"].map(id => ({ id, sources: ["Q1.1"] })), key: { source: "S1.1", id: "B" } } : undefined;
+    const choice = keyed ? { options: (grid ? ["A","B","C","D"] : ["A","B"]).map(id => ({ id, sources: ["Q1.1"] })), key: { source: "S1.1", id: "B" } } : undefined;
     const units = labels.map(label => ({ label, question: ["Q1." + label], scheme: ["S1." + label], marks: unallocated ? null : 1,
       choice: label === "1" ? choice : undefined }));
     const verified = verifyStructure(snapshot,JSON.stringify({version:5,inputDigest:snapshot.input.inputDigest,units}));

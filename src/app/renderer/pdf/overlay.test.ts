@@ -122,6 +122,16 @@ describe("verified v4 question structure", () => {
     expect(boxes[0]).toMatchObject({ box: manual ? top : bottom, mark: { choiceVerdict: true, kind: "zero" } });
     expect(boxes.slice(1).every(box => box.mark === null)).toBe(true);
   });
+  it("places one verdict on a grouped figure shared by four printed letters", () => {
+    const mcq: GradableUnit = {...structured, questionText:'1. Choose.\nA  B\nC  D\n<figure id="grid"/>',
+      fragments:[structured.fragments[0]!, {pageKey:"q:02", partIndex:1, box:top, fragmentId:"grid"}],
+      figureSources:[], stimulusSources:[], duplicateSources:[],
+      choice:{options:(["A","B","C","D"] as const).map(id => ({id, sources:["grid"]}))}};
+    const boxes = gradedBoxes(mcq).get(2)!;
+    expect(boxes.filter(b => b.isChoiceOption || b.mark)).toMatchObject([
+      {id:"grid", isChoiceOption:true, mark:{kind:"zero", label:"Incorrect"}},
+    ]);
+  });
   it("shows a single verdict on the first choice box across pages", () => {
     const mcq: GradableUnit = { ...structured, choice: { options: [
       { id: "A", sources: ["task:3"] }, { id: "B", sources: ["bilingual:4"] },

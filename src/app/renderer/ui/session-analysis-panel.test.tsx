@@ -18,6 +18,27 @@ function render(overrides: Partial<AnalysisStateView> = {}, blockReason: string 
 }
 
 describe("analysis PDF slot actions", () => {
+  it.each([
+    ["en", "No marking-scheme entries matched", "Check the marking-scheme page range", "Review the marked source regions"],
+    ["ms", "Tiada entri skema pemarkahan yang sepadan", "Semak julat halaman skema pemarkahan", "Semak kawasan yang ditandakan"],
+  ])("distinguishes zero scheme matches from real review regions in %s", (language, missing, action, review) => {
+    vi.stubGlobal("localStorage", {getItem: () => language});
+    try {
+      const units = [{...emptyUnit("q"), schemeRegions:[]}];
+      const show = (reviewRegions: NonNullable<AnalysisStateView["structure"]>["reviewRegions"]) =>
+        render({status:"complete", pagesFailed:0, failedPages:[], structure:{
+          state:"review", code:null, canRetry:false, unitCount:1, reviewRegions,
+        }}, null, true, units);
+      const cover = show([]);
+      expect(cover).toContain(missing);
+      expect(cover).toContain(action);
+      expect(cover).not.toContain(review);
+      const conflict = show([{slot:"question", pageKey:"q:01", box:[.1,.1,.3,.2],
+        fragmentId:"grid", reason:"identity_conflict", candidateUnitIds:["q"]}]);
+      expect(conflict).toContain(review);
+      expect(conflict).not.toContain(missing);
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("preserves desktop headings, file names and generic actions", () => {
     const html = render();
     expect(html).toContain('class="analysis-slot-label">Question paper</span>');
