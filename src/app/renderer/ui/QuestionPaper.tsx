@@ -80,7 +80,7 @@ export function bindPanelResize(host: Pick<HTMLElement, "getBoundingClientRect">
  * Centre question viewer plus an optional, lazily mounted scheme viewer.
  * The two viewers are independent instances and can be scrolled separately.
  */
-export function QuestionPaper({ subjectId, session, activePanel, schemeSelected = false, onPanelChange, controls, panelNavigation, floatingTools, onPluginPage, narrowMobile = typeof window !== "undefined" && isMobileDrawer(), suspendedSlot, onError, headerEnd, composer, overlay, handwriting, coverInk, onRepairChanged, repairBlocked = false, onPageCount, unitReveal, navigation, backgroundPaused = false, practiceSelection, audioOrb, mobileSidebarToggle }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; schemeSelected?: boolean; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; panelNavigation?: React.ReactNode; floatingTools?: React.ReactNode; onPluginPage?: (slot: PdfSlot, page: number) => void; narrowMobile?: boolean; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; coverInk?: CoverInkController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; unitReveal?: { runId: string; unitId: string } | null; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps; mobileSidebarToggle?: React.ReactNode; audioOrb?: (navigate: (direction: "previous" | "next") => string | null) => React.ReactNode }) {
+export function QuestionPaper({ subjectId, session, activePanel, schemeSelected = false, onPanelChange, controls, panelNavigation, floatingTools, onPluginPage, narrowMobile = typeof window !== "undefined" && isMobileDrawer(), suspendedSlot, onError, headerEnd, composer, overlay, handwriting, coverInk, onRepairChanged, repairBlocked = false, onPageCount, unitReveal, navigation, backgroundPaused = false, practiceSelection, audioOrb, mobileSidebarToggle }: { subjectId: string; session: SessionSummary; activePanel: "controls" | "scheme" | "sheet" | null; schemeSelected?: boolean; onPanelChange: (panel: "controls" | "scheme" | "sheet" | null) => void; controls: React.ReactNode; panelNavigation?: React.ReactNode; floatingTools?: React.ReactNode; onPluginPage?: (slot: PdfSlot, page: number) => void; narrowMobile?: boolean; suspendedSlot?: PdfSlot | null; onError: (kind: PdfViewerErrorKind, message: string, page?: number) => void; headerEnd?: React.ReactNode; composer?: (advance: () => void) => React.ReactNode; overlay?: ViewerOverlayInput; handwriting?: HandwritingController; coverInk?: CoverInkController; onRepairChanged?: () => Promise<void>; repairBlocked?: boolean; onPageCount?: (slot: PdfSlot, count: number) => void; unitReveal?: { runId: string; unitId: string } | null; navigation?: { slot: PdfSlot; page: number; revision: number } | null; backgroundPaused?: boolean; practiceSelection?: SchemeSelectionProps; mobileSidebarToggle?: React.ReactNode; audioOrb?: (navigate: (direction: "previous" | "next") => string | null) => React.ReactNode }) {
   const animationSpeed = useAnimationSpeed();
   const mobile = typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
   const [paperMenuOpen, setPaperMenuOpen] = useState(false);
@@ -366,6 +366,16 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     const keydown = (event: KeyboardEvent) => {
       const host = hostRef.current;
       if (!event.isTrusted || !host || drawingShortcutBlocked(event, host)) return;
+      if (!mobile && event.key === "Enter" && !event.isComposing && !event.repeat &&
+          !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+          (event.target === document.body || event.target instanceof Element && event.target.matches(".question-pane .pdf-scroll"))) {
+        const editor = composerRef.current?.querySelector<HTMLTextAreaElement>(".answer-editor textarea:not([readonly])");
+        if (editor) {
+          event.preventDefault();
+          editor.focus({ preventScroll: true });
+          return;
+        }
+      }
       const action = consumeQuestionShortcut(event, questionShortcuts);
       if (!action) return;
       const target = action === "previous" ? previous : next;
@@ -373,7 +383,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [navigationEnabled, previous, next, questionShortcuts, overlay?.onSelect]);
+  }, [navigationEnabled, previous, next, questionShortcuts, overlay?.onSelect, mobile]);
   useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); coverDrawing?.setPenPreferences(penPreferences); }, [handwriting, coverDrawing, penPreferences]);
   const panelOpen = activePanel === "controls" || schemeOpen;
   const panelToggle = useRef<HTMLButtonElement>(null);
@@ -517,7 +527,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
         </div>
         <div className="pdf-bottom-center">
           {!mobile && drawToggle}
-          {composer && <div className="pdf-composer-island" ref={composerRef}>{composer}</div>}
+          {composer && <div className="pdf-composer-island" ref={composerRef}>{composer(() => { if (next) selectTarget(next, "next"); })}</div>}
           {mobile && drawToggle}
         </div>
         <div className="pdf-bottom-right" aria-hidden="true" />

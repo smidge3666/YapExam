@@ -458,12 +458,13 @@ export function inkPreviewUrl(bytes: ArrayBuffer): string {
   return "data:image/png;base64," + encodeBase64(new Uint8Array(bytes));
 }
 
-export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, onNavigateSaveFailed, onReloadChoice, sessionVoice, voiceFresh = false, onVoiceFreshChange }: {
+export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize, policyKey, policyLanguage, close, ref, grading, handwriting, drafts, onBusyChange, onSavedChange, onAdvance, onNavigateSaveFailed, onReloadChoice, sessionVoice, voiceFresh = false, onVoiceFreshChange }: {
   address: AnswerAddress; unit: GradableUnit; hasFormatter: boolean; visionBlocksNormalize: boolean;
   policyKey: string; policyLanguage: string | null; close(): void; ref?: Ref<PanelHandle>; grading: GradingView; onBusyChange?: (busy: boolean) => void;
   handwriting?: HandwritingController;
   drafts?: AnswerDrafts;
   onSavedChange?: (address: AnswerAddress, saved: SavedAnswerView | null) => void;
+  onAdvance?: () => void;
   onNavigateSaveFailed?: (after: () => void) => void;
   onReloadChoice?: () => Promise<void | readonly GradableUnit[]>;
   sessionVoice?: SessionVoiceController;
@@ -904,6 +905,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           draftRef.current = null; setDraftState(null);
         }
         grading.refresh();
+        return d;
       }
       else if (result.error.code === E.ANSWER_REVIEW || result.error.code === E.ANSWER_SCHEMA) await review(d, true);
       else if (result.error.code === E.ANSWER_CONFLICT) { load(); grading.refresh(); }
@@ -1090,9 +1092,14 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           if (!draftLoaded || lock.current || pendingNavRef.current || capture.phase !== "idle") return;
           editText(text);
         }} onKeyDown={event => {
-          if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.nativeEvent.isComposing) return;
+          if (event.key !== "Enter" || event.altKey || event.shiftKey || event.nativeEvent.isComposing) return;
+          const advance = !event.ctrlKey && !event.metaKey;
+          if (advance && isMobile()) return;
           event.preventDefault();
-          if (!sendDisabled && !event.repeat) void run("send");
+          if (sendDisabled || event.repeat) return;
+          void run("send").then(sent => {
+            if (sent && advance && live.current) onAdvance?.();
+          });
         }} /></label>
           {(hasText || hasSavedText && !voiceFresh || pipelineBusy || recording) && drafts && <button type="button" className="composer-icon answer-reset"
             title={t.resetVoice} aria-label={t.resetVoice} disabled={!loaded || !draftLoaded || operation !== null || !!discard || !!inkPhase || navigationPending}

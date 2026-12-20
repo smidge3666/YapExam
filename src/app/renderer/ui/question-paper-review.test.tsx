@@ -261,7 +261,7 @@ describe("mobile paper sheets", () => {
   });
   it("keeps the mobile pencil in the bottom dock and keeps the orb in the question pane only", () => {
     const props = { subjectId: session.subjectId, session, activePanel: null, onPanelChange: vi.fn(), controls: null, onError: vi.fn(),
-      handwriting: new HandwritingController(), composer: <div>Answer composer</div>, mobileSidebarToggle: <button>Sidebar fixture</button>, audioOrb: () => <div className="floating-audio-orb">Orb fixture</div> };
+      handwriting: new HandwritingController(), composer: () => <div>Answer composer</div>, mobileSidebarToggle: <button>Sidebar fixture</button>, audioOrb: () => <div className="floating-audio-orb">Orb fixture</div> };
     const desktop = renderToStaticMarkup(<QuestionPaper {...props} />);
     expect(desktop.indexOf("pdf-draw-toggle")).toBeLessThan(desktop.indexOf("pdf-composer-island"));
     expect(desktop).not.toContain("Orb fixture");
