@@ -225,7 +225,7 @@ async function main(userData, launch, stop, loop) {
       return true;
     }), "selected session removed"),
     dualScroll: async () => {
-      await evaluate(`document.querySelector('.paper-scheme-toggle').click()`);
+      await evaluate(`document.querySelector('#session-tab-scheme').click()`);
       await poll(`document.querySelectorAll('.pdf-scroll').length === 2 && [...document.querySelectorAll('.pdf-scroll')].every(el=>el.querySelectorAll('.pdf-page').length === 40)`, "dual 40-page viewers");
       for (const n of [1, 20, 40, 1]) {
         const selector = `.pdf-page[data-page="${n}"]`;
@@ -250,7 +250,7 @@ async function main(userData, launch, stop, loop) {
     await privacyIpcChecks(ctx);
     check("all Electron launches have zero unexpected renderer exceptions or console errors", !errors.length && !consoleErrors.length,
       `${errors.length} runtime exceptions, ${consoleErrors.length} console errors`);
-    check("exact loopback totals; no unexpected routes or active connections", loop.speech === 9 && loop.format === 7 &&
+    check("exact loopback totals; no unexpected routes or active connections", loop.speech === 10 && loop.format === 7 &&
       loop.vision === 0 && !loop.other && !loop.clients.size && !loop.held.some(x => x.active),
       `${loop.speech} STT handshakes, ${loop.format} Formatter requests, ${loop.vision} Vision, ${loop.closes} STT closes, ${loop.frames} PCM frames; ${bootNo} app launches`);
   } finally { page?.close(); }

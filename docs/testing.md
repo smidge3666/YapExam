@@ -667,3 +667,31 @@ The paper-motion, mobile-orb and subject-session-card scripts passed. A separate
 ### Desktop PDF wheel zoom
 
 After `npm run fixtures` and `npm run build`, run `YAPEXAM_TEST_HEADLESS=1 node scripts/pdf-viewer-offline.mjs --synthetic`. The built viewer exercises inward/outward Ctrl+wheel, pointer anchoring within scroll limits, event cancellation at the zoom bound, unmodified wheel events, toolbar exclusion, and manual 50% and Fill. It also checks the inter-page gap in both panes and Android pinch without the desktop preset. Run `scripts/phase5-offline.mjs --popup-redraw` and `scripts/handwriting-offline.mjs` with the same headless Node command for score disclosures, feedback and ink alignment at both zoom limits.
+
+### Offline regression sweep after the Practice and navigation changes
+
+Two user-facing regressions were covered in the built desktop app.
+
+- After dictation, a second microphone request could succeed while the paper kept its existing audio stream ready. The [voice service test](../src/app/main/voice/warm-answer-service.test.ts) now checks permission before, during and between holds. The [Electron UX suite](../scripts/smoke/ux.mjs) checks that a new request is denied after capture. The existing stream continues to support repeated holds and switching questions.
+- Opening a Practice card far down a long list could leave its question above the visible area. The [Practice smoke](../scripts/practice-offline.mjs) moves a real saved card below the fold, selects it and checks the question heading. The renderer also reuses subject groups, filtered results and text previews across draft and voice updates.
+
+Run the desktop suites after generating fixtures and building. Use disposable profiles and local providers. The Practice scripts additionally require a network namespace with only loopback enabled.
+
+```bash
+export YAPEXAM_TEST_HEADLESS=1
+node scripts/smoke.mjs
+node scripts/test-phase2.mjs
+node scripts/phase4-offline.mjs
+node scripts/phase5-offline.mjs --gate-8a
+node scripts/phase5-offline.mjs --gate-8b
+node scripts/ui-bugs-offline.mjs
+env -u DISPLAY node scripts/yapexam-rebrand-offline.mjs
+```
+
+The [crash recovery fixture](../scripts/phase4-recovery.mjs) distinguishes a warm paper hold from a durable single-take operation. It also kills the process during formatting and on both sides of a submission commit. Formatter-only test strings go directly through review and normalization IPC so the editor's independent autosave cannot persist them as student drafts.
+
+The sweep exercised five local paper pairs through import and restart. Synthetic PDFs covered viewer zoom, ink, raster size limits and cancellation. The historical biology and history scan pair was unavailable for the original raster benchmark. Mobile layout checks used touch emulation. Android JVM and debug builds do not exercise physical devices. No live model or speech accuracy was measured.
+
+On Linux, 2,294 unit tests passed and six were skipped. The final Electron runs passed 199 smoke checks, 20 PDF lifecycle checks and 48 recovery and privacy checks. The Practice suite passed 28 checks. Android passed 13 JVM tests and built the debug and instrumentation APKs.
+
+The long-paper run (`node scripts/phase5-offline.mjs --gate-8c` with headless mode enabled) completed ten open, scroll and close cycles with two 40-page PDFs. It observed no stale paints or page errors, and released the PDF workers and file handles on each close. Under 4× CPU throttling, the 95th percentile frame interval was 83.3 ms across 1,820 samples. Renderer RSS peaked at 908 MiB and ended at 285 MiB after close, up from 212 MiB before the first cycle. These are single-run observations. They do not establish a speedup or a memory leak.
