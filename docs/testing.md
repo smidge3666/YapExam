@@ -739,3 +739,34 @@ The sweep exercised five local paper pairs through import and restart. Synthetic
 On Linux, 2,294 unit tests passed and six were skipped. The final Electron runs passed 199 smoke checks, 20 PDF lifecycle checks and 48 recovery and privacy checks. The Practice suite passed 28 checks. Android passed 13 JVM tests and built the debug and instrumentation APKs.
 
 The long-paper run (`node scripts/phase5-offline.mjs --gate-8c` with headless mode enabled) completed ten open, scroll and close cycles with two 40-page PDFs. It observed no stale paints or page errors, and released the PDF workers and file handles on each close. Under 4× CPU throttling, the 95th percentile frame interval was 83.3 ms across 1,820 samples. Renderer RSS peaked at 908 MiB and ended at 285 MiB after close, up from 212 MiB before the first cycle. These are single-run observations. They do not establish a speedup or a memory leak.
+
+### Multi-column papers and Focus zoom (#98)
+
+Run from a worktree with its own dependencies and local loopback sockets available. Build the desktop and mobile targets in sequence because they stage the same PDF assets.
+
+```sh
+npm run fixtures
+npm test -- paper-structure-assembler controller-scroll focus-zoom question-navigation pdf-zoom answer-enter region-framing
+npm test
+npm run typecheck
+npm run build
+npm run build:mobile
+npm run check:mobile-bundle
+export YAPEXAM_TEST_HEADLESS=1
+node scripts/focus-zoom-offline.mjs
+node scripts/focus-zoom-offline.mjs --mobile
+node scripts/question-navigation-offline.mjs
+node scripts/mcq-offline.mjs
+node scripts/handwriting-offline.mjs
+node scripts/mobile-orb-offline.mjs --focus
+git diff --check
+```
+
+The [assembly fixtures](../src/app/main/analysis/paper-structure-assembler.test.ts) parse and bind synthetic v4 observations with two or three columns, unusual labels, a spanning stimulus and continuations across columns and pages. They verify a supplied v5 proposal against reversed scheme order and check the resulting rubric links and physical indices. The [Focus smoke](../scripts/focus-zoom-offline.mjs) uses mixed 720- and 480-point pages, direct pointer selection, shortcut navigation, pane resizing, full-width return, wheel and emulated pinch overrides. The other smokes cover rapid navigation and last-page clearance, MCQ options, ink alignment at four desktop sizes and held orb navigation across columns.
+
+Issue branch results were 112 focused tests and 2,289 total tests passing in 199 files. Typecheck, both builds, bundle purity (110 text assets, 558 literal imports, zero forbidden references), all six disposable Electron runs and diff checks passed. Mobile renderer checks used 360 and 412 CSS pixels. A follow-up at `3ed583b` used a fresh API 37 emulator (1080 × 2400, 420 dpi, WebView 145.0.7632.218) with airplane mode enabled and both Wi-Fi and mobile data disabled. After `node_modules/.bin/cap sync android`, the isolated `.oauthfixture` debug app and instrumentation APKs were built in `android/` with `./gradlew --offline -PoauthFixture -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest --max-workers=2`.
+
+- A temporary instrumentation test using the diagnostic WebView fixture’s synthetic IndexedDB seed passed (1/1). It selected Focus through the DOM, tapped the first overlay via Android touch input and advanced with Android S key events. The first two questions stayed at 200%. Horizontal offsets across the three columns were 0, 197 and 394 CSS pixels. The final 720-point page fit its own reading width after an 800-point page, with the last box ending 60 CSS pixels above the composer. Injected two-finger pinch exited Focus to 190%. The test then selected Fill through the DOM. This one-off test is outside the repository.
+- The existing `MobilePaperGesturesTest` passed (1/1) with `adb shell am instrument -w -e mobileGestureFixture true -e class com.yapexam.app.nativebridge.MobilePaperGesturesTest com.yapexam.app.oauthfixture.test/androidx.test.runner.AndroidJUnitRunner`. It checks touch gestures, panel switching, Back and writing controls separately from Focus.
+
+Physical Android interaction and live Vision or Formatter accuracy remain unverified.

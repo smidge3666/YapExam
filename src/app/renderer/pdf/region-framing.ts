@@ -1,4 +1,23 @@
+import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
+
+/** Fit the selected column inside the padded reading width. Height never limits scale. */
+export function focusZoom(pageWidth: number, widest: number, width: number, left: number, right: number, previous?: number): number {
+  const span = right - left;
+  if (!(pageWidth > 0 && widest >= pageWidth && width > 0 && left >= 0 && right <= 1.000001 && span > 0)) return 1;
+  const fit = widest / pageWidth;
+  const margin = Math.min(24, width * .05);
+  const desired = fit * (span >= .8 ? 1 : (1 - 2 * margin / width) / span);
+  const zoom = Math.min(C.zoomSteps.at(-1)!, Math.max(1, desired));
+  // Retain the last scale only while both edges still have breathing room.
+  const stable = previous && span < .8 && Math.abs(previous / zoom - 1) <= .05 &&
+    previous * span / fit <= 1 - margin / width ? previous : zoom;
+  return Math.round(stable * 100) / 100;
+}
+
 export type RegionFraming = {
+  focus?: boolean;
+  /** Re-read clearance after a pane resize or orientation change. */
+  measureInsets?: () => { top: number; bottom?: number };
   bottom?: number;
   bottomOffset?: number;
   left?: number;

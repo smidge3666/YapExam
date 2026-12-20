@@ -22,7 +22,7 @@ Base application development is complete; **live release readiness remains unver
 
 - **Open-ended grading.** YapExam needs a marking scheme to grade written answers. It can’t assess questions that accept any well-reasoned answer without a fixed rubric.
 - **Printed marks.** Grading needs a clear maximum score. That favours papers like SPM and IGCSE and can leave questions without printed marks ungraded.
-- **Page layout.** We don’t know how reliably YapExam reads a whole exam packed onto one landscape page, with questions labelled A, B, C across columns instead of numbered down the page.
+- **Page layout.** Synthetic two- and three-column observations now cover ordering and pairing. Live transcription and pairing accuracy on dense landscape exams with unusual labels remain unknown. Focus has mobile renderer coverage, with physical Android acceptance pending.
 
 Longer term, simplify the rules and let the LLM interpret more of each paper’s layout and grading criteria.
 

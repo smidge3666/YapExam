@@ -19,6 +19,7 @@ export type PdfViewerLanguage = AppLanguage;
 
 export interface PdfViewerStrings {
   readonly pageOf: (page: number, total: number | null) => string;
+  readonly focus: string;
   readonly zoom: string;
   readonly loadingDocument: string;
   readonly loadingPage: string;
@@ -40,6 +41,7 @@ export interface PdfViewerStrings {
 function viewerStrings(language: PdfViewerLanguage): PdfViewerStrings {
   return {
     pageOf: translate(language, "viewer.pageOf"),
+    focus: language === "ms" ? "Fokus" : "Focus",
     zoom: translate(language, "viewer.zoom"),
     loadingDocument: translate(language, "viewer.loadingDocument"),
     loadingPage: translate(language, "viewer.loadingPage"),
