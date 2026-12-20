@@ -1,3 +1,8 @@
+import bell from "./sounds/bell.wav?inline";
+import clack from "./sounds/clack.wav?inline";
+import latch from "./sounds/latch.wav?inline";
+import rustle from "./sounds/rustle.wav?inline";
+import switchClick from "./sounds/switch.wav?inline";
 import { useSyncExternalStore } from "react";
 import { readStored, STORAGE_KEYS, writeStored } from "../storage.js";
 
@@ -45,28 +50,26 @@ export function useSoundPreferences() {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, () => DEFAULT_SOUND_PREFERENCES);
 }
 
-function note(hz: number, ms: number, endHz = hz, delay = 0, level = 1, wave: OscillatorType = "sine") {
-  return { hz, ms, endHz, delay, level, wave };
+function sample(url: string, rate = 1, level = 1) {
+  return { url, rate, level };
 }
-const wood = (hz: number) => [note(hz, 42, hz * 0.75, 0, 0.7, "triangle")];
-const gentle = (hz: number, end: number, ms: number, delay = 0) => note(hz, ms, end, delay, 0.55);
-const chime = [note(523, 150), note(659, 175, 659, 72)];
+
+const selection = sample(latch);
 const cues = {
-  choiceA: wood(523), choiceB: wood(587), choiceC: wood(659), choiceD: wood(784),
-  stepNext: [gentle(480, 680, 40)], stepPrev: [gentle(680, 480, 40)],
-  boundary: [note(190, 55, 130), note(170, 60, 120, 65)],
-  correct: chime, partial: [note(440, 120), note(494, 135, 494, 65)],
-  incorrect: [note(220, 110, 165, 0, 0.9, "triangle")],
-  submit: [note(380, 85, 580)],
-  voiceStart: [gentle(420, 560, 65)], voiceStop: [gentle(520, 390, 65)],
-  resetArm: [gentle(310, 310, 35), gentle(310, 310, 35, 45)],
-  complete: [...chime, note(784, 210, 784, 144)],
-  reveal: [note(830, 55, 1420, 0, 0.45, "triangle")],
-  known: chime, again: [note(540, 80, 300)],
+  choiceA: selection, choiceB: selection, choiceC: selection, choiceD: selection,
+  stepNext: sample(latch, 1.08, 0.72), stepPrev: sample(latch, 0.94, 0.72),
+  boundary: sample(clack, 0.72),
+  correct: sample(bell), partial: sample(rustle, 0.85), incorrect: sample(clack, 0.6),
+  submit: sample(latch, 0.8),
+  voiceStart: sample(switchClick), voiceStop: sample(clack),
+  resetArm: sample(latch, 0.65),
+  complete: sample(bell, 0.86),
+  reveal: sample(rustle), known: sample(bell, 1.08), again: sample(clack, 0.85),
 };
 export type SoundCue = keyof typeof cues;
 
 let createContext = () => new AudioContext();
+const buffers = new Map<string, Promise<AudioBuffer>>();
 let context: AudioContext | undefined;
 const lastPlayed = new Map<SoundCue, number>();
 
@@ -74,33 +77,44 @@ export function configureAudioContextFactory(factory: () => AudioContext) {
   createContext = factory;
   context = undefined;
   lastPlayed.clear();
+  buffers.clear();
 }
 
-function synthesize(ctx: AudioContext, cue: SoundCue, volume: number) {
-  const now = ctx.currentTime;
-  for (const { hz, ms, endHz, delay, level, wave } of cues[cue]) {
-    const oscillator = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-    const start = now + delay / 1000;
-    const end = start + ms / 1000;
-    oscillator.type = wave;
-    oscillator.frequency.setValueAtTime(hz, start);
-    oscillator.frequency.exponentialRampToValueAtTime(endHz, end);
-    filter.type = "lowpass";
-    filter.frequency.value = cue === "incorrect" ? 600 : 2400;
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.linearRampToValueAtTime(0.085 * volume * level, start + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.0001, end);
-    oscillator.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    oscillator.onended = () => {
-      try { oscillator.disconnect(); filter.disconnect(); gain.disconnect(); } catch { /* context closed */ }
-    };
-    oscillator.start(start);
-    oscillator.stop(end + 0.002);
+// Inline WAVs work under both Electron file URLs and the mobile WebView.
+function loadSample(ctx: AudioContext, url: string) {
+  let pending = buffers.get(url);
+  if (!pending) {
+    const bytes = Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), c => c.charCodeAt(0));
+    pending = ctx.decodeAudioData(bytes.buffer);
+    buffers.set(url, pending);
+    void pending.catch(() => { if (buffers.get(url) === pending) buffers.delete(url); });
   }
+  return pending;
+}
+
+async function playSample(ctx: AudioContext, cue: SoundCue, requested: number, preview: boolean) {
+  const { url, rate, level } = cues[cue];
+  const [buffer] = await Promise.all([
+    loadSample(ctx, url),
+    ctx.state === "suspended" ? ctx.resume() : undefined,
+  ]);
+  // Decoding and WebView resume may finish long after the gesture.
+  if (ctx !== context || ctx.state !== "running" || !audible() ||
+      lastPlayed.get(cue) !== requested || performance.now() - requested >= 100) return;
+
+  const source = ctx.createBufferSource();
+  const gain = ctx.createGain();
+  const { volume } = store.getSnapshot();
+  source.buffer = buffer;
+  source.playbackRate.value = rate;
+  gain.gain.value = level * (preview ? Math.max(volume, 0.25) : volume);
+  source.connect(gain);
+  gain.connect(ctx.destination);
+  source.onended = () => {
+    source.disconnect();
+    gain.disconnect();
+  };
+  source.start();
 }
 
 function audible() {
@@ -115,17 +129,7 @@ export function playSound(cue: SoundCue, options?: { force?: boolean }): void {
     if (now - (lastPlayed.get(cue) ?? -Infinity) < 25) return;
     lastPlayed.set(cue, now);
     const ctx = context ??= createContext();
-    const play = () => {
-      if (ctx.state !== "running" || !audible()) return;
-      const { volume } = store.getSnapshot();
-      synthesize(ctx, cue, options?.force ? Math.max(volume, 0.25) : volume);
-    };
-    // A suspended WebView can resume long after the gesture. Never queue old sounds.
-    if (ctx.state === "suspended") {
-      void ctx.resume().then(() => {
-        if (lastPlayed.get(cue) === now && performance.now() - now < 100) play();
-      }).catch(() => {});
-    } else play();
+    void playSample(ctx, cue, now, !!options?.force).catch(() => {});
   } catch { /* Audio is optional, even on the first gesture. */ }
 }
 
