@@ -1,3 +1,4 @@
+import { eventStream as sse } from "./test-support/loopback.js";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { get as httpGet } from "node:http";
@@ -67,10 +68,6 @@ function requestInput(selected: Model<Api> = model, signal = new AbortController
     ...(images ? { images: [{ data: "AQID", mimeType: "image/png" }] } : {}) };
 }
 
-function sse(...events: (object | string)[]): Response {
-  return new Response(events.map(event => "data: " + (typeof event === "string" ? event : JSON.stringify(event)) + "\n\n").join(""),
-    { headers: { "content-type": "text/event-stream" } });
-}
 function responsesSse(text = "verified answer"): Response {
   const item = { type: "message", id: "msg_synthetic", role: "assistant", content: [{ type: "output_text", text }], status: "completed" };
   return sse({ type: "response.created", response: { id: "resp_synthetic" } },

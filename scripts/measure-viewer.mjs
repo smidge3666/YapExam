@@ -14,11 +14,9 @@
 //
 // Usage:
 //   node scripts/measure-viewer.mjs [--fixture fixtures/40-scan.pdf] [--throttle 4] [--no-gpu]
-import { spawn } from "node:child_process";
-import { mkdtemp, rm, mkdir, copyFile, writeFile, readFile, stat, readdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createServer } from "node:net";
+import { readFile, readdir } from "node:fs/promises";
+import { withTestElectron, eventually } from "./test-electron.mjs";
+import { seedPdfSubject, withPage } from "./smoke/harness.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const args = process.argv.slice(2);
@@ -35,49 +33,13 @@ const passes = Number(option("passes", "3"));
 
 const subjectId = "a".repeat(32);
 const sessionId = "b".repeat(32);
-const userData = await mkdtemp(join(tmpdir(), "spm-measure-"));
-await writeFile(join(userData, "workspace-version"), "3\n", { flag: "wx", mode: 0o600 });
-const port = await new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once("error", reject);
-  server.listen(0, "127.0.0.1", () => {
-    const address = server.address();
-    server.close(() => resolve(address.port));
-  });
-});
-
-const sessionPath = join(userData, "subjects", subjectId, "sessions", sessionId);
-await mkdir(sessionPath, { recursive: true });
-await copyFile(fixture, join(sessionPath, "question.pdf"));
 // Optional scheme fixture for the two-viewer memory run.
 const schemeFixture = args.includes("--scheme-fixture") ? args[args.indexOf("--scheme-fixture") + 1] : null;
 const withScheme = Boolean(schemeFixture);
-if (schemeFixture) await copyFile(schemeFixture, join(sessionPath, "scheme.pdf"));
-const bytes = (await stat(join(sessionPath, "question.pdf"))).size;
-await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stringify({
-  version: 1, id: subjectId, name: "Measure", createdAt: new Date().toISOString(),
-  settings: { schemaId: null, customModels: [] }, sessionCount: 1,
-}));
-await writeFile(join(sessionPath, "session.json"), JSON.stringify({
-  version: 1, id: sessionId, subjectId, name: "Measure", createdAt: new Date().toISOString(),
-  questionPdf: { fileName: "question.pdf", bytes, sha256: "0".repeat(64) },
-  schemePdf: withScheme ? { fileName: "scheme.pdf", bytes: 1, sha256: "0".repeat(64) } : null,
-  pairing: "unknown", pairingNote: null,
-}));
-
-const electronArgs = ["out/main/index.mjs", ...(process.env.YAPEXAM_TEST_HEADLESS === "1" ? ["--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1920,1080"] : []), `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`];
-if (noGpu) electronArgs.push("--disable-gpu", "--disable-software-rasterizer", "--use-gl=disabled", "--disable-gpu-compositing");
-const electron = spawn("node_modules/electron/dist/electron", electronArgs, {
-  env: { ...process.env, NODE_ENV: "production" },
-  stdio: ["ignore", "pipe", "pipe"],
-  detached: true,
-});
-let processLog = "";
-electron.stdout.on("data", (data) => { processLog += data; });
-electron.stderr.on("data", (data) => { processLog += data; });
+const flags = noGpu ? ["--disable-gpu", "--disable-software-rasterizer", "--use-gl=disabled", "--disable-gpu-compositing"] : [];
 
 /** Renderer working set from the OS (Linux): sum RSS of Chromium renderer procs. */
-async function rendererWorkingSet() {
+async function rendererWorkingSet(userData) {
   const pids = (await readdir("/proc")).filter((name) => /^\d+$/.test(name));
   let total = 0;
   const matched = [];
@@ -99,61 +61,25 @@ async function rendererWorkingSet() {
   return { totalMb: +(total / 1024).toFixed(1), processes: matched };
 }
 
-const cleanup = async () => {
-  try { process.kill(-electron.pid, "SIGKILL"); } catch { electron.kill("SIGKILL"); }
-  await sleep(200);
-  await rm(userData, { recursive: true, force: true });
-};
-
 const report = { fixture, schemeFixture, throttle, gpu: noGpu ? "disabled" : "enabled", passes };
 
 try {
-  let page = null;
-  for (let attempt = 0; attempt < 200; attempt++) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
-      const targets = await response.json();
-      page = targets.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
-      if (page) break;
-    } catch {}
-    await sleep(150);
-  }
-  if (!page) throw new Error(`No CDP page target. ${processLog.slice(-800)}`);
-
-  const { default: WebSocket } = await import("ws");
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
-  let id = 0;
-  const pending = new Map();
-  socket.on("message", (raw) => {
-    const message = JSON.parse(raw.toString());
-    if (message.id && pending.has(message.id)) {
-      const item = pending.get(message.id);
-      pending.delete(message.id);
-      message.error ? item.reject(new Error(message.error.message)) : item.resolve(message.result);
-    }
-  });
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const messageId = ++id;
-    pending.set(messageId, { resolve, reject });
-    socket.send(JSON.stringify({ id: messageId, method, params }));
-  });
-  const evaluate = async (expression) => {
-    // A hung renderer must fail the run with a number, not hang the harness.
-    // Before this bound, one unanswered Runtime.evaluate left the script at an
-    // unsettled top-level await and printed no report at all.
-    const result = await Promise.race([
-      send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("Runtime.evaluate timed out after 180 s")), 180_000)),
+  await withTestElectron("spm-measure-", async (userData, launch) => {
+    await seedPdfSubject(userData, subjectId, "Measure", [
+      { id: sessionId, name: "Measure", question: fixture, scheme: schemeFixture },
     ]);
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "evaluation failed");
-    return result.result?.value;
-  };
+    // Long scroll runs synchronize memory sampling between passes.
+    await withPage(launch, page => measure(userData, page), { flags, commandTimeout: 180_000 });
+  });
+} catch (error) {
+  console.log(JSON.stringify({ ...report, failed: String(error) }, null, 2));
+  process.exitCode = 1;
+}
 
-  await send("Runtime.enable");
+async function measure(userData, { send, evaluate }) {
   await send("Performance.enable").catch(() => undefined);
   if (throttle > 1) await send("Emulation.setCPUThrottlingRate", { rate: throttle });
-  await sleep(1200);
+  await eventually(() => evaluate("!!document.querySelector('.session-entry')"), "session list");
 
   // --- open the session through the real UI -----------------------------
   const opened = await evaluate(`(async () => {
@@ -178,13 +104,12 @@ try {
   })()`);
   report.open = opened;
   if (withScheme) {
-    report.scheme = await evaluate(`(async () => {
-      const button = document.querySelector("#session-tab-scheme");
-      button?.click();
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      return { viewers: document.querySelectorAll(".pdf-viewer").length, canvases: document.querySelectorAll("canvas").length };
-    })()`);
+    await evaluate(`document.querySelector("#session-tab-scheme").click()`);
+    await eventually(() => evaluate("!!document.querySelector('.scheme-pane canvas')"), "marking scheme canvas");
+    report.scheme = await evaluate(`({
+      viewers: document.querySelectorAll(".pdf-viewer").length,
+      canvases: document.querySelectorAll("canvas").length
+    })`);
   }
 
   // --- per-frame sampling + scripted scroll ------------------------------
@@ -310,13 +235,13 @@ try {
     const current = await evaluate("window.__measurePass ?? 0").catch(() => 0);
     if (forceCleanup) {
       if (ready > lastPass) {
-        const memory = await rendererWorkingSet();
+        const memory = await rendererWorkingSet(userData);
         memorySamples.push({ pass: ready, ...memory });
         lastPass = ready;
         await evaluate(`window.__measurePassAck = ${ready}`);
       }
     } else {
-      const memory = await rendererWorkingSet();
+      const memory = await rendererWorkingSet(userData);
       memorySamples.push({ pass: current, ...memory });
     }
     await sleep(forceCleanup ? 80 : 180);
@@ -332,7 +257,7 @@ try {
 
   // --- leak test: open/close 20 times ----------------------------------
   const baselineTargets = (await send("Target.getTargets")).targetInfos.filter((target) => target.type === "worker").length;
-  const baselineMemory = await rendererWorkingSet();
+  const baselineMemory = await rendererWorkingSet(userData);
   // The leak loop is driven from Node in small bounded steps, not one long
   // in-page script. A single 20-cycle evaluate left the whole harness at an
   // unsettled top-level await when the renderer was busy (the script then
@@ -376,14 +301,8 @@ try {
     workerTargetsBaseline: baselineTargets,
     workerTargetsAfter: (await send("Target.getTargets")).targetInfos.filter((target) => target.type === "worker").length,
     memoryBaselineMb: baselineMemory.totalMb,
-    memoryAfterMb: (await rendererWorkingSet()).totalMb,
+    memoryAfterMb: (await rendererWorkingSet(userData)).totalMb,
   };
 
   console.log(JSON.stringify(report, null, 2));
-  socket.close();
-} catch (error) {
-  console.log(JSON.stringify({ ...report, failed: String(error), processLog: processLog.slice(-1200) }, null, 2));
-  process.exitCode = 1;
-} finally {
-  await cleanup();
 }

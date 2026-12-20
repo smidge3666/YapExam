@@ -26,8 +26,6 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.util.concurrent.Executors
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -36,28 +34,6 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(AndroidJUnit4::class)
 class OAuthDeviceIntegrationTest {
     private val instrument = InstrumentationRegistry.getInstrumentation()
-    private fun eventually(timeout: Long, predicate: () -> Boolean): Boolean {
-        val until = SystemClock.elapsedRealtime() + timeout
-        do {
-            if (predicate()) return true
-            SystemClock.sleep(150)
-        } while (SystemClock.elapsedRealtime() < until)
-        return false
-    }
-    private fun js(activity: MainActivity, expression: String): String {
-        val result = LinkedBlockingQueue<String>()
-        instrument.runOnMainSync {
-            activity.bridge.webView.evaluateJavascript(expression) { result.offer(it ?: "null") }
-        }
-        return result.poll(10, TimeUnit.SECONDS) ?: "null"
-    }
-
-    private fun hasFocus(activity: MainActivity): Boolean {
-        var focused = false
-        instrument.runOnMainSync { focused = activity.hasWindowFocus() }
-        return focused
-    }
-
     @Test
     fun actualDirectOpenAiLoginAndRejectedReconnect() {
         val context = instrument.targetContext

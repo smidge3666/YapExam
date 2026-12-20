@@ -13,10 +13,10 @@
 //            PDF produces exactly one toast and one error log line per cause.
 //
 // Usage: npm run fixtures && node scripts/test-phase2.mjs ["path/to/real-paper.pdf"]
-import { mkdir, copyFile, writeFile, readFile, access, stat } from "node:fs/promises";
-import { withTestElectron, openSessionByName } from "./test-electron.mjs";
+import { readFile, access } from "node:fs/promises";
+import { withTestElectron, openSessionByName, eventually } from "./test-electron.mjs";
+import { createChecker, seedPdfSubject, withPage } from "./smoke/harness.mjs";
 import { join } from "node:path";
-import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const realPaper = process.argv[2] ?? "fixtures/40-text.pdf";
@@ -33,110 +33,35 @@ const ids = {
   deletableSubjectSession: "a".repeat(32),
 };
 
-async function seedSubject(userData, subjectId, subjectName, sessionId, sessionName, pdf) {
-  const dir = join(userData, "subjects", subjectId, "sessions", sessionId);
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stringify({
-    version: 1, id: subjectId, name: subjectName, createdAt: new Date().toISOString(),
-    settings: { schemaId: null, customModels: [] }, sessionCount: 1,
-  }));
-  await writeFile(join(dir, "session.json"), JSON.stringify({
-    version: 1, id: sessionId, subjectId, name: sessionName, createdAt: new Date().toISOString(),
-    questionPdf: { fileName: "question.pdf", bytes: 1, sha256: "0".repeat(64) },
-    schemePdf: null, pairing: "unknown", pairingNote: null,
-  }));
-  if (pdf === "corrupt") await writeFile(join(dir, "question.pdf"), "%PDF-1.7\nthis is not a valid document\n%%EOF\n");
-  else if (pdf) await copyFile(pdf, join(dir, "question.pdf"));
-  return dir;
-}
+const { results, check } = createChecker();
 
-/**
- * Poll until a path is gone, with a bound.
- *
- * A fixed sleep made this check flaky in the wrong direction: deletion is
- * correct but involves closing the session Harness and refreshing the subject
- * list, which can exceed any single guessed delay. Polling asserts the outcome
- * ("the folder is removed") instead of asserting that it happens within one
- * arbitrary number of milliseconds.
- */
-async function waitForRemoval(path, timeoutMs = 10_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const present = await access(path).then(() => true).catch(() => false);
-    if (!present) return true;
-    await sleep(150);
-  }
-  return false;
+async function waitForRemoval(path) {
+  return eventually(() => access(path).then(() => false, error => {
+    if (error.code === "ENOENT") return true;
+    throw error;
+  }), "fixture removal");
 }
-
-const results = [];
-const check = (name, pass, detail = "") => {
-  results.push({ name, pass: Boolean(pass) });
-  console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
-};
 
 async function run(userData, launch) {
-  await seedSubject(userData, ids.paper, "Paper", ids.paperSession, "Set 1", realPaper);
-  await seedSubject(userData, ids.missing, "Missing", ids.missingSession, "Missing PDF", null);
-  await seedSubject(userData, ids.corrupt, "Corrupt", ids.corruptSession, "Corrupt PDF", "corrupt");
-  await seedSubject(userData, ids.deletable, "Deletable session", ids.deletableSession, "Delete session fixture", "fixtures/40-text.pdf");
-  await seedSubject(userData, ids.deletableSubject, "Deletable subject", ids.deletableSubjectSession, "Delete subject fixture", "fixtures/40-text.pdf");
-  const port = await new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-  const electron = launch(port, ["ignore", "pipe", "pipe"]);
-  let exited = false;
-  let processLog = "";
-  electron.once("close", () => { exited = true; });
-  electron.stdout.on("data", (data) => { processLog += data; });
-  electron.stderr.on("data", (data) => { processLog += data; });
-  let page = null;
-  for (let attempt = 0; attempt < 200 && !exited; attempt++) {
-    try {
-      const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
-      page = targets.find((target) => target.type === "page" && target.webSocketDebuggerUrl);
-      if (page) break;
-    } catch {}
-    await sleep(150);
-  }
-  if (!page) throw new Error(`No CDP page target. ${processLog.slice(-800)}`);
+  const seed = (subjectId, subject, id, name, question) =>
+    seedPdfSubject(userData, subjectId, subject, [{ id, name, question }]);
+  await seed(ids.paper, "Paper", ids.paperSession, "Set 1", realPaper);
+  await seed(ids.missing, "Missing", ids.missingSession, "Missing PDF", null);
+  await seed(ids.corrupt, "Corrupt", ids.corruptSession, "Corrupt PDF", Buffer.from("%PDF-1.7\nthis is not a valid document\n%%EOF\n"));
+  await seed(ids.deletable, "Deletable session", ids.deletableSession, "Delete session fixture", "fixtures/40-text.pdf");
+  await seed(ids.deletableSubject, "Deletable subject", ids.deletableSubjectSession, "Delete subject fixture", "fixtures/40-text.pdf");
+  await withPage(launch, page => verify(userData, page), { commandTimeout: 30_000 });
+}
 
-  const { default: WebSocket } = await import("ws");
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
-
-  let id = 0;
-  const pending = new Map();
+async function verify(userData, { send, evaluate, listeners }) {
   const consoleErrors = [];
-  socket.on("message", (raw) => {
-    const message = JSON.parse(raw.toString());
-    if (message.id && pending.has(message.id)) {
-      const item = pending.get(message.id);
-      pending.delete(message.id);
-      message.error ? item.reject(new Error(message.error.message)) : item.resolve(message.result);
-    }
+  listeners.add(message => {
     if (message.method === "Log.entryAdded" && message.params.entry.level === "error") consoleErrors.push(message.params.entry.text);
   });
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const messageId = ++id;
-    pending.set(messageId, { resolve, reject });
-    socket.send(JSON.stringify({ id: messageId, method, params }));
-  });
-  const evaluate = async (expression) => {
-    const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "evaluation failed");
-    return result.result?.value;
-  };
   const workerCount = async () => (await send("Target.getTargets")).targetInfos.filter((target) => target.type === "worker").length;
 
-  await send("Runtime.enable");
   await send("Log.enable").catch(() => undefined);
-  await sleep(1300);
+  await eventually(() => evaluate("!!document.querySelector('.session-entry')"), "session list");
 
   // --- Gate 1: real worker, local assets, page render ---------------------
   const workersBefore = await workerCount();
@@ -211,27 +136,27 @@ async function run(userData, launch) {
   check("question:// answers HTTP Range", range.status === 206 && range.acceptRanges === "bytes", `${range.contentRange}`);
 
   // --- Gate 4: deletion order and error taxonomy -------------------------
-  const clickSession = async (subject, session) => {
+  const clickSession = async (session) => {
     const opened = await evaluate(openSessionByName(session));
     await sleep(1600);
     const state = await evaluate(`({ viewer: Boolean(document.querySelector(".pdf-viewer")), toasts: [...document.querySelectorAll(".toast")].map((item) => item.textContent) })`);
     return { ...opened, ...state };
   };
 
-  const beforeSessionDelete = await clickSession("Deletable session", "Delete session fixture");
+  const beforeSessionDelete = await clickSession("Delete session fixture");
   const deleteClick = `[...document.querySelectorAll(".page-bar button")].find(button => button.textContent?.trim() === "Delete session").click()`;
   const deleteDialog = ".analysis-departure-dialog";
   await evaluate("document.querySelector('.paper-session-menu-toggle').click()");
   await evaluate(deleteClick);
-  await sleep(700);
+  await eventually(() => evaluate(`!!document.querySelector('${deleteDialog}')`), "deletion confirmation");
   check("delete session requires explicit confirmation", await evaluate(`Boolean(document.querySelector('${deleteDialog}')) && Boolean(document.querySelector('.pdf-viewer'))`));
   await evaluate(`document.querySelector('${deleteDialog} .secondary-button').click()`);
   check("cancel leaves the session and PDF viewer intact", await evaluate(`!document.querySelector('${deleteDialog}') && Boolean(document.querySelector('.pdf-viewer'))`));
   await evaluate("document.querySelector('.paper-session-menu-toggle').click()");
   await evaluate(deleteClick);
-  await sleep(700);
+  await eventually(() => evaluate(`!!document.querySelector('${deleteDialog}')`), "deletion confirmation");
   await evaluate(`document.querySelector('${deleteDialog} .danger-link').click()`);
-  await sleep(700);
+  await eventually(() => evaluate("!document.querySelector('.pdf-viewer')"), "deleted session viewer unmounted");
   check("deleting the open session closes the viewer", !beforeSessionDelete.error && beforeSessionDelete.viewer && !(await evaluate("Boolean(document.querySelector('.pdf-viewer'))")));
   check(
     "deleting the open session removes the folder",
@@ -239,15 +164,15 @@ async function run(userData, launch) {
     "folder removal polled after the button click",
   );
 
-  const beforeSubjectDelete = await clickSession("Deletable subject", "Delete subject fixture");
+  const beforeSubjectDelete = await clickSession("Delete subject fixture");
   const deletedSubject = await evaluate(`(async () => { [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Close")?.click(); await new Promise((resolve) => setTimeout(resolve, 300)); return window.harness["subject:delete"]({ subjectId: ${JSON.stringify(ids.deletableSubject)} }); })()`);
   check("closing the subject session before deletion releases the viewer", !beforeSubjectDelete.error && beforeSubjectDelete.viewer && !(await evaluate("Boolean(document.querySelector('.pdf-viewer'))")));
   check("deleting the subject removes the folder", deletedSubject?.ok && await waitForRemoval(join(userData, "subjects", ids.deletableSubject)), "filesystem removal checked after main IPC");
 
-  await clickSession("Missing", "Missing PDF");
+  await clickSession("Missing PDF");
   await sleep(1200);
   const missingToasts = await evaluate(`[...document.querySelectorAll(".toast")].filter((item) => item.textContent.includes("Question paper error")).length`);
-  await clickSession("Corrupt", "Corrupt PDF");
+  await clickSession("Corrupt PDF");
   await sleep(1200);
   const corruptToasts = await evaluate(`[...document.querySelectorAll(".toast")].filter((item) => item.textContent.includes("Question paper error")).length`);
   check("missing PDF shows one toast", missingToasts === 1, String(missingToasts));
@@ -260,8 +185,6 @@ async function run(userData, launch) {
   check("range request logged to JSONL", count('"scope":"pdf.range"') >= 1, `${count('"scope":"pdf.range"')} line(s)`);
   const unexpectedConsoleErrors = consoleErrors.filter((text) => !/404|Failed to load resource/.test(text));
   check("no unexpected renderer console errors", unexpectedConsoleErrors.length === 0, unexpectedConsoleErrors.slice(0, 2).join(" | "));
-
-  socket.close();
 }
 
 try {

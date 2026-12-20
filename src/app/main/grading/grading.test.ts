@@ -1,3 +1,4 @@
+import { listenLoopback, requestGate, streamChat } from "../test-support/loopback.js";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
@@ -247,15 +248,9 @@ async function setup() {
     if (requests.length > gateAfter) await gate;
     if (res.destroyed) return;
     if (status !== 200) { res.writeHead(status); res.end("PRIVATE_PROVIDER_ERROR"); return; }
-    res.writeHead(200, { "Content-Type": "text/event-stream" });
-    const prefix = { id: "test", object: "chat.completion.chunk", created: 1, model: "grader" };
-    res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: { role: "assistant", content: raw }, finish_reason: null }] }) + "\n\n");
-    res.write("data: " + JSON.stringify({ ...prefix, choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 4, completion_tokens: 2 } }) + "\n\n");
-    res.end("data: [DONE]\n\n");
+    streamChat(res, { id: "test", model: "grader", text: raw, finish, usage: { prompt_tokens: 4, completion_tokens: 2 } });
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  cleanup.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
-  const url = "http://127.0.0.1:" + (server.address() as { port: number }).port + "/v1";
+  const { baseUrl: url } = await listenLoopback(server);
   let image = true;
   const routing: RoleRoutingTable = { grader: { model: { providerId: "local", modelId: "grader" }, thinking: { kind: "preset", level: "low" }, temperature: 0.2, maxOutputTokens: 512 }, vision: { model: { providerId: "local", modelId: "visual" }, thinking: { kind: "preset", level: "low" }, temperature: 0.1, maxOutputTokens: 512 } };
   const call = createGrader({ paths, resourcesDir, global: () => routing, subject: async () => ({ roleOverrides: {
@@ -271,7 +266,7 @@ async function setup() {
   const report = vi.fn();
   return { paths, requests, input, report, call, url, resourcesDir, invoke: (i = input) => call(i, new AbortController().signal, report),
     setRaw: (s: string) => { raw = s; }, setFinish: (s: string) => { finish = s; },
-    setImage: (v: boolean) => { image = v; }, hold: (after = 0) => { gateAfter = after; let release!: () => void; gate = new Promise<void>(resolve => { release = resolve; }); return () => { release(); gate = undefined; }; }, setStatus: (v: number) => { status = v; } };
+    setImage: (v: boolean) => { image = v; }, hold: (after = 0) => { gateAfter = after; const { pending, release } = requestGate(); gate = pending; return () => { release(); gate = undefined; }; }, setStatus: (v: number) => { status = v; } };
 }
 describe("Pi native grading", () => {
   it("validates text grades and blocks uncertain diagram capability before dispatch", async () => {

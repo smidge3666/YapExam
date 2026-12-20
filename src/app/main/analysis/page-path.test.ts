@@ -1,3 +1,4 @@
+import { openAnalysisHarness, fakeVisionTarget } from "../test-support/analysis.js";
 import { visionPage, visionReply } from "../test-support/vision-page.js";
 /**
  * Behaviour suite for the scanned-page path inside a REAL Durable Harness over real
@@ -13,7 +14,6 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 
 import { join } from "node:path";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { PageAnalysisDoc, PageAttemptDocFamily, RunStateDocToken } from "./analysis-docs.js";
 import { attemptDocKey, pageDocKey } from "./run-manifest.js";
@@ -139,23 +139,7 @@ async function fixture(options: {
       lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
     },
     loadPrompt: async () => PROMPT,
-    resolveTarget: async () => ({
-      target: {
-        providerId: "fake-provider",
-        baseUrl: "http://127.0.0.1:1/v1",
-        modelId: "fake-vision",
-        inputModalities: ["text", "image"],
-        contextLength: 128_000,
-        thinking: "medium",
-        maxOutputTokens: 8_192,
-        temperature: null,
-      },
-      modelId: "fake-vision",
-      providerId: "fake-provider",
-      thinking: "medium",
-      maxOutputTokens: 8_192,
-      temperature: null,
-    }),
+    resolveTarget: async () => fakeVisionTarget(undefined, "vision"),
     caller,
     requestBitmap: async (request) => {
       bitmapRequests.push(request);
@@ -188,8 +172,7 @@ async function fixture(options: {
   const registry = createRegistry();
   registry.install({ name: "spm.analysis", tasks: [AnalyzePageTask] as never });
 
-  const storage = await openNodeSqliteStorage(storagePath);
-  const harness = await Harness.open(storage, { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
+  const harness = await openAnalysisHarness(storagePath, registry);
   const root = await harness.root(ctx);
   registerPageTaskDeps(String(root.id), deps);
   harness.resume();
@@ -491,23 +474,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
         lowConfidenceThreshold: 0.8,
       },
       loadPrompt: async () => PROMPT,
-      resolveTarget: async () => ({
-        target: {
-          providerId: "p",
-          baseUrl: "http://127.0.0.1:1/v1",
-          modelId: "m",
-          inputModalities: ["text", "image"],
-          contextLength: 1,
-          thinking: "off",
-          maxOutputTokens: 1,
-          temperature: null,
-        },
-        modelId: "m",
-        providerId: "p",
-        thinking: "off",
-        maxOutputTokens: 1,
-        temperature: null,
-      }),
+      resolveTarget: async () => fakeVisionTarget(),
       caller: createFakeModelCaller(() => {
         callCounter.calls += 1;
         return { text: visionReply(visionPage("question")) };
@@ -529,8 +496,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
     registry.install({ name: "spm.analysis", tasks: [AnalyzePageTask] as never });
 
     // --- first "process": eight pages, killed after page 3 -------------------
-    const storage1 = await openNodeSqliteStorage(storagePath);
-    const harness1 = await Harness.open(storage1, { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
+    const harness1 = await openAnalysisHarness(storagePath, registry);
     const root1 = await harness1.root(ctx);
     registerPageTaskDeps(String(root1.id), makeDeps());
     harness1.resume();
@@ -560,8 +526,7 @@ describe("crash recovery: finished pages are never re-sent (contract §3.2, rule
     await harness1.close(ctx);
 
     // --- second "process": reopen and finish the paper -----------------------
-    const storage2 = await openNodeSqliteStorage(storagePath);
-    const harness2 = await Harness.open(storage2, { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
+    const harness2 = await openAnalysisHarness(storagePath, registry);
     const root2 = await harness2.root(ctx);
     registerPageTaskDeps(String(root2.id), makeDeps());
     harness2.resume();
@@ -765,8 +730,7 @@ describe("§19.2 re-check against the page Task", () => {
   it("the page task is installed before creation and refuses admission otherwise", async () => {
     const dir = await trackTempDir("spm-3bi-admit-");
     const registry = createRegistry(); // AnalysePageTask deliberately NOT installed
-    const storage = await openNodeSqliteStorage(join(dir, "s.sqlite"));
-    const harness = await Harness.open(storage, { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
+    const harness = await openAnalysisHarness(join(dir, "s.sqlite"), registry);
     try {
       assetRegistryGuard(registry, "spm.analysis.page");
       const root = await harness.root(ctx);
@@ -829,16 +793,8 @@ describe("§19.2 re-check against the page Task", () => {
     const reports: { kind: string }[] = [];
     const registry = createRegistry();
     registry.install({ name: "spm.analysis", tasks: [AnalyzePageTask] as never });
-    const storage = await openNodeSqliteStorage(join(dir, "s.sqlite"));
-    const harness = await Harness.open(
-      storage,
-      {
-        models: () => ({}) as never,
-        registry,
-        onReport: (report) => reports.push({ kind: report.kind }),
-      },
-      ctx,
-    );
+    const harness = await openAnalysisHarness(join(dir, "s.sqlite"), registry,
+      report => { reports.push({ kind: report.kind }); });
     try {
       // No host registered for the conversation: `depsOf` throws, which Durable reports
       // as a fault rather than silently skipping the page.

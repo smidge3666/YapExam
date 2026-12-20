@@ -1,3 +1,4 @@
+import { listenLoopback, requestGate, streamChat } from "../test-support/loopback.js";
 /**
  * The configured deadline and the live slow warning (contract §6; review finding 2).
  *
@@ -11,17 +12,7 @@ import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPageModelCaller, type PageModelTarget } from "./page-model-caller.js";
 
-const servers: Server[] = [];
-
-afterEach(async () => {
-  vi.useRealTimers();
-  for (const server of servers.splice(0)) {
-    // The deliberately stalled fixture can retain an undici keep-alive connection
-    // after fake timers are restored; close only this test's owned connections.
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-});
+afterEach(() => vi.useRealTimers());
 
 function targetFor(baseUrl: string): PageModelTarget {
   return {
@@ -39,26 +30,17 @@ function targetFor(baseUrl: string): PageModelTarget {
 const image = { bytes: new Uint8Array([1, 2, 3]), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1 };
 
 async function listen(server: Server): Promise<string> {
-  servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  return `http://127.0.0.1:${port}/v1`;
+  return (await listenLoopback(server)).baseUrl;
 }
 
 function sse(res: import("node:http").ServerResponse): void {
-  res.writeHead(200, { "content-type": "text/event-stream" });
-  const base = { id: "c", object: "chat.completion.chunk", created: 1, model: "probe-vision" };
-  res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "{}" }, finish_reason: null }] })}\n\n`);
-  res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } })}\n\n`);
-  res.end("data: [DONE]\n\n");
+  streamChat(res, { id: "c", model: "probe-vision", text: "{}", usage: { prompt_tokens: 1, completion_tokens: 1 } });
 }
 
 describe("the configured deadline ends a stalled call (review finding 2)", () => {
   it("a response that never arrives is ended at the configured limit, and marked timedOut", async () => {
     let received = false;
-    let observed!: () => void;
-    const requestObserved = new Promise<void>(resolve => { observed = resolve; });
+    const { pending: requestObserved, release: observed } = requestGate();
     const server = createServer((req) => {
       req.resume();
       req.on("end", () => {
@@ -100,14 +82,13 @@ describe("the configured deadline ends a stalled call (review finding 2)", () =>
   }, 20_000);
 
   it("a task cancellation is NOT reported as a timeout", async () => {
-    const server = createServer((req) => {
+    const controller = new AbortController();
+    const server = createServer(req => {
+      req.on("end", () => controller.abort(new Error("run stopped")));
       req.resume();
     });
     const baseUrl = await listen(server);
-
-    const controller = new AbortController();
     const caller = createPageModelCaller(async () => "sk-synthetic");
-    setTimeout(() => controller.abort(new Error("run stopped")), 100);
 
     const result = await caller.call(targetFor(baseUrl), {
       promptText: "p",

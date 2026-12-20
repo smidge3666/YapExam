@@ -1,3 +1,4 @@
+import { fakeVisionTarget } from "../test-support/analysis.js";
 import { visionPage, visionReply } from "../test-support/vision-page.js";
 /**
  * Retry after a reopen, through the service the product actually uses (review round 4, finding 2).
@@ -109,23 +110,7 @@ async function setup(options?: { readonly openedForRead?: boolean; readonly resp
       source: "bundled",
       path: "/synthetic/vision.md",
     }),
-    resolveTarget: async () => ({
-      target: {
-        providerId: "p",
-        baseUrl: "http://127.0.0.1:1/v1",
-        modelId: "m",
-        inputModalities: ["text", "image"],
-        contextLength: 1,
-        thinking: "off",
-        maxOutputTokens: 1,
-        temperature: null,
-      },
-      modelId: "m",
-      providerId: "p",
-      thinking: "off",
-      maxOutputTokens: 1,
-      temperature: null,
-    }),
+    resolveTarget: async () => fakeVisionTarget(),
     // The counters the assertions read.
     caller: createFakeModelCaller((input) => {
       repairContext.push(input.failedPageRepair);

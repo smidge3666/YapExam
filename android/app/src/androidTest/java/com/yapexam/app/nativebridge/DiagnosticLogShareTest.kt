@@ -9,13 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.ResultReceiver
-import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
-import androidx.test.runner.lifecycle.Stage
 import com.getcapacitor.JSObject
 import com.yapexam.app.MainActivity
 import org.json.JSONArray
@@ -39,21 +36,7 @@ class DiagnosticLogShareTest {
     private val context = instrument.targetContext
 
     private fun waitFor(message: String, condition: () -> Boolean) {
-        val deadline = SystemClock.elapsedRealtime() + 15_000
-        while (SystemClock.elapsedRealtime() < deadline) {
-            if (condition()) return
-            SystemClock.sleep(100)
-        }
-        assertTrue(message, condition())
-    }
-
-    private fun hasFocus(activity: MainActivity): Boolean {
-        var focused = false
-        instrument.runOnMainSync {
-            focused = activity.hasWindowFocus() &&
-                ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity) == Stage.RESUMED
-        }
-        return focused
+        assertTrue(message, eventually(15_000, 100, condition) || condition())
     }
 
     @Suppress("DEPRECATION")
@@ -90,20 +73,12 @@ class DiagnosticLogShareTest {
         val ids = mutableListOf<String>()
         val activity = instrument.startActivitySync(Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
-        fun js(expression: String): String {
-            val result = LinkedBlockingQueue<String>()
-            instrument.runOnMainSync {
-                activity.bridge.webView.evaluateJavascript(expression) { result.offer(it ?: "null") }
-            }
-            return result.poll(10, TimeUnit.SECONDS) ?: "null"
-        }
+        fun js(expression: String) = js(activity, expression)
         fun awaitBoot() {
-            val deadline = SystemClock.elapsedRealtime() + 40_000
-            while (SystemClock.elapsedRealtime() < deadline) {
-                if (hasFocus(activity) && js("Boolean(window.harness && window.Capacitor?.Plugins?.YapExamNative && !window.reloadFixtureOldDocument)") == "true") return
-                SystemClock.sleep(150)
+            waitFor("Fixture WebView did not boot in the same Activity", 40_000) {
+                hasFocus(activity, requireResumed = true) &&
+                    js("Boolean(window.harness && window.Capacitor?.Plugins?.YapExamNative && !window.reloadFixtureOldDocument)") == "true"
             }
-            throw AssertionError("Fixture WebView did not boot in the same Activity")
         }
         fun rpc(method: String, args: JSONObject): JSONObject {
             js("""(() => { window.reloadFixtureResult=null;
@@ -225,13 +200,13 @@ class DiagnosticLogShareTest {
         }
         var controls: ResultReceiver? = null
         try {
-            waitFor("YapExam did not gain focus") { hasFocus(activity) }
+            waitFor("YapExam did not gain focus") { hasFocus(activity, requireResumed = true) }
             val canceled = nativeBegin()
             val abort = NativeOAuthFixtureCall(JSObject().put("id", canceled))
             native.logShareAbort(abort)
             abort.await()
             assertEquals("canceled", nativeFinish(canceled))
-            assertTrue("Canceled export disturbed the activity", hasFocus(activity))
+            assertTrue("Canceled export disturbed the activity", hasFocus(activity, requireResumed = true))
 
             val firstId = staging.begin("diagnostic-fixture.json")
             staging.write(firstId, first.substring(0, 1).toByteArray())
@@ -276,20 +251,16 @@ class DiagnosticLogShareTest {
             assertTrue("First grant exposed the sibling", delayed.getBoolean("siblingDenied"))
             controls.send(DiagnosticLogReceiverActivity.FINISH, null)
             controls = null
-            waitFor("YapExam did not regain focus after receiver closed") { hasFocus(activity) }
+            waitFor("YapExam did not regain focus after receiver closed") { hasFocus(activity, requireResumed = true) }
 
             // Open the real system chooser without selecting any destination.
             assertEquals("shared", nativeFinish(secondId))
             waitFor("Android chooser did not take focus") {
-                !hasFocus(activity) && instrument.uiAutomation.rootInActiveWindow?.packageName
+                !hasFocus(activity, requireResumed = true) && instrument.uiAutomation.rootInActiveWindow?.packageName
                     ?.let { it.toString() != context.packageName } == true
             }
-            val now = SystemClock.uptimeMillis()
-            assertTrue(instrument.uiAutomation.injectInputEvent(
-                KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0), true))
-            assertTrue(instrument.uiAutomation.injectInputEvent(
-                KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0), true))
-            waitFor("Back did not return to the same YapExam activity") { hasFocus(activity) }
+            pressKey(KeyEvent.KEYCODE_BACK)
+            waitFor("Back did not return to the same YapExam activity") { hasFocus(activity, requireResumed = true) }
             assertFalse("Original activity was destroyed", activity.isDestroyed)
             assertEquals(second, files[1].readText())
         } finally {

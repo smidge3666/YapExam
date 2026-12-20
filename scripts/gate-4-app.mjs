@@ -8,36 +8,23 @@
 //
 //   1. **Zero model calls before Start.** The count is taken at a real endpoint. A refactor that
 //      estimated by "trying a page" would show up as a non-zero count and fail.
-//   2. **The overlay is a sibling of `canvasHost`, and it survives release/re-render.** This is the
-//      structural rule the whole overlay rests on (contract §12, hazard 8); a unit test cannot see
-//      the DOM the viewer builds.
-//   3. **Placement error in CSS pixels through zoom and resize.** Measured against the page's own
-//      canvas rect, so it is a real geometric check, not "a box exists".
-//   4. **20 open/close cycles with nonempty overlays actually mounted**, counting boxes, wrappers,
-//      canvases and worker targets per cycle. The Phase 2 recipe requires real mounts; a loop that
-//      closed an empty viewer would prove nothing about the overlay.
-//   5. **Explorer status is a control with an accessible name**, in the language the app is set to.
+//   2. The viewer mounts overlay layers beside the canvas hosts.
+//   3. Closing 20 sessions releases page wrappers, layers and PDF workers.
+//      Populated overlay placement runs separately in the lifecycle driver.
+//   4. Explorer status is a control with an accessible name.
 //
 // Usage: npm run build && node scripts/gate-4-app.mjs
-import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, copyFile, writeFile, rm, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { withTestElectron, eventually } from "./test-electron.mjs";
+import { createChecker, seedPdfSubject, withPage } from "./smoke/harness.mjs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createServer as createNetServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const args = process.argv.slice(2);
 const fixture = args.find((argument) => argument.endsWith(".pdf")) ?? "fixtures/40-text.pdf";
 
-const results = [];
-function check(name, pass, detail = "") {
-  results.push({ name, pass: Boolean(pass), detail });
-  console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
-}
-
-const userData = await mkdtemp(join(tmpdir(), "spm-gate4-app-"));
-await writeFile(join(userData, "workspace-version"), "3\n", { flag: "wx", mode: 0o600 });
+const { results, check } = createChecker();
 const subjectId = "a".repeat(32);
 const sessionId = "b".repeat(32);
 const schemeSessionId = "c".repeat(32);
@@ -64,106 +51,25 @@ const provider = createHttpServer((request, response) => {
 await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
 const providerPort = provider.address().port;
 
-const cdpPort = await new Promise((resolve, reject) => {
-  const server = createNetServer();
-  server.once("error", reject);
-  server.listen(0, "127.0.0.1", () => {
-    const address = server.address();
-    server.close(() => resolve(address.port));
+try {
+  await withTestElectron("spm-gate4-app-", async (userData, launch) => {
+    await seedPdfSubject(userData, subjectId, "Gate 4", [
+      { id: sessionId, name: "Gate 4 session", question: fixture, scheme: "fixtures/40-text.pdf",
+        pageRanges: { question: "1", scheme: "1" } },
+      { id: schemeSessionId, name: "Scheme only", question: fixture, pageRanges: { question: null, scheme: null } },
+    ]);
+    await withPage(launch, page => verify(userData, page));
   });
-});
-
-// --- seed a session whose question paper is a real multi-page fixture ------
-async function seedSession(subjectDir, session, name, withScheme) {
-  const dir = join(userData, "subjects", subjectId, "sessions", session);
-  await mkdir(dir, { recursive: true });
-  await copyFile(fixture, join(dir, "question.pdf"));
-  if (withScheme) await copyFile("fixtures/40-text.pdf", join(dir, "scheme.pdf"));
-  const bytes = (await readFile(join(dir, "question.pdf"))).length;
-  await writeFile(join(dir, "session.json"), JSON.stringify({
-    version: 1,
-    id: session,
-    subjectId,
-    name,
-    createdAt: new Date().toISOString(),
-    questionPdf: { fileName: "question.pdf", bytes, sha256: "0".repeat(64) },
-    schemePdf: withScheme ? { fileName: "scheme.pdf", bytes, sha256: "0".repeat(64) } : null,
-    pairing: "unknown",
-    pairingNote: null,
-    // The confirmation interaction verifies a bounded two-page selection. A
-    // separate assertion still measures every page in both 40-page fixtures.
-    pageRanges: withScheme ? { question: "1", scheme: "1" } : { question: null, scheme: null },
-  }));
-  return dir;
+} catch (error) {
+  check("gate 4 verification completed", false, String(error));
+} finally {
+  provider.closeAllConnections();
+  await new Promise(resolve => provider.close(resolve));
 }
 
-await mkdir(join(userData, "subjects", subjectId), { recursive: true });
-await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stringify({
-  version: 1,
-  id: subjectId,
-  name: "Gate 4",
-  createdAt: new Date().toISOString(),
-  settings: { schemaId: null, customModels: [], roleOverrides: {} },
-  sessionCount: 2,
-}));
-await seedSession(userData, sessionId, "Gate 4 session", true);
-await seedSession(userData, schemeSessionId, "Scheme only", false);
-
-const electron = spawn("node_modules/electron/dist/electron", [
-  "out/main/index.mjs", ...(process.env.YAPEXAM_TEST_HEADLESS === "1" ? ["--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1920,1080"] : []),
-  `--remote-debugging-port=${cdpPort}`,
-  `--user-data-dir=${userData}`,
-], { env: { ...process.env, NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"] });
-let electronLog = "";
-electron.stdout.on("data", (data) => (electronLog += data));
-electron.stderr.on("data", (data) => (electronLog += data));
-
-const cleanup = async () => {
-  try { electron.kill("SIGKILL"); } catch { /* already gone */ }
-  provider.close();
-  await sleep(400);
-  await rm(userData, { recursive: true, force: true }).catch(() => undefined);
-};
-
-try {
-  // --- CDP attach ---------------------------------------------------------
-  let page = null;
-  for (let attempt = 0; attempt < 120 && !page; attempt++) {
-    await sleep(200);
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-      page = list.find((target) => target.type === "page" && target.webSocketDebuggerUrl);
-    } catch { /* not up yet */ }
-  }
-  if (!page) throw new Error("no CDP page target: " + electronLog.slice(-600));
-
-  const { default: WebSocket } = await import("ws");
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
-  let sequence = 0;
-  const pending = new Map();
-  socket.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
-    if (message.id && pending.has(message.id)) {
-      pending.get(message.id)(message);
-      pending.delete(message.id);
-    }
-  });
-  await new Promise((resolve) => socket.addEventListener("open", resolve));
-  const send = (method, params) => new Promise((resolve) => {
-    const id = ++sequence;
-    pending.set(id, resolve);
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-  const evaluate = async (expression) => {
-    const reply = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    const exception = reply.result?.exceptionDetails;
-    if (exception) throw new Error(exception.exception?.description ?? exception.text);
-    return reply.result?.result?.value;
-  };
-  await send("Runtime.enable");
-  await sleep(1600);
-
-
+async function verify(userData, { send, evaluate, workers }) {
+  const workerTargets = async () => (await workers()).length;
+  await eventually(() => evaluate("!!document.querySelector('.session-entry')"), "session list");
   // --- 0. configure a provider and a vision model, so Analyze can be enabled at all.
   //
   // This runs BEFORE the session is opened, because the subject list the shell renders is read
@@ -445,11 +351,7 @@ try {
         canvases: document.querySelectorAll("canvas").length,
       };
     })()`);
-    const workerCount = async () => {
-      const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-      return list.filter((target) => target.type === "worker").length;
-    };
-    cycles.push({ cycle, opened, closed, workers: await workerCount() });
+    cycles.push({ cycle, opened, closed, workers: await workerTargets() });
     if (cycle % 5 === 0 || cycle === 1) console.log(`  cycle ${cycle}: workers=${cycles.at(-1).workers}`);
   }
   const leakedLayers = cycles.filter((entry) => entry.closed.layers !== 0).length;
@@ -467,10 +369,6 @@ try {
   );
 
   // --- 7. worker targets back to baseline --------------------------------
-  const workerTargets = async () => {
-    const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-    return list.filter((target) => target.type === "worker").length;
-  };
   // The worker terminates asynchronously after `destroy()`; the Phase 2 baseline polls for it rather
   // than sampling one instant. 20 cycles of open/close legitimately leaves a warm worker briefly,
   // so this waits for the count to reach its baseline (0 at start-up) instead of asserting a single
@@ -524,11 +422,6 @@ try {
   check("the main log never holds a bearer credential", !/Bearer\s+sk-/i.test(mainLog), "clean");
   check("the log has no prompt or transcript body", !/State one cause|BAHAGIAN A/.test(mainLog), "clean");
 
-  socket.close();
-} catch (error) {
-  check("gate 4 verification completed", false, String(error));
-} finally {
-  await cleanup();
 }
 
 const failed = results.filter((result) => !result.pass);

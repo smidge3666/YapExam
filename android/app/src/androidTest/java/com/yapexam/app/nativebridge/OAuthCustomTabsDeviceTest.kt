@@ -36,15 +36,6 @@ import java.io.File
 class OAuthCustomTabsDeviceTest {
     private val instrument = InstrumentationRegistry.getInstrumentation()
     private val retainScreenshots = InstrumentationRegistry.getArguments().getString("retainScreenshots") == "true"
-    private fun eventually(timeoutMs: Long, predicate: () -> Boolean): Boolean {
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
-        do {
-            if (predicate()) return true
-            SystemClock.sleep(100)
-        } while (SystemClock.elapsedRealtime() < deadline)
-        return false
-    }
-
     private fun capture(stage: String) {
         if (!retainScreenshots) return
         // Only capture after locating the synthetic fixture or regaining app focus.
@@ -175,26 +166,24 @@ class OAuthCustomTabsDeviceTest {
                 open.await()
                 assertTrue("App did not pause behind browser", paused.await(10, TimeUnit.SECONDS))
                 if (!external) assertTrue("Synthetic Custom Tab link not visible; configure browser before testing",
-                    eventually(20_000) {
+                    eventually(20_000, 100) {
                         val focused = instrument.uiAutomation.rootInActiveWindow?.packageName
                         focused != null && focused.toString() != packageName && clickText("Continue fixture", "landing")
                     })
                 assertTrue("Callback did not complete", callbackResponded.await(if (external) 90 else 15, TimeUnit.SECONDS))
                 assertEquals(1, callbackCount.get())
                 fun appFocused(): Boolean {
-                    var focused = false
-                    instrument.runOnMainSync { focused = original.get().hasWindowFocus() }
-                    return ownerResumed.get() && focused
+                    return hasFocus(original.get()) && ownerResumed.get()
                 }
-                val automatic = eventually(5_000, ::appFocused)
+                val automatic = eventually(5_000, 100, ::appFocused)
                 Log.i("YapExamOAuthFixture", "automaticReturn=$automatic")
                 if (!automatic && external) {
                     assertTrue("Automatic return not observed", false)
                 }
                 if (!automatic) {
                     assertTrue("Automatic foreground blocked; explicit return link not visible",
-                        eventually(10_000) { clickText("Return to YapExam", "fallback") })
-                    assertTrue("Explicit return did not foreground app", eventually(10_000, ::appFocused))
+                        eventually(10_000, 100) { clickText("Return to YapExam", "fallback") })
+                    assertTrue("Explicit return did not foreground app", eventually(10_000, 100, ::appFocused))
                     Log.i("YapExamOAuthFixture", "explicitReturn=true")
                 }
                 assertTrue("Fixture responder failed", !responderFailed.get())

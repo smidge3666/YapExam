@@ -1,3 +1,4 @@
+import { fakeVisionTarget, sessionDeps } from "../test-support/analysis.js";
 /**
  * Session lifecycle: close-before-delete with a real SQLite file (contract §16b).
  *
@@ -29,28 +30,13 @@ const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
 
 function deps(): PartialPageTaskDeps {
-  return {
-    config: {
-      renderLongEdgePx: 1600,
-      timeoutMs: 60_000,
-      slowEndpointWarnMs: 40_000,
-      retryCap: 0,
-      backoffBaseMs: 1,
-      backoffMaxMs: 1,
-      lowConfidenceThreshold: 0.8,
-    },
-    loadPrompt: async () => ({
+  return sessionDeps(async () => ({
       role: "vision",
       text: "synthetic",
       promptHash: "d".repeat(64),
       source: "bundled",
       path: "/synthetic/vision.md",
-    }),
-    resolveTarget: async () => {
-      throw new Error("no model in this lifecycle test");
-    },
-    logEvent: () => {},
-  };
+    }));
 }
 
 async function service() {
@@ -706,23 +692,7 @@ async function liveSession(options?: { readonly blockBitmap?: boolean; readonly 
       lowConfidenceThreshold: 0.8,
     },
     loadPrompt: async () => ({ role: "vision", text: "x", promptHash: "e".repeat(64), source: "bundled", path: "/x" }),
-    resolveTarget: async () => ({
-      target: {
-        providerId: "p",
-        baseUrl: "http://127.0.0.1:1/v1",
-        modelId: "m",
-        inputModalities: ["text", "image"],
-        contextLength: 1,
-        thinking: "off",
-        maxOutputTokens: 1,
-        temperature: null,
-      },
-      modelId: "m",
-      providerId: "p",
-      thinking: "off",
-      maxOutputTokens: 1,
-      temperature: null,
-    }),
+    resolveTarget: async () => fakeVisionTarget(),
     caller,
     requestBitmap: async (request: Parameters<PageTaskDeps["requestBitmap"]>[0]) => {
       state.entries += 1;

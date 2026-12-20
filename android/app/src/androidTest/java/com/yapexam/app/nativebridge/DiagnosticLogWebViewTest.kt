@@ -1,7 +1,6 @@
 package com.yapexam.app.nativebridge
 
 import android.content.Intent
-import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,10 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 
 /** Actual bundled WebView, renderer selection, router, native RPC and chooser.
  * No analysis start, providers, credential reads or external share targets.
@@ -29,37 +25,6 @@ import java.util.concurrent.TimeUnit
 class DiagnosticLogWebViewTest {
     private val instrument = InstrumentationRegistry.getInstrumentation()
     private val context = instrument.targetContext
-
-    private fun waitFor(message: String, timeout: Long = 20_000, predicate: () -> Boolean) {
-        val end = SystemClock.elapsedRealtime() + timeout
-        do {
-            if (predicate()) return
-            SystemClock.sleep(150)
-        } while (SystemClock.elapsedRealtime() < end)
-        throw AssertionError(message)
-    }
-
-    private fun js(activity: MainActivity, expression: String): String {
-        val reply = LinkedBlockingQueue<String>()
-        instrument.runOnMainSync {
-            activity.bridge.webView.evaluateJavascript(expression) { reply.offer(it ?: "null") }
-        }
-        return reply.poll(10, TimeUnit.SECONDS) ?: "null"
-    }
-
-    private fun hasFocus(activity: MainActivity): Boolean {
-        var focused = false
-        instrument.runOnMainSync { focused = activity.hasWindowFocus() }
-        return focused
-    }
-
-    private fun back() {
-        val now = SystemClock.uptimeMillis()
-        assertTrue(instrument.uiAutomation.injectInputEvent(
-            KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0), true))
-        assertTrue(instrument.uiAutomation.injectInputEvent(
-            KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0), true))
-    }
 
     private fun closeControls(activity: MainActivity) {
         if (js(activity, "document.querySelector('#paper-controls')?.dataset.open==='true'") != "true") return
@@ -166,26 +131,6 @@ class DiagnosticLogWebViewTest {
 
     // Same minimal blank-PDF construction as scripts/smoke/harness.mjs:
     // genuine xref and page structure, no model work needed to open a paper.
-    private fun pdf(): ByteArray {
-        val objects = listOf(
-            "<< /Type /Catalog /Pages 2 0 R >>",
-            "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 200] /Resources << >> >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 200] /Resources << >> >>",
-        )
-        val body = StringBuilder("%PDF-1.4\n")
-        val offsets = objects.mapIndexed { index, obj ->
-            val offset = body.length
-            body.append("${index + 1} 0 obj\n$obj\nendobj\n")
-            offset
-        }
-        val xref = body.length
-        body.append("xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n")
-        offsets.forEach { body.append(String.format(Locale.ROOT, "%010d 00000 n \n", it)) }
-        body.append("trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
-        return body.toString().toByteArray(Charsets.US_ASCII)
-    }
-
     @Test
     fun actualPaperExportOpensChooserAndRetainsPaperSelection() {
         assumeTrue("Explicit isolated offline fixture only",
@@ -232,7 +177,7 @@ class DiagnosticLogWebViewTest {
                 .put("createdAt", timestamp).put("sessionCount", 1)
                 .put("settings", JSONObject().put("schemaId", "spm-science-en")
                     .put("roleOverrides", JSONObject()).put("customModels", JSONArray())).toString())
-            val bytes = pdf()
+            val bytes = twoPagePdf(480, 200)
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it.toInt() and 0xff) }
             File(session, "question.pdf").writeBytes(bytes)
@@ -351,7 +296,7 @@ class DiagnosticLogWebViewTest {
                 assertEquals(setOf("pageKey"), projected.getJSONObject("context").keys().asSequence().toSet())
             }
 
-            back()
+            pressKey(KeyEvent.KEYCODE_BACK)
             waitFor("Chooser Back did not return to original activity") { hasFocus(opened) }
             waitFor("Export feedback did not say the menu opened") {
                 js(opened, """['Share menu opened','Menu perkongsian dibuka'].includes(document.querySelector('.agent-log-panel nav [role=status]')?.textContent)""") == "true"
@@ -377,7 +322,7 @@ class DiagnosticLogWebViewTest {
             waitFor("Drawer did not open") {
                 js(opened, "document.querySelector('.sidebar-toggle')?.getAttribute('aria-expanded')==='true'") == "true"
             }
-            back()
+            pressKey(KeyEvent.KEYCODE_BACK)
             waitFor("Android Back did not close drawer") {
                 js(opened, "document.querySelector('.sidebar-toggle')?.getAttribute('aria-expanded')==='false'") == "true"
             }
@@ -388,7 +333,7 @@ class DiagnosticLogWebViewTest {
             }
             js(opened, """document.querySelector('button[title="Settings"]').click(); true""")
             waitFor("Settings did not open") { js(opened, "Boolean(document.querySelector('.settings-window'))") == "true" }
-            back()
+            pressKey(KeyEvent.KEYCODE_BACK)
             waitFor("Android Back did not close Settings") { js(opened, "!document.querySelector('.settings-window')") == "true" }
             assertEquals("Settings Back changed paper or draft", "true", js(opened, "$selected && $selectedQuestion && $exactDraft"))
 
@@ -407,7 +352,7 @@ class DiagnosticLogWebViewTest {
             waitFor("Delete confirmation missing") {
                 js(opened, "Boolean(document.querySelector('.analysis-departure-dialog'))") == "true"
             }
-            back()
+            pressKey(KeyEvent.KEYCODE_BACK)
             waitFor("Delete cancellation changed the paper or draft") {
                 js(opened, "!document.querySelector('.analysis-departure-dialog') && $selected && $selectedQuestion && $exactDraft") == "true"
             }

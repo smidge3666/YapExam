@@ -1,3 +1,5 @@
+import { openAnalysisHarness, openRunnerFixture, fixturePage } from "../test-support/analysis.js";
+import { listenLoopback, requestGate, streamChat } from "../test-support/loopback.js";
 import { visionPage, visionReply } from "../test-support/vision-page.js";
 /**
  * The runner end to end inside a real Harness (contract §3, §10.1).
@@ -13,16 +15,13 @@ import { createServer, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import { Harness } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily, RunStateDocToken } from "./analysis-docs.js";
 import { attemptDocKey, pageDocKey, pageKeyFor } from "./run-manifest.js";
 import { AnalysisRunner, type RunProgress } from "./analysis-runner.js";
 import { AnalyzePageBatchTask } from "./page-batch-task.js";
-import { BitmapBroker, BitmapRejected } from "./bitmap-broker.js";
-import { createFakeModelCaller, createPageModelCaller, type PageCallInput } from "./page-model-caller.js";
-import { __clearPageTaskDepsForTest } from "./analysis-host.js";
+import { BitmapRejected } from "./bitmap-broker.js";
+import { createFakeModelCaller, type PageCallInput } from "./page-model-caller.js";
 import { AnalyzePageTask, initialPage, writePage, type PageTaskDeps } from "./page-task.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { createFormatterTask, FormatterTask } from "../voice/formatter-task.js";
@@ -40,96 +39,10 @@ async function openRun(options?: {
   readonly baseUrl?: string;
   readonly registry?: ReturnType<typeof AnalysisRunner.registry>;
 }) {
-  const dir = await trackTempDir("spm-3bi-runner-");
-  __clearPageTaskDepsForTest();
-
-  const registry = options?.registry ?? AnalysisRunner.registry();
-  const storage = await openNodeSqliteStorage(join(dir, "session.sqlite"));
-  const harness = await Harness.open(storage, { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
-  const root = await harness.root(ctx);
-
-  const broker = new BitmapBroker({
-    imageBytesCap: ANALYSIS_CONFIG.imageBytesCap,
-        fallbackLongEdgePx: 1024,
-    requestTimeoutMs: 2_000,
-    isCommitted: async () => false,
-    isSelected: async () => true,
-    isRepairContextSelected: async () => true,
+  return openRunnerFixture({
+    ...options, png: PNG, promptHash: "c".repeat(64),
+    fails: key => options?.failPages?.includes(key) ?? false,
   });
-
-  const deps: PageTaskDeps = {
-    config: {
-      renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
-      timeoutMs: ANALYSIS_CONFIG.timeoutMs,
-      retryCap: 0,
-      backoffBaseMs: 1,
-      backoffMaxMs: 2,
-      slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
-      lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
-    },
-    loadPrompt: async () => ({
-      role: "vision",
-      text: "synthetic",
-      promptHash: "c".repeat(64),
-      source: "bundled",
-      path: "/synthetic/vision.md",
-    }),
-    resolveTarget: async () => ({
-      target: {
-        providerId: "p",
-        baseUrl: options?.baseUrl ?? "http://127.0.0.1:1/v1",
-        modelId: "m",
-        inputModalities: ["text", "image"],
-        contextLength: 1,
-        thinking: "off",
-        maxOutputTokens: 1,
-        temperature: null,
-      },
-      modelId: "m",
-      providerId: "p",
-      thinking: "off",
-      maxOutputTokens: 1,
-      temperature: null,
-    }),
-    caller: options?.baseUrl ? createPageModelCaller(async () => "synthetic-key") : createFakeModelCaller((input) => {
-      const currentPage = pageKeyFor(input.slot, input.pageNumber);
-      options?.onCall?.(currentPage);
-      if (options?.failPages?.includes(currentPage)) {
-        return { text: "" };
-      }
-      return { text: visionReply(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
-    }),
-    requestBitmap: async (request, signal) => {
-      void (async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        await broker.accept({
-          runId: request.runId,
-          pageKey: request.pageKey,
-          requestId: request.requestId,
-          purpose: request.purpose,
-          reason: request.reason,
-          bytes: PNG,
-          mimeType: "image/png",
-          pixelWidth: 10,
-          pixelHeight: 10,
-          longEdgePx: request.longEdgePx,
-        });
-      })();
-      return broker.request(request, null, signal);
-    },
-    logEvent: () => {},
-    sleep: async () => {},
-    now: () => 1_700_000_000_000,
-  };
-
-  return {
-    harness,
-    root,
-    deps,
-    dbPath: join(dir, "session.sqlite"),
-    conversationId: root.id,
-    close: () => harness.close(ctx),
-  };
 }
 
 const fingerprint = {
@@ -167,10 +80,9 @@ async function heldEndpoint(autoDelayMs?: number) {
       if (autoDelayMs !== undefined) setTimeout(() => endpoint.release(pageKeyFor(input.slot, input.pageNumber)), autoDelayMs);
     });
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as { port: number }).port;
+  const { baseUrl, close } = await listenLoopback(server);
   const endpoint = {
-    baseUrl: `http://127.0.0.1:${port}/v1`, requests, disconnected,
+    baseUrl, requests, disconnected,
     get peak() { return peak; }, slotPeak,
     wait: (pageKey: string) => vi.waitFor(() => expect(held.has(pageKey)).toBe(true), { timeout: 3_000, interval: 5 }),
     release(pageKey: string, fail: boolean | number = false) {
@@ -186,16 +98,9 @@ async function heldEndpoint(autoDelayMs?: number) {
       const unitId = `${input.slot === "question" ? input.pageNumber : input.pageNumber + 10}(a)`;
       const page = { ...visionPage(input.slot, { unitId }), sectionHeading: `${input.slot} section ${input.pageNumber}`,
         ...(input.slot === "question" ? { sectionInstruction: `question instruction ${input.pageNumber}` } : {}) };
-      const base = { id: "chatcmpl-test", object: "chat.completion.chunk", created: 1, model: "m" };
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: fail ? "invalid" : visionReply(page) }, finish_reason: null }] })}\n\n`);
-      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
-      res.end("data: [DONE]\n\n");
+      streamChat(res, { id: "chatcmpl-test", model: "m", text: fail ? "invalid" : visionReply(page) });
     },
-    async close() {
-      server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
-    },
+    close,
   };
   return endpoint;
 }
@@ -231,7 +136,7 @@ describe("two slot lanes with real Durable, SQLite and loopback Vision", () => {
       }
       expect(events.filter(event => event.event === "analysis.task.commit").map(event => event.pageKey)).toEqual(["q:01"]);
       await harness.close(ctx);
-      harness = await Harness.open(await openNodeSqliteStorage(f.dbPath), { models: () => ({}) as never, registry: AnalysisRunner.registry(), onReport: () => {} }, ctx);
+      harness = await openAnalysisHarness(f.dbPath, AnalysisRunner.registry());
       runner = new AnalysisRunner({ harness });
       pending = runner.start(input, deps);
       await Promise.all([endpoint.wait("q:02"), endpoint.wait("s:01")]);
@@ -373,17 +278,17 @@ describe("two slot lanes with real Durable, SQLite and loopback Vision", () => {
     const f = await openRun({ baseUrl: endpoint.baseUrl, registry });
     const input = inputFor(f.conversationId, "mixed", [1, 2], [1]);
     const ids = await f.harness.commit(async tx => {
-      const q1 = initialPage({ runId: input.runId, pageKey: "q:01", slot: "question", pageNumber: 1 }, 1);
+      const q1 = initialPage(fixturePage(input.runId, "question", 1), 1);
       await writePage(tx, { ...q1, committedAt: 1, error: { code: "page_failed", message: "synthetic failure" } });
       for (const [slot, n] of [["question", 2], ["scheme", 1]] as const) await tx.createTask(AnalyzePageTask,
-        { runId: input.runId, pageKey: pageKeyFor(slot, n), slot, pageNumber: n }, { ownership: { kind: "conversation" }, conversationId: f.conversationId });
+        fixturePage(input.runId, slot, n), { ownership: { kind: "conversation" }, conversationId: f.conversationId });
       const options = { ownership: { kind: "conversation" } as const, conversationId: f.conversationId, abandonOnRestart: true as const };
       const formatter = await tx.createTask(FormatterTask, { runId: input.runId, unitId: "1(a)", draftId: "old", requestId: "old", ownerEpoch: "old", policyDigest: "old" }, options);
       const grader = await tx.createTask(GraderTask, { runId: input.runId, unitId: "1(a)", answerRevision: 1, gradingInputDigest: "old", epoch: "old", attemptId: "old" }, options);
       return { formatter, grader };
     }, ctx);
     await f.close();
-    const harness = await Harness.open(await openNodeSqliteStorage(f.dbPath), { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
+    const harness = await openAnalysisHarness(f.dbPath, registry);
     const runner = new AnalysisRunner({ harness });
     let pending: Promise<RunProgress> | undefined;
     try {
@@ -531,7 +436,7 @@ describe("two slot lanes with real Durable, SQLite and loopback Vision", () => {
         { ownership: { kind: "conversation" }, conversationId: f.conversationId });
     }, ctx);
     await f.close();
-    const harness = await Harness.open(await openNodeSqliteStorage(f.dbPath), { models: () => ({}) as never, registry: AnalysisRunner.registry(), onReport: () => {} }, ctx);
+    const harness = await openAnalysisHarness(f.dbPath, AnalysisRunner.registry());
     const runner = new AnalysisRunner({ harness });
     let pending: Promise<RunProgress> | undefined;
     try {
@@ -692,7 +597,8 @@ describe("the run orchestrator", () => {
 
   it("stop keeps committed pages, and resuming a new run does not re-pay for them", async () => {
     const calls: string[] = [];
-    const f = await openRun({ onCall: (pageKey) => calls.push(pageKey) });
+    const firstCall = requestGate();
+    const f = await openRun({ onCall: key => { calls.push(key); firstCall.release(); } });
     try {
       const runner = new AnalysisRunner({ harness: f.harness });
 
@@ -710,9 +616,7 @@ describe("the run orchestrator", () => {
         },
         f.deps,
       );
-      for (let i = 0; i < 200 && calls.length === 0; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
+      await firstCall.pending;
       runner.stop();
       const stopped = await pending;
 
@@ -981,10 +885,9 @@ async function heldV4Endpoint() {
       }
     });
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as { port: number }).port;
+  const { baseUrl, close } = await listenLoopback(server);
   return {
-    baseUrl: `http://127.0.0.1:${port}/v1`,
+    baseUrl,
     requests,
     disconnected,
     get peak() { return peak; },
@@ -1008,16 +911,9 @@ async function heldV4Endpoint() {
         }],
         figures: [],
       });
-      const base = { id: "chatcmpl-v4", object: "chat.completion.chunk", created: 1, model: "m" };
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: malformed ? "not JSON" : obs }, finish_reason: null }] })}\n\n`);
-      res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
-      res.end("data: [DONE]\n\n");
+      streamChat(res, { id: "chatcmpl-v4", model: "m", text: malformed ? "not JSON" : obs });
     },
-    async close() {
-      server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
-    },
+    close,
   };
 }
 
@@ -1178,11 +1074,7 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
     }, ctx);
     await f.close();
 
-    const harness = await Harness.open(
-      await openNodeSqliteStorage(f.dbPath),
-      { models: () => ({}) as never, registry: AnalysisRunner.registry(), onReport: () => {} },
-      ctx,
-    );
+    const harness = await openAnalysisHarness(f.dbPath, AnalysisRunner.registry());
     const runner = new AnalysisRunner({ harness });
     let pending: Promise<RunProgress> | undefined;
     try {
@@ -1288,11 +1180,7 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
     }, ctx);
     await f.close();
 
-    const harness = await Harness.open(
-      await openNodeSqliteStorage(f.dbPath),
-      { models: () => ({}) as never, registry: AnalysisRunner.registry(), onReport: () => {} },
-      ctx,
-    );
+    const harness = await openAnalysisHarness(f.dbPath, AnalysisRunner.registry());
     const runner = new AnalysisRunner({ harness });
     let pending: Promise<RunProgress> | undefined;
     try {
@@ -1348,11 +1236,7 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
         }
       }, ctx);
       await f2.close();
-      const reopened = await Harness.open(
-        await openNodeSqliteStorage(f2.dbPath),
-        { models: () => ({}) as never, registry: AnalysisRunner.registry(), onReport: () => {} },
-        ctx,
-      );
+      const reopened = await openAnalysisHarness(f2.dbPath, AnalysisRunner.registry());
       try {
         const v3Runner = new AnalysisRunner({ harness: reopened });
         await expect(
@@ -1550,8 +1434,7 @@ describe("two pages per Vision request", () => {
       }
     },ctx);
     await f.close();
-    const harness = await Harness.open(await openNodeSqliteStorage(f.dbPath),
-      {models:() => ({}) as never,registry:AnalysisRunner.registry(),onReport:() => {}},ctx);
+    const harness = await openAnalysisHarness(f.dbPath, AnalysisRunner.registry());
     try {
       const batchSizes: (number | undefined)[] = [];
       const runner = new AnalysisRunner({harness});

@@ -1,3 +1,4 @@
+import { chatEvents, eventStream, listenLoopback } from "../test-support/loopback.js";
 import { mkdir, writeFile, readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
@@ -12,11 +13,9 @@ import { preparePaperStructureCaller } from "./paper-structure-caller.js";
 
 afterEach(() => vi.unstubAllEnvs());
 const content = (text = "synthetic question") => JSON.stringify({ input: { pages: [{ fragments: [{ markdown: text }] }] }, repair: null });
-const response = (value: string) => new Response([
-  `data: ${JSON.stringify({ id: "synthetic", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta: { role: "assistant", content: value }, finish_reason: null }] })}\n\n`,
-  `data: ${JSON.stringify({ id: "synthetic", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 4 } })}\n\n`,
-  "data: [DONE]\n\n",
-].join(""), { headers: { "Content-Type": "text/event-stream" } });
+const response = (text: string) => eventStream(...chatEvents({
+  id: "synthetic", model: "fixture", text, usage: { prompt_tokens: 10, completion_tokens: 4 },
+}));
 async function fixture() {
   const dir = await trackTempDir("paper-structure-caller-");
   await mkdir(join(dir, "agents"));
@@ -105,9 +104,7 @@ describe("whole-paper caller capacity, routing and guard", () => {
       res.writeHead(429, { "Content-Type": "application/json" });
       res.end("{}");
     });
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-    try {
-    f.provider.baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+    f.provider.baseUrl = (await listenLoopback(server)).baseUrl;
     const path = join(f.dir, "guard.json");
     const route = { providerId: "fixture", modelId: "fixture", endpoint: f.provider.baseUrl + "/chat/completions" };
     const raw = JSON.stringify({ version: 1, mode: "request-count-only", cap: 5, deadlineMs: Date.now() + 60_000,
@@ -127,6 +124,5 @@ describe("whole-paper caller capacity, routing and guard", () => {
     const receipts = await readdir(path + ".receipts");
     expect(receipts).toHaveLength(1);
     expect(JSON.parse(await readFile(join(path + ".receipts", receipts[0]!), "utf8"))).toMatchObject({ role: "formatter", ordinal: 1 });
-    } finally { await new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }); }
   });
 });

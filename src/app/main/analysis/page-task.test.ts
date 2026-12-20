@@ -1,3 +1,4 @@
+import { openAnalysisHarness, fakeVisionTarget } from "../test-support/analysis.js";
 import { visionPage, visionReply } from "../test-support/vision-page.js";
 
 import { join } from "node:path";
@@ -8,7 +9,6 @@ import {
   Harness,
   type Registry,
 } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily, RunStateDocToken } from "./analysis-docs.js";
 import { attemptDocKey, pageDocKey, pageKeyFor } from "./run-manifest.js";
@@ -86,23 +86,7 @@ export async function openFixture(options?: {
       ...options?.configOverrides,
     },
     loadPrompt: async () => { options?.beforePrompt?.(); return PROMPT; },
-    resolveTarget: async () => { options?.beforeTarget?.(); return ({
-      target: {
-        providerId: "fake-provider",
-        baseUrl: "http://127.0.0.1:1/v1",
-        modelId: "fake-vision",
-        inputModalities: ["text", "image"],
-        contextLength: 128_000,
-        thinking: "medium",
-        maxOutputTokens: 8_192,
-        temperature: null,
-      },
-      modelId: "fake-vision",
-      providerId: "fake-provider",
-      thinking: "medium",
-      maxOutputTokens: 8_192,
-      temperature: null,
-    }); },
+    resolveTarget: async () => { options?.beforeTarget?.(); return fakeVisionTarget(undefined, "vision"); },
     caller: createFakeModelCaller(
       (() => {
         let call = 0;
@@ -151,16 +135,7 @@ export async function openFixture(options?: {
     tasks: [AnalyzePageTask] as never,
   });
 
-  const storage = await openNodeSqliteStorage(storagePath);
-  const harness = await Harness.open(
-    storage,
-    {
-      models: () => ({}) as never,
-      registry,
-      onReport: () => {},
-    },
-    ctx,
-  );
+  const harness = await openAnalysisHarness(storagePath, registry);
 
   // Dependencies are registered per conversation, not through HarnessOptions.settings.
   const root = await harness.root(ctx);
@@ -263,8 +238,7 @@ describe("v4 physical extraction, durable evidence and historical compatibility"
         .toMatchObject({extractionVersion:4,status:"committed",modelCalled:true});
       await f.close();
       closed = true;
-      const reopened = await Harness.open(await openNodeSqliteStorage(f.storagePath),
-        {models:()=>({}) as never,registry:f.registry,onReport:()=>{}},ctx);
+      const reopened = await openAnalysisHarness(f.storagePath, f.registry);
       try {
         expect(await reopened.snapshot(PageAnalysisDoc,pageDocKey("old-run","q:01"),ctx)).toEqual(old);
         expect(await reopened.snapshot(PageAnalysisDoc,pageDocKey(runId,"q:02"),ctx)).toEqual(q);

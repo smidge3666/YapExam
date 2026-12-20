@@ -1,3 +1,5 @@
+import { openAnalysisHarness } from "../test-support/analysis.js";
+import { listenLoopback, streamChat } from "../test-support/loopback.js";
 import { visionPage, visionReply, visionSchema } from "../test-support/vision-page.js";
 /**
  * The real call seam against a **local** OpenAI-compatible endpoint (owner §21.1).
@@ -13,13 +15,12 @@ import { visionPage, visionReply, visionSchema } from "../test-support/vision-pa
  * accuracy: those stay Gate 5 measurements (owner §21.1).
  */
 
-import { createServer, type Server } from "node:http";
+import { createServer } from "node:http";
 
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { createRegistry } from "@earendil-works/pi-durable";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { AnalysisManifestDoc, PageAnalysisDoc } from "./analysis-docs.js";
 import { pageDocKey } from "./run-manifest.js";
@@ -29,13 +30,11 @@ import { trackTempDir } from "../test-support/temp-dirs.js";
 const ctx: Context = BACKGROUND_CONTEXT;
 
 interface FakeEndpoint {
-  readonly server: Server;
   readonly baseUrl: string;
   readonly requests: {
     readonly authorization: string | null;
     readonly body: Record<string, unknown>;
   }[];
-  close(): Promise<void>;
 }
 
 /**
@@ -72,50 +71,14 @@ async function startFakeEndpoint(
         return;
       }
 
-      response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-      const base = {
-        id: "chatcmpl-synthetic",
-        object: "chat.completion.chunk",
-        created: 1,
-        model: "synthetic-vision",
-      };
-      response.write(
-        `data: ${JSON.stringify({
-          ...base,
-          choices: [{ index: 0, delta: { role: "assistant", content: outcome.text ?? "" }, finish_reason: null }],
-        })}\n\n`,
-      );
-      response.write(
-        `data: ${JSON.stringify({
-          ...base,
-          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-          usage: { prompt_tokens: 1234, completion_tokens: 56, total_tokens: 1290 },
-        })}\n\n`,
-      );
-      response.write("data: [DONE]\n\n");
-      response.end();
+      response.setHeader("cache-control", "no-cache");
+      streamChat(response, { id: "chatcmpl-synthetic", model: "synthetic-vision", text: outcome.text ?? "",
+        usage: { prompt_tokens: 1234, completion_tokens: 56, total_tokens: 1290 } });
     });
   });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address !== null ? address.port : 0;
-
-  return {
-    server,
-    baseUrl: `http://127.0.0.1:${port}/v1`,
-    requests,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-      }),
-  };
+  const { baseUrl } = await listenLoopback(server);
+  return { baseUrl, requests };
 }
-
-const targets: FakeEndpoint[] = [];
-afterEach(async () => {
-  for (const endpoint of targets.splice(0)) await endpoint.close();
-});
 
 function targetFor(baseUrl: string): PageModelTarget {
   return {
@@ -142,7 +105,6 @@ const image = {
 describe("the real pi-ai call seam against 127.0.0.1", () => {
   it.each(["question","scheme"] as const)("v4 %s sends only physical target data even with legacy hints supplied", async slot => {
     const endpoint = await startFakeEndpoint(() => ({status:200,text:'{"version":4,"fragments":[],"figures":[]}'}));
-    targets.push(endpoint);
     const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
     const result = await caller.call(targetFor(endpoint.baseUrl), {
       extractionVersion:4,promptText:"physical-only prompt",image,slot,pageNumber:2,
@@ -162,7 +124,6 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
   });
   it.each(["question","scheme","retry","manual"] as const)("sends escaped schema reference on %s in data content", async mode => {
     const endpoint = await startFakeEndpoint(() => ({status:200,text:goodReply}));
-    targets.push(endpoint);
     const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
     const schema = visionSchema();
     const slot = mode === "question" ? "question" : "scheme";
@@ -180,7 +141,6 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
   });
   it("sends failed-page repair with distinct target/context labels, including a locally blank neighbor", async () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
-    targets.push(endpoint);
     const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
     const contextImage = { ...image, bytes: new Uint8Array([1,2,3]) };
     const result = await caller.call(targetFor(endpoint.baseUrl), {
@@ -200,7 +160,6 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
   });
   it("sends the key in an Authorization header and the image as an image part", async () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
-    targets.push(endpoint);
 
     const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
     const result = await caller.call(targetFor(endpoint.baseUrl), {
@@ -235,7 +194,6 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
 
   it("classifies a 401 as unauthorized and does not retry it", async () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 401 }));
-    targets.push(endpoint);
 
     const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
     const result = await caller.call(targetFor(endpoint.baseUrl), {
@@ -256,7 +214,6 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
 
   it("reports a 429 with its status so the taxonomy can back off", async () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 429, retryAfter: "1" }));
-    targets.push(endpoint);
 
     const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
     const result = await caller.call(targetFor(endpoint.baseUrl), {
@@ -275,7 +232,6 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
 
   it("an aborted signal surfaces as a timeout-classified stop, not a success", async () => {
     const endpoint = await startFakeEndpoint(() => "hang");
-    targets.push(endpoint);
 
     const caller = createPageModelCaller(async () => "sk-synthetic-dummy-key");
     const result = await caller.call(targetFor(endpoint.baseUrl), {
@@ -293,7 +249,6 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
 
   it("a missing credential fails the call rather than sending an empty header", async () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
-    targets.push(endpoint);
 
     const caller = createPageModelCaller(async () => null);
     const result = await caller.call(targetFor(endpoint.baseUrl), {
@@ -320,7 +275,6 @@ describe("the real pi-ai call seam against 127.0.0.1", () => {
 describe("the page Task drives the real seam end to end", () => {
   it("commits a page whose reply came through pi-ai over HTTP", async () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
-    targets.push(endpoint);
 
     const dir = await trackTempDir("spm-3bi-seam-");
     const registry = createRegistry();
@@ -331,8 +285,7 @@ describe("the page Task drives the real seam end to end", () => {
     __clearPageTaskDepsForTest();
 
     registry.install({ name: "spm.analysis", tasks: [AnalyzePageTask] as never });
-    const storage = await openNodeSqliteStorage(join(dir, "session.sqlite"));
-    const harness = await Harness.open(storage, { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
+    const harness = await openAnalysisHarness(join(dir, "session.sqlite"), registry);
     const root = await harness.root(ctx);
 
     const broker = new BitmapBroker({
@@ -438,7 +391,6 @@ describe("a subject-only model assignment reaches the real request (review round
    */
   it("the subject's own role override selects the model the request asks for", async () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
-    targets.push(endpoint);
 
     const { resolveRole } = await import("./role-resolution.js");
 
@@ -484,7 +436,6 @@ describe("a subject-only model assignment reaches the real request (review round
 
   it("without the subject override the global model is requested, so the test can fail", async () => {
     const endpoint = await startFakeEndpoint(() => ({ status: 200, text: goodReply }));
-    targets.push(endpoint);
 
     const { resolveRole } = await import("./role-resolution.js");
     const globalRouting = {
@@ -518,7 +469,6 @@ describe("a subject-only model assignment reaches the real request (review round
 
 it("sends separate ordered images with labels and bounded batch feedback", async () => {
   const endpoint = await startFakeEndpoint(() => ({status:200,text:"{}"}));
-  targets.push(endpoint);
   const slot = "scheme";
   const validationFeedback = {checkName:"observation.box",fieldPath:"pages[1].fragments[0].box"};
   await createPageModelCaller(async () => "synthetic").call(targetFor(endpoint.baseUrl), {
@@ -542,7 +492,6 @@ it.each([
   ["observation.box", "pages[0]"],
 ])("omits batch-only feedback %s at %s from a single v4 request", async (checkName, fieldPath) => {
   const endpoint = await startFakeEndpoint(() => ({status:200,text:"{}"}));
-  targets.push(endpoint);
   await createPageModelCaller(async () => "synthetic").call(targetFor(endpoint.baseUrl), {
     extractionVersion:4, promptText:"fixture", image, slot:"question", pageNumber:2,
     validationFeedback:{checkName,fieldPath}, signal:AbortSignal.timeout(5000), timeoutMs:5000, slowWarnMs:4000,

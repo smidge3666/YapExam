@@ -294,13 +294,40 @@ export async function seedVoicePaper(userData, address, pdfBytes, name = "Offlin
   return dir;
 }
 
-export async function withPage(launch, test, { entry, check } = {}) {
+/** Each session may have a scheme or a deliberately missing question file. */
+export async function seedPdfSubject(userData, subjectId, subjectName, sessions) {
+  const subject = join(userData, "subjects", subjectId);
+  const createdAt = new Date().toISOString();
+  await mkdir(subject, { recursive: true });
+  await writeFile(join(subject, "subject.json"), JSON.stringify({
+    version: 1, id: subjectId, name: subjectName, createdAt,
+    settings: { schemaId: null, customModels: [], roleOverrides: {} }, sessionCount: sessions.length,
+  }));
+  for (const { id, name, question, scheme, pageRanges } of sessions) {
+    const dir = join(subject, "sessions", id);
+    await mkdir(dir, { recursive: true });
+    const save = async (fileName, source) => {
+      const data = typeof source === "string" ? await readFile(source) : source;
+      await writeFile(join(dir, fileName), data);
+      return { fileName, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") };
+    };
+    await writeFile(join(dir, "session.json"), JSON.stringify({
+      version: 1, id, subjectId, name, createdAt, pageRanges,
+      questionPdf: question === null ? { fileName: "question.pdf", bytes: 1, sha256: "0".repeat(64) }
+        : await save("question.pdf", question),
+      schemePdf: scheme ? await save("scheme.pdf", scheme) : null,
+      pairing: "unknown", pairingNote: null,
+    }));
+  }
+}
+
+export async function withPage(launch, test, { entry, check, flags, commandTimeout } = {}) {
   const port = await freePort();
-  const electron = launch(port, "ignore", entry);
+  const electron = launch(port, "ignore", entry, flags);
   let page;
   try {
     try {
-      page = await connectTestPage(port, electron);
+      page = await connectTestPage(port, electron, "page", commandTimeout);
     } finally {
       if (check) check("app launches and exposes a page", Boolean(page), page ? "CDP target found" : "no CDP target");
     }

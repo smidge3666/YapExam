@@ -1,3 +1,4 @@
+import { listenLoopback } from "../test-support/loopback.js";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
@@ -17,17 +18,11 @@ const final = (start: number, transcript: string, languages: string[], tags: (st
     word: transcript.split(" ")[i], language, start: start + i / 10, end: start + (i+1) / 10,
   })) }] },
 });
-const cleaners: (() => Promise<void>)[] = [];
-afterEach(async () => { for (const clean of cleaners.splice(0)) await clean(); });
 
 async function loopback(opts: { deny?: number; stall?: boolean; onBinary?: (bytes: Buffer) => void;
   onFinish?: (socket: Socket) => void; ignoreClose?: boolean } = {}) {
   const requests: IncomingMessage[] = [];
-  const connections = new Set<Socket>();
   const server = createServer((_rq, res) => { res.writeHead(opts.deny ?? 500, { Connection: "close" }); res.end("synthetic provider body"); });
-  server.on("connection", (socket: Socket) => {
-    connections.add(socket); socket.once("close", () => connections.delete(socket));
-  });
   server.on("upgrade", (req, raw) => {
     const socket = raw as Socket;
     requests.push(req);
@@ -56,9 +51,7 @@ async function loopback(opts: { deny?: number; stall?: boolean; onBinary?: (byte
       }
     });
   });
-  await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
-  const port = (server.address() as { port: number }).port;
-  cleaners.push(() => new Promise<void>(resolve => { for (const c of connections) c.destroy(); server.close(() => resolve()); }));
+  const { port, connections } = await listenLoopback(server);
   return { requests, connections, socket: (url: URL, headers: Record<string, string>) => {
     const local = new URL(url.pathname + url.search, `ws://127.0.0.1:${port}`);
     return openSpeechSocket(local, headers);

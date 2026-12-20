@@ -1,3 +1,4 @@
+import { sessionDeps } from "../test-support/analysis.js";
 /**
  * Staleness in the PRODUCT path (contract §10.2; review finding 5).
  *
@@ -24,28 +25,13 @@ const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
 
 function deps(): PartialPageTaskDeps {
-  return {
-    config: {
-      renderLongEdgePx: 1600,
-      timeoutMs: 60_000,
-      slowEndpointWarnMs: 40_000,
-      retryCap: 0,
-      backoffBaseMs: 1,
-      backoffMaxMs: 1,
-      lowConfidenceThreshold: 0.8,
-    },
-    loadPrompt: async () => ({
+  return sessionDeps(async () => ({
       role: "vision",
       text: "x",
       promptHash: "e".repeat(64),
       source: "bundled",
       path: "/x",
-    }),
-    resolveTarget: async () => {
-      throw new Error("no model in a staleness test");
-    },
-    logEvent: () => {},
-  };
+    }));
 }
 
 async function openSession() {

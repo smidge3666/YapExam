@@ -1,7 +1,8 @@
+import { listenLoopback, streamChat } from "../test-support/loopback.js";
 import { createServer, type ServerResponse } from "node:http";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { E } from "@shared/errors.js";
 import type { RoleRoutingTable, SubjectSettings } from "@shared/types.js";
@@ -14,8 +15,6 @@ import { FormatterTask } from "./formatter-task.js";
 import { sha256 } from "../analysis/role-prompt.js";
 import { FINAL, IDS, SECRET, recordTake, voiceFixture } from "../test-support/voice-fixture.js";
 
-const cleaners: (() => Promise<void>)[] = [];
-afterEach(async () => { for (const clean of cleaners.splice(0)) await clean(); });
 async function endpoint() {
   const requests: { path: string | undefined; auth: string | undefined; body: Record<string, unknown> }[] = [];
   let reply: (response: ServerResponse) => void = res => sse(res, "normalized", "stop");
@@ -25,16 +24,11 @@ async function endpoint() {
     requests.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(data) });
     reply(res);
   });
-  await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
-  cleaners.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
-  return { requests, url: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, respond: (fn: typeof reply) => { reply = fn; } };
+  const { baseUrl: url } = await listenLoopback(server);
+  return { requests, url, respond: (fn: typeof reply) => { reply = fn; } };
 }
 function sse(res: ServerResponse, text: string, stop: "stop" | "length") {
-  res.writeHead(200, { "Content-Type": "text/event-stream" });
-  const prefix = { id: "synthetic", object: "chat.completion.chunk", created: 1, model: "test-formatter" };
-  res.write(`data: ${JSON.stringify({ ...prefix, choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] })}\n\n`);
-  res.write(`data: ${JSON.stringify({ ...prefix, choices: [{ index: 0, delta: {}, finish_reason: stop }], usage: { prompt_tokens: 4, completion_tokens: 2 } })}\n\n`);
-  res.end("data: [DONE]\n\n");
+  streamChat(res, { id: "synthetic", model: "test-formatter", text, finish: stop, usage: { prompt_tokens: 4, completion_tokens: 2 } });
 }
 async function setup() {
   const f = await voiceFixture();

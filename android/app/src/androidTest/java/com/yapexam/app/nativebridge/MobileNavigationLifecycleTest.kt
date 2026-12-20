@@ -9,7 +9,6 @@ import android.view.InputDevice
 import org.json.JSONArray
 import java.io.File
 import java.util.UUID
-import java.util.Locale
 import java.security.MessageDigest
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -22,45 +21,12 @@ import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 
 /** Bundled mobile renderer and actual Android Back/Home lifecycle, no provider setup. */
 @RunWith(AndroidJUnit4::class)
 class MobileNavigationLifecycleTest {
     private val instrument = InstrumentationRegistry.getInstrumentation()
     private val context = instrument.targetContext
-
-    private fun js(activity: MainActivity, expression: String): String {
-        val result = LinkedBlockingQueue<String>()
-        instrument.runOnMainSync {
-            activity.bridge.webView.evaluateJavascript(expression) { result.offer(it ?: "null") }
-        }
-        return result.poll(10, TimeUnit.SECONDS) ?: "null"
-    }
-
-    private fun waitFor(message: String, timeout: Long = 20_000, predicate: () -> Boolean) {
-        val end = SystemClock.elapsedRealtime() + timeout
-        do {
-            if (predicate()) return
-            SystemClock.sleep(150)
-        } while (SystemClock.elapsedRealtime() < end)
-        throw AssertionError(message)
-    }
-
-    private fun key(code: Int) {
-        val now = SystemClock.uptimeMillis()
-        assertTrue(instrument.uiAutomation.injectInputEvent(
-            KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0), true))
-        assertTrue(instrument.uiAutomation.injectInputEvent(
-            KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0), true))
-    }
-
-    private fun hasFocus(activity: MainActivity): Boolean {
-        var focused = false
-        instrument.runOnMainSync { focused = activity.hasWindowFocus() }
-        return focused
-    }
 
     private fun stopped(activity: MainActivity): Boolean {
         var stopped = false
@@ -113,26 +79,6 @@ class MobileNavigationLifecycleTest {
         } finally { event(if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP, 1f) }
     }
 
-    private fun pdf(): ByteArray {
-        val objects = listOf(
-            "<< /Type /Catalog /Pages 2 0 R >>",
-            "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 280 400] /Resources << >> >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 280 400] /Resources << >> >>",
-        )
-        val body = StringBuilder("%PDF-1.4\n")
-        val offsets = objects.mapIndexed { index, obj ->
-            val offset = body.length
-            body.append("${index + 1} 0 obj\n$obj\nendobj\n")
-            offset
-        }
-        val xref = body.length
-        body.append("xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n")
-        offsets.forEach { body.append(String.format(Locale.ROOT, "%010d 00000 n \n", it)) }
-        body.append("trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
-        return body.toString().toByteArray(Charsets.US_ASCII)
-    }
-
     @Test
     fun paperPanelsFollowTouchWithLoadedPdf() {
         assumeTrue("Explicit isolated offline fixture only",
@@ -161,7 +107,7 @@ class MobileNavigationLifecycleTest {
                 .put("createdAt", timestamp).put("sessionCount", 1)
                 .put("settings", JSONObject().put("schemaId", "spm-science-en")
                     .put("roleOverrides", JSONObject()).put("customModels", JSONArray())).toString())
-            val bytes = pdf()
+            val bytes = twoPagePdf(280, 400)
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it.toInt() and 0xff) }
             fun slot(name: String): JSONObject {
@@ -234,13 +180,13 @@ class MobileNavigationLifecycleTest {
                 yes("$paper.dataset.activePanel==='scheme' && Boolean($controls.querySelector('.scheme-pane canvas'))")
             }
             assertTrue("Exactly one sidebar toggle", yes("document.querySelectorAll('.sidebar-toggle').length===1"))
-            key(KeyEvent.KEYCODE_BACK)
+            pressKey(KeyEvent.KEYCODE_BACK)
             waitFor("Back did not dismiss scheme") { yes("$paper.dataset.activePanel==='none'") }
             click(".paper-controls-toggle")
             waitFor("Scheme selection was lost after Back") { yes("$paper.dataset.activePanel==='scheme'") }
             click("#session-tab-grading")
             waitFor("Grading selection was lost") { yes("$controls.dataset.open==='true' && !document.querySelector('#session-panel-grading').hidden") }
-            key(KeyEvent.KEYCODE_BACK)
+            pressKey(KeyEvent.KEYCODE_BACK)
             waitFor("Back did not dismiss controls without opening navigation") {
                 yes("$paper.dataset.activePanel==='none' && $frame.classList.contains('rail-collapsed') && getComputedStyle($controls).visibility==='hidden'")
             }
@@ -254,13 +200,13 @@ class MobileNavigationLifecycleTest {
             waitFor("Session sidebar did not open on the left") {
                 yes("!$frame.dataset.drawerMotion && !$frame.classList.contains('rail-collapsed') && document.querySelector('#app-sidebar').getBoundingClientRect().left<innerWidth/4")
             }
-            key(KeyEvent.KEYCODE_BACK)
+            pressKey(KeyEvent.KEYCODE_BACK)
             waitFor("Back did not close sidebar") { yes("$frame.classList.contains('rail-collapsed')") }
             click(".paper-controls-toggle")
             waitFor("Paper pane did not reopen after drawer Back") {
                 yes("$paper.dataset.activePanel==='controls' && $frame.classList.contains('rail-collapsed')")
             }
-            key(KeyEvent.KEYCODE_BACK)
+            pressKey(KeyEvent.KEYCODE_BACK)
             waitFor("Back did not close reopened paper pane") { yes("$paper.dataset.activePanel==='none' && $frame.classList.contains('rail-collapsed')") }
             click(".pdf-draw-toggle")
             waitFor("Writing controls did not appear") { yes("Boolean(document.querySelector('.mobile-writing-toolbar'))") }
@@ -403,7 +349,7 @@ class MobileNavigationLifecycleTest {
                 js(activity, "$subjects && !($drawerOpen)") == "true"
             }
             openDrawer()
-            key(KeyEvent.KEYCODE_BACK)
+            pressKey(KeyEvent.KEYCODE_BACK)
             waitFor("Android Back must close only the drawer") {
                 js(activity, "$subjects && !($drawerOpen) && !($settingsOpen)") == "true"
             }
@@ -624,7 +570,7 @@ class MobileNavigationLifecycleTest {
             openDrawer()
             click(".sidebar-footer button")
             waitFor("Settings did not reopen") { js(activity, settingsOpen) == "true" }
-            key(KeyEvent.KEYCODE_BACK)
+            pressKey(KeyEvent.KEYCODE_BACK)
             waitFor("Android Back must close only Settings") {
                 js(activity, "!($settingsOpen) && $subjects && !($drawerOpen)") == "true"
             }
@@ -636,7 +582,7 @@ class MobileNavigationLifecycleTest {
                     window.addEventListener('yapexam:mobile-pause', () => window.navigationFixturePauses++);
                     return true; })()
             """))
-            key(KeyEvent.KEYCODE_HOME)
+            pressKey(KeyEvent.KEYCODE_HOME)
             waitFor("Native Home did not stop the activity") { !hasFocus(activity) && stopped(activity) }
             // Do not evaluate JS while hidden: that may wake a paused WebView.
             context.startActivity(launch)

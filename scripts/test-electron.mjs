@@ -93,7 +93,7 @@ export async function eventually(probe, label, timeout = 10000) {
 }
 
 /** Bounded CDP commands; a SIGKILL rejects a pending renderer invoke instead of hanging. */
-export async function connectTestPage(port, electron, targetType = "page") {
+export async function connectTestPage(port, electron, targetType = "page", commandTimeout = 20_000) {
   const target = await eventually(async () => {
     if (electron.exitCode !== null || electron.signalCode !== null) throw Error("Electron exited before CDP startup");
     try {
@@ -130,7 +130,7 @@ export async function connectTestPage(port, electron, targetType = "page") {
     try {
       return await new Promise((resolve, reject) => {
         pending.set(key, { resolve, reject });
-        timeout = setTimeout(() => reject(Error(`CDP timeout: ${method}`)), 20000);
+        timeout = setTimeout(() => reject(Error(`CDP timeout: ${method}`)), commandTimeout);
         ws.send(JSON.stringify({ id: key, method, params }), error => { if (error) reject(error); });
       });
     } finally { clearTimeout(timeout); pending.delete(key); }
@@ -140,7 +140,12 @@ export async function connectTestPage(port, electron, targetType = "page") {
     if (res.exceptionDetails) throw Error("Renderer evaluation failed: " + (res.exceptionDetails.exception?.description ?? res.exceptionDetails.text));
     return res.result.value;
   };
-  return { send, evaluate, listeners, close: () => ws.terminate() };
+  // Poll via HTTP so debugger-paused renderers can still be inspected.
+  const workers = async () => {
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
+    return (await response.json()).filter(t => t.type === "worker").map(t => t.id);
+  };
+  return { send, evaluate, listeners, workers, close: () => ws.terminate() };
 }
 
 // Linux descriptor checks include every live descendant, including the renderer and

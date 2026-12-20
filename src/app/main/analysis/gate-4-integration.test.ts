@@ -1,3 +1,4 @@
+import { fixturePage, sessionDeps } from "../test-support/analysis.js";
 import { visionPage } from "../test-support/vision-page.js";
 /**
  * Gate 4 on the real product seams: session slot/range mutation, the estimate, the unit list the
@@ -72,24 +73,9 @@ async function startCountingEndpoint(): Promise<{ baseUrl: string; calls: unknow
 }
 
 function deps(): PartialPageTaskDeps {
-  return {
-    config: {
-      renderLongEdgePx: 1600,
-      timeoutMs: 60_000,
-      slowEndpointWarnMs: 40_000,
-      retryCap: 0,
-      backoffBaseMs: 1,
-      backoffMaxMs: 1,
-      lowConfidenceThreshold: 0.8,
-    },
-    loadPrompt: async () => {
+  return sessionDeps(async () => {
       throw new Error("no prompt is loaded in a Gate 4 test");
-    },
-    resolveTarget: async () => {
-      throw new Error("no model is resolved in a Gate 4 test");
-    },
-    logEvent: () => {},
-  };
+    });
 }
 
 /** A tiny but REAL PDF, so `countPdfPages` sees a page tree rather than bytes. */
@@ -254,7 +240,7 @@ async function seedPartialRun(f: Awaited<ReturnType<typeof openSession>>, withPe
     manifest.questionSha256 = questionSha256;
     manifest.schemeSha256 = schemeSha256;
     for (const [pageKey, slot, pageNumber] of [["q:02", "question", 2], ["s:01", "scheme", 1]] as const) {
-      Object.assign(await tx.doc(PageAnalysisDoc, pageDocKey(RUN, pageKey), pageKey), initialPage({ runId: RUN, pageKey, slot, pageNumber }, 1), { modelCalls: 1 });
+      Object.assign(await tx.doc(PageAnalysisDoc, pageDocKey(RUN, pageKey), pageKey), initialPage(fixturePage(RUN, slot, pageNumber), 1), { modelCalls: 1 });
     }
     const run = await tx.doc(RunStateDocToken, conversationId);
     run.runId = RUN;
