@@ -18,6 +18,7 @@
     "build:plugin-sdk": "tsc src/shared/plugin-sdk.ts --declaration --emitDeclarationOnly --skipLibCheck --target ES2023 --module ESNext --moduleResolution Bundler --outDir dist/plugin-sdk",
     "start": "node scripts/ensure-electron.mjs && electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.mobile.json --noEmit",
+    "pretest": "node scripts/generate-pdf-fixtures.mjs --missing",
     "test": "vitest run",
     "test:phase2": "node scripts/test-phase2.mjs",
     "fixtures": "node scripts/generate-pdf-fixtures.mjs",

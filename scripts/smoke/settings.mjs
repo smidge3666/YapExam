@@ -84,7 +84,7 @@ async function exercise(userData, launch, stop, check) {
     await poll(invalidToast, "fresh invalid speech toast");
     await openAnswerSettings("Debug");
     check("Debug controls default to OFF/100/OFF/OFF", await isDebugState(defaults));
-    check("Settings appends Debug after the six existing tabs", await evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].map(b=>b.textContent.replace(/\\d+$/, '')).join(',') === 'General,Appearance,Models,Providers,Agents,Schemas,Debug'`));
+    check("Settings places Debug after Plugins", await evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].map(b=>b.textContent.replace(/\\d+$/, '')).join(',') === 'General,Appearance,Models,Providers,Agents,Schemas,Plugins,Debug'`));
     await selectSettingsTab("General", '[data-testid=pdf-cache-usage]');
     check("General keeps its cache control but no Debug controls", await evaluate(`!document.querySelector('[data-testid=animation-speed], [data-testid=debug-marking-scheme], [data-testid=debug-reset]')`));
     await selectSettingsTab("Debug", '[data-testid=debug-marking-scheme]');

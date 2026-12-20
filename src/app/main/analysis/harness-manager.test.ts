@@ -60,7 +60,7 @@ async function manager(createHarness: (p: string) => Promise<{ harness: HarnessL
 
 const freshLog = (): FakeLog => ({ created: 0, resumed: 0, closed: 0 });
 
-describe("overlapping open — the guard holds ACROSS the await (finding 1)", () => {
+describe("overlapping open — the guard holds ACROSS the await", () => {
   it("two concurrent opens run the factory exactly once and share the handle", async () => {
     const log = freshLog();
     let release!: () => void;
@@ -83,7 +83,7 @@ describe("overlapping open — the guard holds ACROSS the await (finding 1)", ()
     expect(m.size).toBe(1);
   });
 
-  it("a duplicate open returns the existing handle instead of throwing (§16b)", async () => {
+  it("a duplicate open returns the existing handle instead of throwing", async () => {
     const log = freshLog();
     const m = await manager(controllable(log));
     const first = await m.open(SUBJECT, SESSION_A, ctx);
@@ -152,7 +152,7 @@ describe("overlapping open — the guard holds ACROSS the await (finding 1)", ()
   });
 });
 
-describe("close / delete ordering — a closing handle is still a handle (finding 1)", () => {
+describe("close / delete ordering — a closing handle is still a handle", () => {
   it("closeForDeletion during an in-flight close does not report success early", async () => {
     const log = freshLog();
     const entered = requestGate();
@@ -198,7 +198,7 @@ describe("close / delete ordering — a closing handle is still a handle (findin
     await expect(m.closeForDeletion(SUBJECT, SESSION_A, ctx)).rejects.toThrow(
       HarnessCloseFailedError,
     );
-    // A plain close after a failure also keeps failing loudly (§16b).
+    // A plain close after a failure also keeps failing loudly.
     await expect(m.close(SUBJECT, SESSION_A, ctx)).rejects.toThrow(HarnessCloseFailedError);
     expect(m.size).toBe(1);
   });
@@ -267,7 +267,7 @@ describe("close / delete ordering — a closing handle is still a handle (findin
   });
 });
 
-describe("Round 2: one shared close operation (finding: later callers awaited open)", () => {
+describe("one shared close operation", () => {
   it("a caller arriving AFTER close starts waits for it instead of returning early", async () => {
     const log = freshLog();
     const entered = requestGate();

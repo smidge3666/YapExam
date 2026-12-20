@@ -4,7 +4,7 @@ import { log } from "../logger.js";
 import { APPROVED_LOG_FIELDS, FORBIDDEN_LOG_FIELDS, openSessionLog, projectLogContext } from "./session-log.js";
 import { SUBJECT, SESSION_A, SESSION_B, readLines, freshPaths } from "../test-support/session-log-fixture.js";
 
-describe("projectLogContext — the allowlist is the privacy boundary (finding 2)", () => {
+describe("projectLogContext — the allowlist is the privacy boundary", () => {
   it("keeps approved identity and timing fields", () => {
     const out = projectLogContext({
       sessionId: SESSION_A,
@@ -77,7 +77,7 @@ describe("projectLogContext — the allowlist is the privacy boundary (finding 2
   });
 });
 
-describe("session scoping — two logs stay separate (finding 2)", () => {
+describe("session scoping — two logs stay separate", () => {
   it("records only its own session's events when both logs are open", async () => {
     const paths = await freshPaths();
     const logA = await openSessionLog(paths, SUBJECT, SESSION_A);
@@ -150,7 +150,7 @@ describe("session scoping — two logs stay separate (finding 2)", () => {
   });
 });
 
-describe("Round 2: subject+session routing and nested value validation", () => {
+describe("subject+session routing and nested value validation", () => {
   it("same session ID under DIFFERENT subjects does not cross-record", async () => {
     const paths = await freshPaths();
     const OTHER_SUBJECT = "11111111111111111111111111111111";

@@ -1,6 +1,6 @@
 import { listenLoopback, requestGate, streamChat } from "../test-support/loopback.js";
 /**
- * The configured deadline and the live slow warning (contract §6; review finding 2).
+ * The configured deadline and the live slow warning.
  *
  * Before this correction the product declared `timeoutMs` but never started a deadline, and
  * the slow warning only fired after a call had *finished* — useless while the user waits.
@@ -37,7 +37,7 @@ function sse(res: import("node:http").ServerResponse): void {
   streamChat(res, { id: "c", model: "probe-vision", text: "{}", usage: { prompt_tokens: 1, completion_tokens: 1 } });
 }
 
-describe("the configured deadline ends a stalled call (review finding 2)", () => {
+describe("the configured deadline ends a stalled call", () => {
   it("a response that never arrives is ended at the configured limit, and marked timedOut", async () => {
     let received = false;
     const { pending: requestObserved, release: observed } = requestGate();

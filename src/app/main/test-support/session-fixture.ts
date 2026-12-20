@@ -41,7 +41,7 @@ export async function service() {
  * A real open session whose page Task blocks inside its model call.
  *
  * Used by the live-run deletion tests: the run must be genuinely in flight, not merely
- * "started", for the assertion to mean anything (review round 2, finding 4).
+ * "started", for the assertion to mean anything.
  */
 export async function liveSession(options?: { readonly blockBitmap?: boolean; readonly holdCall?: (slot: "question" | "scheme", signal: AbortSignal) => Promise<void> }): Promise<{
   root: string;

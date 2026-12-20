@@ -10,7 +10,7 @@ import type { AgentLogPage } from "@shared/analysis.js";
 import { sessionDir } from "../paths.js";
 import { SUBJECT, SESSION_A, SESSION_B, readLines, freshPaths, identity } from "../test-support/session-log-fixture.js";
 
-describe("path — derived through paths.ts so assertId covers it (§20.1)", () => {
+describe("path — derived through paths.ts so assertId covers it", () => {
   it("is inside the session folder", () => {
     const paths = appPaths("/tmp/ud");
     expect(agentLogPath(paths, SUBJECT, SESSION_A)).toBe(

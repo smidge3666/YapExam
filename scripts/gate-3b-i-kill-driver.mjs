@@ -1,9 +1,6 @@
-// Reproducible product-path kill driver for Gate 3b-i (review round 2, finding 4).
-//
-// The reviewer could not independently verify the reported kills because no replay command
-// was supplied. This is that command. It drives the BUILT app (out/main/index.mjs) against a
-// loopback OpenAI-compatible endpoint, kills it with SIGKILL at a chosen point, reopens the
-// same userData and resumes, then prints the endpoint's own call counts.
+// Hard-kill recovery through the built application and a loopback provider.
+// Kill Electron at a known point, reopen the same temporary profile and check
+// the provider's per-page counts after explicit resume.
 //
 //   0 paid model calls. Nothing leaves localhost.
 //
@@ -55,13 +52,7 @@ let received = 0, cancelled = 0;
 let withhold = false;
 let holdWhen = () => withhold;
 const held = [];
-/**
- * Every model call the endpoint has ever seen, by page.
- *
- * Round 3, finding 3 asked for per-page IDs and a verified kill condition: a summary count
- * cannot show whether an already-finished page was re-sent, and the previous driver printed a
- * warm-up count as if it were the kill-point count.
- */
+// Aggregate counts cannot distinguish replay of a committed page from a legitimate retry.
 const callsByPage = [];
 
 const modelServer = createHttp((req, res) => {
@@ -88,7 +79,7 @@ const modelServer = createHttp((req, res) => {
     }
     received += 1;
     // The wire carries no page label, so the page is identified by its IMAGE: each rendered
-    // page has distinct bytes. Hashing them gives a real per-page audit (round 3, finding 3)
+    // page has distinct bytes. Hashing them gives a real per-page audit
     // without inventing a field the product does not send.
     // `body` is the RAW request text, so it must be parsed before it can be inspected.
     let parsed = {};

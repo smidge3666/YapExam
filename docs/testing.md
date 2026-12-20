@@ -28,6 +28,38 @@ npm run build
 
 Do not run a dependency installation or live provider tests as part of a documentation-only change. Use the existing pinned installation where available. Full application rebuilds are not required for documentation-only edits.
 
+### Offline regression suites
+
+`npm test` generates either missing synthetic 40-page PDF before Vitest starts.
+`npm run fixtures` regenerates both. A normal run needs no campaign archives,
+provider keys or system Chromium. It uses loopback sockets, Node SQLite and
+jsdom for component interactions. Run the explicit Electron checks below for real
+layout, PDF workers, reloads and desktop permissions.
+
+- [Analysis fixtures](../src/app/main/test-support/analysis.ts) provide the Durable harness, page records and fake model dependencies. Tests control registration, resume and shutdown. [Loopback helpers](../src/app/main/test-support/loopback.ts) own sockets and request gates. Use [tracked directories](../src/app/main/test-support/temp-dirs.ts) for per-test or suite fixtures.
+- Analysis tests group runner scheduling, retries, IPC admission, session handles, raster work, logs and broker validation by behavior. Use `npx vitest run src/app/main/analysis/` for the subsystem. The Durable architecture, dependency and migration suites cover separate contracts.
+- Use `npx vitest run src/app/main/grading/ practice-store session-store pi-native answer-revisions answer-normalization answer-submission` for grading, storage, providers and answers. The merged `legacy-vision`, `voice-safety`, `pi-models` and `workspace` suites retain compatibility and recovery checks.
+- Renderer suites combine grade review, heatmap, question review, PDF zoom, appearance and session cards. The analysis bridge and Capacitor tests separate transport, lifecycle and platform operations. Android instrumentation shares WebView and PDF helpers in [nativebridge](../android/app/src/androidTest/java/com/yapexam/app/nativebridge/). Run the lifecycle, paper gesture and Settings gesture classes together for navigation coverage.
+
+The [Electron launcher](../scripts/test-electron.mjs) manages disposable profiles,
+child processes and CDP. The [smoke harness](../scripts/smoke/harness.mjs) adds
+fixture seeding, UI actions and loopback providers. After a desktop build and
+fixture generation, set `YAPEXAM_TEST_HEADLESS=1` on headless Linux. Run each script
+with `node scripts/<name>.mjs`.
+
+| Checks | Entry points and arguments |
+| --- | --- |
+| App and PDF handling | `smoke`, `test-phase2`, `gate-4-app` |
+| Restart at a known point | `gate-3b-i-kill-driver` with `mid-call --pages 1-2`, `between-pages --pages 1-2` or `two-lane --pages 1-2` |
+| Populated overlays, Stop and teardown | `gate-3b-i-kill-driver --offline-lifecycle` and `gate-3b-i-kill-driver --two-lane-departure` |
+| Removal and measurement | `gate-5-remove-order question`, `gate-5-remove-order scheme`, `measure-viewer --passes 1 --scheme-fixture fixtures/40-text.pdf` |
+| Mobile UI and actions | `mobile-settings-offline`, `backup-folder-offline`, `custom-provider-layout-offline`, `mobile-orb-offline`, `subject-session-cards-offline` |
+| Synthetic raster limits and teardown | `rasterizer-offline --cap-only` and `rasterizer-offline --close-only`. The full comparison additionally needs local scan PDFs. |
+
+The corpus viewer supports offline viewing and `--sample`. Historical live,
+probe and retry options fail before launch. The real deadline check remains
+available in [gate-5-deadline.mjs](../scripts/gate-5-deadline.mjs).
+
 ### Linux launcher icons
 
 Run these commands on Linux with one freshly built package of each type in `dist/`.
@@ -123,13 +155,11 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | Question navigation and shortcuts | question-navigation-offline.mjs (W/S, toolbar controls, remapping/conflicts, arrow boundaries and side panes, composer and Write Mode reveal clearance, unsent drafts, delayed saves, latest target and failed-save retry, Space on a focused control during pending navigation); speech-navigation-offline.mjs (delayed loopback FIFO Finalize, continuous active navigation in both directions and via toolbar/remapped shortcuts, warm reuse and idle PCM gate, append and automatic submission, Escape/empty cuts, Formatter failure retaining raw speech evidence, durable reopen and no implicit grading); smoke.mjs voice settings (mic binding precedence, key release and focus behavior) |
 | Detached answer spaces | maths-answer-spaces-offline.mjs (synthetic loopback; selected-page structure, ownership, ink, grading and Practice) |
 | Practice | practice-offline.mjs, practice-grade-offline.mjs |
-| Providers | Focused Vitest suites: pi-native-service, pi-native-openai-e2e, pi-native-interaction, pi-native-role, pi-native-settings, pi-catalog, provider-store-compat and qa-budget |
+| Providers | Focused Vitest suites: pi-native-credentials, pi-native-dispatch, pi-native-oauth, pi-native-openai-e2e, pi-native-interaction, pi-native-settings, pi-models, provider-store-compat and qa-budget |
 | Grade/review interaction | phase5-offline.mjs |
 | PDF regression | test-phase2.mjs |
 
 Analysis timing uses the existing redacted session log. Page task events record bitmap acquisition (queue, PDF rendering, encoding and transfer to main), encoded image bytes, the first Vision request offset and individual request durations and scheduled retry delays. The scan-settled event is wall time, not the sum of concurrent pages. Formatter rows record time from scan settlement to initial dispatch, input byte estimate, each dispatch-to-result duration, and host verification/assembly and commit times. These include local overhead and do not measure provider inference separately.
-
-Historical script names are retained because they are executable entry points, not an active roadmap. See [scripts](../scripts). Focused Vitest suites live next to their source. Use src/app/main/test-support/temp-dirs.ts tracked helpers (trackTempDir, trackTempDirForSuite or trackTempDirSync) rather than bare mkdtemp for test fixtures; clean up disposable profiles after runs. The desktop harness is [test-electron.mjs](../scripts/test-electron.mjs).
 
 ### Responsive session activity
 

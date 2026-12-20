@@ -1,10 +1,10 @@
 /**
- * Trustworthy page counts (review round 2 finding 2, corrected in round 3 finding 4).
+ * Trustworthy page counts.
  *
  * The renderer declares how many pages a PDF has. Validating a range against that claim only
  * proves the claim is self-consistent, so main reads the file.
  *
- * Round 3's finding was that the first implementation scanned the bytes for `/Count` or
+ * The first implementation scanned the bytes for `/Count` or
  * `/Type /Page` text, which does not establish the page tree. The decisive test is the
  * "wrong `/Count`" document below: a byte scan reports 99, the parser reports 7.
  */
@@ -73,7 +73,7 @@ describe("countPdfPages", () => {
   });
 
   it("refuses a document whose page tree is not actually valid", async () => {
-    // Round 3: this file has a root claiming `/Count 3` but no page objects at all. The byte
+    // This file has a root claiming `/Count 3` but no page objects at all. The byte
     // scan used to answer 3 here, which was the bug — it trusted a number that described no
     // pages. A parser answers "cannot count", and the caller then refuses the run.
     const dir = await trackTempDir("spm-pdfcount-tree-");

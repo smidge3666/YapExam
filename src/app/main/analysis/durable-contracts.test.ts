@@ -77,7 +77,7 @@ async function openHarness(
 // Assertion 1 — install before create. An unregistered definition must be caught
 // by the test, not silently left `pending`.
 // ---------------------------------------------------------------------------
-describe("§19.2 assertion 1 — an unregistered task never runs", () => {
+describe("an unregistered task never runs", () => {
   it("creating a task whose definition is NOT installed does not execute it", async () => {
     const path = await freshStoragePath();
     const seen: string[] = [];
@@ -172,7 +172,7 @@ describe("§19.2 assertion 1 — an unregistered task never runs", () => {
 // ---------------------------------------------------------------------------
 // Assertion 2 — resume() is called before work is expected to run.
 // ---------------------------------------------------------------------------
-describe("§19.2 assertion 2 — resume() is what makes admitted work run", () => {
+describe("resume() is what makes admitted work run", () => {
   it("the task does not run until resume() is called", async () => {
     const path = await freshStoragePath();
     const seen: string[] = [];
@@ -201,7 +201,7 @@ describe("§19.2 assertion 2 — resume() is what makes admitted work run", () =
 // ---------------------------------------------------------------------------
 // Assertion 3 — handlers read checkpoint state, not bare task state.
 // ---------------------------------------------------------------------------
-describe("§19.2 assertion 3 — handlers read the checkpoint", () => {
+describe("handlers read the checkpoint", () => {
   it("a handler reads its durable payload from task.state (the checkpoint)", async () => {
     const path = await freshStoragePath();
     let observed: unknown = null;
@@ -248,7 +248,7 @@ describe("§19.2 assertion 3 — handlers read the checkpoint", () => {
 // ---------------------------------------------------------------------------
 // Assertion 4 — onReport is wired; a faulted task surfaces a report.
 // ---------------------------------------------------------------------------
-describe("§19.2 assertion 4 — onReport fires for a faulted task", () => {
+describe("onReport fires for a faulted task", () => {
   it("a throwing phase produces a task_faulted report", async () => {
     const path = await freshStoragePath();
     const reports: { kind: string; error: unknown }[] = [];
@@ -311,7 +311,7 @@ describe("§19.2 assertion 4 — onReport fires for a faulted task", () => {
 // ---------------------------------------------------------------------------
 // Assertion 5 — conversation-scoped documents are addressed by conversation ID.
 // ---------------------------------------------------------------------------
-describe("§19.2 assertion 5 — conversation documents require their conversation id", () => {
+describe("conversation documents require their conversation id", () => {
   it("a conversation document is readable under its own id and not another's", async () => {
     const path = await freshStoragePath();
     const harness = await openHarness(path, createRegistry());
@@ -342,7 +342,7 @@ describe("§19.2 assertion 5 — conversation documents require their conversati
 // ---------------------------------------------------------------------------
 // Assertion 6 — sequential admission does not fan out.
 // ---------------------------------------------------------------------------
-describe("§19.2 assertion 6 — sequential admission stays sequential", () => {
+describe("sequential admission stays sequential", () => {
   it("measures PEAK simultaneous work, which is what 'does not fan out' means", async () => {
     // The earlier test only counted completions, which cannot distinguish
     // "sequential" from "parallel that happened to finish". This measures peak
@@ -431,7 +431,7 @@ describe("§19.2 assertion 6 — sequential admission stays sequential", () => {
 // ---------------------------------------------------------------------------
 // Assertion 7 — snapshot() undefined for an absent member means "not committed".
 // ---------------------------------------------------------------------------
-describe("§19.2 assertion 7 — an absent FAMILY member is undefined, not an error", () => {
+describe("an absent FAMILY member is undefined, not an error", () => {
   // A real session-scoped document family, the shape PageAnalysis uses.
   const PageFamily = defineDocFamily({
     kind: "spm.test.page",

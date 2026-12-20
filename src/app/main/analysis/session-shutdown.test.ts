@@ -108,9 +108,6 @@ describe("shutdown and deletion", () => {
   });
 
   it("delete during a LIVE run: the run is stopped before storage is released", async () => {
-    // Review round 2, finding 4: the previous test of this name started no run at all, so it
-    // proved nothing about a live one. This one starts a real page Task that blocks inside its
-    // phase, then deletes the session while it is in flight.
     const { real, entered, finish } = await heldSession();
     try {
       const started = real.service.start({
@@ -144,7 +141,7 @@ describe("shutdown and deletion", () => {
   });
 
   it("no new page is admitted after close starts", async () => {
-    // The other half of finding 4: a stopped run must not sneak one more page in.
+    // A stopped run must not sneak one more page in.
     const { real, entered, finish } = await heldSession();
     try {
       const started = real.service.start({
@@ -173,7 +170,7 @@ describe("shutdown and deletion", () => {
   });
 
   it("a late START during live shutdown is refused, not admitted into the closing session", async () => {
-    // Round 4, finding 3. The previous order awaited runner idle BEFORE any closing state
+    // The previous order awaited runner idle BEFORE any closing state
     // existed, so a caller arriving during the drain could still start work in a Harness that
     // was being torn down. The state is now published synchronously, so this must refuse.
     const { real, entered, finish } = await heldSession();
@@ -225,7 +222,7 @@ describe("shutdown and deletion", () => {
   });
 
   it("close during a live run with a PENDING bitmap does not wait for the request timer", async () => {
-    // Round 6, finding 2: close used to wait for runner idle BEFORE aborting the broker, so a
+    // Close used to wait for runner idle BEFORE aborting the broker, so a
     // page blocked on a bitmap request could hold a close for the full 120 s request timeout.
     // The run here never supplies its bitmap, and the assertion is that close settles promptly.
     const f = await liveSession({ blockBitmap: true });
@@ -295,7 +292,7 @@ describe("shutdown and deletion", () => {
   }, 30_000);
 
   it("a page whose bitmap registers during shutdown leaves no orphaned request", async () => {
-    // Round 7, finding 1 at the SERVICE level. The broker unit test pins the exact ordering with
+    // The broker unit test pins the exact ordering with
     // a barrier; this checks the product outcome: after a close, no bitmap request is left
     // waiting, so nothing can sit on the 120 s timer and no model call can follow.
     const f = await liveSession({ blockBitmap: true });

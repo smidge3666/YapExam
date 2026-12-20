@@ -1,4 +1,4 @@
-// Offline real corpus viewer and guarded Round 3 delegation.
+// Offline real corpus viewer.
 // Never copy credentials, change global routes, or fall back to a paid API.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile, readdir, copyFile, rename } from "node:fs/promises";
@@ -7,20 +7,11 @@ import { randomBytes, createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { withTestElectron, connectTestPage, eventually, freePort, openSessionByName } from "./test-electron.mjs";
 
-// Round 3 uses its own resumable, exact-route runner. Do not let the historical
-// sampled campaign admit live calls or retry uncertain grades.
-if (process.argv.includes("--round3") || process.argv.includes("--round3-plan")) {
-  const { runRound3 } = await import("./paper-corpus-round3.mjs");
-  await runRound3(process.argv.slice(2));
-  process.exit(process.exitCode ?? 0);
-}
-if (process.argv.includes("--live") || process.argv.includes("--probe")) {
-  throw Error("Historical live/probe admission retired. Use the round3 runner with its explicit configuration and budget guard.");
-}
-
 const args = new Set(process.argv.slice(2));
+if ([...args].some(arg => arg !== "--sample")) {
+  throw Error("Offline viewer only. The only supported option is --sample.");
+}
 const quick = args.has("--sample");
-if ([...args].some(arg => arg.startsWith("--grade-unit="))) throw Error("Historical grade-unit retry retired; use the guarded round3 runner.");
 const output = resolve("tmp/overnight-e2e");
 await mkdir(output, {recursive:true, mode:0o700});
 const stamp = new Date().toISOString().replace(/[:.]/g,"-");

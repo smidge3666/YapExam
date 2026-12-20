@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SUBJECT, SESSION, setup, SUBJECT_TEST_TIMEOUT } from "../test-support/retry-fixture.js";
 
-describe("state and retry agree about staleness (review round 5, finding 1)", () => {
+describe("state and retry agree about staleness", () => {
   /**
    * The reviewer reproduced this in the real service: a one-page run failed, then saving ALL
    * pages (`{question: null, scheme: null}`) made `analysis:state` say `stale`, but retry still
@@ -97,7 +97,7 @@ describe("state and retry agree about staleness (review round 5, finding 1)", ()
   }, SUBJECT_TEST_TIMEOUT);
 });
 
-describe("two overlapping retries: exactly one wins, the loser changes nothing (review round 6)", () => {
+describe("two overlapping retries: exactly one wins, the loser changes nothing", () => {
   /**
    * The reviewer reproduced this with a controlled pause in the real service: two pages had
    * failed, retry A (`q:01`) was held at its first snapshot, retry B (`q:02`) reached its bitmap

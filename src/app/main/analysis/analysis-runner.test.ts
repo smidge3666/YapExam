@@ -281,7 +281,7 @@ describe("the run orchestrator", () => {
   });
 });
 
-describe("a JOINED task that does not settle is a visible failure (review round 5, finding 2)", () => {
+describe("a JOINED task that does not settle is a visible failure", () => {
   /**
    * The reviewer's point: the round-4 test called "faulted page" actually exercised the
    * HANDLED missing-prompt outcome, not a Durable task fault or a failed join. Those are

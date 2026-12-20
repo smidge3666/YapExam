@@ -14,7 +14,7 @@ function globalEntry(modelId: string | null, thinking: ThinkingSetting | null = 
   };
 }
 
-describe("resolveRole — the contract §14 chain", () => {
+describe("resolveRole — role resolution order", () => {
   it("uses the subject model when the override sets one", () => {
     const global: RoleRoutingTable = { vision: globalEntry("global-model") };
     const overrides = {
@@ -40,7 +40,7 @@ describe("resolveRole — the contract §14 chain", () => {
 
   // --- the finding: field-by-field inheritance -----------------------------
 
-  it("overriding only the model KEEPS the global thinking level (§14)", () => {
+  it("overriding only the model KEEPS the global thinking level", () => {
     const global: RoleRoutingTable = { vision: globalEntry("global-model", high) };
     const overrides = {
       vision: { model: { providerId: "p1", modelId: "subject-model" }, thinking: null, temperature: null, maxOutputTokens: null } satisfies RoleOverride,
@@ -131,7 +131,7 @@ describe("clearOverride — 'Use global (default)'", () => {
   });
 });
 
-describe("normaliseOverrideInput — the store never keeps two 'use global' forms (§14)", () => {
+describe("normaliseOverrideInput — the store never keeps two 'use global' forms", () => {
   it("model: null normalises to absent, not to a stored null", () => {
     expect(normaliseOverrideInput({ model: null })).toBeUndefined();
   });

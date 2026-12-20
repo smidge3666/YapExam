@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
 import { waitForBitmaps, broker, REQUEST, bytes } from "../test-support/bitmap-fixture.js";
 
-describe("shutdown cannot be slipped past by an in-flight validation (review round 7)", () => {
+describe("shutdown cannot be slipped past by an in-flight validation", () => {
   /**
    * The reviewer's reproduction, made deterministic with a BARRIER instead of timing.
    *

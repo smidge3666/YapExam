@@ -12,7 +12,7 @@ import { __clearPageTaskDepsForTest } from "./analysis-host.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { ctx, reply, fixture, createPage } from "../test-support/page-path-fixture.js";
 
-describe("image cap and the single fallback re-render (owner §15b.6)", () => {
+describe("image cap and the single fallback re-render", () => {
   it("an oversized bitmap settles as image_too_large with no retry", async () => {
     const f = await fixture({
       script: [{ text: reply() }],
@@ -102,7 +102,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
   });
 });
 
-describe("§19.2 re-check against the page Task", () => {
+describe("page task admission, checkpoints and fault reporting", () => {
   it("the page task is installed before creation and refuses admission otherwise", async () => {
     const dir = await trackTempDir("spm-3bi-admit-");
     const registry = createRegistry(); // AnalysePageTask deliberately NOT installed

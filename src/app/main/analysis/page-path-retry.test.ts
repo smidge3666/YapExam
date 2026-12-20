@@ -7,7 +7,7 @@ import { registerPageTaskDeps } from "./analysis-host.js";
 import { type PageCallInput } from "./page-model-caller.js";
 import { ctx, reply, fixture, createPage } from "../test-support/page-path-fixture.js";
 
-describe("structured-output retries (contract §5)", () => {
+describe("structured-output retries", () => {
   it("a malformed reply is retried up to the cap, then settles as a visible failure", async () => {
     const f = await fixture({ script: [{ text: "{not json" }] });
     try {
@@ -80,7 +80,7 @@ describe("structured-output retries (contract §5)", () => {
     }
   });
 
-  it("the same null rule applies to the QUESTION slot (decisions §3 scope)", async () => {
+  it("the same null rule applies to the QUESTION slot", async () => {
     const nullMark = visionReply({ ...visionPage("question"), units: [{ ...visionPage("question").units[0]!, questionMarks: "unreadable" as unknown as number }] });
     const f = await fixture({ script: [{ text: nullMark }], retryCap: 1 });
     try {
@@ -107,7 +107,7 @@ describe("structured-output retries (contract §5)", () => {
   });
 });
 
-describe("two guardrails (owner §19.2/§19.3)", () => {
+describe("two guardrails", () => {
   it("a 401 settles as unauthorized with no retry", async () => {
     const f = await fixture({ script: [{ text: "", status: 401 }] });
     try {
@@ -162,7 +162,7 @@ describe("two guardrails (owner §19.2/§19.3)", () => {
   });
 });
 
-describe("independent scheme extraction (owner §21.2, contract §16h)", () => {
+describe("independent scheme extraction", () => {
   it("the scheme call input has no field that could carry question-paper marks", async () => {
     let captured: PageCallInput | null = null;
     const f = await fixture({ script: [{ text: reply() }] });

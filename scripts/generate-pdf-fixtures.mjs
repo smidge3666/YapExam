@@ -8,11 +8,13 @@
 //
 // Output is gitignored; regenerate with `node scripts/generate-pdf-fixtures.mjs`.
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 
-const OUT = new URL("../fixtures/", import.meta.url).pathname;
+const OUT = fileURLToPath(new URL("../fixtures/", import.meta.url));
 
 /** Minimal PDF writer: enough structure for real PDF.js parsing. */
 class Pdf {
@@ -170,9 +172,11 @@ async function buildScanPaper() {
 }
 
 await mkdir(OUT, { recursive: true });
-const text = await buildTextPaper();
-const scan = await buildScanPaper();
-await writeFile(join(OUT, "40-text.pdf"), text);
-await writeFile(join(OUT, "40-scan.pdf"), scan);
-console.log(`fixtures/40-text.pdf  ${(text.length / 1024).toFixed(0)} KiB`);
-console.log(`fixtures/40-scan.pdf  ${(scan.length / 1024 / 1024).toFixed(1)} MiB`);
+const missingOnly = process.argv.includes("--missing");
+for (const [name, generate] of [["40-text.pdf", buildTextPaper], ["40-scan.pdf", buildScanPaper]]) {
+  const path = join(OUT, name);
+  if (missingOnly && existsSync(path)) continue;
+  const bytes = await generate();
+  await writeFile(path, bytes, { flag: missingOnly ? "wx" : "w" });
+  console.log(`fixtures/${name}  ${(bytes.length / 1024).toFixed(0)} KiB`);
+}

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AnalysisBridge } from "./analysis-bridge.js";
 import { PNG, page, fakeHarness, fakeRasteriser, REQUEST, settle } from "./test-support/analysis-bridge.js";
 
-describe("the bridge's over-cap fallback (review round 5, finding 3)", () => {
+describe("the bridge's over-cap fallback", () => {
   it("a fallback that FITS is accepted: one submission, at the fallback edge, one model call", async () => {
     const edges: number[] = [];
     // First submission is refused with a retry size; the second is accepted.
@@ -141,5 +141,5 @@ describe("the bridge never shares a buffer", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Cache freshness: a new run must re-open the PDF (review round 3).
+// Cache freshness: a new run must re-open the PDF.
 // ---------------------------------------------------------------------------

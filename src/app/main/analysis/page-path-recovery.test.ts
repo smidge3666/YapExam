@@ -12,7 +12,7 @@ import { createFakeModelCaller } from "./page-model-caller.js";
 import { trackTempDir } from "../test-support/temp-dirs.js";
 import { ctx, PNG, PROMPT, reply, fixture, createPage } from "../test-support/page-path-fixture.js";
 
-describe("crash recovery: finished pages are never re-sent (contract §3.2, rule 17)", () => {
+describe("crash recovery: finished pages are never re-sent", () => {
   it("after a simulated process kill, only the in-flight page is re-paid", async () => {
     const dir = await trackTempDir("spm-3bi-kill-");
     const storagePath = join(dir, "session.sqlite");
@@ -157,7 +157,7 @@ describe("stop / resume and single-page retry keep committed pages", () => {
 
       // Re-run only the failed page under a new run id. Because pages are stored at
       // run-scoped addresses, the retry cannot erase the earlier run's evidence
-      // (review finding 3) — the failed record and the repaired one both survive.
+      // — the failed record and the repaired one both survive.
       await createPage(f, { runId: "r1-retry", pageKey: "s:01", slot: "scheme", pageNumber: 1 });
       const retried = await f.harness.snapshot(PageAnalysisDoc, pageDocKey("r1-retry", "s:01"), ctx);
       expect(retried!.status).toBe("committed");
@@ -177,7 +177,7 @@ describe("stop / resume and single-page retry keep committed pages", () => {
   });
 
   it("a failed page records every attempt, which is what makes modelCalls honest", async () => {
-    // Rewritten in the correction round (review round 2, finding 1): the projection is derived
+    // The projection is derived
     // by the runner, so this test asserts the Task's evidence instead of a counter it no
     // longer writes. Three attempts against a 500 must leave three attempt records.
     const f = await fixture({ script: [{ text: "", status: 500 }], retryCap: 2 });

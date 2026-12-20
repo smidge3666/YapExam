@@ -36,7 +36,7 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
   });
 
   it("the page and its attempt record are written in one commit; counters are the runner's job", async () => {
-    // Changed in the correction round (review round 2, finding 1). The Task used to increment
+    // The Task used to increment
     // the run's counters, which double-counted a repaired page. Counters are now DERIVED by the
     // runner from committed pages, so what this test proves is the Task's own contract: one
     // commit writes the page and its attempt evidence, and it does not touch the projection.
@@ -90,7 +90,7 @@ describe("one Durable Task per page commits an immutable PageAnalysis", () => {
       expect(first!.runId).toBe("run-1");
       expect(second!.runId).toBe("run-2");
 
-      // The addresses differ, so run 2 cannot erase run 1's evidence (review finding 3).
+      // The addresses differ, so run 2 cannot erase run 1's evidence.
       // Both records exist and keep their own transcript.
       expect(second!.transcript).not.toBe(first!.transcript);
 

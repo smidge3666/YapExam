@@ -11,7 +11,7 @@ describe("Gate 4 — the channels it adds are REGISTERED, not just declared", ()
     try {
       const { service, paths } = await openSession();
       const ipc = installHandlers(service, paths, endpoint);
-      // `analysis:unit` was allowlisted and unregistered at Gate 3c round 1. Asserting the
+      // `analysis:unit` was allowlisted and unregistered. Asserting the
       // registration set is the only way a missing handler fails here rather than in the app.
       expect(ipc.channels).toEqual(expect.arrayContaining([
         "analysis:state",

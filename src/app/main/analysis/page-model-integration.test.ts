@@ -119,9 +119,9 @@ describe("the page Task drives the real seam end to end", () => {
   });
 });
 
-describe("a subject-only model assignment reaches the real request (review round 3, finding 5)", () => {
+describe("a subject-only model assignment reaches the real request", () => {
   /**
-   * Round 3's finding: subject overrides were bound in the code but never PROVEN at the call
+   * Subject overrides were bound in the code but never PROVEN at the call
    * seam, so "wired" was an assertion rather than evidence. This drives the real pi-ai adapter
    * against a loopback endpoint and asserts on the model name in the outgoing request body.
    *

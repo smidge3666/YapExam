@@ -4,9 +4,9 @@ import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
 import { waitForBitmaps, broker, REQUEST, bytes } from "../test-support/bitmap-fixture.js";
 
 /**
- * The shipped fallback sequence (review round 3, finding 1).
+ * The shipped fallback sequence.
  *
- * Round 3's finding was decisive: the broker rejected AND REMOVED the pending request on the
+ * The broker used to remove the pending request on the
  * first over-cap submission, so the renderer's one permitted re-render had no outstanding
  * request to land on. The 1024 px fallback could never succeed in the product; the earlier
  * tests passed only because they manually opened a second request that the shipped path does
@@ -15,7 +15,7 @@ import { waitForBitmaps, broker, REQUEST, bytes } from "../test-support/bitmap-f
  * These tests therefore drive ONE request through the whole sequence, exactly as the bridge and
  * page Task do: `request()` once, then `accept()` at 1600 px, then at 1024 px.
  */
-describe("the over-cap fallback keeps ONE outstanding request (review round 3, finding 1)", () => {
+describe("the over-cap fallback keeps ONE outstanding request", () => {
   const over = (longEdgePx: number, size: number) => ({
     ...REQUEST,
     reason: longEdgePx === 1024 ? "fallback_after_cap" as const : "initial" as const,
@@ -117,7 +117,7 @@ describe("the over-cap fallback keeps ONE outstanding request (review round 3, f
   });
 });
 
-describe("a reply is bound to the renderer that was asked (review finding 5)", () => {
+describe("a reply is bound to the renderer that was asked", () => {
   it("a bitmap from a different renderer is refused", async () => {
     const b = broker();
     const pending = b.request(REQUEST, 42); // asked renderer 42

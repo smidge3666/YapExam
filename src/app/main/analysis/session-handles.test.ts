@@ -66,7 +66,7 @@ describe("session handles", () => {
     }
   });
 
-  it("two OVERLAPPING opens produce one handle, not two (review finding 4)", async () => {
+  it("overlapping opens share one handle", async () => {
     const f = await service();
     try {
       // Launched together, before either resolves: the review's own check, which found both

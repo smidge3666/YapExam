@@ -1,6 +1,6 @@
 import { openRunnerFixture } from "../test-support/analysis.js";
 /**
- * Whole-run progress across a single-page repair (review round 2, finding 1).
+ * Whole-run progress across a single-page repair.
  *
  * The reviewer reproduced this on the product path: a 3-page run with 1 failure, then a
  * successful repair of that page, returned **4 done / 1 total, 1 failed,
@@ -45,7 +45,7 @@ const fingerprint = {
 const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
 
-describe("a successful repair restores the whole run (review round 2, finding 1)", () => {
+describe("a successful repair restores the whole run", () => {
   it("3 pages, 1 failure, repaired: 3 done / 3 total, 0 failed, complete", async () => {
     const failing = new Set(["q:02"]);
     const f = await openRun({ failing: () => failing });

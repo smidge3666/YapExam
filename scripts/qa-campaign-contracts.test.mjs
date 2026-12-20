@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
+import { trackTempDir } from "../src/app/main/test-support/temp-dirs.js";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { assertResumable, assertGradeUncertaintyBudget, newJournal, validateRoutes, validateCreditBudget, fixtureAdmission, gradeOutcome, receiptLedger, durableJson, inspectMainBuild, questionPagesReady, stageDiagnostic, validatePageEvidence, verifyZeroDispatchPrevious, verifySettledPartialPrevious, validationOnlyFailure, validateCarriedPromptChange, partialGradeAdmission, restrictPartialGradeCases, restrictSafeGradeCases, gradePaperDisposition, gradeCaseDisposition } from "./qa-campaign-contracts.mjs";
@@ -31,98 +31,94 @@ test("safety review cannot widen exact source admission or reuse stale evidence"
   for(const bad of [[],[rows[0],rows[0]],[rows[0],{...rows[1],runId:"other"}],[rows[0],{...rows[1],evidenceSha256:"b".repeat(64)}],[rows[0],{...rows[1],caseId:"c"}],[rows[0],{...rows[1],disposition:"unknown"}]])assert.throws(()=>restrictSafeGradeCases(input,bad));
 });
 test("settled partial successor accepts only exact parser evidence, finite unused cap and zero uncertain cases",async()=>{
-  const dir=await mkdtemp(join(tmpdir(),"round3-partial-"));
+  const dir=await trackTempDir("qa-partial-");
   const digest=s=>createHash("sha256").update(s).digest("hex");
-  try{
-    const path=join(dir,"budget.json"),extract=join(dir,"putrajaya","extraction");
-    const vision={providerId:"p",modelId:"m"},routes={vision};
-    const budget={version:1,mode:"request-count-only",cap:900,deadlineMs:99999,routes:{vision:{}}},raw=JSON.stringify(budget);
-    const old={campaignId:"campaign",attemptId:"second",profile:"/fixture",sessions:{},routes,budgetFile:path};
-    const next={...old,attemptId:"third",previousAttemptId:"second",previousEvidence:{}};
-    const checkpoint={...newJournal("fixture",["putrajaya","mrsm","pahang","selangor","johor"].map(key=>({key}))),stopReason:"explicit_reconciliation_required",dispatchReservations:3,liabilityCredits:null};
-    await mkdir(extract,{recursive:true});await mkdir(path+".receipts");
-    await writeFile(path,raw);await durableJson(path+".state",{version:1,count:3,liabilityCredits:null,configSha256:digest(raw)});
-    for(let i=1;i<=3;i++)await durableJson(join(path+".receipts",String(i).padStart(6,"0")+".json"),{role:"vision",ordinal:i,timestampMs:1,liabilityCredits:null});
-    await durableJson(path+".stop",{reason:"parent-paper-stop"});await durableJson(join(dir,"config.json"),old);
-    await durableJson(join(dir,"failure.json"),{stage:"extraction_evidence",paper:"putrajaya",code:"incomplete_extraction"});
-    const pageStates=[],summaryPages=[];
-    let badRecord;
-    for(const [slot,n,prefix] of [["question",28,"q"],["scheme",19,"s"]]){
-      for(let i=1;i<=n;i++){
-        const pageKey=prefix+":"+String(i).padStart(2,"0"),failed=pageKey==="s:01";
-        const item={pageKey,slot,pageNumber:i,status:failed?"failed":"committed"};
-        const record={...item,runId:"run",producer:failed?"vision":"local_blank",providerId:failed?"p":null,modelId:failed?"m":null,requestSettings:failed?{}:null,prompt:failed?{promptSource:"bundled",promptHash:"a".repeat(64)}:null,modelCalls:failed?3:0,error:failed?{code:"malformed_output",validation:{checkName:"shape",fieldPath:"units",summary:"shape rejected"}}:null};
-        if(failed)badRecord=record;
-        pageStates.push(item);summaryPages.push({...item,recordPresent:true,issues:[],readError:null});
-        await durableJson(join(extract,pageKey.replace(":","-")+".json"),record);
-      }
+  const path=join(dir,"budget.json"),extract=join(dir,"putrajaya","extraction");
+  const vision={providerId:"p",modelId:"m"},routes={vision};
+  const budget={version:1,mode:"request-count-only",cap:900,deadlineMs:99999,routes:{vision:{}}},raw=JSON.stringify(budget);
+  const old={campaignId:"campaign",attemptId:"second",profile:"/fixture",sessions:{},routes,budgetFile:path};
+  const next={...old,attemptId:"third",previousAttemptId:"second",previousEvidence:{}};
+  const checkpoint={...newJournal("fixture",["putrajaya","mrsm","pahang","selangor","johor"].map(key=>({key}))),stopReason:"explicit_reconciliation_required",dispatchReservations:3,liabilityCredits:null};
+  await mkdir(extract,{recursive:true});await mkdir(path+".receipts");
+  await writeFile(path,raw);await durableJson(path+".state",{version:1,count:3,liabilityCredits:null,configSha256:digest(raw)});
+  for(let i=1;i<=3;i++)await durableJson(join(path+".receipts",String(i).padStart(6,"0")+".json"),{role:"vision",ordinal:i,timestampMs:1,liabilityCredits:null});
+  await durableJson(path+".stop",{reason:"parent-paper-stop"});await durableJson(join(dir,"config.json"),old);
+  await durableJson(join(dir,"failure.json"),{stage:"extraction_evidence",paper:"putrajaya",code:"incomplete_extraction"});
+  const pageStates=[],summaryPages=[];
+  let badRecord;
+  for(const [slot,n,prefix] of [["question",28,"q"],["scheme",19,"s"]]){
+    for(let i=1;i<=n;i++){
+      const pageKey=prefix+":"+String(i).padStart(2,"0"),failed=pageKey==="s:01";
+      const item={pageKey,slot,pageNumber:i,status:failed?"failed":"committed"};
+      const record={...item,runId:"run",producer:failed?"vision":"local_blank",providerId:failed?"p":null,modelId:failed?"m":null,requestSettings:failed?{}:null,prompt:failed?{promptSource:"bundled",promptHash:"a".repeat(64)}:null,modelCalls:failed?3:0,error:failed?{code:"malformed_output",validation:{checkName:"shape",fieldPath:"units",summary:"shape rejected"}}:null};
+      if(failed)badRecord=record;
+      pageStates.push(item);summaryPages.push({...item,recordPresent:true,issues:[],readError:null});
+      await durableJson(join(extract,pageKey.replace(":","-")+".json"),record);
     }
-    assert.equal(validationOnlyFailure(badRecord),true);assert.equal(validationOnlyFailure({...badRecord,error:{code:"malformed_output"}}),false);
-    const state={runId:"run",status:"complete_with_failures",pagesTotal:47,pagesDone:47,pagesFailed:1,modelCalls:3,stale:false,promptChanged:false,schemaContextChanged:false,activePageKeys:{question:null,scheme:null},pageStates,failedPages:[{pageKey:"s:01",slot:"scheme",pageNumber:1,error:"malformed_output"}]};
-    const summary={runId:"run",status:state.status,expectedPages:47,seenPages:47,missingPages:[],issues:[],unitsError:null,unitCount:1,pages:summaryPages,allCommitted:false};
-    await durableJson(join(extract,"state.json"),state);await durableJson(join(extract,"summary.json"),summary);await durableJson(join(extract,"units.json"),[{runId:"run",unitId:"1(a)"}]);
-    const {readFile}=await import("node:fs/promises");
-    const pins={summarySha256:digest(await readFile(join(extract,"summary.json"))),unitsSha256:digest(await readFile(join(extract,"units.json")))};
-    next.previousEvidence.putrajaya=pins;
-    checkpoint.papers.putrajaya.analysis={state:"terminal",complete:false,runId:"run",before:0,after:3,pages:47,unitsHash:pins.unitsSha256};
-    await durableJson(join(dir,"checkpoint.json"),checkpoint);
-    const successor={...budget,cap:897};
-    const result=await verifySettledPartialPrevious(dir,next,successor);
-    assert.equal(result.dispatchReservations,3);assert.equal(result.terminal.putrajaya.evidence.pagesFailed,1);assert.equal(result.pending.length,4);
-    // The bundled prompt can have changed before the predecessor captured its
-    // terminal state. Persisted true must require the same exact proof as drift
-    // discovered at successor startup.
-    await durableJson(join(extract,"state.json"),{...state,promptChanged:true});
-    await assert.rejects(()=>verifySettledPartialPrevious(dir,next,successor));
-    const change={oldSha256:"a".repeat(64),newSha256:"b".repeat(64)};
-    const changed={...next,previousPromptChange:change};
-    const carried=(await verifySettledPartialPrevious(dir,changed,successor)).terminal.putrajaya.evidence;
-    const oldOnly=validateCarriedPromptChange(change,carried,"bundled",change.newSha256);
-    assert.deepEqual(oldOnly.oldPages,["s:01"]);assert.equal(oldOnly.newCount,0);
-    const mixed={...carried,rawPages:{...carried.rawPages,"q:01":"c".repeat(64)},promptOrigins:[...carried.promptOrigins,{pageKey:"q:01",documentSha256:"c".repeat(64),promptSource:"bundled",promptHash:change.newSha256}]};
-    const inventory=validateCarriedPromptChange(change,mixed,"bundled",change.newSha256);
-    assert.equal(inventory.oldCount,1);assert.equal(inventory.newCount,1);
-    assert.deepEqual(inventory.oldPages,["s:01"]);assert.deepEqual(inventory.newPages,["q:01"]);
-    assert.throws(()=>validateCarriedPromptChange(change,{...mixed,promptOrigins:[...carried.promptOrigins,{...mixed.promptOrigins.at(-1),promptHash:"d".repeat(64)}]},"bundled",change.newSha256));
-    assert.throws(()=>validateCarriedPromptChange(change,{...mixed,promptOrigins:[...carried.promptOrigins,{...mixed.promptOrigins.at(-1),promptSource:"user"}]},"bundled",change.newSha256));
-    assert.throws(()=>validateCarriedPromptChange(change,{...mixed,promptOrigins:[...carried.promptOrigins,{...mixed.promptOrigins.at(-1),documentSha256:"e".repeat(64)}]},"bundled",change.newSha256));
-    assert.throws(()=>validateCarriedPromptChange(change,carried,"user",change.newSha256));
-    assert.throws(()=>validateCarriedPromptChange(change,carried,"bundled","c".repeat(64)));
-    await assert.rejects(()=>verifySettledPartialPrevious(dir,{...changed,previousPromptChange:{...change,oldSha256:"c".repeat(64)}},successor));
-    await durableJson(join(extract,"state.json"),state);
-    await assert.rejects(()=>verifySettledPartialPrevious(dir,next,{...successor,cap:900}));
-    await durableJson(path+".stop",{reason:"provider-status"});await assert.rejects(()=>verifySettledPartialPrevious(dir,next,successor));
-    await durableJson(path+".stop",{reason:"parent-paper-stop"});
-    await durableJson(join(extract,"s-01.json"),{...badRecord,error:{code:"malformed_output"}});
-    await assert.rejects(()=>verifySettledPartialPrevious(dir,next,successor));
-  }finally{await rm(dir,{recursive:true,force:true});}
+  }
+  assert.equal(validationOnlyFailure(badRecord),true);assert.equal(validationOnlyFailure({...badRecord,error:{code:"malformed_output"}}),false);
+  const state={runId:"run",status:"complete_with_failures",pagesTotal:47,pagesDone:47,pagesFailed:1,modelCalls:3,stale:false,promptChanged:false,schemaContextChanged:false,activePageKeys:{question:null,scheme:null},pageStates,failedPages:[{pageKey:"s:01",slot:"scheme",pageNumber:1,error:"malformed_output"}]};
+  const summary={runId:"run",status:state.status,expectedPages:47,seenPages:47,missingPages:[],issues:[],unitsError:null,unitCount:1,pages:summaryPages,allCommitted:false};
+  await durableJson(join(extract,"state.json"),state);await durableJson(join(extract,"summary.json"),summary);await durableJson(join(extract,"units.json"),[{runId:"run",unitId:"1(a)"}]);
+  const {readFile}=await import("node:fs/promises");
+  const pins={summarySha256:digest(await readFile(join(extract,"summary.json"))),unitsSha256:digest(await readFile(join(extract,"units.json")))};
+  next.previousEvidence.putrajaya=pins;
+  checkpoint.papers.putrajaya.analysis={state:"terminal",complete:false,runId:"run",before:0,after:3,pages:47,unitsHash:pins.unitsSha256};
+  await durableJson(join(dir,"checkpoint.json"),checkpoint);
+  const successor={...budget,cap:897};
+  const result=await verifySettledPartialPrevious(dir,next,successor);
+  assert.equal(result.dispatchReservations,3);assert.equal(result.terminal.putrajaya.evidence.pagesFailed,1);assert.equal(result.pending.length,4);
+  // The bundled prompt can have changed before the predecessor captured its
+  // terminal state. Persisted true must require the same exact proof as drift
+  // discovered at successor startup.
+  await durableJson(join(extract,"state.json"),{...state,promptChanged:true});
+  await assert.rejects(()=>verifySettledPartialPrevious(dir,next,successor));
+  const change={oldSha256:"a".repeat(64),newSha256:"b".repeat(64)};
+  const changed={...next,previousPromptChange:change};
+  const carried=(await verifySettledPartialPrevious(dir,changed,successor)).terminal.putrajaya.evidence;
+  const oldOnly=validateCarriedPromptChange(change,carried,"bundled",change.newSha256);
+  assert.deepEqual(oldOnly.oldPages,["s:01"]);assert.equal(oldOnly.newCount,0);
+  const mixed={...carried,rawPages:{...carried.rawPages,"q:01":"c".repeat(64)},promptOrigins:[...carried.promptOrigins,{pageKey:"q:01",documentSha256:"c".repeat(64),promptSource:"bundled",promptHash:change.newSha256}]};
+  const inventory=validateCarriedPromptChange(change,mixed,"bundled",change.newSha256);
+  assert.equal(inventory.oldCount,1);assert.equal(inventory.newCount,1);
+  assert.deepEqual(inventory.oldPages,["s:01"]);assert.deepEqual(inventory.newPages,["q:01"]);
+  assert.throws(()=>validateCarriedPromptChange(change,{...mixed,promptOrigins:[...carried.promptOrigins,{...mixed.promptOrigins.at(-1),promptHash:"d".repeat(64)}]},"bundled",change.newSha256));
+  assert.throws(()=>validateCarriedPromptChange(change,{...mixed,promptOrigins:[...carried.promptOrigins,{...mixed.promptOrigins.at(-1),promptSource:"user"}]},"bundled",change.newSha256));
+  assert.throws(()=>validateCarriedPromptChange(change,{...mixed,promptOrigins:[...carried.promptOrigins,{...mixed.promptOrigins.at(-1),documentSha256:"e".repeat(64)}]},"bundled",change.newSha256));
+  assert.throws(()=>validateCarriedPromptChange(change,carried,"user",change.newSha256));
+  assert.throws(()=>validateCarriedPromptChange(change,carried,"bundled","c".repeat(64)));
+  await assert.rejects(()=>verifySettledPartialPrevious(dir,{...changed,previousPromptChange:{...change,oldSha256:"c".repeat(64)}},successor));
+  await durableJson(join(extract,"state.json"),state);
+  await assert.rejects(()=>verifySettledPartialPrevious(dir,next,{...successor,cap:900}));
+  await durableJson(path+".stop",{reason:"provider-status"});await assert.rejects(()=>verifySettledPartialPrevious(dir,next,successor));
+  await durableJson(path+".stop",{reason:"parent-paper-stop"});
+  await durableJson(join(extract,"s-01.json"),{...badRecord,error:{code:"malformed_output"}});
+  await assert.rejects(()=>verifySettledPartialPrevious(dir,next,successor));
 });
 test("new attempt accepts only stopped zero-dispatch predecessor with same campaign sessions",async()=>{
-  const dir=await mkdtemp(join(tmpdir(),"round3-previous-"));
-  try{
-    const path=join(dir,"budget.json");
-    const budget={version:1,mode:"request-count-only",cap:900,routes:{vision:{}}};
-    const raw=JSON.stringify(budget);
-    const hash=createHash("sha256").update(raw).digest("hex");
-    const old={campaignId:"campaign",profile:"/fixture",sessions:{putrajaya:{sessionId:"fixture"}},budgetFile:path};
-    const next={...old,attemptId:"second",previousAttemptId:"campaign"};
-    const checkpoint={...newJournal("fixture",["putrajaya","mrsm","pahang","selangor","johor"].map(key=>({key}))),stopReason:"explicit_reconciliation_required",dispatchReservations:0,liabilityCredits:null};
-    await writeFile(path,raw);await mkdir(path+".receipts");
-    await durableJson(path+".state",{version:1,count:0,liabilityCredits:null,configSha256:hash});
-    await durableJson(join(dir,"config.json"),old);await durableJson(join(dir,"checkpoint.json"),checkpoint);
-    await assert.rejects(()=>verifyZeroDispatchPrevious(dir,next));
-    await writeFile(path+".stop","stopped");
-    assert.equal((await verifyZeroDispatchPrevious(dir,next)).dispatchReservations,0);
-    await assert.rejects(()=>verifyZeroDispatchPrevious(dir,{...next,sessions:{}}));
-    checkpoint.papers.putrajaya.analysis.state="inflight";
-    await durableJson(join(dir,"checkpoint.json"),checkpoint);
-    await assert.rejects(()=>verifyZeroDispatchPrevious(dir,next));
-    checkpoint.papers.putrajaya.analysis.state="pending";
-    await durableJson(join(dir,"checkpoint.json"),checkpoint);
-    await durableJson(join(path+".receipts","000001.json"),{role:"vision",ordinal:1,timestampMs:1,liabilityCredits:null});
-    await durableJson(path+".state",{version:1,count:1,liabilityCredits:null,configSha256:hash});
-    await assert.rejects(()=>verifyZeroDispatchPrevious(dir,next));
-  }finally{await rm(dir,{recursive:true,force:true});}
+  const dir = await trackTempDir("qa-previous-");
+  const path=join(dir,"budget.json");
+  const budget={version:1,mode:"request-count-only",cap:900,routes:{vision:{}}};
+  const raw=JSON.stringify(budget);
+  const hash=createHash("sha256").update(raw).digest("hex");
+  const old={campaignId:"campaign",profile:"/fixture",sessions:{putrajaya:{sessionId:"fixture"}},budgetFile:path};
+  const next={...old,attemptId:"second",previousAttemptId:"campaign"};
+  const checkpoint={...newJournal("fixture",["putrajaya","mrsm","pahang","selangor","johor"].map(key=>({key}))),stopReason:"explicit_reconciliation_required",dispatchReservations:0,liabilityCredits:null};
+  await writeFile(path,raw);await mkdir(path+".receipts");
+  await durableJson(path+".state",{version:1,count:0,liabilityCredits:null,configSha256:hash});
+  await durableJson(join(dir,"config.json"),old);await durableJson(join(dir,"checkpoint.json"),checkpoint);
+  await assert.rejects(()=>verifyZeroDispatchPrevious(dir,next));
+  await writeFile(path+".stop","stopped");
+  assert.equal((await verifyZeroDispatchPrevious(dir,next)).dispatchReservations,0);
+  await assert.rejects(()=>verifyZeroDispatchPrevious(dir,{...next,sessions:{}}));
+  checkpoint.papers.putrajaya.analysis.state="inflight";
+  await durableJson(join(dir,"checkpoint.json"),checkpoint);
+  await assert.rejects(()=>verifyZeroDispatchPrevious(dir,next));
+  checkpoint.papers.putrajaya.analysis.state="pending";
+  await durableJson(join(dir,"checkpoint.json"),checkpoint);
+  await durableJson(join(path+".receipts","000001.json"),{role:"vision",ordinal:1,timestampMs:1,liabilityCredits:null});
+  await durableJson(path+".state",{version:1,count:1,liabilityCredits:null,configSha256:hash});
+  await assert.rejects(()=>verifyZeroDispatchPrevious(dir,next));
 });
 test("actual PageMapState contract distinguishes local blank, Vision commit, failed and pending",()=>{
   const vision={providerId:"p",modelId:"m"}, item={pageKey:"q:01",slot:"question",pageNumber:1,status:"committed"};
@@ -195,46 +191,40 @@ test("worker5 admission requires exact digest and current run; uncertain grades 
   assert.equal(gradeOutcome(c,{revision:1,state:"committed",grade:{route:{providerId:"other",model:"fixture-model"}}},1,routes).state,"blocked");
 });
 test("ledger validates credit liability, contiguous ordinals, config hash and persisted state",async()=>{
-  const dir=await mkdtemp(join(tmpdir(),"round3-ledger-"));
-  try{
-    const path=join(dir,"budget.json"),hash=createHash("sha256").update(JSON.stringify(budget)).digest("hex");
-    await mkdir(path+".receipts");
-    await durableJson(path+".state",{version:1,count:0,liabilityCredits:0,configSha256:hash});
-    assert.deepEqual(await receiptLedger(path,budget,hash),{count:0,liabilityCredits:0});
-    await durableJson(join(path+".receipts","000001.json"),{role:"vision",ordinal:1,timestampMs:1,liabilityCredits:100});
-    await durableJson(path+".state",{version:1,count:1,liabilityCredits:100,configSha256:hash});
-    assert.deepEqual(await receiptLedger(path,budget,hash),{count:1,liabilityCredits:100});
-    await assert.rejects(()=>receiptLedger(path,budget,"b".repeat(64)));
-    await durableJson(path+".state",{version:1,count:1,liabilityCredits:99,configSha256:hash});
-    await assert.rejects(()=>receiptLedger(path,budget,hash));
-    await durableJson(path+".state",{version:1,count:0,liabilityCredits:0,configSha256:hash});
-    await assert.rejects(()=>receiptLedger(path,budget,hash));
-  }finally{await rm(dir,{recursive:true,force:true});}
+  const dir = await trackTempDir("qa-ledger-");
+  const path=join(dir,"budget.json"),hash=createHash("sha256").update(JSON.stringify(budget)).digest("hex");
+  await mkdir(path+".receipts");
+  await durableJson(path+".state",{version:1,count:0,liabilityCredits:0,configSha256:hash});
+  assert.deepEqual(await receiptLedger(path,budget,hash),{count:0,liabilityCredits:0});
+  await durableJson(join(path+".receipts","000001.json"),{role:"vision",ordinal:1,timestampMs:1,liabilityCredits:100});
+  await durableJson(path+".state",{version:1,count:1,liabilityCredits:100,configSha256:hash});
+  assert.deepEqual(await receiptLedger(path,budget,hash),{count:1,liabilityCredits:100});
+  await assert.rejects(()=>receiptLedger(path,budget,"b".repeat(64)));
+  await durableJson(path+".state",{version:1,count:1,liabilityCredits:99,configSha256:hash});
+  await assert.rejects(()=>receiptLedger(path,budget,hash));
+  await durableJson(path+".state",{version:1,count:0,liabilityCredits:0,configSha256:hash});
+  await assert.rejects(()=>receiptLedger(path,budget,hash));
 },12000);
 test("main build pins dynamic chunk and rejects missing credit-aware guard",async()=>{
-  const dir=await mkdtemp(join(tmpdir(),"round3-build-"));
-  try{
-    await mkdir(join(dir,"chunks"));await writeFile(join(dir,"index.mjs"),"entry");
-    await assert.rejects(()=>inspectMainBuild(dir));
-    const chunk=join(dir,"chunks","ipc-handlers.js");
-    await writeFile(chunk,"YAPEXAM_QA_BUDGET_FILE .receipts provider-guaranteed-per-request");
-    const a=await inspectMainBuild(dir);
-    assert.equal(a.files.find(f=>f.file==="chunks/ipc-handlers.js").guard,true);
-    await writeFile(chunk,"YAPEXAM_QA_BUDGET_FILE .receipts provider-guaranteed-per-request changed");
-    assert.notEqual((await inspectMainBuild(dir)).sha256,a.sha256);
-  }finally{await rm(dir,{recursive:true,force:true});}
+  const dir = await trackTempDir("qa-build-");
+  await mkdir(join(dir,"chunks"));await writeFile(join(dir,"index.mjs"),"entry");
+  await assert.rejects(()=>inspectMainBuild(dir));
+  const chunk=join(dir,"chunks","ipc-handlers.js");
+  await writeFile(chunk,"YAPEXAM_QA_BUDGET_FILE .receipts provider-guaranteed-per-request");
+  const a=await inspectMainBuild(dir);
+  assert.equal(a.files.find(f=>f.file==="chunks/ipc-handlers.js").guard,true);
+  await writeFile(chunk,"YAPEXAM_QA_BUDGET_FILE .receipts provider-guaranteed-per-request changed");
+  assert.notEqual((await inspectMainBuild(dir)).sha256,a.sha256);
 });
 test("count-only ledger preserves unknown liability as null, refuses zero",async()=>{
-  const dir=await mkdtemp(join(tmpdir(),"round3-count-ledger-"));
-  try{
-    const path=join(dir,"budget.json"),hash="a".repeat(64),b={mode:"request-count-only",cap:3,routes:{vision:{}}};
-    await mkdir(path+".receipts");
-    await durableJson(path+".state",{version:1,count:1,liabilityCredits:null,configSha256:hash});
-    await durableJson(join(path+".receipts","000001.json"),{role:"vision",ordinal:1,timestampMs:1,liabilityCredits:null});
-    assert.deepEqual(await receiptLedger(path,b,hash),{count:1,liabilityCredits:null});
-    await durableJson(path+".state",{version:1,count:1,liabilityCredits:0,configSha256:hash});
-    await assert.rejects(()=>receiptLedger(path,b,hash));
-  }finally{await rm(dir,{recursive:true,force:true});}
+  const dir = await trackTempDir("qa-count-ledger-");
+  const path=join(dir,"budget.json"),hash="a".repeat(64),b={mode:"request-count-only",cap:3,routes:{vision:{}}};
+  await mkdir(path+".receipts");
+  await durableJson(path+".state",{version:1,count:1,liabilityCredits:null,configSha256:hash});
+  await durableJson(join(path+".receipts","000001.json"),{role:"vision",ordinal:1,timestampMs:1,liabilityCredits:null});
+  assert.deepEqual(await receiptLedger(path,b,hash),{count:1,liabilityCredits:null});
+  await durableJson(path+".state",{version:1,count:1,liabilityCredits:0,configSha256:hash});
+  await assert.rejects(()=>receiptLedger(path,b,hash));
 });
 
 // Partial grade admission is stricter than main final-analysis eligibility.

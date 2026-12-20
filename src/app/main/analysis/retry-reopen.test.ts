@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { AnalysisManifestDoc } from "./analysis-docs.js";
 import { ctx, SUBJECT, SESSION, buildPdf, setup, SUBJECT_TEST_TIMEOUT } from "../test-support/retry-fixture.js";
 
-describe("retry after a read-only reopen (review round 4, finding 2)", () => {
+describe("retry after a read-only reopen", () => {
   it("retains a removed question after reopen and same-run retry, and resets removals on a new run", async () => {
     let failing = true;
     const f = await setup({respond:(slot,page) => failing && slot === "scheme" && page === 2 ? "" :
@@ -60,7 +60,7 @@ describe("retry after a read-only reopen (review round 4, finding 2)", () => {
       expect(f.calls.length - callsAfterRun).toBe(1);
       // The repair stayed in the SAME run, so the other pages' evidence is not orphaned.
       expect(repaired.runId).toBe("run-retry");
-      // Whole-paper counts survive the repair (round 2's defect, still guarded).
+      // Whole-paper counts survive the repair.
       expect(repaired.pagesTotal).toBeGreaterThanOrEqual(3);
       expect(repaired.pagesDone).toBeGreaterThanOrEqual(1);
 
@@ -217,7 +217,7 @@ describe("retry after a read-only reopen (review round 4, finding 2)", () => {
   }, SUBJECT_TEST_TIMEOUT);
 });
 
-describe("a faulted page settles to a visible, retryable outcome (review round 4)", () => {
+describe("a faulted page settles to a visible, retryable outcome", () => {
   /**
    * The reviewer's point: a task that faults must not be silently counted as processed, and the
    * runner must not throw while trying to record the failure. The previous code passed a partial
@@ -263,7 +263,7 @@ describe("a faulted page settles to a visible, retryable outcome (review round 4
       // The page did not silently vanish: it is counted as failed.
       expect(progress.pagesFailed).toBeGreaterThanOrEqual(1);
       // `pagesDone` counts PROCESSED pages, so a faulted page is one done AND one failed
-      // (owner §23.1). What must not happen is a page vanishing, or being counted as a success:
+      //. What must not happen is a page vanishing, or being counted as a success:
       // the failure is visible here and the success count derived by the UI is zero.
       const faultPage = await f.service.readPage(SUBJECT, SESSION, "q:01");
       expect(faultPage?.status).toBe("failed");

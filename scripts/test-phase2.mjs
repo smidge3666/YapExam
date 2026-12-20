@@ -64,6 +64,8 @@ async function verify(userData, { send, evaluate, listeners }) {
   await eventually(() => evaluate("!!document.querySelector('.session-entry')"), "session list");
 
   // --- Gate 1: real worker, local assets, page render ---------------------
+  // Home can still be rendering cover thumbnails when the session list appears.
+  await eventually(async () => await workerCount() === 0, "idle PDF workers before opening paper");
   const workersBefore = await workerCount();
   const openerResult = await evaluate(openSessionByName("Set 1"));
   const opened = await evaluate(`(async () => {

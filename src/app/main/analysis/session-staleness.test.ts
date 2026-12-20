@@ -1,6 +1,6 @@
 import { sessionDeps } from "../test-support/analysis.js";
 /**
- * Staleness in the PRODUCT path (contract §10.2; review finding 5).
+ * Staleness in the PRODUCT path.
  *
  * The review's finding was that `computeStaleness` existed only as a unit-tested helper with
  * no product caller, so `analysis:state` reported a replaced PDF's analysis as current for
@@ -170,7 +170,7 @@ describe("staleness is computed by the product, not just a helper", () => {
       expect(changed.reasons).toContain("page_range_changed");
 
       // And the SESSION's own record is enough: no caller-supplied range needed, which is the
-      // product path (review round 2, finding 3). Before this, omitting the argument compared
+      // product path. Before this, omitting the argument compared
       // the manifest to itself and never reported a change.
       await service.setPageRanges(SUBJECT, SESSION, { question: "1-5", scheme: null });
       const viaSession = await service.staleness(SUBJECT, SESSION);
@@ -227,7 +227,7 @@ describe("staleness is computed by the product, not just a helper", () => {
       expect(stale.status).toBe("stale");
       expect(stale.stale).toBe(true);
       expect(stale.staleReasons).toContain("pdf_replaced_or_removed");
-      // The old data is kept until a new analysis commits (contract §10.2).
+      // The old data is kept until a new analysis commits.
       expect(stale.runId).toBe("run-seeded");
     } finally {
       await service.closeForDeletion(SUBJECT, SESSION);
