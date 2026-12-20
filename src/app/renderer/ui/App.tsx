@@ -2627,10 +2627,10 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         const strokes = detected.get(unitId);
         return strokes ? [{ unitId, strokes }] : [];
       });
-      if (entries.length) setPreparingInk({ current: 0, total: entries.length });
+      if (!entries.length) { finish(); await grading.run(); return; }
+      setPreparingInk({ current: 0, total: entries.length });
       if (coverInk && !await coverInk.flush()) throw new Error("Paper ink save failed");
       controller.signal.throwIfAborted();
-      if (!entries.length) { finish(); await grading.run(); return; }
       await gradePaperInk(entries, gradingAddress, handwriting, drafts, controller.signal, id => {
         if (currentSelection.current === id) answerPanel.current?.reloadSaved();
         setPreparingInk(progress => progress && { ...progress, current: progress.current + 1 });

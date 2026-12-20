@@ -505,11 +505,20 @@ describe("whole-paper ink", () => {
   it("resolves shared figures by same-page answer spaces, ties and committed order", () => {
     const figure = box("", .1, { stimulusUnitIds: ["c", "b", "a"], sourceId: "figure" });
     const boxes = new Map([[1, [figure, box("b", .4, { sourceOrder: 1 }), box("a", .6, { sourceOrder: 0 })]], [2, [box("c", .1)]]]);
-    const setup = (a: boolean, b: boolean, saved: string[] = []) => ({
+    const setup = (a: boolean | undefined, b: boolean | undefined, saved: string[] = []) => ({
       boxes, boxesByPage: boxes, selectedUnitId: "b", answeredUnitIds: new Set(saved), paperStrokes: [line(.251,.12)],
-      units: units.map(u => ({ ...u, answerSpaces: (u.unitId === "a" ? a : u.unitId === "b" && b) ? spaces : [] })),
+      units: units.map(u => {
+        const detached = u.unitId === "a" ? a : u.unitId === "b" && b;
+        return detached === undefined ? u : { ...u, answerSpaces: detached ? spaces : [] };
+      }),
     });
-    const winners = (a: boolean, b: boolean, saved?: string[]) => [...detectPaperInkUnits(setup(a,b,saved)).keys()];
+    const winners = (a: boolean | undefined, b: boolean | undefined, saved?: string[]) => [...detectPaperInkUnits(setup(a,b,saved)).keys()];
+    // The assembler omits answerSpaces entirely when no detached space exists.
+    expect(winners(true, undefined)).toEqual(["b"]);
+    expect(winners(undefined, false)).toEqual(["a", "b"]);
+    expect(winners(undefined, undefined)).toEqual(["a", "b"]);
+    expect(drawTarget(setup(undefined, true), page, { x: .4, y: .12 })).toBe("a");
+    expect(drawTarget(setup(false, undefined), page, { x: .4, y: .12 })).toBe("b");
     expect(winners(false,true)).toEqual(["a"]);
     expect(winners(false,true,["b"])).toEqual(["a"]);
     expect(winners(false,false)).toEqual(["a","b"]);

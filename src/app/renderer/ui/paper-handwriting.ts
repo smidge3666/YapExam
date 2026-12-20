@@ -60,7 +60,7 @@ function stimulusCandidates(boxes: Selection["boxes"], page: number, linked: rea
   const here = new Set(boxes.get(page)?.filter(box => !box.isAnswerSpace && !box.reviewRegion).map(box => box.unitId));
   const ids = ordered.filter(id => linked.includes(id));
   const local = ids.filter(id => here.has(id) && eligible.has(id));
-  const preferred = local.filter(id => eligible.get(id)?.answerSpaces?.length === 0);
+  const preferred = local.filter(id => !eligible.get(id)?.answerSpaces?.length);
   return { ids, local, preferred };
 }
 

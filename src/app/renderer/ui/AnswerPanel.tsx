@@ -343,7 +343,7 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
   return <div className="grading-controls" aria-label={t.panel}>
     <div className="answer-actions">
       <strong>{t.panel}</strong>
-      {preparingInk ? <span role="status">{t.preparingInk(preparingInk.current, preparingInk.total)}</span> : grading.state && <span data-testid="grading-progress" role="status">{t.progress(marked, rows.length)}</span>}
+      {preparingInk ? <span className="preparing-ink" role="status">{t.preparingInk(preparingInk.current, preparingInk.total)}</span> : grading.state && <span data-testid="grading-progress" role="status">{t.progress(marked, rows.length)}</span>}
       {preparingInk ? <button type="button" className="secondary-button" onClick={onCancelPrepare}>{t.stop}</button>
         : grading.clearing ? <button type="button" className="secondary-button" disabled>{t.clearing}</button>
         : grading.running ? <button type="button" className="secondary-button" onClick={() => void grading.stop()} disabled={grading.stopping}>{t.stop}</button>
