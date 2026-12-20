@@ -38,6 +38,7 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
   // exercise a pending warm capture without a microphone or speech server.
   const openGate = join(profile, "navigation-voice-open-gate");
   const openCount = join(profile, "navigation-voice-open-count");
+  const rejectedSend = join(profile, "navigation-rejected-send");
   const closeCount = join(profile, "navigation-voice-close-count");
   await writeFile(openGate, "0");
   await writeFile(openCount, "0");
@@ -64,6 +65,10 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
       if (channel === "answer:get" && request.unitId === "1(a)" && !failedRead) {
         failedRead = true;
         return {ok:false,error:{code:"E_ANSWER_BUSY",message:"Synthetic read failure",detail:null,retryable:true}};
+      }
+      if (channel === "answer:send" && request.finalText === "rejected answer") {
+        await writeFile(${JSON.stringify(rejectedSend)}, request.unitId);
+        return {ok:false,error:{code:"E_ANSWER_WRITE",message:"Synthetic send failure",detail:null,retryable:true}};
       }
       if (channel === "answer:draftSave") {
         if (request.text === "coalesced navigation draft") await new Promise(resolve => setTimeout(resolve, 1500));
@@ -392,6 +397,48 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await toggleDrawing(false);
     await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop = 400");
     await poll("getComputedStyle(document.querySelector('.question-pane .pdf-page-stack')).paddingTop === '0px'", "unused toolbar space released after scrolling");
+    const enter = () => nativeKey("Enter", "Enter", 13, "\r");
+    await press("ArrowDown");
+    await waitUnit(second.unitId);
+    await focusControl('.pdf-question-navigation button[aria-label="Previous question"]');
+    await enter();
+    await waitUnit(address.unitId);
+    assert.equal(await evaluate("document.activeElement.matches('.answer-editor textarea')"), false, "Enter activates focused Previous");
+    await evaluate("document.activeElement.blur()");
+    await press("ArrowDown");
+    await waitUnit(second.unitId);
+    await enter();
+    await poll("document.activeElement.matches('.answer-editor textarea')", "Enter focuses the selected answer");
+    await edit("");
+    await enter();
+    assert.equal(await evaluate(selected(second.unitId)), true, "empty Enter stays put");
+    await page.send("Input.insertText", { text: "rejected answer" });
+    await enter();
+    await eventually(async () => (await readFile(rejectedSend, "utf8").catch(() => "")) === second.unitId, "synthetic send rejection executed on second");
+    await poll("!document.querySelector('.answer-send').disabled", "failed send releases the editor");
+    assert.equal(await evaluate(selected(second.unitId)), true, "failed Enter stays put");
+    assert.equal(await evaluate("document.activeElement.value"), "rejected answer");
+    await edit("");
+    await page.send("Input.insertText", { text: "save in place" });
+    await dispatchKey("keyDown", "Enter", "Enter", 13, 2);
+    await dispatchKey("keyUp", "Enter", "Enter", 13, 2);
+    await eventually(async () => (await invoke(evaluate, "answer:get", second)).answer?.finalText === "save in place", "Ctrl+Enter saves second");
+    await poll("document.activeElement.matches('.answer-editor textarea') && document.activeElement.value === ''", "Ctrl+Enter clears the submitted draft in place");
+    assert.equal(await evaluate(selected(second.unitId)), true, "Ctrl+Enter stays on second");
+    await page.send("Input.insertText", { text: "first line" });
+    await dispatchKey("keyDown", "Enter", "Enter", 13, 8, "\r");
+    await dispatchKey("keyUp", "Enter", "Enter", 13, 8);
+    await page.send("Input.insertText", { text: "second line" });
+    await enter();
+    await waitUnit(third.unitId);
+    assert.equal((await invoke(evaluate, "answer:get", second)).answer?.finalText, "first line\nsecond line");
+    await enter();
+    await poll("document.activeElement.matches('.answer-editor textarea')", "Enter focuses next answer");
+    await enter();
+    await eventually(async () => (await invoke(evaluate, "answer:get", third)).answer?.finalText === "last unsent draft", "last answer saved");
+    assert.equal(await evaluate(selected(third.unitId)), true);
+    console.log("PASS Enter focuses, saves and advances, Shift+Enter adds a line, last answer saves in place");
+
     await openPaper("Bottom-only paper");
     await poll("document.querySelector('.pdf-question-navigation button[aria-label=\"Next question\"]')?.disabled === false", "bottom-only navigation available");
     assert.equal(await evaluate("!!document.querySelector('.pdf-composer-island')"), false, "first selection has no existing composer");

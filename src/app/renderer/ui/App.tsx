@@ -3005,13 +3005,13 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
             <hr className="paper-controls-divider" />
             {!leaving && analysis.state !== null && <AgentLogPanel subjectId={session.subjectId} sessionId={session.id} language={currentAppLanguage()} />}
             </>}
-          composer={answerAddress && selected ? selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel ref={answerPanel} key={JSON.stringify([answerAddress, draftUnitRevision(selected)])}
+          composer={answerAddress && selected ? advance => selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel onAdvance={advance} ref={answerPanel} key={JSON.stringify([answerAddress, draftUnitRevision(selected)])}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
             policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={selected?.choice ? undefined : handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
             sessionVoice={sessionVoice} voiceFresh={freshUnits.current.has(answerAddress.unitId)} onVoiceFreshChange={onVoiceFreshChange}
             onReloadChoice={analysis.refreshUnits}
             onNavigateSaveFailed={after => setDraftDeparture({ after, retry: () => answerPanel.current?.requestNavigate(after) })} />
-            : null}
+            : undefined}
         />
       </div>
     </div>
