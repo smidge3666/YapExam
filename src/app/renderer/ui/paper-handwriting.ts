@@ -148,15 +148,23 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
   let frame: number | null = null, disposed = false;
   type Layer = { svg: SVGSVGElement; paths: Map<InkStroke, SVGPathElement> };
   const layers = new Map<number, Layer>();
-  let active: { pointerId: number; pointerType: string; touchTarget?: string; wrapper: HTMLElement; gesture: NonNullable<ReturnType<HandwritingController["begin"]>> } | null = null;
+  let active: { pointerId: number; pointerType: string; touchTarget?: string; wrapper: HTMLElement; point: (event: PointerEvent) => InkPoint; gesture: NonNullable<ReturnType<HandwritingController["begin"]>> } | null = null;
   const wrapperFor = (page: number) => host.querySelector<HTMLElement>(`.pdf-page[data-page="${page}"]`);
-  const point = (event: PointerEvent, wrapper: HTMLElement): InkPoint => {
-    const rect = wrapper.getBoundingClientRect();
-    const p: InkPoint = { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
-    // A pen-up pressure of zero is not an actual drawing sample; retain the
-    // previous pressure on the final coordinate instead of creating a false taper.
-    if (event.pointerType === "pen" && event.type !== "pointerup" && Number.isFinite(event.pressure)) p.pressure = event.pressure;
-    return p;
+  const pagePoint = (wrapper: HTMLElement) => {
+    let last: { clientX: number; clientY: number; x: number; y: number } | undefined;
+    return (event: PointerEvent): InkPoint => {
+      const { clientX, clientY } = event;
+      // A layout change between samples is not pointer motion. Keep pressure updates
+      // at the same paper point until the pointer actually moves.
+      if (!last || clientX !== last.clientX || clientY !== last.clientY) {
+        const rect = wrapper.getBoundingClientRect();
+        last = { clientX, clientY, x: (clientX - rect.left) / rect.width, y: (clientY - rect.top) / rect.height };
+      }
+      const p: InkPoint = { x: last.x, y: last.y };
+      // Ignore zero pen-up pressure to avoid a false taper.
+      if (event.pointerType === "pen" && event.type !== "pointerup" && Number.isFinite(event.pressure)) p.pressure = event.pressure;
+      return p;
+    };
   };
   const finish = (flush = true, cancel = false) => {
     const old = active; active = null;
@@ -243,12 +251,13 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     if (!wrapper) return;
     const page = geometry.get(Number(wrapper.dataset.page));
     if (!page) return;
-    const initial = point(event, wrapper);
+    const point = pagePoint(wrapper);
+    const initial = point(event);
     if (!cover.admit(page, geometry.get(1))) return;
     const eraser = drawing.tool === "eraser" || event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) !== 0);
     const gesture = drawing.begin(coverFragment(page), initial, eraser);
     if (!gesture) return;
-    active = { pointerId: event.pointerId, pointerType: event.pointerType, wrapper, gesture };
+    active = { pointerId: event.pointerId, pointerType: event.pointerType, wrapper, point, gesture };
     if (!eraser) {
       // Selection also covers MCQs, whose ink is never eligible for submission.
       const current = selection();
@@ -273,7 +282,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     if (!drawing.enabled) { finish(); return; }
     const samples = event.getCoalescedEvents?.() ?? [];
     for (const sample of samples.length ? samples : [event]) {
-      stroke.gesture.move(point(sample, stroke.wrapper));
+      stroke.gesture.move(stroke.point(sample));
       if (!stroke.gesture.active()) { finish(); break; }
     }
   };
@@ -283,7 +292,7 @@ export function bindPaperHandwriting(host: HTMLElement, pages: readonly PageGeom
     if (stroke.pointerType === "touch" && !drawing.fingerDraw) { finish(true, true); return; }
     if (event.type === "pointerup") {
       event.preventDefault(); event.stopPropagation();
-      if (drawing.enabled) stroke.gesture.move(point(event, stroke.wrapper));
+      if (drawing.enabled) stroke.gesture.move(stroke.point(event));
     }
     const selectTouch = event.type === "pointerup" && drawing.enabled && stroke.gesture.active() && stroke.touchTarget;
     finish(true, stroke.pointerType === "touch" && event.type === "pointercancel");

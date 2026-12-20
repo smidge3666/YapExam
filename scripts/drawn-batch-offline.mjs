@@ -1,5 +1,6 @@
 // Built Electron with the real assembler, PDF.js, handwriting IPC and grading service.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -111,8 +112,10 @@ const server = createServer(async (req,res) => {
 await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
 try {
   await withTestElectron("yapexam-drawn-batch-", async (profile,launch) => {
+    const question = pdf(questions);
+    const sha256 = createHash("sha256").update(question).digest("hex");
     await seedPdfSubject(profile,address.subjectId,name,[{
-      id:address.sessionId,name,question:pdf(questions),scheme:pdf([scheme]),pageRanges:{question:"1-2",scheme:"1"},
+      id:address.sessionId,name,question,scheme:pdf([scheme]),pageRanges:{question:"1-2",scheme:"1"},
     }],"general");
     const entry = await loopbackMainEntry(profile);
     const log = join(profile,"batch.jsonl"), gate = join(profile,"gate");
@@ -214,16 +217,29 @@ try {
           const el = document.querySelector('${selector}');
           const scroll = el.closest('.pdf-scroll, .answer-sheet-scroll');
           const bounds = scroll.getBoundingClientRect();
-          scroll.scrollTop += el.getBoundingClientRect().top + el.offsetHeight*${y} - bounds.top - bounds.height*.45;
+          if (${dx} === 0) scroll.scrollTop = scroll.scrollHeight;
+          else scroll.scrollTop += el.getBoundingClientRect().top + el.offsetHeight*${y} - bounds.top - bounds.height*.45;
           await new Promise(resolve=>setTimeout(resolve,200));
           const r=el.getBoundingClientRect(), x=r.left+r.width*${x}, y=r.top+r.height*${y};
           return {x,y,end:x+r.width*${dx},hit:document.elementFromPoint(x,y)?.closest('${selector}')===el};
         })()`);
         assert.ok(pt.hit,JSON.stringify({selector,pt}));
         const pointer = (type,x,buttons) => send("Input.dispatchMouseEvent",{type,x,y:pt.y,button:"left",buttons,clickCount:1,pointerType:"pen",force:buttons*.8});
+        const position = () => evaluate(`(() => {
+          const el=document.querySelector('${selector}'), r=el.getBoundingClientRect(), scroll=el.closest('.pdf-scroll');
+          return {left:r.left,top:r.top,width:r.width,height:r.height,scroll:scroll.scrollTop};
+        })()`);
+        const before = !dx && await position();
         await pointer("mousePressed",pt.x,1);
+        if (!dx) {
+          await poll("document.querySelector('.answer-editor textarea') && document.querySelector('.grading-question-grid [aria-current=true]')?.textContent==='8'","pen-down selected written question");
+          await evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))");
+          assert.deepEqual(await position(),before,"switching from MCQ to written moved the page under the pen");
+          await pointer("mouseMoved",pt.x,1);
+        }
         if (dx) await pointer("mouseMoved",pt.end,1);
         await pointer("mouseReleased",pt.end,0);
+        if (!dx) assert.deepEqual(await position(),before,"page moved on pen release");
       };
       await select(7);
       await button("body","Draw mode");
@@ -234,15 +250,17 @@ try {
       assert.equal(await answer(7),null);
       await click(".choice-buttons button");
       await eventually(async () => (await answer(7))?.finalText === "A","saved choice");
-      // Keep the written composer in place for both ends of the zero-distance gesture.
-      await select(8);
-      await poll("document.querySelector('.answer-editor textarea')","written composer");
-      await evaluate("new Promise(r=>setTimeout(r,800))");
+      await poll("document.querySelector('.choice-buttons button[aria-pressed=true]')","MCQ composer before tap");
+      // At the final scroll limit, dropping composer padding even briefly moves the PDF.
+      await poll("document.querySelector('.grading-question-grid [aria-current=true]')?.textContent==='7'","MCQ selected");
+      const ink = async () => (await value("session:getCoverPreview",{...address,sha256})).ink?.strokes ?? [];
+      await eventually(async () => (await ink()).length===1,"MCQ stroke persisted before enabling the failure gate");
       await writeFile(gate,"fail-cover");
       await stroke(2,.4,.78,0);
       await eventually(async () => (await events()).some(e=>e.channel==="session:saveCoverInk"),"rejected tap autosave");
       await poll("document.querySelector('.banner.error')","cover write error");
-      assert.ok((await events()).at(-1).length < 6);
+      assert.equal((await events()).at(-1).length,0,"stationary tap must have zero PDF path length");
+      assert.equal(await answer(8),null);
       await drawn([]);
       const before = (await events()).length;
       await grade();
@@ -252,6 +270,11 @@ try {
       await writeFile(gate,"open");
       await click(".banner.error button");
       await poll("!document.querySelector('.banner.error')","cover retry");
+      const persisted = await ink();
+      assert.equal(persisted.length,2);
+      assert.equal(persisted[1].fragment.pageNumber,2);
+      assert.equal(persisted[1].points.length,1);
+      console.log("PASS MCQ to written at the final scroll limit, stable PDF and a single persisted point");
       console.log("PASS ignored tap, no cover flush on saved-only Grade despite failed autosave, MCQ graded locally");
       await color("direct");
       await stroke(1,.4,.14);
