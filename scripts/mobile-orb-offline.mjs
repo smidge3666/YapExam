@@ -30,7 +30,8 @@ await withTestElectron("yapexam-orb-", async (profile, launch) => {
     const subject = await invoke(evaluate, "subject:create", { name: "Orb", settings: { schemaId: "general", roleOverrides: {}, customModels: [] } });
     const first = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "orb-test", unitId: "1(a)" };
     const second = { ...first, unitId: "1(b)" };
-    const units = [first, second].map(({ unitId }, i) => ({ unitId, box: [0.1, 0.1 + i * 0.45, 0.6, 0.15],
+    const focus = process.argv.includes("--focus");
+    const units = [first, second].map(({ unitId }, i) => ({ unitId, box: focus ? [.05+i*.5, .1+i*.45, .4, .15] : [0.1, 0.1 + i * 0.45, 0.6, 0.15],
       questionText: "Synthetic question", questionMarks: 1, schemeMaxMarks: null, isContinuation: false, figureRefs: [], requiresVisualGrading: false }));
     await seedVoicePaper(profile, first, voiceFixturePdf(), "Orb paper", false, { fixturePages: {
       "q:01": { pageKind: "question", units },
@@ -60,7 +61,7 @@ await withTestElectron("yapexam-orb-", async (profile, launch) => {
     // Zoom past both viewport edges so native panning would be observable.
     await evaluate(`(() => {
       const zoom = document.querySelector('.question-pane .pdf-toolbar select');
-      zoom.value = '2';
+      zoom.value = '${focus ? "focus" : "2"}';
       zoom.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await sleep(400);
@@ -122,6 +123,7 @@ await withTestElectron("yapexam-orb-", async (profile, launch) => {
     const next = { x: origin.x - 5, y: origin.y - 60 };
     await touch("touchMove", next);
     await selected(second.unitId);
+    if (focus) await eventually(async () => (await scroll())[0] > 300, "Focus reveals right column during held navigation");
     await atFinger(next);
     assert.equal(await tension("up"), "1");
     await eventually(() => speech.finalizes === 1, "first cut");

@@ -139,6 +139,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   const bottomBarRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const writingToolbarRef = useRef<HTMLDivElement>(null);
+  const [focus, setFocus] = useState(false);
   const pendingReveal = useRef<{ runId: string | null; sourceHash: string | undefined; unitId: string } | null>(null);
   const resizeCleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => resizeCleanup.current?.(), []);
@@ -191,8 +192,14 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   const questionRepairAllowed = !!overlay?.runId && (overlay.status === "complete" || overlay.status === "complete_with_failures" || !!overlay.structure && overlay.structure.state === "interrupted" && overlay.status === "stopped") && (!overlay.structure || structureAllowsUnits(overlay.structure) || overlay.structure.state === "interrupted") && !repairBlocked && !practiceSelection && !!onRepairChanged;
   const questionRepair = useQuestionRepair({ runId: overlay?.runId ?? null, subjectId, sessionId: session.id, sourceHash: session.questionPdf?.sha256, blocked: !questionRepairAllowed, onChanged: onRepairChanged });
   const reviewRepairAllowed = questionRepairAllowed && overlay?.structure?.reviewRegions.some(region => region.slot === "question" && reviewRegionRepairable(overlay.structure, region, overlay.units));
+  const selectingByStroke = useRef(false);
   const questionOverlay: ViewerOverlayInput | undefined = overlay && {
     ...overlay,
+    onDrawSelect: unitId => {
+      selectingByStroke.current = true;
+      try { return overlay.onDrawSelect?.(unitId) ?? false; }
+      finally { selectingByStroke.current = false; }
+    },
     onReviewRepair: reviewRepairAllowed ? fragmentId => {
       const region = overlay.structure?.reviewRegions.find(item => item.fragmentId === fragmentId && item.slot === "question");
       if (!region || !reviewRegionRepairable(overlay.structure, region, overlay.units)) return;
@@ -346,6 +353,15 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   useLayoutEffect(() => {
     if (unitReveal) pendingReveal.current = { ...unitReveal, sourceHash: session.questionPdf?.sha256 };
   }, [unitReveal]);
+  useLayoutEffect(() => {
+    // Stroke-start selection must never move the page under the pen.
+    if (!navigationEnabled || !selected || selectingByStroke.current) {
+      questionRef.current?.cancelReveal();
+      return;
+    }
+    if (focus) pendingReveal.current = { runId: selected.runId, unitId: selected.unitId, sourceHash: session.questionPdf?.sha256 };
+    else questionRef.current?.cancelReveal();
+  }, [focus, navigationEnabled, selected?.runId, selected?.unitId, session.questionPdf?.sha256]);
   // The accepted selection mounts or replaces the composer. Reveal only after its
   // clearance has been applied above and the floating writing toolbar is laid out.
   useLayoutEffect(() => {
@@ -362,13 +378,14 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     const region = target?.optionRegion;
     const duration = animationDuration(260, animationSpeed);
     const stack = questionPaneRef.current?.querySelector(".pdf-page-stack");
-    const bottomOffset = stack ? parseFloat(getComputedStyle(stack).paddingBottom) || 0 : 0;
+    const bottomOffset = () => stack ? parseFloat(getComputedStyle(stack).paddingBottom) || 0 : 0;
     const revealed = region
       ? questionRef.current?.scrollToPage(region.page, region.top, writingTopOffset(), duration, {
-          bottom: region.bottom, bottomOffset, left: region.left, right: region.right, overflow: "bottom",
+          focus, measureInsets: () => ({ top: writingTopOffset(), bottom: bottomOffset() }),
+          bottom: region.bottom, bottomOffset: bottomOffset(), left: region.left, right: region.right, overflow: "bottom",
         })
       : target && questionRef.current?.scrollToPage(target.page, target.top, revealTopOffset(), duration, {
-          left: target.left, right: target.right,
+          focus, measureInsets: () => ({ top: revealTopOffset() }), left: target.left, right: target.right,
         });
     if (!target || revealed) pendingReveal.current = null;
   });
@@ -493,7 +510,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
   return <div className="question-paper" data-active-panel={activePanel ?? "none"} data-sheet-open={sheetOpen || undefined} data-sheet-peek={mobile && sheetPeek || undefined} data-resizing={resizingPanel || undefined} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" inert={narrowMobile && panelOpen} ref={questionPaneRef}>
-      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} mobileStartActions={mobile && (narrowMobile || !schemeOpen) ? mobileSidebarToggle : undefined} actions={toolbarActions} centerActions={centerActions} endActions={endActions} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!practiceSelection && !questionRepair.active} onCurrentPage={page => { setCurrentPage(page); onPluginPage?.("question", page); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => { setQuestionPageCount({ hash: session.questionPdf?.sha256, count }); onPageCount?.("question", count); }} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} focus={focus} onFocusChange={setFocus} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} mobileStartActions={mobile && (narrowMobile || !schemeOpen) ? mobileSidebarToggle : undefined} actions={toolbarActions} centerActions={centerActions} endActions={endActions} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!practiceSelection && !questionRepair.active} onCurrentPage={page => { setCurrentPage(page); onPluginPage?.("question", page); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => { setQuestionPageCount({ hash: session.questionPdf?.sha256, count }); onPageCount?.("question", count); }} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
         : <div className="pdf-toolbar" data-compact={mobile || undefined}>{mobile && (narrowMobile || !schemeOpen) && mobileSidebarToggle && <div className="pdf-mobile-sidebar">{mobileSidebarToggle}</div>}<div className="pdf-toolbar-start">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{toolbarActions}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>}
       {floatingTools}
       {showPaperMenu && paperMenuOpen && <div ref={paperMenu} className="mobile-pdf-menu" data-gesture-exclude role="group" aria-label={ms ? "Tindakan PDF" : "PDF actions"} onClick={event => {

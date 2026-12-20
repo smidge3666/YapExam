@@ -30,7 +30,8 @@ async function openViewer(reduced = false) {
   vi.stubGlobal("queueMicrotask", vi.fn()); // Skip the unrelated raster queue.
   vi.stubGlobal("window", Object.assign(new EventTarget(), { matchMedia: () => ({ matches: reduced }) }));
   vi.stubGlobal("HTMLElement", class {});
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  let resize!: () => void;
+  vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} });
   vi.stubGlobal("getComputedStyle", () => ({paddingLeft:"0", paddingRight:"0"}));
   class ElementStub extends EventTarget {
     className = "";
@@ -76,7 +77,7 @@ async function openViewer(reduced = false) {
     callback(ms);
   };
   const boxes = () => pages[0]!.querySelectorAll<HTMLElement>(".pdf-overlay-box");
-  return {scroll, frames, page, tick, boxes};
+  return {scroll, frames, page, tick, boxes, resize};
 }
 
 const region = {left:.5, right:.75, bottom:.5, bottomOffset:100, overflow:"bottom"} as const;
@@ -158,4 +159,43 @@ it("pulses only on selection changes, never on same-unit redraws", async () => {
   viewer.setOverlay(1, [{ ...graded, savedRevision: 2 }, second]);
   expect(boxes()[0]!.parentElement!.dataset.gradeArrived).toBeUndefined();
   expect(boxes()[0]!.dataset.justSelected).toBeUndefined();
+});
+
+describe("Focus", () => {
+  it.each([1, 1.25, 1.6, 2])("reframes on pane resize until a manual zoom of %s overrides it", async zoom => {
+    const {scroll, page, resize} = await openViewer();
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+    try {
+      viewer.scrollToPage(2, .1, 16, 100, {focus:true,left:.55,right:.95,
+        measureInsets: () => ({top:scroll.clientHeight/2})});
+      scroll.clientHeight = 400;
+      resize();
+      vi.advanceTimersByTime(150);
+      expect(scroll.scrollTop).toBeCloseTo(1600 + .1 * 1600 - 200);
+      scroll.clientWidth = 450;
+      resize();
+      vi.advanceTimersByTime(150);
+      expect(page.style.width).toBe("600px");
+      expect(scroll.scrollLeft).toBe(425);
+      viewer.setZoom(zoom);
+      scroll.clientWidth = 600;
+      resize();
+      vi.advanceTimersByTime(150);
+      expect(page.style.width).toBe(Math.round(400*zoom)+"px");
+      expect(scroll.scrollLeft).toBe(300);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([.02,.35,.68])("frames a tall column at %s, returns to per-page fit and respects manual zoom", async left => {
+    const {scroll, page, frames} = await openViewer(true);
+    viewer.scrollToPage(1, .1, 16, 100, {focus:true, left, right:left+.3, bottom:.99});
+    expect(scroll.scrollLeft).toBeCloseTo(Math.max(0, Math.min(600,(left+.15)*1200-300)));
+    expect(scroll.scrollTop).toBe(144);
+    viewer.scrollToPage(2, .1, 16, 100, {focus:true,left:.05,right:.95});
+    expect(page.style.width).toBe("600px");
+    viewer.setZoom(1);
+    viewer.scrollToPage(2, .1, 16, 0, region);
+    expect(page.style.width).toBe("400px");
+    expect(frames.size).toBe(0);
+  });
 });

@@ -20,7 +20,7 @@ import { sameCounters } from "./viewer-counters.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import { bindOverlayActivation, reanchorDisclosure, type DisclosureAnchor, type OverlayMark } from "./overlay-evidence.js";
 import type { Box } from "@shared/analysis.js";
-import { regionHorizontalScroll, regionRevealOffset, type RegionFraming } from "./region-framing.js";
+import { focusZoom, regionHorizontalScroll, regionRevealOffset, type RegionFraming } from "./region-framing.js";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -61,8 +61,11 @@ export interface ViewerMetrics {
   readonly warmFailedPages: number;
 }
 
+type FocusTarget = { height: number; page: number; top: number | undefined; offset: number; region: RegionFraming };
+
 export interface ViewerCallbacks {
   readonly onPages: (pages: readonly PageGeometry[]) => void;
+  readonly onFocusZoom?: (zoom: number) => void;
   readonly onScale: (scale: number) => void;
   readonly onError: (kind: PdfViewerErrorKind, message: string, pageNumber?: number) => void;
   readonly onMetrics: (metrics: ViewerMetrics) => void;
@@ -204,6 +207,9 @@ export class PdfViewerController {
   #loading: PDFDocumentLoadingTask | null = null;
   #document: PDFDocumentProxy | null = null;
   #generation = 0;
+  #focus: FocusTarget | null = null;
+  #readingWidth = 0;
+  #widest = 0;
   #zoom: number = C.defaultZoom;
   #scale: number = C.defaultZoom;
   #measuredWidth = 0;
@@ -735,26 +741,47 @@ export class PdfViewerController {
     if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
     this.#resizeTimer = setTimeout(() => {
       this.#resizeTimer = null;
-      // Horizontal overflow changes viewport height, not fit width. No second zoom pass.
-      if (this.#scroll.clientWidth === this.#measuredWidth) { this.#positionFeedback(); this.#schedule(); return; }
+      const focus = this.#focus;
+      if (this.#scroll.clientWidth === this.#measuredWidth) {
+        // A height-only change needs no new raster or fit-width measurement.
+        if (focus && focus.height !== this.#scroll.clientHeight) this.#refocus(focus);
+        this.#positionFeedback();
+        this.#schedule();
+        return;
+      }
       this.#cancelScrollAnimation?.();
       const anchor = this.captureAnchor();
       this.#invalidateRenders();
       this.#measure();
-      this.#restoreAnchor(anchor);
-      this.#centerHorizontally();
+      if (focus) this.#refocus(focus);
+      else {
+        this.#restoreAnchor(anchor);
+        this.#centerHorizontally();
+      }
       this.#positionFeedback();
       this.#refreshPriorities();
       this.#schedule();
     }, C.resizeDebounceMs);
   }
 
+  #refocus({ page, top, offset, region }: FocusTarget): void {
+    const insets = region.measureInsets?.();
+    this.scrollToPage(page, top, insets?.top ?? offset, 0, {
+      ...region, bottomOffset: insets?.bottom ?? region.bottomOffset,
+    });
+  }
+
+  cancelReveal(): void {
+    this.#focus = null;
+    this.#cancelScrollAnimation?.();
+  }
+
   setZoom(zoom: number, cursor?: { x: number; y: number; page: HTMLElement }): void {
+    this.cancelReveal();
     if (zoom === this.#zoom) return;
     this.#zoom = zoom;
     // Remember a selection made while PDF.js is still reading the document geometry.
     if (this.#pages.size === 0) return;
-    this.#cancelScrollAnimation?.();
     // Keep geometry and ink synchronous. A continuous wheel gesture otherwise
     // starts new PDF.js jobs on every frame only to cancel them on the next.
     if (this.#wheelTimer) clearTimeout(this.#wheelTimer);
@@ -788,6 +815,8 @@ export class PdfViewerController {
     const width = Math.max(1, this.#measuredWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
     let widest = 0;
     for (const record of this.#pages.values()) widest = Math.max(widest, record.geometry.width);
+    this.#readingWidth = width;
+    this.#widest = widest;
     this.#scale = (widest > 0 ? width / widest : 1) * this.#zoom;
     for (const record of this.#pages.values()) {
       const { width: pageWidth, height: pageHeight } = record.geometry;
@@ -1235,7 +1264,15 @@ export class PdfViewerController {
   scrollToPage(pageNumber: number, top?: number, topOffset = 16, smoothDurationMs = 0, region?: RegionFraming): boolean {
     const record = this.#pages.get(pageNumber);
     if (!record || record.viewportHeight <= 0 || record.viewportWidth <= 0) return false;
-    this.#cancelScrollAnimation?.();
+    const previous = this.#focus;
+    this.cancelReveal();
+    if (region?.focus && region.left !== undefined && region.right !== undefined) {
+      const next = focusZoom(record.geometry.width, this.#widest, this.#readingWidth,
+        region.left, region.right, previous ? this.#zoom : undefined);
+      this.setZoom(next);
+      this.#callbacks.onFocusZoom?.(next);
+      this.#focus = { height: this.#scroll.clientHeight, page: pageNumber, top, offset: topOffset, region };
+    }
     const targetY = () => {
       const offset = regionRevealOffset(top, topOffset, region, record.viewportHeight, this.#scroll.clientHeight);
       const y = record.wrapper.offsetTop + (top === undefined ? 0 : top * record.viewportHeight - offset);
