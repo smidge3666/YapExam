@@ -32,7 +32,7 @@ describe("Structured paper capture and MCQ grading", () => {
   it.each([
     { paperType: "subjective", pinned: false, schemaId: null },
     { paperType: "objective", pinned: true, schemaId: null },
-    { paperType: "objective", pinned: false, schemaId: "spm-science-en" },
+    { paperType: "objective", pinned: false, schemaId: "general" },
     { paperType: "objective", pinned: true, schemaId: "missing-schema" },
   ] as const)("keeps schema checks for $paperType with pinned=$pinned and current=$schemaId", async ({ paperType, pinned, schemaId }) => {
     const f = await durableSetup(false, schemaId);
@@ -88,7 +88,7 @@ describe("Structured paper capture and MCQ grading", () => {
     const result = await f.grading().startUnit(ids.runId, unitId, 1, true);
     const row = result.rows[0]!;
     expect(row.state).toBe("committed");
-    f.host.schemaId = async () => "spm-science-en";
+    f.host.schemaId = async () => "general";
     expect((await f.grading().state(ids.runId)).rows).toEqual(result.rows);
     const cleared = await f.grading().clear(ids.runId, unitId, row.revision, row.grade!.gradingInputDigest, row.grade!.committedAt);
     expect(cleared.rows).toMatchObject([{ unitId, state: "ungraded", grade: null, code: E.GRADE_SCHEMA }]);

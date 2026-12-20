@@ -35,7 +35,7 @@ async function main(userData, launch, stop, loop) {
   const sessionDirs = { [A.sessionId]: dirA, [B.sessionId]: dirB };
   await writeFile(join(userData, "subjects", A.subjectId, "subject.json"), JSON.stringify({
     version: 1, id: A.subjectId, name: "Offline voices", createdAt: new Date().toISOString(), sessionCount: 2,
-    settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
+    settings: { schemaId: "general", roleOverrides: {}, customModels: [] },
   }));
   const gateFile = join(root, "sqlite-gate.json"), signalFile = join(root, "sqlite-signal"),
     deleteFile = join(root, "delete-signal"), resumeDeleteFile = join(root, "delete-resume");

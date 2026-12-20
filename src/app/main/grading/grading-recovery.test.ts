@@ -54,7 +54,7 @@ async function crashChildCode() {
         if (!String(input instanceof Request ? input.url : input).startsWith(url + "/")) throw new Error("external fetch forbidden");
         return fetch(input, init);
       } });
-    const service = new SessionAnalysisService(paths, undefined, { grader, schemaId: async () => "spm-science-en" });
+    const service = new SessionAnalysisService(paths, undefined, { grader, schemaId: async () => "general" });
     await service.ensureOpenForRead(ids.subjectId, ids.sessionId);
     await service.grading(ids.subjectId, ids.sessionId).start(ids.runId);
     writeSync(1, "UNEXPECTED_GRADE_ACK\\n");

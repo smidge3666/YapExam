@@ -9,7 +9,7 @@ async function runComposer(userData, launch, stop, check) {
   await seedVoicePaper(userData, address, await readFile('fixtures/40-text.pdf'), 'Composer check');
   await writeFile(join(userData, 'subjects', address.subjectId, 'subject.json'), JSON.stringify({
     version: 1, id: address.subjectId, name: 'Composer', createdAt: new Date().toISOString(), sessionCount: 1,
-    settings: { schemaId: 'spm-science-en', roleOverrides: {}, customModels: [] },
+    settings: { schemaId: 'general', roleOverrides: {}, customModels: [] },
   }));
   const entry = join(dirname(userData), 'composer-offline.mjs');
   await writeFile(entry, `globalThis.fetch = async () => { throw new Error('Network disabled for composer check'); }; await import(${JSON.stringify(pathToFileURL(resolve('out/main/index.mjs')).href)});`);

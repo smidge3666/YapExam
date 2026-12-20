@@ -9,7 +9,7 @@ import { fixturePdfBytes, invoke, loopbackMainEntry, pageHelpers, seedPdfSubject
 
 const address = {subjectId:"a".repeat(32),sessionId:"b".repeat(32)};
 const name = "MCQ fixture";
-const schemaId = process.argv.includes("--with-schema") ? "spm-maths-en" : null;
+const schemaId = process.argv.includes("--with-schema") ? "general" : null;
 const calls = [], errors = [];
 let paperType = "auto";
 let mixed = false, holdWrittenGrade = false, heldWrittenGrade;

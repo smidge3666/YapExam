@@ -119,7 +119,7 @@ Practice has independent drafts, attempts and assessments. Local review/reveal m
 
 ## Scope and boundaries
 
-The app is exam-agnostic in presentation. SPM is the main tested corpus; other bundled schema guides are not evidence of full examination coverage. PDF analysis is model-assisted and may miss questions, misread text or encounter unresolved source evidence. Manual repair is a focused correction, not a general PDF editor. AI marks are advisory and must not be described as official, guaranteed or universally accurate.
+The app is exam-agnostic in presentation and ships a single bundled English schema (`general.md`); users can customize it or add schemas for other languages and exams. SPM is the main tested corpus. PDF analysis is model-assisted and may miss questions, misread text or encounter unresolved source evidence. Manual repair is a focused correction, not a general PDF editor. AI marks are advisory and must not be described as official, guaranteed or universally accurate.
 
 ## Where to read next
 

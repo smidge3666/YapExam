@@ -9,7 +9,7 @@ export const subjectId = "a".repeat(32);
 export const sessionId = "b".repeat(32);
 export const runId = "c".repeat(32);
 export const unitId = "3(c)";
-export const settings = { schemaId: "spm-science-en", customModels: [], roleOverrides: {} } as const;
+export const settings = { schemaId: "general", customModels: [], roleOverrides: {} } as const;
 export const subject: Subject = { id: subjectId, name: "Biology", createdAt: "", settings, sessionCount: 0 };
 export const request: PracticeSaveRequest = { subjectId, sessionId, runId, unitId };
 export const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYtQAAAAASUVORK5CYII=", "base64");

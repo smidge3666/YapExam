@@ -13,7 +13,7 @@ try {
     await seedVoicePaper(profile, address, voiceFixturePdf(), "Draft close paper");
     await writeFile(join(profile, "subjects", address.subjectId, "subject.json"), JSON.stringify({
       version: 1, id: address.subjectId, name: "Draft close subject", createdAt: new Date().toISOString(), sessionCount: 1,
-      settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
+      settings: { schemaId: "general", roleOverrides: {}, customModels: [] },
     }));
     const entry = await loopbackMainEntry(profile);
     const tracePath = join(profile, "close-trace"), quitPath = join(profile, "request-quit"), crashPath = join(profile, "request-crash");

@@ -48,7 +48,7 @@ class MobilePaperGesturesTest {
             File(subject, "subject.json").writeText(JSONObject()
                 .put("version", 1).put("id", subjectId).put("name", paperName)
                 .put("createdAt", timestamp).put("sessionCount", 1)
-                .put("settings", JSONObject().put("schemaId", "spm-science-en")
+                .put("settings", JSONObject().put("schemaId", "general")
                     .put("roleOverrides", JSONObject()).put("customModels", JSONArray())).toString())
             val bytes = twoPagePdf(280, 400)
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)

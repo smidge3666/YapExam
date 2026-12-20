@@ -42,7 +42,7 @@ await withTestElectron("yapexam-speech-nav-", async (profile, launch) => {
   try {
   await withPage(launch, async (page, runtimeErrors) => {
     const { evaluate, send, poll, openPaper, startHeld, space, dispatchKey, openSettingsTab, closeSettings, watchTracks } = pageHelpers(page);
-    const subject = await invoke(evaluate, "subject:create", { name: "Speech navigation", settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] } });
+    const subject = await invoke(evaluate, "subject:create", { name: "Speech navigation", settings: { schemaId: "general", roleOverrides: {}, customModels: [] } });
     const first = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "offline-speech-nav", unitId: "1(a)" };
     const second = { ...first, unitId: "1(b)" };
     const third = { ...first, unitId: "2(a)" };

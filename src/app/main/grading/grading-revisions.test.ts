@@ -114,7 +114,7 @@ describe("Revision checks, cancellation and resume", () => {
     const f = await durableSetup();
     await f.grading().startUnit(ids.runId, "1(a)", 1);
     const before = await f.grading().state(ids.runId);
-    await writeSchema(f.paths, f.resourcesDir, "spm-science-en", schemaText + "\nChanged schema.");
+    await writeSchema(f.paths, f.resourcesDir, "general", schemaText + "\nChanged schema.");
     const stale = await f.grading().state(ids.runId);
     expect(stale.rows[0]).toEqual(before.rows[0]);
     expect(stale.rows[1]).toMatchObject({ state: "ungraded", grade: null, code: E.GRADE_SCHEMA });
@@ -126,7 +126,7 @@ describe("Revision checks, cancellation and resume", () => {
     const release = f.hold();
     const started = f.grading().startUnit(ids.runId, "1(a)", 1);
     await vi.waitFor(() => expect(f.requests).toHaveLength(1));
-    await writeSchema(f.paths, f.resourcesDir, "spm-science-en", schemaText + "\nChanged while grading.");
+    await writeSchema(f.paths, f.resourcesDir, "general", schemaText + "\nChanged while grading.");
     release();
     await started;
     expect((await f.grading().state(ids.runId)).rows[0]).toMatchObject({ state: "ungraded", grade: null, code: E.GRADE_SCHEMA });

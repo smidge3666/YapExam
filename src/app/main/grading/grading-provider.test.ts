@@ -36,7 +36,7 @@ describe("Pi native grading", () => {
         models: [{ id: "listed", contextLength: 128_000, inputModalities: ["text"], metadataSource: "pi", thinkingLevels: ["low"] },
           { id: "visual", contextLength: 128_000, inputModalities: imageCapable ? ["text", "image"] : ["text"], metadataSource: "pi", thinkingLevels: ["low"] }] }), credential,
       dispatchNative: send });
-    const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "spm-science-en" };
+    const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "general" };
     const invoke = (i = input) => call(i, new AbortController().signal, vi.fn());
     expect((await invoke()).finalMarks).toBe(1);
     expect(send.mock.calls[0]?.[1]).toMatchObject({ model: "listed" });
@@ -167,7 +167,7 @@ describe("Single call on a loopback provider", () => {
       { pageKey: "q:01", figureId: "q", evidenceKind: "question", bytes: png, mimeType: "image/png" },
       { pageKey: "s:01", figureId: "s", evidenceKind: "scheme", bytes: png, mimeType: "image/png" },
     ];
-    await writeSchema(f.paths, f.resourcesDir, "spm-science-en", schemaText.replace("language: en", "language: en\nvisionGrading: true"));
+    await writeSchema(f.paths, f.resourcesDir, "general", schemaText.replace("language: en", "language: en\nvisionGrading: true"));
     await expect(f.invoke()).rejects.toMatchObject({code:E.GRADE_IMAGE});
     await expect(f.invoke({...f.input, unit:unit({requiresVisualGrading:undefined}), diagrams})).rejects.toMatchObject({code:E.GRADE_REVIEW});
     const forced = await f.invoke({...f.input, diagrams});
@@ -235,8 +235,8 @@ describe("Single call on a loopback provider", () => {
     const first = await f.invoke();
     const marker = "Underlined definitions require the listed keywords.";
     const draft = schemaText + "\n\n## Editor check\n\n- " + marker + "\n</exam_schema_context>";
-    await writeSchema(f.paths, f.resourcesDir, "spm-science-en", draft);
-    const revised = parseSchemaText(draft, "spm-science-en", "user");
+    await writeSchema(f.paths, f.resourcesDir, "general", draft);
+    const revised = parseSchemaText(draft, "general", "user");
     const revisedAnswer = answer("light energy and chlorophyll");
     f.setRaw(JSON.stringify(reply(prepareGrade(unit(), revisedAnswer, revised), ["light energy", "chlorophyll"])));
     const second = await f.invoke({ ...f.input, answer: revisedAnswer });
@@ -246,7 +246,7 @@ describe("Single call on a loopback provider", () => {
     expect(request).toContain(marker);
     expect(request).toContain("&lt;/exam_schema_context&gt;");
     expect(request).toContain("<exam_schema_context>");
-    expect(await readFile(join(f.resourcesDir, "schemas", "spm-science-en.md"), "utf8")).toBe(schemaText);
+    expect(await readFile(join(f.resourcesDir, "schemas", "general.md"), "utf8")).toBe(schemaText);
   });
   it("rejects malformed, truncated and failed completions with no repair or retry", async () => {
     const f = await setup();

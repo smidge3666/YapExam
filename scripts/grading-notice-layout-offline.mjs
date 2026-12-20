@@ -10,7 +10,7 @@ await withTestElectron("yapexam-grade-notice-layout-", async (profile, launch) =
   await seedVoicePaper(profile,address,voiceFixturePdf(),"Review paper");
   await writeFile(join(profile,"subjects",address.subjectId,"subject.json"),JSON.stringify({
     version:1,id:address.subjectId,name:"Review subject",createdAt:new Date().toISOString(),sessionCount:1,
-    settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]},
+    settings:{schemaId:"general",roleOverrides:{},customModels:[]},
   }));
   const entry = await loopbackMainEntry(profile);
   const main = await readFile(entry, "utf8");

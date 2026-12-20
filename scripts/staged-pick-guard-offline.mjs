@@ -11,7 +11,7 @@ await withTestElectron("yapexam-pick-guard-", async (profile, launch) => {
   await seedVoicePaper(profile, address, voiceFixturePdf(), "Guard paper");
   await writeFile(join(profile, "subjects", address.subjectId, "subject.json"), JSON.stringify({
     version:1, id:address.subjectId, name:"Guard subject",createdAt:new Date().toISOString(),sessionCount:1,
-    settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]},
+    settings:{schemaId:"general",roleOverrides:{},customModels:[]},
   }));
   const trace = join(profile,"pick-trace"), gate=join(profile,"hold-pick"), entry = await loopbackMainEntry(profile);
   await writeFile(trace,"");

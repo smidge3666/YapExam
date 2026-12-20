@@ -14,12 +14,12 @@ async function exercise(userData, launch, stop, check) {
     await poll(`document.querySelector('.subject-settings-toggle')?.getAttribute('aria-expanded') === 'false'`, 'subject settings collapsed');
     check('subject settings are hidden by default and the gear reveals them', await evaluate(`(() => {const gear=document.querySelector('.subject-settings-toggle'), panel=document.querySelector('#subject-configuration'); if(!panel.hidden) return false; gear.click(); return true;})()`));
     await poll(`!document.querySelector('#subject-configuration').hidden`, 'subject settings revealed');
-    await poll(`document.querySelector('.subject-settings select option[value="spm-science-en"]') !== null`, 'subject schema choices');
+    await poll(`document.querySelector('.subject-settings select option[value="general"]') !== null`, 'subject schema choices');
     await evaluate(`(() => {
       const schema = document.querySelector('.subject-settings select');
-      schema.value = 'spm-science-en'; schema.dispatchEvent(new Event('change', { bubbles: true }));
+      schema.value = 'general'; schema.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
-    await poll(`window.harness['subject:list']().then(r => r.value.some(s => s.name === 'Local folder' && s.settings.schemaId === 'spm-science-en'))`, 'subject schema auto-saved');
+    await poll(`window.harness['subject:list']().then(r => r.value.some(s => s.name === 'Local folder' && s.settings.schemaId === 'general'))`, 'subject schema auto-saved');
     await poll(`!document.querySelector('.subject-settings select')?.disabled`, 'subject save settled');
     check('subject settings need no Save button', await evaluate(`!document.querySelector('.subject-settings button[type=submit]') && document.querySelectorAll('.subject-settings select').length === 1 && document.querySelector('[data-testid=subject-answer-language]')?.textContent.includes('English')`));
     await evaluate(`document.querySelector('.subject-settings-toggle').click()`);
@@ -27,7 +27,7 @@ async function exercise(userData, launch, stop, check) {
     await evaluate(`document.querySelector('[aria-label="Settings for Local folder"]').click()`);
     await poll(`!document.querySelector('#subject-configuration').hidden`, 'sidebar gear reopens settings');
     const configuredSubject = await evaluate(`window.harness['subject:list']().then(r => r.value.find(s => s.name === 'Local folder'))`);
-    check('Subject settings save only the chosen schema', configuredSubject?.settings?.schemaId === 'spm-science-en' && !('medium' in configuredSubject.settings));
+    check('Subject settings save only the chosen schema', configuredSubject?.settings?.schemaId === 'general' && !('medium' in configuredSubject.settings));
 
     await openPaper("Offline Voice Paper");
     await openAnswer();

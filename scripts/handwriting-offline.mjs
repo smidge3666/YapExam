@@ -101,7 +101,7 @@ try {
     }});
     await writeFile(join(userData, "subjects", address.subjectId, "subject.json"), JSON.stringify({
       version: 1, id: address.subjectId, name: "Offline handwriting", createdAt: new Date().toISOString(), sessionCount: 1,
-      settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
+      settings: { schemaId: "general", roleOverrides: {}, customModels: [] },
     }));
     const entry = await loopbackMainEntry(userData);
     const wrapper = await readFile(entry, "utf8");

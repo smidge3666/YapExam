@@ -63,12 +63,12 @@ class DiagnosticLogWebViewTest {
                 if(!result.ok) throw Error(channel+': '+result.error.code);
                 return result.value;
             };
-            const schema=await invoke('schema:read',{id:'spm-science-en'});
+            const schema=await invoke('schema:read',{id:'general'});
             const prefix=schema.match(/^---\r?\nlanguage: ([^\r\n]+)\r?\n---\r?\n/);
             if(!prefix) throw Error('Unexpected fixture schema');
             const sha=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(schema)))]
                 .map(b=>b.toString(16).padStart(2,'0')).join('');
-            const schemaSnapshot={schemaId:'spm-science-en',language:prefix[1],digest:sha,source:'bundled',
+            const schemaSnapshot={schemaId:'general',language:prefix[1],digest:sha,source:'bundled',
                 body:schema.slice(prefix[0].length)};
             const state=await invoke('analysis:state',$address);
             if(state.status!=='not_started') throw Error('Fixture already has analysis');
@@ -325,7 +325,7 @@ class DiagnosticLogWebViewTest {
             File(subject, "subject.json").writeText(JSONObject()
                 .put("version", 1).put("id", subjectId).put("name", subjectName)
                 .put("createdAt", timestamp).put("sessionCount", 1)
-                .put("settings", JSONObject().put("schemaId", "spm-science-en")
+                .put("settings", JSONObject().put("schemaId", "general")
                     .put("roleOverrides", JSONObject()).put("customModels", JSONArray())).toString())
             val bytes = twoPagePdf(480, 200)
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)

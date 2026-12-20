@@ -14,7 +14,7 @@ const address = {subjectId:"7".repeat(32),sessionId:"8".repeat(32),runId:"practi
 const {subjectId,unitId,...runRest}=address;
 const run = {subjectId,...runRest};
 const name="Practice grading fixture", question="Name the green pigment.", correct="chlorophyll", wrong="oxygen", key="synthetic-practice-grade-only";
-const schemaId="spm-science-en", model="offline-grader", requests=[], formatRequests=[], errors=[];
+const schemaId="general", model="offline-grader", requests=[], formatRequests=[], errors=[];
 let expectedContext="", holdNext=null;
 function holdResponse() {
   assert.equal(holdNext,null);
@@ -83,7 +83,7 @@ try {
       "q:01":pageFixture("question",{...base,questionText:question,questionMarks:1,box:[.06,.09,.88,.25]}),
       "s:01":pageFixture("scheme",{...base,schemeMaxMarks:1,schemeText:"**chlorophyll** [1]",box:[.06,.09,.88,.25]}),
     }});
-    await writeFile(join(profile,"subjects",subjectId,"subject.json"),JSON.stringify({version:1,id:subjectId,name:"Practice Biology",createdAt:new Date().toISOString(),sessionCount:1,settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]}}));
+    await writeFile(join(profile,"subjects",subjectId,"subject.json"),JSON.stringify({version:1,id:subjectId,name:"Practice Biology",createdAt:new Date().toISOString(),sessionCount:1,settings:{schemaId:"general",roleOverrides:{},customModels:[]}}));
     const entry=join(dirname(profile),"practice-grade-main.mjs");
     await writeFile(entry,`import {app,session} from 'electron';\napp.commandLine.appendSwitch('disable-background-networking');\napp.commandLine.appendSwitch('no-proxy-server');\napp.commandLine.appendSwitch('host-resolver-rules','MAP * ~NOTFOUND, EXCLUDE 127.0.0.1');\nconst nativeFetch=fetch;globalThis.fetch=(input,init)=>{if(new URL(typeof input==='string'||input instanceof URL?input:input.url).origin!==${JSON.stringify(origin)})throw Error('Blocked non-fixture network');return nativeFetch(input,{...init,redirect:'error'});};\nvoid app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest(({url},cb)=>cb({cancel:/^(https?|wss?):/.test(url)})));\nawait import(${JSON.stringify(new URL("../out/main/index.mjs",import.meta.url).href)});`);
     const port=await freePort(), electron=launch(port,"ignore",entry,["--password-store=basic","--disable-gpu"]);
@@ -141,7 +141,8 @@ try {
       const change=async text=>call("schema:write",{id:schemaId,text});
       const restore=()=>change(rawSchema);
       const originalSettings=(await call("subject:list")).find(subject=>subject.id===subjectId).settings;
-      await call("subject:updateSettings",{subjectId,settings:{...originalSettings,schemaId:"spm-science-ms"}});
+      await call("schema:write",{id:"general-ms",text:rawSchema.replace("language: en","language: ms")});
+      await call("subject:updateSettings",{subjectId,settings:{...originalSettings,schemaId:"general-ms"}});
       await rejects("practice:grade",newAttempt(),"E_GRADE_SCHEMA");
       await rejects("practice:normalize",normalize,"E_ANSWER_SCHEMA");
       assert.deepEqual(await call("practice:detail",{id:card.id}),state);

@@ -216,7 +216,7 @@ describe("mobile filesystem parity", () => {
 
   it("reads packed schemas and role prompts, shadows and restores user overrides", async () => {
     const schemas = await listSchemas(paths, resources);
-    const ref = schemas.find(x => x.id === "spm-science-en");
+    const ref = schemas.find(x => x.id === "general");
     expect(ref).toMatchObject({ source: "bundled", language: "en" });
     const bundled = await readSchema(paths, resources, ref!.id);
     const edited = bundled + "\nUser override.\n";

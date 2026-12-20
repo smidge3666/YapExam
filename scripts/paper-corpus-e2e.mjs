@@ -63,7 +63,7 @@ async function seed(profile,name,q,s,roleOverrides={}){
   const questionPdf=await copy(q,"question"),schemePdf=await copy(s,"scheme"), createdAt=new Date().toISOString();
   const json=(p,v)=>writeFile(p,JSON.stringify(v),{mode:0o600});
   await json(join(folder,"session.json"),{version:1,id:sessionId,subjectId,name,createdAt,questionPdf,schemePdf,pairing:"unknown",pairingNote:null,pageRanges:{question:q?"1-"+byName.get(q).pages:null,scheme:s?"1-"+byName.get(s).pages:null}});
-  await json(join(subjectDir,"subject.json"),{version:1,id:subjectId,name,createdAt,settings:{schemaId:"spm-science-en",customModels:[],roleOverrides},sessionCount:1});
+  await json(join(subjectDir,"subject.json"),{version:1,id:subjectId,name,createdAt,settings:{schemaId:"general",customModels:[],roleOverrides},sessionCount:1});
   return {subjectId,sessionId,name,q,s,folder};
 }
 async function open(page,paper){

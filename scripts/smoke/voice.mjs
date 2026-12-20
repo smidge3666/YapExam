@@ -6,7 +6,7 @@ async function exercise(userData, launch, stop, check) {
   await withSpeechPage(userData, launch, async (page, speech, runtimeErrors) => {
     const { evaluate, send, poll, watchTracks, space, openPaper, openAnswer, startHeld,
       focusMic, focusComposer, dispatchKey: dispatch } = pageHelpers(page);
-    const subject = await invoke(evaluate, "subject:create", { name: "Biology (SPM)", settings: { schemaId: "spm-science-en", customModels: [], roleOverrides: {} } });
+    const subject = await invoke(evaluate, "subject:create", { name: "Biology (SPM)", settings: { schemaId: "general", customModels: [], roleOverrides: {} } });
     const pdfBytes = voiceFixturePdf();
     // Phase 4b: actual built main + sandbox/preload, synthetic PCM and closed loopback socket.
     const address = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "run-smoke", unitId: "1(a)" };
