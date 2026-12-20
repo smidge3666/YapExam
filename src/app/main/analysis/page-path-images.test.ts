@@ -1,5 +1,6 @@
+import { waitForBitmaps } from "../test-support/bitmap-fixture.js";
 import { openAnalysisHarness } from "../test-support/analysis.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createRegistry } from "@earendil-works/pi-durable";
 import { join } from "node:path";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
@@ -54,7 +55,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
     };
     const pending = broker.request(request);
     // Let the async committed/selected checks register the request before answering it.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(broker);
     const outcome = await broker.accept({
       purpose: request.purpose, requestId: request.requestId, reason: request.reason,
       runId: "r1",
@@ -91,9 +92,7 @@ describe("image cap and the single fallback re-render (owner §15b.6)", () => {
       isSelected: async () => true,
     });
     const first = broker.request({ purpose: "analysis", requestId: "page-path-test", runId: "r1", pageKey: "s:01", slot: "scheme", pageNumber: 1, longEdgePx: 1600, reason: "initial" });
-    // `request()` awaits its committed/range checks before reserving the slot, so give
-    // those microtasks a turn before asserting that the slot is taken.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(broker);
     expect(broker.inFlightCount).toBe(1);
     await expect(
       broker.request({ purpose: "analysis", requestId: "page-path-test", runId: "r1", pageKey: "s:02", slot: "scheme", pageNumber: 2, longEdgePx: 1600, reason: "initial" }),
@@ -188,10 +187,7 @@ describe("§19.2 re-check against the page Task", () => {
         ctx,
       );
 
-      for (let i = 0; i < 60 && reports.length === 0; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      expect(reports.map((r) => r.kind)).toContain("task_faulted");
+      await vi.waitFor(() => expect(reports.map(r => r.kind)).toContain("task_faulted"), { timeout: 1500 });
     } finally {
       await harness.close(ctx);
     }

@@ -1,12 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { normalizeReference, loadCorpusReferences, resolveCorpusReference, compareReference, evidenceDigest, scoreReferenceGrades } from "./qa-corpus-reference.mjs";
-import { fileURLToPath } from "node:url";
-
-const dir=fileURLToPath(new URL("../tmp/schema-qa/v3-campaign/continuation/ground-truth/",import.meta.url));
-// Synthetic inputs keep ordinary clean-checkout tests independent of the
-// ignored campaign artifacts. The corpus integration test uses the real files
-// only on an explicit historical run.
+import { normalizeReference, compareReference, evidenceDigest, scoreReferenceGrades } from "./qa-corpus-reference.mjs";
 const inventory=n=>Array.from({length:n},(_,i)=>({page:i+1,kind:"synthetic"}));
 const syntheticLeaf=(id,questionPages,schemePages,max)=>({id,questionPages,schemePages,
   printedQuestionMax:max,printedSchemeMax:max,variants:[{kind:"correct",answer:"Synthetic answer "+id,expectedAward:max}]});
@@ -32,22 +26,6 @@ const cFor=(r,id)=>r.cases.find(c=>c.referenceId===id&&c.kind==="correct");
 const mFor=(r,id)=>r.mappings.find(m=>m.referenceId===id);
 const receipt=(c,award=c.expectedAward,max=c.expectedMax,overrides={})=>({caseId:c.caseId,unitId:c.unitId,runId:c.runId,evidenceSha256:c.evidenceSha256,
   savedAnswer:c.answer,revision:1,row:{unitId:c.unitId,revision:1,state:"committed",grade:{finalMarks:award,effectiveMaximum:max}},...overrides});
-test.skipIf(process.env.YAPEXAM_HISTORY !== "1")("all five indexed source digests and exact denominators, empty extraction does not pass",async()=>{
-  const refs=await loadCorpusReferences(dir);
-  assert.equal(refs.size,5);
-  const all=[...refs.values()];
-  assert.equal(all.reduce((n,r)=>n+r.cases.length,0),468);
-  assert.equal(all.reduce((n,r)=>n+r.leaves.length,0),273);
-  assert.equal(all.reduce((n,r)=>n+r.questionPages.length+r.schemePages.length,0),237);
-  assert.deepEqual(all.map(r=>r.cases.length),[75,145,49,46,153]);
-  const status={};for(const r of all)for(const c of r.cases)status[c.status]=(status[c.status]??0)+1;
-  assert.deepEqual(status,{exact:443,non_executable:7,blocked:8,review:10});
-  assert.equal(resolveCorpusReference(refs,"Selangor Set 2 Chemistry"),refs.get("selangor"));
-  assert.equal(resolveCorpusReference(refs,"Unknown"),null);
-  const cmp=compareReference(refs.get("mrsm"),[]);assert.equal(cmp.leaves.counts.missing,54);
-  assert.equal(cmp.pages.counts.missing,70);assert.equal(cmp.leafReviewMetrics.markdown.counts.unmapped,54);
-  assert.equal(scoreReferenceGrades(cmp).scoredDenominator,0);
-});
 test("direct source identity/marks/pages are separate from actual Markdown and question fidelity",()=>{
   const u=unit("3(b)",[7],[6],2), cmp=compareReference(mrsm,[u]);
   assert.equal(mFor(cmp,"3(b)").status,"exact");

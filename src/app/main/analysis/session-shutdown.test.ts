@@ -1,7 +1,18 @@
+import { requestGate } from "../test-support/loopback.js";
+import { waitForBitmaps } from "../test-support/bitmap-fixture.js";
 import { rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SUBJECT, SESSION, deps, service, liveSession } from "../test-support/session-fixture.js";
+
+async function heldSession() {
+  const entered = requestGate(), finish = requestGate();
+  const real = await liveSession({ holdCall: () => {
+    entered.release();
+    return finish.pending;
+  } });
+  return { real, entered, finish };
+}
 
 describe("shutdown and deletion", () => {
   it("departure signals both admitted calls, waits for cleanup and never admits the next page", async () => {
@@ -18,13 +29,13 @@ describe("shutdown and deletion", () => {
     let departed = false;
     let closing: Promise<void> | undefined;
     try {
-      for (let i = 0; i < 400 && releases.size < 2; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      await vi.waitFor(() => expect(releases.size).toBe(2), { timeout: 2000 });
       expect([...releases.keys()].sort()).toEqual(["question", "scheme"]);
       closing = real.service.withDeparture(SUBJECT, SESSION, () => real.service.closeForDeletion(SUBJECT, SESSION))
         .then(() => { departed = true; });
       expect([...signals.values()].every(signal => signal.aborted)).toBe(true);
       releases.get("question")!();
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await new Promise<void>(resolve => setImmediate(resolve));
       expect(departed).toBe(false);
       expect(real.service.isOpen(SUBJECT, SESSION)).toBe(true);
       expect(real.entries).toBe(2);
@@ -52,7 +63,7 @@ describe("shutdown and deletion", () => {
     });
     void started.catch(() => undefined);
     try {
-      for (let i = 0; i < 400 && broker.pendingCount < 2; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      await waitForBitmaps(broker, 2);
       expect(broker.pendingCount).toBe(2);
       const closing = f.service.withDeparture(SUBJECT, SESSION, () => f.service.closeForDeletion(SUBJECT, SESSION));
       const bytes = new Uint8Array([1, 2, 3]);
@@ -100,7 +111,7 @@ describe("shutdown and deletion", () => {
     // Review round 2, finding 4: the previous test of this name started no run at all, so it
     // proved nothing about a live one. This one starts a real page Task that blocks inside its
     // phase, then deletes the session while it is in flight.
-    const real = await liveSession();
+    const { real, entered, finish } = await heldSession();
     try {
       const started = real.service.start({
         subjectId: SUBJECT,
@@ -114,23 +125,19 @@ describe("shutdown and deletion", () => {
       });
 
       // Wait until the first page is genuinely inside its model call.
-      for (let i = 0; i < 200 && real.entered === 0; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      await entered.pending;
       expect(real.entered).toBeGreaterThan(0);
 
       // Delete while the run is live: it must stop the run, then release storage, then remove.
-      await real.service.closeForDeletion(SUBJECT, SESSION);
+      const closing = real.service.closeForDeletion(SUBJECT, SESSION);
+      finish.release();
+      await closing;
       expect(real.service.isOpen(SUBJECT, SESSION)).toBe(false);
       await rm(real.sessionDirectory, { recursive: true, force: true });
       expect(existsSync(real.sessionDirectory)).toBe(false);
 
       // The run settles rather than hanging.
-      const settled = await Promise.race([
-        started.then((progress) => progress),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 5_000)),
-      ]);
-      expect(settled).not.toBeNull();
+      await expect(started).resolves.toBeDefined();
     } finally {
       await rm(real.root, { recursive: true, force: true });
     }
@@ -138,7 +145,7 @@ describe("shutdown and deletion", () => {
 
   it("no new page is admitted after close starts", async () => {
     // The other half of finding 4: a stopped run must not sneak one more page in.
-    const real = await liveSession();
+    const { real, entered, finish } = await heldSession();
     try {
       const started = real.service.start({
         subjectId: SUBJECT,
@@ -152,18 +159,13 @@ describe("shutdown and deletion", () => {
       });
       // Stop as soon as the FIRST page is inside its call, so the run is genuinely mid-flight
       // when the stop lands.
-      for (let i = 0; i < 400 && real.entered === 0; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 2));
-      }
+      await entered.pending;
       real.service.stop(SUBJECT, SESSION);
+      finish.release();
       const progress = await started;
 
-      // Honest assertion: stop is checked between pages, so a page already in flight finishes
-      // and the run then settles as `stopped`. With a synchronous model call the loop can reach
-      // the top again before the flag is observed, so what is asserted is that the run TERMINATES
-      // promptly and reports `stopped` — not a particular page count.
       expect(progress.status).toBe("stopped");
-      expect(progress.pagesDone).toBeLessThanOrEqual(5);
+      expect(real.entered).toBe(1);
     } finally {
       await real.service.closeForDeletion(SUBJECT, SESSION);
       await rm(real.root, { recursive: true, force: true });
@@ -174,7 +176,7 @@ describe("shutdown and deletion", () => {
     // Round 4, finding 3. The previous order awaited runner idle BEFORE any closing state
     // existed, so a caller arriving during the drain could still start work in a Harness that
     // was being torn down. The state is now published synchronously, so this must refuse.
-    const real = await liveSession();
+    const { real, entered, finish } = await heldSession();
     try {
       const started = real.service.start({
         subjectId: SUBJECT,
@@ -186,9 +188,7 @@ describe("shutdown and deletion", () => {
         schemeSha256: "s",
         pageRanges: { question: null, scheme: null },
       });
-      for (let i = 0; i < 400 && real.entered === 0; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 2));
-      }
+      await entered.pending;
 
       // Start the shutdown WITHOUT awaiting it: the session is now closing but still draining.
       const closing = real.service.closeForDeletion(SUBJECT, SESSION);
@@ -216,6 +216,7 @@ describe("shutdown and deletion", () => {
         }),
       ).rejects.toThrow(/closing/);
 
+      finish.release();
       await closing;
       await started.catch(() => undefined);
     } finally {
@@ -241,9 +242,7 @@ describe("shutdown and deletion", () => {
       });
 
       // Wait until a page is genuinely waiting for its image.
-      for (let i = 0; i < 400 && f.entries === 0; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 2));
-      }
+      await waitForBitmaps(f.service.brokerForTest(SUBJECT, SESSION)!);
 
       // Prove the page really is waiting for an image before closing: otherwise this test would
       // measure a close of an idle session and pass for the wrong reason.
@@ -251,9 +250,6 @@ describe("shutdown and deletion", () => {
       // The SERVICE's runner must still be live, or nothing is being blocked or drained.
       expect(f.serviceRunner()?.isRunning).toBe(true);
 
-      // Give the page a moment to actually REGISTER its broker request (the broker awaits
-      // isCommitted/isSelected before the request becomes pending).
-      await new Promise((resolve) => setTimeout(resolve, 100));
 
       const beganAt = Date.now();
       await f.service.closeForDeletion(SUBJECT, SESSION);
@@ -316,9 +312,7 @@ describe("shutdown and deletion", () => {
       });
 
       // Let a page reach its bitmap request.
-      for (let i = 0; i < 400 && f.entries === 0; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 2));
-      }
+      await waitForBitmaps(f.service.brokerForTest(SUBJECT, SESSION)!);
       expect(f.entries).toBeGreaterThan(0);
 
       await f.service.closeForDeletion(SUBJECT, SESSION);

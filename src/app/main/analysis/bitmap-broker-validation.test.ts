@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
-import { broker, REQUEST, bytes } from "../test-support/bitmap-fixture.js";
+import { waitForBitmaps, broker, REQUEST, bytes } from "../test-support/bitmap-fixture.js";
 
 /**
  * The shipped fallback sequence (review round 3, finding 1).
@@ -29,7 +29,7 @@ describe("the over-cap fallback keeps ONE outstanding request (review round 3, f
   it("the FIRST over-cap render is refused but NOT terminal, and names the fallback size", async () => {
     const b = broker({ cap: 100, fallback: 1024 });
     const pending = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
 
     const refusal = await b.accept(over(1600, 150));
 
@@ -44,7 +44,7 @@ describe("the over-cap fallback keeps ONE outstanding request (review round 3, f
       () => (settled = true),
       () => (settled = true),
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(settled).toBe(false);
 
     b.abortAll("test over");
@@ -54,7 +54,7 @@ describe("the over-cap fallback keeps ONE outstanding request (review round 3, f
   it("a 1024 px fallback that FITS is accepted on that same request: one model call", async () => {
     const b = broker({ cap: 100, fallback: 1024 });
     const pending = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
 
     const refusal = await b.accept(over(1600, 150));
     expect(refusal).toMatchObject({ accepted: false, retryLongEdgePx: 1024 });
@@ -72,7 +72,7 @@ describe("the over-cap fallback keeps ONE outstanding request (review round 3, f
   it("a 1024 px fallback that is STILL too large is terminal, with no third render", async () => {
     const b = broker({ cap: 100, fallback: 1024 });
     const pending = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
 
     await b.accept(over(1600, 150));
     const terminal = await b.accept(over(1024, 120));
@@ -92,7 +92,7 @@ describe("the over-cap fallback keeps ONE outstanding request (review round 3, f
   it("a submission at the wrong render size is refused, so a third render cannot be smuggled in", async () => {
     const b = broker({ cap: 100, fallback: 1024 });
     const pending = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
 
     // Before any refusal, main expects 1600 px. Answering at 900 px is not the render asked for.
     const wrong = await b.accept(over(900, 10));
@@ -106,7 +106,7 @@ describe("the over-cap fallback keeps ONE outstanding request (review round 3, f
   it("a submission for a different run cannot settle this request", async () => {
     const b = broker({ cap: 100, fallback: 1024 });
     const pending = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
 
     const wrongRun = await b.accept({ ...over(1600, 10), runId: "run-2" });
     expect(wrongRun).toMatchObject({ accepted: false, code: "unknown_run" });
@@ -121,7 +121,7 @@ describe("a reply is bound to the renderer that was asked (review finding 5)", (
   it("a bitmap from a different renderer is refused", async () => {
     const b = broker();
     const pending = b.request(REQUEST, 42); // asked renderer 42
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
 
     const image = {
       ...REQUEST,
@@ -154,7 +154,7 @@ describe("a reply is bound to the renderer that was asked (review finding 5)", (
   it("only one page per analysis slot is pending at a time", async () => {
     const b = broker();
     const first = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
     await expect(b.request({ ...REQUEST, pageKey: "s:02", pageNumber: 2 })).rejects.toMatchObject({ code: "busy" });
     b.abortAll("test over");
     await expect(first).rejects.toBeDefined();
@@ -165,8 +165,7 @@ describe("a reply is bound to the renderer that was asked (review finding 5)", (
     const question: BitmapRequest = { ...REQUEST, slot: "question", pageKey: "q:01", requestId: "q-request-1" };
     const s = b.request(REQUEST, 11);
     const q = b.request(question, 22);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(b.pendingCount).toBe(2);
+    await waitForBitmaps(b, 2);
     await expect(b.request(REQUEST)).rejects.toMatchObject({ code: "busy" });
     await expect(b.request({ ...question, pageKey: "q:02", pageNumber: 2 })).rejects.toMatchObject({ code: "busy" });
     const input = { ...REQUEST, bytes: bytes(10), mimeType: "image/png", pixelWidth: 1, pixelHeight: 1, longEdgePx: 1600 };
@@ -189,7 +188,7 @@ describe("a reply is bound to the renderer that was asked (review finding 5)", (
     const grade: BitmapRequest = { ...REQUEST, slot: "question", pageKey: "q:01", purpose: "grading", requestId: "grade-1" };
     const pendingGrade = b.request(grade);
     const gradeResult = expect(pendingGrade).rejects.toMatchObject({ code: "unknown_run" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
     await expect(b.request(REQUEST)).rejects.toMatchObject({ code: "busy" });
     await expect(b.request({ ...grade, pageKey: "q:02", pageNumber: 2, requestId: "grade-2" })).rejects.toMatchObject({ code: "busy" });
     b.abortAll("done");
@@ -197,7 +196,7 @@ describe("a reply is bound to the renderer that was asked (review finding 5)", (
     b.reset();
     const pendingAnalysis = b.request(REQUEST);
     const analysisResult = expect(pendingAnalysis).rejects.toMatchObject({ code: "unknown_run" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
     await expect(b.request(grade)).rejects.toMatchObject({ code: "busy" });
     b.abortAll("done");
     await analysisResult;
@@ -214,7 +213,7 @@ describe("a reply is bound to the renderer that was asked (review finding 5)", (
     await expect(b.request({...request,pageKey:"q:04",pageNumber:4})).rejects.toMatchObject({code:"already_committed"});
     const pending = b.request(request,17);
     const rejection = expect(pending).rejects.toMatchObject({code:"unknown_run"});
-    await new Promise(resolve=>setTimeout(resolve,0));
+    await waitForBitmaps(b);
     const input = {...request,bytes:bytes(20),mimeType:"image/png",pixelWidth:100,pixelHeight:1600,senderId:17};
     expect(await b.accept({...input,senderId:18})).toMatchObject({accepted:false});
     allowed=false;
@@ -243,13 +242,12 @@ function profiledImage(request: BitmapRequest, size: number, mimeType = request.
 
 const webpRequest: BitmapRequest = { ...REQUEST, encoding: { mimeType: "image/webp", quality: 0.9 }, imageBytesCap: 100 };
 const pngRequest: BitmapRequest = { ...REQUEST, encoding: { mimeType: "image/png" }, imageBytesCap: 100 };
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe("profiled analysis transport", () => {
   it.each([99, 100, 101])("applies the PNG cap at %i bytes", async size => {
     const b = broker();
     const pending = b.request(pngRequest);
-    await tick();
+    await waitForBitmaps(b);
     const result = await b.accept(profiledImage(pngRequest, size));
     if (size <= 100) {
       expect(result).toMatchObject({ accepted: true, bytes: size });
@@ -265,7 +263,7 @@ describe("profiled analysis transport", () => {
   it.each([98, 100, 102])("applies the bound WebP cap at %i bytes", async size => {
     const b = broker({ cap: 1000 });
     const pending = b.request(webpRequest);
-    await tick();
+    await waitForBitmaps(b);
     const result = await b.accept(profiledImage(webpRequest, size));
     if (size <= 100) expect(result).toMatchObject({ accepted: true, bytes: size });
     else {
@@ -279,7 +277,7 @@ describe("profiled analysis transport", () => {
   it.each([80, 120])("settles wrong actual MIME immediately even at %i bytes", async size => {
     const b = broker();
     const rejected = expect(b.request(webpRequest)).rejects.toMatchObject({ code: "encode_format" });
-    await tick();
+    await waitForBitmaps(b);
     const result = await b.accept(profiledImage(webpRequest, size, "image/png"));
     expect(result).toMatchObject({ accepted: false, code: "encode_format" });
     expect(result).not.toHaveProperty("retryLongEdgePx");
@@ -291,7 +289,7 @@ describe("profiled analysis transport", () => {
     const b = broker();
     const code = mode === "wrong MIME" ? "encode_format" : "too_large";
     const rejected = expect(b.request(webpRequest)).rejects.toMatchObject({ code });
-    await tick();
+    await waitForBitmaps(b);
     expect(await b.accept(profiledImage(webpRequest, 102))).toMatchObject({ retryLongEdgePx: 1024 });
     const result = await b.accept(profiledImage(webpRequest, 102, mode === "wrong MIME" ? "image/png" : "image/webp", 1024));
     expect(result).toMatchObject({ accepted: false, code });
@@ -304,7 +302,7 @@ describe("profiled analysis transport", () => {
     const b = broker();
     const code = what === "digest" ? "duplicate" : "encode_format";
     const rejected = expect(b.request(webpRequest)).rejects.toMatchObject({ code });
-    await tick();
+    await waitForBitmaps(b);
     const image = profiledImage(webpRequest, 102);
     if (what === "header") image.bytes[0] = 0;
     const result = await b.accept({ ...image, ...(what === "dimensions" ? { pixelWidth: 100 } : {}), ...(what === "digest" ? { sha256: "0".repeat(64) } : {}) });
@@ -317,7 +315,7 @@ describe("profiled analysis transport", () => {
   it("binds a byte-free blank to the exact pending analysis acquisition", async () => {
     const b = broker();
     const pending = b.request(webpRequest, 42);
-    await tick();
+    await waitForBitmaps(b);
     const blank = { ...webpRequest, kind: "blank" as const, pixelWidth: 1200, pixelHeight: 1600, senderId: 42 };
     expect(await b.accept({ ...blank, senderId: 99 })).toMatchObject({ accepted: false });
     expect(await b.accept({ ...blank, requestId: "old" })).toMatchObject({ accepted: false });
@@ -331,12 +329,12 @@ describe("profiled analysis transport", () => {
   it("refuses blanks on fallback and after Close", async () => {
     const b = broker();
     const first = expect(b.request(webpRequest)).rejects.toMatchObject({ code: "unknown_page" });
-    await tick();
+    await waitForBitmaps(b);
     expect(await b.accept(profiledImage(webpRequest, 102))).toMatchObject({ retryLongEdgePx: 1024 });
     expect(await b.accept({ ...webpRequest, kind: "blank", reason: "fallback_after_cap", longEdgePx: 1024, pixelWidth: 1024, pixelHeight: 1024 })).toMatchObject({ accepted: false });
     await first;
     const next = expect(b.request(webpRequest)).rejects.toMatchObject({ code: "unknown_run" });
-    await tick();
+    await waitForBitmaps(b);
     b.abortAll("closed");
     await next;
     expect(await b.accept({ ...webpRequest, kind: "blank", pixelWidth: 1200, pixelHeight: 1600 })).toMatchObject({ accepted: false, code: "unknown_run" });

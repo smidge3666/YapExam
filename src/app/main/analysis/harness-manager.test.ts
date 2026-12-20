@@ -1,3 +1,4 @@
+import { requestGate } from "../test-support/loopback.js";
 import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -29,6 +30,7 @@ interface FakeLog {
 function controllable(log: FakeLog, opts: {
   openGate?: Promise<void>;
   closeGate?: Promise<void>;
+  onClose?: () => void;
   closeThrows?: boolean;
 } = {}) {
   return async (): Promise<{ harness: HarnessLike; detachLog: () => void }> => {
@@ -40,6 +42,7 @@ function controllable(log: FakeLog, opts: {
           log.resumed += 1;
         },
         async close() {
+          opts.onClose?.();
           if (opts.closeGate) await opts.closeGate;
           if (opts.closeThrows) throw new Error("EBUSY: resource busy or locked");
           log.closed += 1;
@@ -108,18 +111,13 @@ describe("overlapping open — the guard holds ACROSS the await (finding 1)", ()
 
   it("refuses to reuse a CLOSING handle rather than reviving a dying one", async () => {
     const log = freshLog();
-    let releaseClose!: () => void;
-    const closeGate = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
-    const m = await manager(controllable(log, { closeGate }));
+    const entered = requestGate();
+    const { pending: closeGate, release: releaseClose } = requestGate();
+    const m = await manager(controllable(log, { closeGate, onClose: entered.release }));
 
     await m.open(SUBJECT, SESSION_A, ctx);
     const closing = m.close(SUBJECT, SESSION_A, ctx);
-    // `close()` awaits the already-resolved open promise before flipping state, so
-    // let that microtask run; the entry must remain recorded throughout.
-    await Promise.resolve();
-    await Promise.resolve();
+    await entered.pending;
     expect(m.size).toBe(1);
     expect(m.stateOf(SUBJECT, SESSION_A)).toBe("closing");
 
@@ -157,11 +155,9 @@ describe("overlapping open — the guard holds ACROSS the await (finding 1)", ()
 describe("close / delete ordering — a closing handle is still a handle (finding 1)", () => {
   it("closeForDeletion during an in-flight close does not report success early", async () => {
     const log = freshLog();
-    let releaseClose!: () => void;
-    const closeGate = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
-    const m = await manager(controllable(log, { closeGate }));
+    const entered = requestGate();
+    const { pending: closeGate, release: releaseClose } = requestGate();
+    const m = await manager(controllable(log, { closeGate, onClose: entered.release }));
     await m.open(SUBJECT, SESSION_A, ctx);
 
     const closing = m.close(SUBJECT, SESSION_A, ctx);
@@ -177,7 +173,8 @@ describe("close / delete ordering — a closing handle is still a handle (findin
         deleteSettled = true;
       },
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    await entered.pending;
     expect(deleteSettled).toBe(false);
     expect(m.stateOf(SUBJECT, SESSION_A)).toBe("closing");
 
@@ -273,16 +270,14 @@ describe("close / delete ordering — a closing handle is still a handle (findin
 describe("Round 2: one shared close operation (finding: later callers awaited open)", () => {
   it("a caller arriving AFTER close starts waits for it instead of returning early", async () => {
     const log = freshLog();
-    let releaseClose!: () => void;
-    const closeGate = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
-    const m = await manager(controllable(log, { closeGate }));
+    const entered = requestGate();
+    const { pending: closeGate, release: releaseClose } = requestGate();
+    const m = await manager(controllable(log, { closeGate, onClose: entered.release }));
     await m.open(SUBJECT, SESSION_A, ctx);
 
     // First close starts the operation and blocks on the gate.
     const first = m.close(SUBJECT, SESSION_A, ctx);
-    await new Promise((r) => setTimeout(r, 20));
+    await entered.pending;
 
     // Second caller arrives strictly AFTER the close began.
     let secondSettled = false;
@@ -296,7 +291,7 @@ describe("Round 2: one shared close operation (finding: later callers awaited op
     );
 
     // It must NOT settle while the underlying close is still running.
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(secondSettled).toBe(false);
     expect(m.stateOf(SUBJECT, SESSION_A)).toBe("closing");
 
@@ -322,11 +317,9 @@ describe("Round 2: one shared close operation (finding: later callers awaited op
 
   it("three overlapping closes still invoke close exactly once", async () => {
     const log = freshLog();
-    let releaseClose!: () => void;
-    const closeGate = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
-    const m = await manager(controllable(log, { closeGate }));
+    const entered = requestGate();
+    const { pending: closeGate, release: releaseClose } = requestGate();
+    const m = await manager(controllable(log, { closeGate, onClose: entered.release }));
     await m.open(SUBJECT, SESSION_A, ctx);
 
     const all = [
@@ -334,6 +327,7 @@ describe("Round 2: one shared close operation (finding: later callers awaited op
       m.close(SUBJECT, SESSION_A, ctx),
       m.closeForDeletion(SUBJECT, SESSION_A, ctx),
     ];
+    await entered.pending;
     releaseClose();
     await Promise.all(all);
     expect(log.closed).toBe(1);
@@ -341,10 +335,8 @@ describe("Round 2: one shared close operation (finding: later callers awaited op
 
   it("all callers observe the SAME failure when the shared close fails", async () => {
     const log = freshLog();
-    let releaseClose!: () => void;
-    const closeGate = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
+    const entered = requestGate();
+    const { pending: closeGate, release: releaseClose } = requestGate();
     const m = await manager(
       async () => {
         log.created += 1;
@@ -354,6 +346,7 @@ describe("Round 2: one shared close operation (finding: later callers awaited op
               log.resumed += 1;
             },
             async close() {
+              entered.release();
               await closeGate;
               throw new Error("EBUSY: shared failure");
             },
@@ -365,7 +358,7 @@ describe("Round 2: one shared close operation (finding: later callers awaited op
     await m.open(SUBJECT, SESSION_A, ctx);
 
     const first = m.close(SUBJECT, SESSION_A, ctx).catch((e: unknown) => e);
-    await new Promise((r) => setTimeout(r, 10));
+    await entered.pending;
     const second = m.closeForDeletion(SUBJECT, SESSION_A, ctx).catch((e: unknown) => e);
 
     releaseClose();
@@ -380,6 +373,7 @@ describe("Round 2: one shared close operation (finding: later callers awaited op
   it("drains the session log before reporting close success", async () => {
     const log = freshLog();
     let drained = false;
+    const entered = requestGate();
     let releaseDrain!: () => void;
     const drainGate = new Promise<void>((resolve) => {
       releaseDrain = resolve;
@@ -395,6 +389,7 @@ describe("Round 2: one shared close operation (finding: later callers awaited op
         },
         detachLog: () => {},
         drainLog: async () => {
+          entered.release();
           await drainGate;
           drained = true;
         },
@@ -407,7 +402,7 @@ describe("Round 2: one shared close operation (finding: later callers awaited op
       closeSettled = true;
     });
 
-    await new Promise((r) => setTimeout(r, 20));
+    await entered.pending;
     // close() must not report success while the log is still draining.
     expect(closeSettled).toBe(false);
     releaseDrain();

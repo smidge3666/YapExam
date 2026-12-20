@@ -1,6 +1,7 @@
+import { requestGate } from "../test-support/loopback.js";
 import { describe, expect, it, vi } from "vitest";
 import { BitmapBroker, type BitmapRequest } from "./bitmap-broker.js";
-import { broker, REQUEST, bytes } from "../test-support/bitmap-fixture.js";
+import { waitForBitmaps, broker, REQUEST, bytes } from "../test-support/bitmap-fixture.js";
 
 describe("shutdown cannot be slipped past by an in-flight validation (review round 7)", () => {
   /**
@@ -15,10 +16,8 @@ describe("shutdown cannot be slipped past by an in-flight validation (review rou
    * the test does not depend on how fast the machine is.
    */
   function barrierBroker() {
-    let release: (() => void) | null = null;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const entered = requestGate();
+    const held = requestGate();
     let firstCall = true;
 
     const b = new BitmapBroker({
@@ -29,22 +28,23 @@ describe("shutdown cannot be slipped past by an in-flight validation (review rou
         if (firstCall) {
           firstCall = false;
           // Paused here: the request has been made but is NOT yet pending.
-          await held;
+          entered.release();
+          await held.pending;
         }
         return false;
       },
       isSelected: async () => true,
     });
 
-    return { broker: b, release: () => release?.() };
+    return { broker: b, release: held.release, entered: entered.pending };
   }
 
   it("a request held in validation does NOT become pending after abortAll", async () => {
-    const { broker: b, release } = barrierBroker();
+    const { broker: b, release, entered } = barrierBroker();
 
     const pending = b.request(REQUEST);
     // Let the request reach the barrier.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await entered;
     // At the barrier the request has NOT registered, so abort sees an empty map. That is
     // exactly the ordering the reviewer measured: `abortAll()` with 0 pending.
     expect(b.pendingCount).toBe(0);
@@ -71,7 +71,7 @@ describe("shutdown cannot be slipped past by an in-flight validation (review rou
   });
 
   it("reset cannot resurrect a validation started before shutdown", async () => {
-    const { broker: b, release } = barrierBroker();
+    const { broker: b, release, entered } = barrierBroker();
     const stale = b.request(REQUEST);
     const result = expect(stale).rejects.toMatchObject({ code: "unknown_run" });
     b.abortAll("closed");
@@ -82,9 +82,9 @@ describe("shutdown cannot be slipped past by an in-flight validation (review rou
   });
 
   it("no bitmap can be accepted after shutdown, so no model call can follow", async () => {
-    const { broker: b, release } = barrierBroker();
+    const { broker: b, release, entered } = barrierBroker();
     const pending = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await entered;
 
     b.abortAll("session closed");
     release();
@@ -113,7 +113,7 @@ describe("shutdown cannot be slipped past by an in-flight validation (review rou
     expect(b.isAborted).toBe(false);
 
     const pending = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
     const accepted = await b.accept({
       ...REQUEST,
       bytes: bytes(10),
@@ -132,7 +132,7 @@ describe("shutdown cannot be slipped past by an in-flight validation (review rou
     const b = broker({ cap: 1_000 });
     expect(b.isAborted).toBe(false);
     const pending = b.request(REQUEST);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForBitmaps(b);
     const accepted = await b.accept({
       ...REQUEST,
       bytes: bytes(10),

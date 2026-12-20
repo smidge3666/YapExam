@@ -1,3 +1,4 @@
+import { requestGate } from "../test-support/loopback.js";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -104,6 +105,7 @@ describe("v4 parallel raster queue and WebP / PNG-on-retry encoding", () => {
 
     const requestedEncodings: { pageKey: string; mimeType: string | undefined; quality: number | undefined }[] = [];
     const receivedMimes: { pageKey: string; mimeType: string }[] = [];
+    const poolFull = requestGate();
     let activeVisionCalls = 0;
     let peakVisionCalls = 0;
     const failOnce = new Set(["q:02"]);
@@ -119,7 +121,7 @@ describe("v4 parallel raster queue and WebP / PNG-on-retry encoding", () => {
       const bytes = request.encoding?.mimeType === "image/webp" ? webpBytes : pngBytes;
       const mimeType = request.encoding?.mimeType ?? "image/png";
       void (async () => {
-        await new Promise(resolve => setTimeout(resolve, 5));
+        await Promise.resolve(); // The broker registers synchronously after the requester returns.
         await service.submitBitmap({
           subjectId: request.subjectId,
           sessionId: request.sessionId,
@@ -147,7 +149,8 @@ describe("v4 parallel raster queue and WebP / PNG-on-retry encoding", () => {
         receivedMimes.push({ pageKey, mimeType: input.image.mimeType });
         activeVisionCalls += 1;
         peakVisionCalls = Math.max(peakVisionCalls, activeVisionCalls);
-        await new Promise(resolve => setTimeout(resolve, 40));
+        if (activeVisionCalls === 4) poolFull.release();
+        await poolFull.pending;
         activeVisionCalls -= 1;
 
         if (failOnce.delete(pageKey)) {
@@ -304,14 +307,12 @@ describe("v4 parallel raster queue and WebP / PNG-on-retry encoding", () => {
       pageCounts: { question: 4, scheme: 1 },
     });
     await gotFirst;
-    await new Promise(resolve => setTimeout(resolve, 30));
     expect(requestedPages).toEqual(["q:01"]);
 
     const startedClose = Date.now();
     await service.close(SUBJECT, SESSION);
     expect(Date.now() - startedClose).toBeLessThan(2_000);
     await running.catch(() => undefined);
-    await new Promise(resolve => setTimeout(resolve, 30));
     expect(requestedPages).toEqual(["q:01"]);
   });
 
@@ -329,7 +330,7 @@ describe("v4 parallel raster queue and WebP / PNG-on-retry encoding", () => {
       const bytes = !mismatchedEncode && request.encoding?.mimeType === "image/webp" ? webpBytes : pngBytes;
       const mimeType = !mismatchedEncode && request.encoding?.mimeType === "image/webp" ? "image/webp" : "image/png";
       void (async () => {
-        await new Promise(resolve => setTimeout(resolve, 5));
+        await Promise.resolve(); // The broker registers synchronously after the requester returns.
         await service.submitBitmap({
           subjectId: request.subjectId,
           sessionId: request.sessionId,

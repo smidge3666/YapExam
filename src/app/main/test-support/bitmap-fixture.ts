@@ -1,3 +1,4 @@
+import { expect, vi } from "vitest";
 import { BitmapBroker, type BitmapRequest } from "../analysis/bitmap-broker.js";
 
 export function broker(options?: {
@@ -27,4 +28,8 @@ export const REQUEST: BitmapRequest = {
 
 export function bytes(size: number): Uint8Array {
   return new Uint8Array(size);
+}
+
+export function waitForBitmaps(broker: BitmapBroker, count = 1) {
+  return vi.waitFor(() => expect(broker.pendingCount).toBe(count), { interval: 1, timeout: 2000 });
 }

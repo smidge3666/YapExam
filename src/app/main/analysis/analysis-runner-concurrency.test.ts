@@ -121,7 +121,6 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
         { ...f.deps, requestBitmap: fastBitmap },
       );
       await endpoint.wait("q:01");
-      await new Promise(resolve => setTimeout(resolve, 30));
       expect(endpoint.peak).toBe(1);
       endpoint.release("q:01");
       await endpoint.wait("s:01");
@@ -297,7 +296,6 @@ describe("v4 parallel Stage 1 Vision worker pool", () => {
     try {
       pending = runner.start({ ...inputFor(f.conversationId, "v3-ignores-concurrency", [1, 2], [1, 2]), visionPagesPerCall: 2, visionConcurrency: 4 }, f.deps);
       await Promise.all([endpoint.wait("q:01"), endpoint.wait("s:01")]);
-      await new Promise(resolve => setTimeout(resolve, 30));
       expect(endpoint.peak).toBe(2);
       expect(endpoint.slotPeak).toEqual({ question: 1, scheme: 1 });
       endpoint.release("q:01");

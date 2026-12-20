@@ -73,7 +73,6 @@ export async function liveSession(options?: { readonly blockBitmap?: boolean; re
     async call(_target, request) {
       state.entered += 1;
       if (options?.holdCall) await options.holdCall(request.slot, request.signal);
-      else await new Promise((resolve) => setTimeout(resolve, 150));
       return {
         text: JSON.stringify({ pageKind: "cover_or_blank", openUnitAtPageEnd: null, sectionHeading: null, confidence: 0.9, units: [], figures: [] }),
         stopReason: "stop",
@@ -134,7 +133,7 @@ export async function liveSession(options?: { readonly blockBitmap?: boolean; re
     bytes.writeUInt32BE(request.longEdgePx, 16); bytes.writeUInt32BE(request.longEdgePx, 20);
     void (async () => {
       // Let the broker register the request before answering it.
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await Promise.resolve();
       const { createHash } = await import("node:crypto");
       await service.submitBitmap({
         senderId: 1,

@@ -675,5 +675,9 @@ reopen, backup integrity and atomic refusal. The process-kill driver covers hard
 The obsolete spike entry points and unhandled overlay measurement events are retired.
 The former round-three runner's budget, receipt, evidence and no-replay tests live in
 `scripts/qa-campaign-contracts.test.mjs` without a live campaign entry point.
-Set `YAPEXAM_HISTORY=1` only with the archived rehearsal databases, stop evidence
-and ground truth present under `tmp/`.
+The default Vitest run excludes performance measurements and historical rehearsals.
+The benchmark flags above run only the performance file. Omit `YAPEXAM_CORPUS` to
+measure with generated fixtures only. To run just the three archival checks, use
+`YAPEXAM_HISTORY=1 npm test` with `tmp/pi-legacy-rehearsal/{legacy,candidate}.sqlite`,
+`tmp/p0-p1-evidence` and `tmp/schema-qa/v3-campaign/continuation/ground-truth/`
+present. Missing archives fail an explicit historical run.

@@ -127,9 +127,9 @@ export async function fixture(options: {
       bitmapRequests.push(request);
       const failure = options.bitmapFailure?.(request) ?? null;
       if (failure) throw failure;
-      void (async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        await broker.accept({
+      return broker.request(request, () => {
+        queueMicrotask(() => void broker.accept({
+          senderId: 1,
           runId: request.runId,
           pageKey: request.pageKey,
           requestId: request.requestId,
@@ -140,9 +140,9 @@ export async function fixture(options: {
           pixelWidth: 1064,
           pixelHeight: 1600,
           longEdgePx: request.longEdgePx,
-        });
-      })();
-      return broker.request(request);
+        }));
+        return 1;
+      });
     },
     logEvent: (event) => logEvents.push(event),
     sleep: async (ms) => {

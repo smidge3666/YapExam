@@ -15,7 +15,7 @@
 //
 // Usage: npm run build && node scripts/gate-4-app.mjs
 import { withTestElectron, eventually } from "./test-electron.mjs";
-import { createChecker, seedPdfSubject, withPage } from "./smoke/harness.mjs";
+import { createChecker, seedPdfSubject, waitForRenderer, withPage } from "./smoke/harness.mjs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createServer as createHttpServer } from "node:http";
@@ -111,28 +111,32 @@ async function verify(userData, { send, evaluate, workers }) {
   })()`);
   check("a provider and an explicit vision model can be configured", configured.ok === true, String(configured.error ?? "ok"));
   await send("Page.reload");
-  for (let i = 0; i < 80; ++i) {
-    await sleep(40);
-    if (await evaluate("Boolean(document.querySelector('.session-entry'))").catch(() => false)) break;
-  }
+  await eventually(() => evaluate("!!document.querySelector('.session-entry')").catch(() => false), "reloaded session list");
+
+  // In-page checks must observe the first enabled/disabled state before the next CDP round trip.
+  const waitSource = `async predicate => {
+    const deadline = performance.now() + 8000;
+    while (!predicate()) {
+      if (performance.now() > deadline) throw Error("Timed out waiting for " + predicate);
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    return true;
+  }`;
 
   // --- 2. open the session; ZERO model calls so far -----------------------
   const pendingStart = await evaluate(`(async () => {
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const wait = ${waitSource};
     const entry = [...document.querySelectorAll(".session-entry")].find((node) => node.textContent?.includes("Gate 4 session"));
     entry?.click();
-    let button;
-    for (let i = 0; i < 20 && !button; ++i) {
-      button = document.querySelector('.analysis-actions button');
-      if (!button) await sleep(8);
-    }
+    await wait(() => document.querySelector('.analysis-actions button'));
+    const button = document.querySelector('.analysis-actions button');
     const state = { disabled: button?.disabled, reason: button?.title };
     button?.click();
     return {...state, dialog: Boolean(document.querySelector('[role="dialog"]'))};
   })()`);
   check("Start is disabled and explains why before the first estimate", pendingStart.disabled && /Checking page counts/.test(pendingStart.reason), JSON.stringify(pendingStart));
   check("clicking pending Start cannot open confirmation", pendingStart.dialog === false, String(pendingStart.dialog));
-  await sleep(2600);
+  await waitForRenderer(evaluate, "document.querySelector('.pdf-page canvas') && document.querySelector('.analysis-actions button:enabled')", "painted viewer and completed estimate");
   const screen = await evaluate(`(() => ({
     panel: Boolean(document.querySelector(".analysis-panel")),
     viewer: Boolean(document.querySelector(".pdf-viewer")),
@@ -173,19 +177,19 @@ async function verify(userData, { send, evaluate, workers }) {
   const health = await evaluate(`({ url: location.href, ready: document.readyState, buttons: document.querySelectorAll("button").length, entries: document.querySelectorAll(".session-entry").length })`).catch((error) => ({ error: String(error) }));
   check("the app is still alive before the dialog test", health.ready === "complete" && health.buttons > 0, JSON.stringify(health).slice(0, 160));
   const notNow = await evaluate(`(async () => {
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const wait = ${waitSource};
     const labels = [...document.querySelectorAll(".analysis-actions button")].map((b) => ({ text: b.textContent?.trim(), disabled: b.disabled, title: b.title }));
     const start = [...document.querySelectorAll(".analysis-actions button")].find((node) => !/Stop|Henti/.test(node.textContent ?? ""));
     if (!start) return { error: "no Analyze control", labels, disabledReason: document.querySelector(".analysis-disabled-reason")?.textContent ?? null };
     const before = { text: start.textContent?.trim(), disabled: start.disabled, title: start.title };
     start.click();
-    await sleep(500);
+    await wait(() => document.querySelector('[role="dialog"]'));
     const dialog = document.querySelector('[role="dialog"]');
     const text = dialog?.textContent ?? "";
     const buttons = [...(dialog?.querySelectorAll("button") ?? [])].map((node) => node.textContent?.trim());
     const dismiss = [...(dialog?.querySelectorAll("button") ?? [])].find((node) => /Not now/.test(node.textContent ?? ""));
     dismiss?.click();
-    await sleep(600);
+    await wait(() => !document.querySelector('[role="dialog"]') && document.querySelector('.analysis-actions button:enabled'));
     return { opened: Boolean(dialog), text, buttons, before, stillOpen: Boolean(document.querySelector('[role="dialog"]')) };
   })()`).catch((error) => ({ thrown: String(error) }));
   check("Analyze opens one confirm dialog", notNow?.opened === true, JSON.stringify(notNow).slice(0, 300));
@@ -196,14 +200,14 @@ async function verify(userData, { send, evaluate, workers }) {
 
   // Analyze must remain available after [Not now] — and pressing it must re-open the dialog.
   const again = await evaluate(`(async () => {
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const wait = ${waitSource};
     const start = [...document.querySelectorAll("button")].find((node) => /Start analysis|Analyze all again|Run new analysis/.test(node.textContent ?? ""));
     if (!start || start.disabled) return { available: false, reason: start?.title ?? null };
     start.click();
-    await sleep(500);
+    await wait(() => document.querySelector('[role="dialog"]'));
     const opened = Boolean(document.querySelector('[role="dialog"]'));
     [...(document.querySelectorAll('[role="dialog"] button') ?? [])].find((node) => /Not now/.test(node.textContent ?? ""))?.click();
-    await sleep(400);
+    await wait(() => !document.querySelector('[role="dialog"]') && document.querySelector('.analysis-actions button:enabled'));
     return { available: true, opened };
   })()`);
   check("Analyze is available after [Not now]", again.available === true, String(again.error ?? ""));
@@ -211,11 +215,7 @@ async function verify(userData, { send, evaluate, workers }) {
   check("ZERO model calls after a second [Not now]", modelCalls.length === 0, `${modelCalls.length} call(s)`);
 
   const changedScope = await evaluate(`(async () => {
-    const sleep = (ms) => new Promise(resolve => setTimeout(resolve,ms));
-    const wait = async (predicate) => {
-      for (let i=0;i<150;i++) { if (predicate()) return true; await sleep(40); }
-      return false;
-    };
+    const wait = ${waitSource};
     const action = () => document.querySelector('.analysis-actions button');
     const dialog = () => document.querySelector('[role="dialog"]');
     const scopeButton = () => document.querySelector('.analysis-scope-button');
@@ -285,17 +285,9 @@ async function verify(userData, { send, evaluate, workers }) {
   check("explicit Save persists the new scope and fresh Start confirms its exact counts", changedScope.ready && changedScope.changedSaved?.question === "2-3" && changedScope.changedSaved?.scheme === "1" && !changedScope.automaticallyReopened && changedScope.correct, JSON.stringify(changedScope));
   check("original selection restored through the dialog and verified in confirmation", changedScope.restored && changedScope.restoredSaved && changedScope.restoredCount, JSON.stringify(changedScope));
 
-  // --- 4. seed committed evidence so the overlay has something to draw -----
   // Check empty layers without dispatch. Populated placement runs in the lifecycle driver.
-  const seeded = await evaluate(`(async () => {
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    // Wait for pages to exist.
-    const deadline = performance.now() + 8000;
-    while (document.querySelectorAll(".pdf-page").length === 0 && performance.now() < deadline) await sleep(50);
-    await sleep(600);
-    return { pages: document.querySelectorAll(".pdf-page").length };
-  })()`);
-  check("the viewer mounted its pages", seeded.pages > 0, `${seeded.pages} page(s)`);
+  const pages = await eventually(() => evaluate('document.querySelectorAll(".pdf-page").length'), "PDF page wrappers");
+  check("the viewer mounted its pages", pages > 0, `${pages} page(s)`);
 
   // --- 5. overlay structure: sibling of the canvas host -------------------
   const structure = await evaluate(`(() => {
@@ -318,18 +310,14 @@ async function verify(userData, { send, evaluate, workers }) {
     `sibling=${structure.layerIsSibling} insideHost=${structure.layerInsideHost}`);
   check("the overlay layer lives inside the page wrapper", structure.layerInsideWrapper, String(structure.layerInsideWrapper));
 
-  // --- 6. 20 open/close cycles with nonempty overlays ---------------------
-  // The overlay is populated through the same controller API the product uses. Boxes are injected
-  // by dispatching the product's own overlay path: the viewer component's effect is driven by the
-  // units prop, which the harness cannot reach from the DOM — so the cycle test instead asserts the
-  // LAYER MOUNTS AND UNMOUNTS with its page, which is the structural claim the leak test proves.
+  // Wait for a painted page and for teardown of each individual session.
   const cycles = [];
   for (let cycle = 1; cycle <= 20; cycle++) {
     const opened = await evaluate(`(async () => {
-      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const wait = ${waitSource};
       const entry = [...document.querySelectorAll(".session-entry")].find((node) => node.textContent?.includes("Gate 4 session"));
       entry?.click();
-      await sleep(900);
+      await wait(() => document.querySelector(".pdf-page canvas") && document.querySelector(".pdf-overlay-layer"));
       return {
         layers: document.querySelectorAll(".pdf-overlay-layer").length,
         pages: document.querySelectorAll(".pdf-page").length,
@@ -337,13 +325,9 @@ async function verify(userData, { send, evaluate, workers }) {
       };
     })()`);
     const closed = await evaluate(`(async () => {
-      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const wait = ${waitSource};
       [...document.querySelectorAll("button")].find((node) => (node.textContent ?? "").trim() === "Close")?.click();
-      // Long enough for the viewer's dispose → destroy chain to reach the worker, so the next cycle
-      // opens a fresh document instead of racing a terminating one. A too-short settle let a
-      // previous worker overlap the next and read as a leak (measured: 2 lingering at 20 cycles,
-      // 0 in a 3-cycle probe that waited a full second).
-      await sleep(700);
+      await wait(() => !document.querySelector(".pdf-viewer, .pdf-page, .pdf-overlay-layer"));
       return {
         layers: document.querySelectorAll(".pdf-overlay-layer").length,
         pages: document.querySelectorAll(".pdf-page").length,
@@ -351,6 +335,7 @@ async function verify(userData, { send, evaluate, workers }) {
         canvases: document.querySelectorAll("canvas").length,
       };
     })()`);
+    await eventually(async () => await workerTargets() === 0, `cycle ${cycle} PDF worker teardown`);
     cycles.push({ cycle, opened, closed, workers: await workerTargets() });
     if (cycle % 5 === 0 || cycle === 1) console.log(`  cycle ${cycle}: workers=${cycles.at(-1).workers}`);
   }
