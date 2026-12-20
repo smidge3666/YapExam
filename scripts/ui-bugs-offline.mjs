@@ -102,7 +102,7 @@ try {
     const actualClick = async p => { await mouse("mouseMoved", p, 0); await mouse("mousePressed", p, 1); await mouse("mouseReleased", p, 0); };
     const openSubject = async () => { await click(".folder-name"); await poll("document.querySelector('main h1')?.textContent === " + JSON.stringify(subjectName), "subject page"); };
     const sessionNames = async id => (await invoke("session:list", { subjectId: id })).map(s => s.name);
-    const input = ".modal-backdrop .modal input";
+    const input = "dialog.paper-operation-modal[open] input, .modal-backdrop .modal input";
     const currentName = () => evaluate("document.querySelector(" + JSON.stringify(input) + ")?.value");
     const pick = async (index, name) => {
       await evaluate("document.querySelectorAll('.modal .pdf-slot')[" + index + "].click()");
@@ -117,7 +117,7 @@ try {
       await button("main", "Create subject");
       await fill(input, subjectName);
       await button(".modal", "Create subject");
-      await poll("!!document.querySelector('.folder-name') && !document.querySelector('.modal-backdrop')", "subject created");
+      await poll("!!document.querySelector('.folder-name') && !document.querySelector('dialog.paper-operation-modal[open]')", "subject created");
       const [subject] = await invoke("subject:list");
       assert.equal(subject.name, subjectName);
       await openSubject();
@@ -145,7 +145,7 @@ try {
       check("scheme selection preserves automatic name", await currentName() === secondName);
       await button(".modal", "Create session");
       await eventually(async () => (await sessionNames(subject.id)).includes(secondName), "automatic session persisted");
-      await poll("!document.querySelector('.modal-backdrop')", "automatic session modal closed");
+      await poll("!document.querySelector('dialog.paper-operation-modal[open]')", "automatic session modal closed");
       // Second session: explicit edits survive both paper selections.
       await click("button[aria-label='New session']");
       await pick(0, firstName + ".PDF");
@@ -156,7 +156,7 @@ try {
       check("custom name survives question replacement", await currentName() === customName);
       await button(".modal", "Create session");
       await eventually(async () => (await sessionNames(subject.id)).includes(customName), "custom session persisted");
-      await poll("!document.querySelector('.modal-backdrop')", "custom session modal closed");
+      await poll("!document.querySelector('dialog.paper-operation-modal[open]')", "custom session modal closed");
       await click("button[aria-label='Session actions for " + customName + "']");
       await click("button[aria-label='Rename " + customName + "']");
       check("rename opens with existing name", await currentName() === customName);
@@ -238,6 +238,13 @@ try {
       await poll("!!(" + trigger + ") && !!(" + opt + ")", "model picker and fixture option");
       const initial = await invoke("app:bootstrap");
       check("roles initially unassigned", Object.keys(initial.roleRouting).length === 0);
+      await evaluate("Promise.allSettled(document.querySelector('.settings-window').getAnimations({subtree:true}).filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished)).then(() => true)");
+      await evaluate(`(${trigger}).scrollIntoView({block:"center"})`);
+      await poll(`(() => {
+        const button = ${trigger}, r = button.getBoundingClientRect();
+        const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2);
+        return !button.disabled && button.contains(document.elementFromPoint(x, y));
+      })()`, "model trigger reachable");
       const start = await point(trigger);
       await actualClick(start);
       await poll("(" + trigger + ").getAttribute('aria-expanded') === 'true'", "picker opened on distinct click");

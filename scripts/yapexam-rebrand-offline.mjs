@@ -114,7 +114,7 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     if (run.mode === "default") await stopDefault(run.child);
     else await stopOverride(run.child);
   }
-  const settingsTabs = ["General", "Appearance", "Models", "Providers", "Agents", "Schemas", "Debug"];
+  const settingsTabs = ["General", "Appearance", "Models", "Providers", "Agents", "Schemas", "Plugins", "Debug"];
   const debugIds = ["debug-marking-scheme", "animation-speed", "debug-suppress-notifications", "debug-pdf-metrics"];
   const debugKeys = ["yapexam-debug-mode", "yapexam-animation-speed", "yapexam-suppress-notifications", "yapexam-pdf-metrics"];
   const debugDefaults = [false, "100", false, false];
@@ -125,7 +125,7 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     if (!await run.page.evaluate("!!document.querySelector('.settings-window')")) {
       await run.page.evaluate("document.querySelector('button[title=Settings]').click()");
     }
-    await run.poll("document.querySelectorAll('.settings-nav [role=tab]').length === 7", "seven settings tabs");
+    await run.poll(`document.querySelectorAll('.settings-nav [role=tab]').length === ${settingsTabs.length}`, "settings tabs");
     const index = settingsTabs.indexOf(name);
     await run.page.evaluate(`document.querySelectorAll('.settings-nav [role=tab]')[${index}].click()`);
     await run.poll(`document.querySelectorAll('.settings-nav [role=tab]')[${index}]?.getAttribute('aria-selected')==='true' && (${JSON.stringify(name === 'Debug' ? ['debug','nyahpepijat'] : [name.toLowerCase()])}).includes(document.querySelector('.settings-content')?.getAttribute('aria-label'))`, name + " selected");
@@ -199,7 +199,7 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     await appearance(run);
     const tabs = await run.page.evaluate("[...document.querySelectorAll('.settings-nav [role=tab]')].map(t => t.firstChild.textContent)");
     assert.deepEqual(tabs, settingsTabs);
-    check("all seven settings tabs present in order", true);
+    check("all settings tabs present in order", true);
     check("Appearance has no duplicate debug controls", await run.page.evaluate("!document.querySelector('.answer-preferences input[type=checkbox], [data-testid=animation-speed], [data-testid=debug-marking-scheme]')"));
     const selectPreset = (run, name) => run.page.evaluate(`(() => {const el=document.querySelector('[data-testid=theme-preset-select]');el.value=${JSON.stringify(name)};el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     await selectPreset(run, "Catppuccin Mocha");

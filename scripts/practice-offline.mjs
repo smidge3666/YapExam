@@ -161,8 +161,14 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     await practiceNav();
     await poll("Boolean(document.querySelector('.practice-card-choice'))","saved card listed");
     check("marking debug does not leak criteria into the Practice card list",await ev(rubricHidden));
+    // Simulate a long list without creating extra copies of the saved card.
+    await ev("document.querySelector('.practice-card-choice').style.marginTop = '150vh'");
+    await ev("document.querySelector('.practice-card-choice').scrollIntoView({block:'center'})");
+    assert.ok(await ev("document.querySelector('.practice-review').getBoundingClientRect().top < 0"));
     await choose();
     await imageLoaded();
+    check("opening a card far down the list brings its question into view", await ev("(() => {const r=document.querySelector('.practice-question-head').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight})()"));
+    await ev("document.querySelector('.practice-card-choice').style.removeProperty('margin-top')");
     check("saved prompt shows native text and decoded crop without scheme even with marking debug enabled",await ev("document.querySelector('.practice-prompt').textContent.includes('Name the structure shown.') && "+rubricHidden));
     const space = "new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })";
     check("Practice leaves Space alone in the answer editor", await ev("document.querySelector('.practice-answer textarea').dispatchEvent(" + space + ")"));

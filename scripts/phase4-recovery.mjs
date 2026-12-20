@@ -90,18 +90,27 @@ export async function recoveryChecks(ctx) {
   const baseline = readCell(ctx.dir(A));
   check("baseline answer committed at revision 1", baseline?.current?.revision === 1 && baseline.current.finalText === marks.baseline);
 
-  for (const point of ["capture", "format", "pre", "post"]) {
+  for (const point of ["warm", "capture", "format", "pre", "post"]) {
     const counts = loop.counts();
     const before = await ctx.audit();
     let pending;
-    if (point === "capture") {
+    if (point === "warm") {
       await ctx.startHold();
       await eventually(() => loop.frames > counts.frames && loop.clients.size === 1, "live fake mic PCM before kill");
       assert.equal(await ctx.evaluate("window.phase4Tracks.at(-1)?.readyState"), "live");
+    } else if (point === "capture") {
+      // Only the single-take API owns a durable capture operation. Paper
+      // holds use a warm connection and have no recoverable operation marker.
+      const { captureId } = await ctx.value("voice:start", A);
+      await ctx.evaluate(`window.harness["voice:chunk"]({...${JSON.stringify(A)},captureId:${JSON.stringify(captureId)},seq:0,pcm:new ArrayBuffer(3200)}).then(r=>{if(!r.ok)throw Error(r.error.code)})`);
+      await eventually(() => loop.frames > counts.frames && loop.clients.size === 1, "live single-take PCM before kill");
     } else if (point === "format") {
       loop.holdFormatter = true;
-      await ctx.type(marks.interrupted);
-      await ctx.click(".answer-panel button", "Normalize");
+      // Keep this canary out of the editor's independent draft autosave.
+      const text = marks.interrupted;
+      const { draftId, reviewId } = await ctx.value("answer:review", { ...A, draftId: null, text });
+      pending = ctx.invoke("answer:normalize", { ...A, draftId, reviewId, text, requestId: "offline-interrupted" })
+        .then(() => false, error => { if (!/CDP disconnected/.test(error.message)) throw error; return true; });
       await eventually(() => loop.held.at(-1)?.active, "Formatter request held at loopback before kill");
       assert.equal(activeFormatTasks(ctx.dir(A)), 1);
     } else {
@@ -134,7 +143,7 @@ export async function recoveryChecks(ctx) {
     // A read-only reopen deliberately leaves the scheduler paused. Durable carries
     // the abandoned identity, not an executing task or replayable student text.
     const dangling = formatTasks(ctx.dir(A));
-    assert.equal(dangling.length, Number(point !== "capture"));
+    assert.equal(dangling.length, Number(point !== "capture" && point !== "warm"));
     assert.ok(dangling.every(task => task.status === "pending" && task.abandon === 1));
     const expectedNotice = point === "capture" || point === "format";
     const notices = (await ctx.audit()).notifications.filter(n => n.code === "E_VOICE_INTERRUPTED");
@@ -156,7 +165,7 @@ export async function recoveryChecks(ctx) {
     const audit = await ctx.audit();
     check(`${point}: zero automatic mic, STT, Formatter or Vision activity after both opens`,
       now.speech === atKill.speech && now.format === atKill.format && now.vision === atKill.vision &&
-      ["in:voice:start", "in:answer:normalize", "in:analysis:start", "media"].every(key => !audit.counts[key]),
+      ["in:voice:start", "in:voice:sessionOpen", "in:answer:normalize", "in:analysis:start", "media"].every(key => !audit.counts[key]),
       `trigger deltas STT=${atKill.speech - counts.speech} Formatter=${atKill.format - counts.format} Vision=${atKill.vision - counts.vision}; reopen deltas ${now.speech - atKill.speech}/${now.format - atKill.format}/${now.vision - atKill.vision}`);
     await ctx.openAnswer(A);
   }

@@ -1,7 +1,7 @@
 import { playSound } from "./sound-effects.js";
 import { feedback, gradeFeedback } from "./study-feedback.js";
 import { encodeBase64 } from "@shared/base64.js";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import type { PracticeAsset, PracticeCard, PracticeDetail, PracticePreview } from "@shared/practice.js";
 import { isFullPageEvidence, practiceVisualEvidenceReady } from "@shared/practice.js";
 import type { PracticeRegion } from "@shared/practice.js";
@@ -213,6 +213,16 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
     if (mobile && window.matchMedia("(max-width: 767px)").matches) {
       const scroll = pageRef.current?.closest(".main-content");
       if (scroll) scroll.scrollTop = 0;
+    } else if (selected) {
+      // The list and review share a scroller. A card far down the list can
+      // otherwise open its question entirely above the viewport.
+      const review = pageRef.current?.querySelector(".practice-review");
+      const scroll = review?.closest(".main-content");
+      if (review && scroll) {
+        const top = review.getBoundingClientRect().top;
+        const bounds = scroll.getBoundingClientRect();
+        if (top < bounds.top || top >= bounds.bottom) review.scrollIntoView({ block: "start" });
+      }
     }
   }, [mobile, selected]);
   const [detail, setDetail] = useState<PracticeDetail | null>(null);
@@ -340,9 +350,12 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
       } finally { setGrading(false); }
     });
   };
-  const groups = practiceSubjects(cards, subjects);
-  const visible = filterPractice(cards, key, query, filter);
-  const index = visible.findIndex(card => card.id === selected);
+  // Draft edits and live speech updates leave the card list unchanged.
+  const groups = useMemo(() => practiceSubjects(cards, subjects), [cards, subjects]);
+  const visible = useMemo(() => filterPractice(cards, key, query, filter), [cards, key, query, filter]);
+  const index = useMemo(() => visible.findIndex(card => card.id === selected), [visible, selected]);
+  const previews = useMemo(() => visible.map(card =>
+    card.unit.questionText.replace(/<figure[^>]*\/>/g, "").slice(0, 120)), [visible]);
   useEffect(() => {
     if (mobile || !detail || detail.id !== selected || controlsBusy || remove) return;
     const keydown = (event: KeyboardEvent) => {
@@ -402,9 +415,9 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
         </select></label>
         <label>{t.search}<input value={query} disabled={controlsBusy} onChange={event => setQuery(event.target.value)} /></label>
         <div className="practice-actions" aria-label={t.filter}>{(["all", "wrong", "unpractised"] as const).map(value => <button type="button" key={value} disabled={controlsBusy} className="secondary-button" aria-pressed={filter === value} onClick={() => changeFilter(value)}>{t.filters[value]}</button>)}</div>
-        {loading ? <p role="status">{t.loading}</p> : !visible.length ? <PracticeEmpty hasCards={cards.length > 0} query={query} filter={filter} busy={controlsBusy} reset={() => changeFilter("all")} /> : visible.map(card => <button type="button" className="card practice-card-choice" key={card.id} disabled={controlsBusy} aria-pressed={selected === card.id} onClick={() => navigate(card.id)}>
+        {loading ? <p role="status">{t.loading}</p> : !visible.length ? <PracticeEmpty hasCards={cards.length > 0} query={query} filter={filter} busy={controlsBusy} reset={() => changeFilter("all")} /> : visible.map((card, i) => <button type="button" className="card practice-card-choice" key={card.id} disabled={controlsBusy} aria-pressed={selected === card.id} onClick={() => navigate(card.id)}>
           <span className="card-title">{card.unit.printedUnitId ?? card.unit.unitId} · {card.source.sessionLabel}</span>
-          <span className="card-sub">{card.unit.questionText.replace(/<figure[^>]*\/>/g, "").slice(0, 120)}</span>
+          <span className="card-sub">{previews[i]}</span>
           <span className="practice-status" data-status={card.status}>{card.latest?.kind === "known" ? t.known : t.statuses[card.status]}</span>
         </button>)}
       </aside>

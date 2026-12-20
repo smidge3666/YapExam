@@ -113,7 +113,7 @@ Mobile Back dismisses open model pickers, the PDF action menu and dialogs before
 
 Saved questions are snapshots, not screenshots of the UI or links that require an existing session. They retain question text, rubric, marks, source context, required clean visual evidence (matched full pages for structured grading, legacy crops otherwise) and schema identity. Duplicate captures do not silently replace a card. Explicit update is revision-checked. Archived cards can outlive the subject; a missing applicable route or incompatible schema blocks provider work rather than inventing a configuration.
 
-Open original jumps to the saved question when it is still available. On desktop, use ← and → to move between cards, Space to show or hide the scheme, 1 for Try again and 2 for Known. These keys stay inactive in editors, selectors and dialogs. The counter tracks reviews and Known choices for the current visit. Finishing the Wrong or Unpractised queue offers a shortcut to All.
+Selecting a card in a long list brings the review back into view. Open original jumps to the saved question when it is still available. On desktop, use ← and → to move between cards, Space to show or hide the scheme, 1 for Try again and 2 for Known. These keys stay inactive in editors, selectors and dialogs. The counter tracks reviews and Known choices for the current visit. Finishing the Wrong or Unpractised queue offers a shortcut to All.
 
 Practice has independent drafts, attempts and assessments. Local review/reveal makes no model request; a Practice grade never overwrites the exam-session answer or grade. See [architecture](architecture.md) and [grading](grading.md).
 

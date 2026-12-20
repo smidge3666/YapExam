@@ -313,6 +313,7 @@ async function runUx(userData, launch, stop, check) {
     await checkHeatmap(90,1,"Re-enabled Automatic heatmap measures a narrow container");
     await setHeatmapWidth(719);
     await checkHeatmap(365,2,"Re-enabled Automatic heatmap measures a wide container");
+    await evaluate("document.querySelector('[data-today=true]').scrollIntoView({block:'center',inline:'nearest'})");
     const todayPoint = await evaluate("(() => { const r=document.querySelector('[data-today=true]').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()");
     await page.send("Input.dispatchMouseEvent",{type:"mouseMoved",...todayPoint});
     check("Hovering a heatmap date shows its local-day detail",await poll("document.querySelector('.heatmap-detail')?.textContent.endsWith(': 1 session')","heatmap hover detail"));
@@ -463,15 +464,17 @@ async function runToast(userData, launch, stop, check) {
     await openAnswer();
     // Exercise a genuine error notification from loopback, then use pointer input,
     // not HTMLElement.click(), for its close button and the underlying composer.
-    speech.emptyFinal = true;
+    speech.malformedFinal = true;
     await startHeld();
-    await sleep(130);
+    await eventually(() => speech.frameSizes.length > 0, "loopback received audio before release");
     await space("keyUp");
-    await poll(`[...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('No final speech was received'))`, 'empty speech notification');
+    await poll(`[...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('The speech service returned an incomplete or invalid result'))`, 'invalid speech notification');
     await poll(`!document.querySelector('.answer-editor textarea')?.readOnly`, 'failed capture released composer');
+    await evaluate(`Promise.allSettled(document.querySelector('.toasts').getAnimations({subtree:true})
+      .filter(animation => animation.effect.getTiming().iterations !== Infinity).map(animation => animation.finished)).then(() => true)`);
     const geometry = await evaluate(`(() => {
       const stack = document.querySelector('.toasts'), chrome = document.querySelector('.window-chrome');
-      const toast = [...stack.querySelectorAll('.toast')].find(el=>el.textContent.includes('No final speech was received'));
+      const toast = [...stack.querySelectorAll('.toast')].find(el=>el.textContent.includes('The speech service returned an incomplete or invalid result'));
       const button = toast.querySelector('button[aria-label="Dismiss notification"]');
       const b = button.getBoundingClientRect(), t = toast.getBoundingClientRect(), c = chrome.getBoundingClientRect();
       return { belowChrome: t.top >= c.bottom, passesGaps: getComputedStyle(stack).pointerEvents === 'none',
@@ -485,7 +488,7 @@ async function runToast(userData, launch, stop, check) {
     await clickPoint(composerPoint);
     check("composer remains clickable with speech failure notification visible", await evaluate(`document.activeElement === document.querySelector('.answer-editor textarea')`));
     await clickPoint(geometry.close);
-    await poll(`![...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('No final speech was received'))`, 'voice notification dismissed by pointer');
+    await poll(`![...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('The speech service returned an incomplete or invalid result'))`, 'voice notification dismissed by pointer');
     check("voice failure notification can be dismissed with pointer input", true, process.env.SPM_NATIVE_MOUSE === "1" ? "native X11" : "CDP");
   });
 }
