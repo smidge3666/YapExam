@@ -57,7 +57,7 @@ import { BitmapBroker, BitmapRejected, type BitmapAcceptance, type PageBitmap } 
 import { computeStaleness, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey, usesObjectiveSchemePrompt } from "./run-manifest.js";
 import { deriveAnalysis } from "./pairing.js";
 import { projectCommittedUnits } from "./structure-projection.js";
-import { availableChoices, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, correctnessOnly, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingCoverage, PairingReason, PairingResult, PairingStatus } from "@shared/pairing.js";
 import { sameSchema } from "./schema-context.js";
 import type { ParsedSchema } from "./schema-parser.js";
@@ -2894,18 +2894,28 @@ export class SessionAnalysisService {
     const recoveredIdle = Boolean(manifest?.runId) &&
       (stored === "running" || stored === "stopping") &&
       !session.runner.isRunning && session.admissions === 0;
-    const structureUnits = manifest?.extractionVersion === 4 && manifest.structure && !staleness.stale &&
-      (manifest.structure.state === "ready" || manifest.structure.state === "review")
+    const canProjectStructure = !staleness.stale && manifest?.extractionVersion === 4 &&
+      (manifest.structure?.state === "ready" || manifest.structure?.state === "review");
+    const structureUnits = canProjectStructure
       ? await this.readUnits(subjectId, sessionId, context) : [];
+    const reviewRegions = canProjectStructure && manifest?.structure
+      ? projectReviewRegions(manifest, structureUnits) : [];
+    const hasPendingUnitReview = structureUnits.some(unit =>
+      !!unit.structureReview || (!!unit.choice && !unit.choice.key) ||
+      unit.rubric?.completeness !== "complete" ||
+      (!correctnessOnly(unit) && (unit.marks?.status !== "resolved" || !Number.isSafeInteger(unit.marks.maximum))));
     const structure = manifest?.extractionVersion === 4 && manifest.structure ? {
       state: recoveredIdle && (manifest.structure.state === "extracting" || manifest.structure.state === "structuring")
-        ? "interrupted" as const : manifest.structure.state,
+        ? "interrupted" as const
+        : canProjectStructure && manifest.structure.state === "review" && !manifest.structure.code &&
+          failedPages.length === 0 && structureUnits.length > 0 && reviewRegions.length === 0 && !hasPendingUnitReview
+          ? "ready" as const
+          : manifest.structure.state,
       code: recoveredIdle ? "interrupted" : manifest.structure.code,
       canRetry: !staleness.stale && !session.runner.isRunning && manifest.structure.canRetry,
       paperType: manifest.paperType,
       unitCount: structureUnits.length,
-      reviewRegions: !staleness.stale && (manifest.structure.state === "ready" || manifest.structure.state === "review")
-        ? projectReviewRegions(manifest, structureUnits) : [],
+      reviewRegions,
     } : undefined;
     if (activityRevision !== session.runner.activityRevision || admissionRevision !== session.admissionRevision ||
         progress !== this.#progressSeq.get(progressKey)) return this.state(subjectId, sessionId, context, comparePrompt);

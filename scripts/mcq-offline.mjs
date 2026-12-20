@@ -237,7 +237,17 @@ try {
       assert.equal(await answer(shared),null);
       await navKey("s"); await optionsVisible(other);
       await navKey("w"); await optionsVisible(shared);
+      const setZoom = value => evaluate(`(() => {
+        const zoom = document.querySelector(".question-pane .pdf-toolbar select");
+        zoom.value = "${value}";
+        zoom.dispatchEvent(new Event("change",{bubbles:true}));
+        return zoom.value;
+      })()`);
+      assert.equal(await setZoom("focus"), "focus");
+      await navKey("s"); await optionsVisible(other);
+      await navKey("w"); await optionsVisible(shared);
       await navKey("s"); await navKey("w"); await optionsVisible(shared);
+      await setZoom("0.75");
       await poll("document.querySelector('.pdf-overlay-box[data-unit-id=\""+shared.unitId+"\"]')?.getAttribute('aria-pressed')==='true' || document.querySelector('.choice-row')?.innerText.includes('1M')","latest rapid navigation target");
       console.log("PASS desktop option-focused W/S including final-page and rapid navigation");
       assert.equal(await evaluate("document.querySelector('.question-pane .pdf-toolbar option[value=\"1\"]')?.textContent"),"Fill");

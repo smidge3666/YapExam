@@ -1565,8 +1565,13 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
               {!agents && parsed?.mode === "structured" && <>
                 <SchemaLanguageSetting key={file.id + ":" + parsed.language} value={parsed.language}
                   onChange={value => { try { setDraft(editSchemaLanguage(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
-                <SchemaMarksSettings parsed={parsed} onChange={changeMark} />
-                <SchemaVisionGradingSetting value={parsed.visionGrading === true} onChange={value => { try { setDraft(editSchemaVisionGrading(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
+                <SchemaMarksDefaults parsed={parsed} onChange={changeMark} />
+                <div className="schema-checkbox-settings">
+                  <SchemaRequireMaxMarksSetting value={parsed.requireMaximumMarks ?? false}
+                    onChange={value => changeMark("requireMaximumMarks", value)} />
+                  <SchemaVisionGradingSetting value={parsed.visionGrading === true}
+                    onChange={value => { try { setDraft(editSchemaVisionGrading(draft, value)); setStatus(null); } catch { setStatus(t.unsafeEdit); } }} />
+                </div>
               </>}
               <div className="schema-notebook-head"><h3>{agents ? "" : t.instructions}</h3><button type="button" className="secondary-button schema-pencil" aria-label={editing && !agents ? t.finishEdit : t.edit} aria-pressed={editing} onClick={() => setEditing(value => !value)}><span aria-hidden="true">✎</span> {editing ? t.finishEdit : t.edit}</button></div>
               <MarkdownNotebook key={file.id} value={agents ? draft : parsed!.body} onChange={value => setDraft(current => agents ? value : editSchemaBody(current, value))} disabled={!editing || busy || !!discard} />
@@ -1609,9 +1614,13 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
           {creatingDraft?.mode === "structured" && <>
             <SchemaLanguageSetting value={creatingDraft.language}
               onChange={value => setCreating({ ...creating, text: editSchemaLanguage(creating.text, value) })} />
-            <SchemaMarksSettings parsed={creatingDraft} onChange={changeMark} />
-            <SchemaVisionGradingSetting value={creatingDraft.visionGrading === true}
-              onChange={value => setCreating({ ...creating, text: editSchemaVisionGrading(creating.text, value) })} />
+            <SchemaMarksDefaults parsed={creatingDraft} onChange={changeMark} />
+            <div className="schema-checkbox-settings">
+              <SchemaRequireMaxMarksSetting value={creatingDraft.requireMaximumMarks ?? false}
+                onChange={value => changeMark("requireMaximumMarks", value)} />
+              <SchemaVisionGradingSetting value={creatingDraft.visionGrading === true}
+                onChange={value => setCreating({ ...creating, text: editSchemaVisionGrading(creating.text, value) })} />
+            </div>
           </>}
           <textarea value={creating.text} spellCheck={false} aria-label="New schema contents" onChange={event => setCreating({ ...creating, text: event.target.value })} />
           <div className="inline-row">
@@ -1630,17 +1639,12 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
   </div>;
 }
 
-function SchemaMarksSettings({ parsed, onChange }: {
+function SchemaMarksDefaults({ parsed, onChange }: {
   parsed: MarkPolicy;
   onChange: (key: keyof MarkPolicy, value: number | boolean | null) => void;
 }) {
   const ms = currentAppLanguage() === "ms";
   return <>
-    <label className="schema-settings">
-      <input type="checkbox" checked={parsed.requireMaximumMarks ?? false}
-        onChange={event => onChange("requireMaximumMarks", event.target.checked)} />
-      {ms ? "Wajibkan markah maksimum untuk semakan aneka pilihan" : "Require maximum marks for multiple-choice checks"}
-    </label>
     <div className="schema-marks-defaults">
       {(["defaultMarks", "defaultMcqMarks"] as const).map(key => <label key={key}>
         {key === "defaultMarks" ? ms ? "Markah lalai" : "Default marks" : ms ? "Markah lalai aneka pilihan" : "Multiple-choice default marks"}
@@ -1655,9 +1659,20 @@ function SchemaMarksSettings({ parsed, onChange }: {
   </>;
 }
 
+function SchemaRequireMaxMarksSetting({ value, onChange }: { value: boolean; onChange: (value: boolean) => void }) {
+  const ms = currentAppLanguage() === "ms";
+  return <label className="schema-settings">
+    <input type="checkbox" checked={value} onChange={event => onChange(event.target.checked)} />
+    <span>{ms ? "Wajibkan markah maksimum untuk semakan aneka pilihan" : "Require maximum marks for multiple-choice checks"}</span>
+  </label>;
+}
+
 function SchemaVisionGradingSetting({value, onChange}: {value: boolean; onChange: (value: boolean) => void}) {
   const t = SCHEMA_EDITOR_STRINGS[currentAppLanguage()];
-  return <label className="schema-settings"><input type="checkbox" data-testid="schema-vision-grading" checked={value} onChange={event => onChange(event.target.checked)} /> {t.forceVisionGrading}</label>;
+  return <label className="schema-settings">
+    <input type="checkbox" data-testid="schema-vision-grading" checked={value} onChange={event => onChange(event.target.checked)} />
+    <span>{t.forceVisionGrading}</span>
+  </label>;
 }
 
 function SchemaLanguageSetting({ value, onChange }: { value: string; onChange: (value: string) => void }) {

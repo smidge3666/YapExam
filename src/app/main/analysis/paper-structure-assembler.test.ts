@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Box, Observation, PaperSlot } from "@shared/analysis.js";
+import { bindPageObservation, parsePageObservation } from "./page-validation.js";
 import { keyEntries } from "./choice-evidence.js";
 import { verifyStructure } from "./paper-structure-validation.js";
 import { assembleStructure } from "./paper-structure-assembler.js";
@@ -291,5 +292,40 @@ describe("verified paper structure assembly", () => {
     expect(result.reviewRegions).toEqual([review]);
     expect(result.sourceToUnit[id(missing)]).toBeUndefined();
     expect(result.pairing).toBe("suspicious");
+  });
+});
+
+describe("multi-column v4 observations and v5 pairing", () => {
+  it.each([2, 3])("preserves physical order across %i columns despite reversed scheme and proposal", columns => {
+    const labels = ["Ω•", "◇/β", "Z – bis"].slice(0, columns);
+    const shared = source("question", 1, 0, "Shared context", {box:[.02,.01,.96,.09]});
+    const prompts = labels.map((printedLabel, i) => source("question", 1, i * 2 + 1, printedLabel, {
+      printedLabel, box:[(columns - i - 1) / columns + .02, .3, 1 / columns - .04, .6],
+    }));
+    const tails = prompts.map((_, i) => source("question", i + 1 === columns ? 2 : 1,
+      i + 1 === columns ? 0 : i * 2 + 2, "continued", {
+        box:[prompts[(i+1) % columns]!.observation.box[0], .12, 1 / columns - .04, .12],
+      }));
+    const schemes = labels.map((label, i) => source("scheme", 1, columns-i-1, "Key " + label, {printedLabel:label}));
+    const sources = [shared, ...prompts.flatMap((p,i) => [p,tails[i]!]), ...[...schemes].reverse()];
+    for (const pageKey of new Set(sources.map(s => s.pageKey))) {
+      const page = sources.filter(s => s.pageKey === pageKey);
+      const fragments = page.map(({observation:{fragmentId, ...physical}}) => physical);
+      const parsed = parsePageObservation(JSON.stringify({version:4, fragments, figures:[]}));
+      if (!parsed.ok) throw new Error(parsed.checkName);
+      const {slot, pageNumber} = page[0]!;
+      const stored = bindPageObservation(parsed.value, {runId:"run-a", slot, pageNumber, attempt:1});
+      page.forEach((s,i) => { s.observation = stored.fragments[i]!; s.partIndex = i; });
+    }
+    const snap = snapshot(sources);
+    const result = verifyStructure(snap, JSON.stringify(proposal(labels.map((label,i) => ({
+      label, question:[prompts[i]!.alias,tails[i]!.alias], stimulus:[shared.alias], scheme:[schemes[i]!.alias], marks:1,
+    })).reverse())));
+    expect(result.errors).toEqual([]);
+    const {units} = assembleStructure(snap, result.verified);
+    // The renderer uses the committed part index, independent of visual x/y.
+    expect(units.map(u => u.fragments[0]?.partIndex)).toEqual(prompts.map(p => p.partIndex));
+    expect(units.map(u => [u.printedUnitId, u.rubric?.schemeText, u.fragments.map(f => f.fragmentId)]))
+      .toEqual(labels.map((label,i) => [label, "Key " + label, [id(prompts[i]!), id(tails[i]!)]]));
   });
 });

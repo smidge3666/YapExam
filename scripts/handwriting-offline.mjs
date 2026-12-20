@@ -233,13 +233,13 @@ try {
       for (const [width,height] of [[800,600],[1024,540],[1440,900],[1920,1080]]) {
         await send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:false});
         await evaluate("new Promise(r=>setTimeout(r,300))");
-        for (const zoom of ["0.5","2"]) {
+        for (const zoom of ["0.5","focus","2"]) {
           await setZoom(zoom);
           await poll(`document.querySelector('${zoomSelector}').value === '${zoom}'`, "zoom applied");
           const ink = await inkPosition();
           assert.ok(ink.every((v,i)=>Math.abs(v-initialInk[i])<.002), JSON.stringify({width,height,zoom,initialInk,ink}));
         }
-        console.log("PASS SVG ink alignment at 50% and 200%", width, height);
+        console.log("PASS SVG ink alignment at 50%, Focus and 200%", width, height);
       }
       await send("Emulation.clearDeviceMetricsOverride");
       await setZoom(originalZoom);
