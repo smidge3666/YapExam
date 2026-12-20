@@ -58,15 +58,15 @@ async function verify(userData, { send, evaluate, listeners }) {
   listeners.add(message => {
     if (message.method === "Log.entryAdded" && message.params.entry.level === "error") consoleErrors.push(message.params.entry.text);
   });
-  const workerCount = async () => (await send("Target.getTargets")).targetInfos.filter((target) => target.type === "worker").length;
+  const workerIds = async () => (await send("Target.getTargets")).targetInfos
+    .filter(target => target.type === "worker")
+    .map(target => target.targetId);
 
   await send("Log.enable").catch(() => undefined);
   await eventually(() => evaluate("!!document.querySelector('.session-entry')"), "session list");
 
   // --- Gate 1: real worker, local assets, page render ---------------------
-  // Home can still be rendering cover thumbnails when the session list appears.
-  await eventually(async () => await workerCount() === 0, "idle PDF workers before opening paper");
-  const workersBefore = await workerCount();
+  const workersBefore = await workerIds();
   const openerResult = await evaluate(openSessionByName("Set 1"));
   const opened = await evaluate(`(async () => {
     const started = performance.now();
@@ -102,12 +102,14 @@ async function verify(userData, { send, evaluate, listeners }) {
       },
     };
   })()`);
-  const workersAfter = await workerCount();
+  const workersAfter = await workerIds();
 
   check("session entry is reachable in the shell", !openerResult?.error, openerResult?.error ?? "clicked");
   check("session click mounts the viewer", opened.canvas);
   check("page 1 renders real ink", opened.painted > 5, `${opened.width}x${opened.height}, first page ${opened.firstPageMs} ms, ${opened.pages} pages, diag ${JSON.stringify(opened.diag)}`);
-  check("PDF.js worker is a real worker target", workersBefore === 0 && workersAfter === 1, `${workersBefore} before, ${workersAfter} after`);
+  // Home cover previews can already have a PDF.js worker when a paper opens.
+  check("PDF.js worker is a real worker target", workersAfter.length === 1 && !workersBefore.includes(workersAfter[0]),
+    `${workersBefore.length} preview workers before, ${workersAfter.length} paper workers after`);
 
   const assets = await evaluate(`(async () => {
     const result = {};

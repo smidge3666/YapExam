@@ -59,7 +59,7 @@ The session manifest pins the paper type alongside the analysis inputs. The shar
 
 ## Study feedback
 
-The renderer [sound module](../src/app/renderer/ui/sound-effects.ts) owns a lazy Web Audio context separate from microphone capture. It synthesizes short filtered tones with gain ramps, limits each cue to once per 25 ms and drops stale resume requests. Settings stores enabled and volume together under `STORAGE_KEYS.soundEffects`. The native Android adapter supplies optional impact and notification feedback independently of the sound preference.
+The renderer [sound module](../src/app/renderer/ui/sound-effects.ts) owns a lazy Web Audio context separate from microphone capture. It decodes and caches bundled [WAV samples](../src/app/renderer/public/sound-credits.txt) on demand, limits each cue to once per 25 ms and drops stale playback after decoding or resuming. Settings stores enabled and volume together under `STORAGE_KEYS.soundEffects`. The native Android adapter supplies optional impact and notification feedback independently of the sound preference.
 
 Only accepted interactions, active streaming changes, same-run analysis completion events and successful writes trigger feedback. Grading compares the explicit action’s final rows with the starting snapshot, including the requested unit and revision for instant grading. Passive reads never produce a verdict or completion cue.
 

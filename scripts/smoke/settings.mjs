@@ -54,8 +54,12 @@ async function exercise(userData, launch, stop, check) {
     const defaults = [false, "100", false, false];
     // Seed a dismissed genuine loopback fault for deduplication.
     speech.malformedFinal = true;
-    await startHeld();
-    await sleep(130);
+    const startWithAudio = async () => {
+      const frames = speech.frameSizes.length;
+      await startHeld();
+      await eventually(() => speech.frameSizes.length > frames, "loopback received audio before release");
+    };
+    await startWithAudio();
     await space("keyUp");
     await poll(`[...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('The speech service returned an incomplete or invalid result'))`, 'invalid speech notification');
     await poll(`!document.querySelector('.answer-editor textarea')?.readOnly &&
@@ -73,8 +77,7 @@ async function exercise(userData, launch, stop, check) {
     })()`);
     const invalidSpeechFault = async () => {
       const before = await evaluate("window.__invalidSpeechNotifications");
-      await startHeld();
-      await sleep(130);
+      await startWithAudio();
       await space("keyUp");
       await poll(`window.__invalidSpeechNotifications > ${before} && !document.querySelector('.answer-editor textarea')?.readOnly && document.querySelector('.hold-to-talk')?.getAttribute('aria-pressed') === 'false' && window.__fakeAudioTracks.at(-1)?.readyState === 'ended'`, "invalid speech fault settled");
     };
@@ -84,7 +87,7 @@ async function exercise(userData, launch, stop, check) {
     await poll(invalidToast, "fresh invalid speech toast");
     await openAnswerSettings("Debug");
     check("Debug controls default to OFF/100/OFF/OFF", await isDebugState(defaults));
-    check("Settings places Debug after Plugins", await evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].map(b=>b.textContent.replace(/\\d+$/, '')).join(',') === 'General,Appearance,Models,Providers,Agents,Schemas,Plugins,Debug'`));
+    check("Settings places Plugins before Debug", await evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].map(b=>b.textContent.replace(/\\d+$/, '')).join(',') === 'General,Appearance,Models,Providers,Agents,Schemas,Plugins,Debug'`));
     await selectSettingsTab("General", '[data-testid=pdf-cache-usage]');
     check("General keeps its cache control but no Debug controls", await evaluate(`!document.querySelector('[data-testid=animation-speed], [data-testid=debug-marking-scheme], [data-testid=debug-reset]')`));
     await selectSettingsTab("Debug", '[data-testid=debug-marking-scheme]');
@@ -113,13 +116,12 @@ async function exercise(userData, launch, stop, check) {
     await evaluate(`document.querySelector('.answer-editor textarea').focus()`);
     await send("Input.insertText", { text: "unsent muted draft" });
     await poll(`document.querySelector('.answer-editor textarea')?.value === 'unsent muted draft'`, "unsent draft while muted");
-    await startHeld();
+    await startWithAudio();
     check("mute does not change the draft or prevent nonempty paper dictation",
       await evaluate(`!document.querySelector('.answer-discard') && document.querySelector('.answer-preview')?.textContent.includes('unsent muted draft')`));
     // A malformed Finalize is a genuine warm-session fault, not an empty
     // utterance (which intentionally succeeds without a notification).
     const beforeMutedDraftFault = await evaluate("window.__invalidSpeechNotifications");
-    await sleep(180);
     await space("keyUp");
     await poll(`window.__invalidSpeechNotifications > ${beforeMutedDraftFault} && window.__fakeAudioTracks.at(-1)?.readyState === 'ended' &&
       document.querySelector('.answer-editor textarea')?.value === 'unsent muted draft'`, "muted fault retains draft and releases track");

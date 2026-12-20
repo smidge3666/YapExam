@@ -33,7 +33,7 @@ In the question actions menu, open **View / fix answer scheme**. Use **Set answe
 
 ## Interface
 
-**Settings → General → Sound effects** controls locally generated sounds for navigation, choices, dictation, saved answers, grades, Practice review and completed work. Sound starts enabled at 45%. Turn it off or set volume to zero for silence, including **Test sound**. At low nonzero volumes the preview uses a 25% minimum. The app skips sounds while hidden. Opening a paper or revisiting a grade stays quiet. Android also provides native tactile feedback independently of sound. The backup folder includes the sound preference.
+**Settings → General → Sound effects** controls bundled sound effects for navigation, choices, dictation, saved answers, grades, Practice review and completed work. Question steps and choices make a mechanical click. Correct answers and Known reviews ring a bell once. Sound starts enabled at 45%. Turn it off or set volume to zero for silence, including **Test sound**. At low nonzero volumes the preview uses a 25% minimum. The app skips sounds while hidden. Opening a paper or revisiting a grade stays quiet. Android also provides native tactile feedback independently of sound. The backup folder includes the sound preference.
 
 Controls respond to presses, and dialogs, menus, feedback and notifications ease into view. A newly selected question glows briefly. Saving a draft or receiving a grade leaves the selection quiet, while new marks pop in separately. Mobile orb arrows brighten as a swipe approaches its threshold. Diagonal drags highlight the approaching letter, and an eligible left drag tints the microphone red before reset arms. These cues follow the animation speed setting and respect reduced motion.
 
@@ -113,7 +113,7 @@ Mobile Back dismisses open model pickers, the PDF action menu and dialogs before
 
 Saved questions are snapshots, not screenshots of the UI or links that require an existing session. They retain question text, rubric, marks, source context, required clean visual evidence (matched full pages for structured grading, legacy crops otherwise) and schema identity. Duplicate captures do not silently replace a card. Explicit update is revision-checked. Archived cards can outlive the subject; a missing applicable route or incompatible schema blocks provider work rather than inventing a configuration.
 
-Open original jumps to the saved question when it is still available. On desktop, use ← and → to move between cards, Space to show or hide the scheme, 1 for Try again and 2 for Known. These keys stay inactive in editors, selectors and dialogs. The counter tracks reviews and Known choices for the current visit. Finishing the Wrong or Unpractised queue offers a shortcut to All.
+Selecting a card in a long list brings the review back into view. Open original jumps to the saved question when it is still available. On desktop, use ← and → to move between cards, Space to show or hide the scheme, 1 for Try again and 2 for Known. These keys stay inactive in editors, selectors and dialogs. The counter tracks reviews and Known choices for the current visit. Finishing the Wrong or Unpractised queue offers a shortcut to All.
 
 Practice has independent drafts, attempts and assessments. Local review/reveal makes no model request; a Practice grade never overwrites the exam-session answer or grade. See [architecture](architecture.md) and [grading](grading.md).
 

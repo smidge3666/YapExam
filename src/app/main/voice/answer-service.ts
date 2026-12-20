@@ -87,6 +87,7 @@ type UtteranceBinding = { addr: V.AnswerAddress; unit: GradableUnit; fresh: bool
 type WarmSession = {
   addr: V.VoiceSessionAddress; peer: VoicePeer; seq: number; bindings: Map<string, UtteranceBinding>;
   work: Set<Promise<unknown>>;
+  microphoneOpened: boolean;
   active?: string; stream?: WarmDeepgramStream; ready: boolean; closing: boolean; release: () => void;
   removeDeparture?: () => void; opened?: Promise<V.VoiceSessionOpen>; done?: Promise<void>;
   closeFault?: VoiceFault;
@@ -590,11 +591,11 @@ export class AnswerService {
     if (this.#warmSession || this.#capture || this.deps.visionBusy()) throw busy();
     const s: WarmSession = {
       addr: { subjectId: req.subjectId, sessionId: req.sessionId, runId: req.runId, sessionVoiceId: req.sessionVoiceId ?? randomUUID() },
-      peer, seq: 0, bindings: new Map(), work: new Set(), ready: false, closing: false,
+      peer, microphoneOpened: false, seq: 0, bindings: new Map(), work: new Set(), ready: false, closing: false,
       release: () => {},
     };
     s.release = this.host.acquireCapture(peer, () =>
-      this.#warmSession === s && s.ready && !s.closing && !this.#closing && !this.#invalidating);
+      this.#warmSession === s && s.ready && !s.microphoneOpened && !s.closing && !this.#closing && !this.#invalidating);
     this.#warmSession = s;
     s.removeDeparture = peer.onDeparture?.(() => { void this.#closeWarm(s, "leave").catch(() => {}); });
     this.#sessionState(s, "connecting");
@@ -702,6 +703,9 @@ export class AnswerService {
   async holdStart(peer: VoicePeer, req: V.VoiceHoldStart): Promise<void> {
     const s = this.#ownedSession(peer, req);
     this.#checkWarm(s);
+    // The renderer starts its one microphone graph before the first hold.
+    // Subsequent holds reuse that graph without requesting another stream.
+    s.microphoneOpened = true;
     const binding = await this.#binding(s, req.unitId, req.fresh);
     if (!s.stream || s.active || s.bindings.has(req.utteranceId) || this.#mutationUnits.has(answerKey(binding.addr))) throw busy();
     s.bindings.set(req.utteranceId, binding);

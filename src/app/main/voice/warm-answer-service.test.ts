@@ -25,6 +25,25 @@ async function take(service: AnswerService, peer: VoicePeer, session: VoiceSessi
     .toEqual({ state: "committed", utteranceId: id });
 }
 
+it("allows microphone setup only before the first hold on a warm session", async () => {
+  let eligible!: () => boolean;
+  const f = await voiceFixture({ host: {
+    acquireCapture: (_, check) => { eligible = check; return () => {}; },
+  } });
+  try {
+    await f.seed();
+    const peer = f.peer(), service = f.service.voice(IDS.subjectId, IDS.sessionId);
+    const session = await warm(service, peer);
+    expect(eligible()).toBe(true);
+    for (const utteranceId of ["first", "second"]) {
+      await service.holdStart(peer, { ...session, unitId: IDS.unitId, utteranceId });
+      expect(eligible()).toBe(false);
+      await service.holdCut(peer, { ...session, utteranceId, lastSeq: null, mode: "commit", reason: "release" });
+      expect(eligible()).toBe(false);
+    }
+  } finally { await f.service.closeAll(); }
+});
+
 it("checkpoints and auto-saves the outgoing unit while the same socket records the next unit, then appends and starts fresh", async () => {
   const f = await voiceFixture();
   const { harness } = await f.seed();

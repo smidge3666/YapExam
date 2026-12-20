@@ -128,9 +128,7 @@ async function runRecentVoice(userData, launch, stop, check) {
     const saved=await eventually(async()=>{const r=await invoke("answer:get",address);return r.answer?.answered?r.answer:null;},"saved answer");
     check("Schema-independent spoken answer saved unassessed without override",saved.finalText==="offline spoken sample" && saved.rawTranscript==="offline spoken sample" && saved.language.status==="unassessed" && !saved.language.proceeded);
     check("Normalize remains disabled without applicable configuration",await evaluate("document.querySelector('.answer-normalize').disabled"));
-    await evaluate("[...document.querySelectorAll('.page-bar button')].find(b=>b.textContent.trim()==='Close').click()");
-    await poll("!document.querySelector('.pdf-viewer')", "paper closed and warm capture released");
-    check("Audio permission revoked after closing the paper",await evaluate("navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false},e=>e.name==='NotAllowedError')"));
+    check("Audio permission revoked after capture",await evaluate("navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return false},e=>e.name==='NotAllowedError')"));
   } finally {
     try { page?.close(); } finally { await speech.close(); }
   }
@@ -315,7 +313,7 @@ async function runUx(userData, launch, stop, check) {
     await checkHeatmap(90,1,"Re-enabled Automatic heatmap measures a narrow container");
     await setHeatmapWidth(719);
     await checkHeatmap(365,2,"Re-enabled Automatic heatmap measures a wide container");
-    await evaluate("document.querySelector('[data-today=true]').scrollIntoView({block:'center', inline:'nearest',behavior:'instant'})");
+    await evaluate("document.querySelector('[data-today=true]').scrollIntoView({block:'center',inline:'nearest'})");
     const todayPoint = await evaluate("(() => { const r=document.querySelector('[data-today=true]').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()");
     await page.send("Input.dispatchMouseEvent",{type:"mouseMoved",...todayPoint});
     check("Hovering a heatmap date shows its local-day detail",await poll("document.querySelector('.heatmap-detail')?.textContent.endsWith(': 1 session')","heatmap hover detail"));
@@ -466,13 +464,14 @@ async function runToast(userData, launch, stop, check) {
     await openAnswer();
     // Exercise a genuine error notification from loopback, then use pointer input,
     // not HTMLElement.click(), for its close button and the underlying composer.
-    // A silent warm cut preserves the draft. A protocol fault produces a visible notification.
     speech.malformedFinal = true;
     await startHeld();
-    await eventually(() => speech.frameSizes.length > 0, "loopback audio frame");
+    await eventually(() => speech.frameSizes.length > 0, "loopback received audio before release");
     await space("keyUp");
     await poll(`[...document.querySelectorAll('.toast')].some(el=>el.textContent.includes('The speech service returned an incomplete or invalid result'))`, 'invalid speech notification');
     await poll(`!document.querySelector('.answer-editor textarea')?.readOnly`, 'failed capture released composer');
+    await evaluate(`Promise.allSettled(document.querySelector('.toasts').getAnimations({subtree:true})
+      .filter(animation => animation.effect.getTiming().iterations !== Infinity).map(animation => animation.finished)).then(() => true)`);
     const geometry = await evaluate(`(() => {
       const stack = document.querySelector('.toasts'), chrome = document.querySelector('.window-chrome');
       const toast = [...stack.querySelectorAll('.toast')].find(el=>el.textContent.includes('The speech service returned an incomplete or invalid result'));

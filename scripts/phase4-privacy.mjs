@@ -33,7 +33,8 @@ function auditPayload(direction, channel, payload, marks) {
       (channel === "answer:send" && path === "finalText")) || direction !== "in" && (
       channel === "answer:get" && /^(value\.answer\.(finalText|rawTranscript|normalizedText|segments\.\d+\.text))$/.test(path) ||
       (["answer:draftGet", "answer:draftSave"].includes(channel) && path === "value.text") ||
-      channel === "answer:normalize" && path === "value.normalizedText" || channel === "voice:transcript" && path === "text");
+      channel === "answer:normalize" && path === "value.normalizedText" || ["voice:transcript", "voice:utteranceTranscript"].includes(channel) && path === "text" ||
+      channel === "voice:pipeline" && path === "finalText" && payload.state === "saved");
     if (!allowedText) found.push(...hits(value, marks, answerNames));
   };
   walk(payload, "");
@@ -168,7 +169,7 @@ export async function privacyIpcChecks(ctx) {
   const probes = audits.map(a => a.counts);
   check("IPC canary audit catches controls and permits only designated input and authorized answer fields",
     privacyControl(marks) && audits.every(a => !a.violations.length) &&
-    ["in:deepgram:setCredential", "out:answer:get", "in:voice:chunk", "push:voice:transcript", "push:notify:push"]
+    ["in:deepgram:setCredential", "out:answer:get", "in:voice:chunk", "push:voice:utteranceTranscript", "push:voice:pipeline", "push:notify:push"]
       .every(key => probes.some(a => a[key] > 0)),
     `${probes.reduce((count, a) => count + Object.values(a).reduce((x, y) => x + y, 0), 0)} IPC/permission observations, ${audits.flatMap(a => a.violations).length} leaks`);
 }

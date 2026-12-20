@@ -17,7 +17,7 @@ export async function withLoopback(marks, run) {
     closes: 0, auth: 0, finish: 0, sawAudio: false, held: [], served: [], upgrades: [], sizes: new Set() };
   loop.counts = () => Object.fromEntries(["frames", "speech", "format", "vision", "other"].map(key => [key, loop[key]]));
   const failure = res => `${res} ${marks.sourcePath} ${marks.credential} ${marks.providerKey}`;
-  const finalSpeech = text => JSON.stringify({ type: "Results", start: 0, is_final: true,
+  const finalSpeech = (text, finalized = false) => JSON.stringify({ type: "Results", start: 0, is_final: true, from_finalize: finalized,
     channel: { alternatives: [{ transcript: text, words: [{ word: "sample", start: 0, end: 0.2, ...(loop.tagged ? { language: "en" } : {}) }] }] } });
   const ws = new WebSocketServer({ noServer: true });
   loop.clients = ws.clients;
@@ -45,6 +45,11 @@ export async function withLoopback(marks, run) {
         if (binary) {
           loop.frames++; loop.sizes.add(data.length);
           loop.sawAudio ||= data.includes(marks.audio);
+          return;
+        }
+        if (data.toString() === '{"type":"KeepAlive"}') return;
+        if (data.toString() === '{"type":"Finalize"}') {
+          client.send(finalSpeech(marks.spoken, true));
           return;
         }
         if (data.toString() !== '{"type":"CloseStream"}') { loop.other++; return; }
@@ -204,17 +209,13 @@ export async function faultAndVoiceChecks(ctx) {
   const n = loop.frames;
   await eventually(() => loop.frames >= n + 2, "real worklet sent PCM");
   await ctx.endHold();
-  await ctx.poll(`document.querySelector('.answer-warning.neutral') && !document.querySelector('.answer-editor textarea').readOnly`, "untagged speech review");
-  await ctx.click(".answer-panel button", "Normalize");
-  await ctx.poll(`document.querySelector('.answer-editor textarea').value === ${JSON.stringify(marks.normalized)}`, "successful loopback Formatter text");
-  await ctx.click(".answer-panel button", "Send");
   await ctx.waitSaved(marks.normalized);
   const spoken = readCell(ctx.dir(A)).current;
-  check("fake mic → PCM → untagged speech → Normalize → Send saves exact provenance", spoken.revision === 3 &&
+  check("fake mic → PCM → untagged speech → automatic formatting and submission saves exact provenance", spoken.revision === 3 &&
     spoken.rawTranscript === marks.spoken && spoken.normalizedText === marks.normalized && spoken.finalText === marks.normalized &&
     spoken.language.status === "unassessed" && spoken.language.language === "en" && spoken.language.taggedWords === 0 && spoken.language.basis === "spoken_final" &&
-    loop.sizes.has(3200) && loop.auth === loop.speech && loop.formatAuth === loop.format && loop.clients.size === 0);
-  check("fake input tracks end on release", await ctx.tracksEnded());
+    loop.sizes.has(3200) && loop.auth === loop.speech && loop.formatAuth === loop.format && loop.clients.size === 1);
+  check("paper microphone stays warm between holds", !await ctx.tracksEnded());
 
   // 4c.5: bind F2 while keeping Debug OFF, persist a typed-only answer with no STT access.
   await ctx.evaluate(`document.querySelector('button[title="Settings"]').click()`);
@@ -224,12 +225,13 @@ export async function faultAndVoiceChecks(ctx) {
   check("Debug checkbox defaults OFF", await ctx.evaluate(`!document.querySelector('[data-testid=debug-marking-scheme]').checked`));
   await ctx.evaluate(`[...document.querySelectorAll('.settings-nav [role=tab]')].find(b => b.textContent === 'General').click()`);
   await ctx.poll(`document.querySelector('.answer-preferences')`, "general preferences");
-  await ctx.evaluate(`(() => { const button = document.querySelector('.answer-preferences button'); button.focus(); button.click(); })()`);
+  await ctx.evaluate(`(() => { const button = [...document.querySelectorAll('.answer-preferences button')].find(b => b.textContent.trim() === 'Change shortcut'); button.focus(); button.click(); })()`);
   await ctx.key("keyDown", "F2", 113); await ctx.key("keyUp", "F2", 113);
   await ctx.poll(`document.querySelector('.answer-preferences').textContent.includes('Current shortcut: F2')`, "binding set");
   await ctx.evaluate(`document.querySelector('button[title="Close settings"]').click()`);
   await ctx.poll(`!document.querySelector('.settings-window')`, "settings modal closed");
   await ctx.openAnswer(B);
+  await eventually(async () => !loop.clients.size && await ctx.tracksEnded(), "warm tracks released on departure");
   const noVoice = loop.speech;
   await ctx.value("deepgram:deleteCredential");
   await ctx.type(marks.typed);
@@ -252,15 +254,16 @@ export async function teardownChecks(ctx) {
     await ctx.openAnswer(A);
     // Both workers have actually rendered (not just allocated placeholders).
     const oldWorkers = await ctx.dualScroll();
+    let pendingFormat;
     if (action === "Close") {
       await ctx.startHold("F2");
       assert.equal(await ctx.evaluate(`window.phase4Tracks.at(-1)?.readyState`), "live");
     } else {
       loop.holdFormatter = true;
       if (action === "Delete session") await ctx.armLate();
-      await ctx.type(marks.late);
+      const input = await review(ctx, A, marks.late);
       const before = loop.held.length;
-      await ctx.click(".answer-panel button", "Normalize");
+      pendingFormat = ctx.invoke("answer:normalize", { ...input, requestId: "late-" + action.split(" ")[0] });
       await eventually(() => loop.held.length === before + 1 && loop.held.at(-1).active, `admitted Formatter before ${action}`);
       assert.equal(activeFormatTasks(ctx.dir(A)), 1);
       if (action === "Delete session") {
@@ -282,6 +285,7 @@ export async function teardownChecks(ctx) {
       if (action === "Switch") old.finish(marks.late); // provider attempts to complete after the real transport abort
       else await ctx.waitLate(true); // already buffered bytes reach the adapter only AFTER Delete abort
       loop.holdFormatter = false;
+      assert.equal((await pendingFormat).ok, false, "departure rejects the interrupted normalization");
     }
     if (action === "Delete session") {
       await ctx.waitDelete();
@@ -308,7 +312,7 @@ export async function teardownChecks(ctx) {
     if (action === "Switch") {
       await ctx.openAnswer(A);
       await ctx.startHold("F2");
-      const currentPushes = (await ctx.audit()).counts["push:voice:transcript"] ?? 0;
+      const currentPushes = (await ctx.audit()).counts["push:voice:utteranceTranscript"] ?? 0;
       const switched = ctx.open(names.typed);
       // Depending on the close handshake, a final may be sent just before cancellation
       // or be refused by the already closed peer. Neither may apply across the switch.
@@ -318,7 +322,7 @@ export async function teardownChecks(ctx) {
       await ctx.openAnswer(B);
       await eventually(() => loop.clients.size === 0, "switched STT socket closed");
       check("Switch during a live fake capture cannot apply late STT to the next session", sent && await ctx.tracksEnded() &&
-        ((await ctx.audit()).counts["push:voice:transcript"] ?? 0) <= currentPushes + 1 &&
+        ((await ctx.audit()).counts["push:voice:utteranceTranscript"] ?? 0) <= currentPushes + 1 &&
         await ctx.evaluate(`document.querySelector('.answer-editor textarea').value === '' && !document.body.textContent.includes(${JSON.stringify(marks.late)})`) &&
         JSON.stringify(readCell(ctx.dir(B))) === JSON.stringify(bCell));
     }

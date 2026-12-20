@@ -80,7 +80,17 @@ await withTestElectron("yapexam-orb-", async (profile, launch) => {
     const state = name => poll(`document.querySelector('.audio-orb-button').dataset.state === '${name}'`, name);
     const tension = name => evaluate("document.querySelector('.floating-audio-orb').style.getPropertyValue('--orb-" + name + "')");
     const begin = async () => {
-      const point = await center();
+      // A warm socket can outlive a pending draft write or a moving composer.
+      const point = await eventually(() => evaluate(`(async () => {
+        const button = document.querySelector('.audio-orb-button:enabled');
+        if (!button || document.querySelector('.answer-editor textarea')?.readOnly !== false) return null;
+        const before = button.getBoundingClientRect();
+        await new Promise(requestAnimationFrame);
+        const rect = button.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        return before.top === rect.top && before.left === rect.left &&
+          button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+      })()`), "stationary orb and writable composer");
       const before = speech.frameSizes.length;
       await touch("touchStart", point);
       await state("recording");
@@ -167,6 +177,23 @@ await withTestElectron("yapexam-orb-", async (profile, launch) => {
         await eventually(async () => (await draft(first)).text === "First answer", "undo draft");
       }
     }
+    // Clear the first draft, then switch into it from the unreset second question.
+    const reset = await begin();
+    await touch("touchMove", { x: reset.x - 118, y: reset.y });
+    await poll("document.querySelector('.floating-audio-orb').dataset.armed === 'true'", "reset armed");
+    await touch("touchEnd");
+    await state("warm");
+    await poll("!!document.querySelector('.audio-orb-undo button')", "first answer reset");
+    await evaluate("document.querySelectorAll('.pdf-overlay-box')[1].click()");
+    await selected(second.unitId);
+    const start = await begin();
+    await touch("touchMove", { ...start, y: start.y + 60 });
+    await selected(first.unitId);
+    await touch("touchEnd");
+    await state("warm");
+    const switches = (await readFile(cuts, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(switches, [[second.unitId, false], [first.unitId, false], [first.unitId, true]]);
+    console.log("PASS only the reset destination starts fresh after an orb switch");
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     await sleep(400);
     const last = await begin();
@@ -195,23 +222,6 @@ await withTestElectron("yapexam-orb-", async (profile, launch) => {
     await evaluate("window.dispatchEvent(new Event('blur'))");
     await state("warm");
     console.log("PASS focused orb toggles dictation with Enter and Space and stops on blur");
-    // Clear the first draft, then switch into it from the unreset second question.
-    const reset = await begin();
-    await touch("touchMove", { x: reset.x - 118, y: reset.y });
-    await poll("document.querySelector('.floating-audio-orb').dataset.armed === 'true'", "reset armed");
-    await touch("touchEnd");
-    await state("warm");
-    await poll("!!document.querySelector('.audio-orb-undo button')", "first answer reset");
-    await evaluate("document.querySelectorAll('.pdf-overlay-box')[1].click()");
-    await selected(second.unitId);
-    const start = await begin();
-    await touch("touchMove", { ...start, y: start.y + 60 });
-    await selected(first.unitId);
-    await touch("touchEnd");
-    await state("warm");
-    const switches = (await readFile(cuts, "utf8")).trim().split("\n").map(line => JSON.parse(line));
-    assert.deepEqual(switches, [[second.unitId, false], [first.unitId, false], [first.unitId, true]]);
-    console.log("PASS only the reset destination starts fresh after an orb switch");
     assert.equal(speech.takes, 1);
     assert.equal(await evaluate("window.__fakeAudioTracks.length"), 1);
     assert.deepEqual(errors, []);
