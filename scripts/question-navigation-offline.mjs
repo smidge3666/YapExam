@@ -29,7 +29,7 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
   } });
   await writeFile(join(profile, "subjects", address.subjectId, "subject.json"), JSON.stringify({
     version: 1, id: address.subjectId, name: "Navigation subject", createdAt: new Date().toISOString(), sessionCount: 2,
-    settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
+    settings: { schemaId: "general", roleOverrides: {}, customModels: [] },
   }));
   const port = await freePort();
   const entry = await loopbackMainEntry(profile);

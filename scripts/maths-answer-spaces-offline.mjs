@@ -82,7 +82,9 @@ try {
     const fingerprint=pdf=>({sha256:createHash("sha256").update(pdf).digest("hex"),bytes:pdf.length});
     await writeFile(join(dir,"question.pdf"),question);await writeFile(join(dir,"scheme.pdf"),scheme);
     await writeFile(join(dir,"session.json"),JSON.stringify({version:1,id:address.sessionId,subjectId:address.subjectId,name,createdAt:new Date().toISOString(),questionPdf:{fileName:"question.pdf",...fingerprint(question)},schemePdf:{fileName:"scheme.pdf",...fingerprint(scheme)},pairing:"unknown",pairingNote:null,pageRanges:{question:"1-2",scheme:"1"}}));
-    await writeFile(join(profile,"subjects",address.subjectId,"subject.json"),JSON.stringify({version:1,id:address.subjectId,name:"Maths fixture",createdAt:new Date().toISOString(),sessionCount:1,settings:{schemaId:"spm-maths-en",roleOverrides:{},customModels:[]}}));
+    await mkdir(join(profile,"schemas"),{recursive:true});
+    await writeFile(join(profile,"schemas","maths-vision.md"),"---\nlanguage: en\nvisionGrading: true\n---\n\n# Maths fixture\n");
+    await writeFile(join(profile,"subjects",address.subjectId,"subject.json"),JSON.stringify({version:1,id:address.subjectId,name:"Maths fixture",createdAt:new Date().toISOString(),sessionCount:1,settings:{schemaId:"maths-vision",roleOverrides:{},customModels:[]}}));
     const port=await freePort(), entry=await loopbackMainEntry(profile);
     const page=await connectTestPage(port,launch(port,"ignore",entry,["--password-store=basic"]));
     try {

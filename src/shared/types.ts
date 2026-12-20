@@ -433,7 +433,7 @@ export interface CreateSessionInput {
 // ---------------------------------------------------------------------------
 
 export interface SchemaRef {
-  /** File stem, e.g. `spm-science`. Validated as a file stem; stable key for `SubjectSettings.schemaId`. */
+  /** File stem, e.g. `general`. Validated as a file stem; stable key for `SubjectSettings.schemaId`. */
   readonly id: string;
   readonly fileName: string;
   /** Canonical answer language, or null when the selected file is invalid. */

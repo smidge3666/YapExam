@@ -86,7 +86,7 @@ try {
       questionPdf:{...fingerprint,fileName:"question.pdf"},schemePdf:{...fingerprint,fileName:"scheme.pdf"},
       pairing:"unknown",pairingNote:null,pageRanges:{question:"2-6",scheme:"2-3"}}));
     await writeFile(join(userData,"subjects",subjectId,"subject.json"),JSON.stringify({version:1,id:subjectId,name:"Retry test",createdAt:new Date().toISOString(),sessionCount:1,
-      settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]}}));
+      settings:{schemaId:"general",roleOverrides:{},customModels:[]}}));
     const entry=join(dirname(userData),"retry-offline.mjs");
     await writeFile(entry,`const nativeFetch=globalThis.fetch;globalThis.fetch=(input,init)=>{if(new URL(typeof input==="string"||input instanceof URL?input:input.url).hostname!=="127.0.0.1")throw Error("Offline retry test allows loopback only");return nativeFetch(input,init);};await import(${JSON.stringify(pathToFileURL(resolve("out/main/index.mjs")).href)});`);
     const port=await freePort(), page=await connectTestPage(port,launch(port,"ignore",entry,["--password-store=basic"]));

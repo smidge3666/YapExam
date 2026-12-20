@@ -166,7 +166,7 @@ describe("headless mobile boot", () => {
       expect(await window.harness!["subject:list"](undefined)).toMatchObject({ ok: true, value: [{ name: "Chemistry" }] });
       const schemas = await window.harness!["schema:list"](undefined);
       expect(schemas).toMatchObject({ ok: true, value: expect.arrayContaining([
-        expect.objectContaining({ id: "spm-science-en", source: "bundled" }),
+        expect.objectContaining({ id: "general", source: "bundled" }),
       ]) });
       const localSchema = "mobile-schema-delete";
       const subject = await window.harness!["subject:list"](undefined);
@@ -176,7 +176,7 @@ describe("headless mobile boot", () => {
       expect(await window.harness!["subject:updateSettings"]({subjectId: existing.id, settings: {...existing.settings, schemaId: localSchema}})).toMatchObject({ok: true});
       expect(await window.harness!["schema:delete"]({id: localSchema})).toMatchObject({ok: false, error: {code: "E_INVALID"}});
       expect(await window.harness!["schema:read"]({id: localSchema})).toMatchObject({ok: true});
-      expect(await window.harness!["subject:updateSettings"]({subjectId: existing.id, settings: {...existing.settings, schemaId: "spm-science-en"}})).toMatchObject({ok: true});
+      expect(await window.harness!["subject:updateSettings"]({subjectId: existing.id, settings: {...existing.settings, schemaId: "general"}})).toMatchObject({ok: true});
       expect(await window.harness!["schema:delete"]({id: localSchema})).toMatchObject({ok: true});
       expect(await window.harness!["practice:list"](undefined)).toEqual({ ok: true, value: [] });
       expect(await window.harness!["window:minimize"](undefined)).toEqual({ ok: true, value: undefined });
@@ -209,7 +209,7 @@ describe("headless mobile boot", () => {
     const reopened = await bootstrapMobileApp({ native, fs, indexedDB, openPracticeDb, appVersion: "headless-test" });
     try {
       expect(window.harness).toBe(reopened.harness);
-      expect(await reopened.harness["subject:list"](undefined)).toMatchObject({ ok: true, value: [{ name: "Chemistry", settings: {schemaId: "spm-science-en"} }] });
+      expect(await reopened.harness["subject:list"](undefined)).toMatchObject({ ok: true, value: [{ name: "Chemistry", settings: {schemaId: "general"} }] });
       expect(await reopened.harness["schema:read"]({id: "mobile-schema-delete"})).toMatchObject({ok: false, error: {code: "E_NOT_FOUND"}});
       expect(await readFile(marker, "utf8")).toBe("3\n");
     } finally { await reopened.dispose(); }

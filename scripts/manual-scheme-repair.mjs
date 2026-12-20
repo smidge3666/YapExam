@@ -89,7 +89,7 @@ async function seed(profile, paperRun = run, paperName = name) {
   } });
   await writeFile(join(profile, "subjects", run.subjectId, "subject.json"), JSON.stringify({
     version: 1, id: run.subjectId, name: "Offline repair", createdAt: new Date().toISOString(), sessionCount: 1,
-    settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
+    settings: { schemaId: "general", roleOverrides: {}, customModels: [] },
   }));
   return dir;
 }

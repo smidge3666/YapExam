@@ -104,7 +104,7 @@ describe("OpenAI API-key native integration across actual role callers and Pi wi
       const answer: StoredAnswer = { runId: "run", unitId: "1(a)", revision: 1, finalText: "light energy", answered: true, submissionId: "submission",
         rawTranscript: "", normalizedText: "", segments: [], formatId: null, committedAt: 1,
         language: { status: "unassessed", basis: "typed_only", policyDigest: "synthetic", language: "en", totalWords: 0, taggedWords: 0, foreignWords: 0, proceeded: false } };
-      const input: GradeInput = { subjectId: "subject", unit, answer, schemaId: "spm-science-en" };
+      const input: GradeInput = { subjectId: "subject", unit, answer, schemaId: "general" };
       output = JSON.stringify({ status: "graded", items: [{ id: "P1", awardedMarks: 1, availableMarks: 1, scope: null, reason: "Correct" }], totalAward: 1, confidence: .8 });
       const grader = createGrader(deps);
       expect(await grader(input, signal, () => {})).toMatchObject({ finalMarks: 1 });

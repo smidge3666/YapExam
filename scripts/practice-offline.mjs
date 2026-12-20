@@ -55,7 +55,7 @@ async function seed(profile) {
   await mkdir(join(profile,"subjects",subjectId),{recursive:true});
   await writeFile(join(profile,"subjects",subjectId,"subject.json"),JSON.stringify({
     version:1,id:subjectId,name:subjectName,createdAt:new Date().toISOString(),sessionCount:1,
-    settings:{schemaId:"spm-science-en",customModels:[],roleOverrides:{}},
+    settings:{schemaId:"general",customModels:[],roleOverrides:{}},
   }));
   return folder;
 }
@@ -136,8 +136,8 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     assert.equal(cards.length,1);
     const card=cards[0], id=card.id;
     check("bookmark persists one exact question and scheme",card.unit.questionText===prompt && card.unit.rubric?.schemeText===rubric);
-    const schema=await call("schema:read",{id:"spm-science-en"});
-    check("bookmark pins raw schema digest and language",card.settings.schemaId==="spm-science-en" && card.schemaDigest===sha(schema) && card.schemaLanguage==="en" && !Object.hasOwn(card.settings,"medium"));
+    const schema=await call("schema:read",{id:"general"});
+    check("bookmark pins raw schema digest and language",card.settings.schemaId==="general" && card.schemaDigest===sha(schema) && card.schemaLanguage==="en" && !Object.hasOwn(card.settings,"medium"));
     const image=await pngDigest(id);
     const captured=await detail(id);
     check("page-linked crop is stored independently",captured.images.length===3 && captured.images[0].pageKey==="q:01" &&
@@ -231,7 +231,7 @@ await withTestElectron("yapexam-practice-offline-", async (profile,launch,stop) 
     check("restart preserves archived card, review and exact image",reopened.liveSubjectId===null &&
       reopened.attemptCount===2 && reopened.status==="correct" && (await pngDigest(id)).checksum===image.checksum);
     check("archive has no source link or enabled grade",await ev("!Array.from(document.querySelectorAll('.practice-review button')).some(b=>b.textContent.trim()==='Open original'||b.textContent.trim()==='Grade'&&!b.disabled) && Array.from(document.querySelectorAll('.practice-list option')).some(o=>o.textContent.includes('Archived'))"));
-    const recreated=await call("subject:create",{name:subjectName,settings:{schemaId:"spm-science-en",customModels:[],roleOverrides:{}}});
+    const recreated=await call("subject:create",{name:subjectName,settings:{schemaId:"general",customModels:[],roleOverrides:{}}});
     check("same-name subject receives independent identity and no archived cards",recreated.id!==subjectId &&
       (await call("practice:subjectCount",{subjectId:recreated.id}))===0 && (await detail(id)).liveSubjectId===null);
     const log=await readFile(join(profile,"logs","main.log"),"utf8");

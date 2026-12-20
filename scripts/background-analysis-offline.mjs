@@ -99,7 +99,7 @@ try {
         questionPdf:{fileName:"question.pdf",...fingerprint}, schemePdf:{fileName:"scheme.pdf",...fingerprint}, pairing:"unknown",pairingNote:null,pageRanges:pairs ? {question:null,scheme:null} : {question:"1",scheme:"1"}}));
     }
     await writeFile(join(profile,"subjects",subjectId,"subject.json"), JSON.stringify({version:1,id:subjectId,name:"Background subject",createdAt:new Date().toISOString(),sessionCount:3,
-      settings:{schemaId:"spm-science-en",roleOverrides:{},customModels:[]}}));
+      settings:{schemaId:"general",roleOverrides:{},customModels:[]}}));
     const port = await freePort(), entry = await loopbackMainEntry(profile);
     // Gate one synthetic failure at the actual IPC boundary, before the Harness
     // close. The subsequent retry uses the unmodified router and real loopback run.

@@ -143,7 +143,7 @@ async function main(userData, launch, stop, loop) {
   const [A, B, C] = papers;
   await writeFile(join(userData, "subjects", A.subjectId, "subject.json"), JSON.stringify({
     version: 1, id: A.subjectId, name: "Offline grading", createdAt: new Date().toISOString(), sessionCount: 3,
-    settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
+    settings: { schemaId: "general", roleOverrides: {}, customModels: [] },
   }));
   await mkdir(join(userData, "agents"), { recursive: true });
   await writeFile(join(userData, "agents", "grader.md"), (await readFile("resources/agents/grader.md", "utf8")) + "\n" + marks.prompt + "\n");

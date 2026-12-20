@@ -2,11 +2,11 @@
 language: en
 ---
 
-# Generic marking guide
+# General marking guide
 
-A general guide for unfamiliar exams or rubric-based papers. The printed paper
-and marking scheme determine headings, instructions, question identity and
-marks; do not assume a fixed section structure.
+A general guide for exams and rubric-based papers. The printed paper and
+marking scheme determine headings, instructions, question identity and marks;
+do not assume a fixed section structure.
 
 ## Marking conventions
 

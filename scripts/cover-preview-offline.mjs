@@ -21,7 +21,7 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
   }));
   await writeFile(join(userData, "subjects", subjectId, "subject.json"), JSON.stringify({
     version: 1, id: subjectId, name, createdAt: new Date().toISOString(), sessionCount: 1,
-    settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] },
+    settings: { schemaId: "general", roleOverrides: {}, customModels: [] },
   }));
   const port = await freePort();
   const electron = launch(port, "ignore", await loopbackMainEntry(userData), ["--password-store=basic"]);

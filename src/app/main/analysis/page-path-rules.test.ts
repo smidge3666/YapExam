@@ -41,9 +41,9 @@ describe("public schema parser boundary", () => {
     const resourcesDir = join(root, "resources");
     await mkdir(paths.userSchemasDir, { recursive: true });
     await mkdir(join(resourcesDir, "schemas"), { recursive: true });
-    await writeFile(join(resourcesDir, "schemas", "spm-science-en.md"), "---\nlanguage: en\n---\n", "utf8");
-    await writeFile(join(paths.userSchemasDir, "spm-science-en.md"), "---\nlanguage: [\n---\n", "utf8");
-    expect(await loadSchemaResult(paths, resourcesDir, "spm-science-en")).toMatchObject({ok:false,code:"invalid_yaml"});
+    await writeFile(join(resourcesDir, "schemas", "general.md"), "---\nlanguage: en\n---\n", "utf8");
+    await writeFile(join(paths.userSchemasDir, "general.md"), "---\nlanguage: [\n---\n", "utf8");
+    expect(await loadSchemaResult(paths, resourcesDir, "general")).toMatchObject({ok:false,code:"invalid_yaml"});
   });
 });
 

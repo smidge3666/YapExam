@@ -28,8 +28,8 @@ import { parseSchemaText } from "../analysis/schema-parser.js";
 import { createGrader, prepareGrade, type GradeInput } from "../grading/grader.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 
-export const schemaText = await readFile(join(process.cwd(), "resources/schemas/spm-science-en.md"), "utf8");
-export const schema = parseSchemaText(schemaText, "spm-science-en", "bundled");
+export const schemaText = await readFile(join(process.cwd(), "resources/schemas/general.md"), "utf8");
+export const schema = parseSchemaText(schemaText, "general", "bundled");
 export const unit = (override: Partial<GradableUnit> = {}): GradableUnit => ({
   ...emptyUnit("1(a)"), runId: "run", sectionTag: "B", questionText: "Explain.", requiresVisualGrading: false,
   marks: {status:"resolved", maximum:1, source:"agreement", children:[], shared:false, questionMaximum:1, schemeMaximum:1, childrenMaximum:null},
@@ -86,7 +86,7 @@ export async function setup() {
     if (!String(input instanceof Request ? input.url : input).startsWith(url + "/")) throw new Error("external fetch forbidden");
     return fetch(input, init);
   } });
-  const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "spm-science-en" };
+  const input: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "general" };
   const report = vi.fn();
   return { paths, requests, input, report, call, url, resourcesDir, invoke: (i = input) => call(i, new AbortController().signal, report),
     setRaw: (s: string) => { raw = s; }, setFinish: (s: string) => { finish = s; },
@@ -138,7 +138,7 @@ export async function seedPaper(service: SessionAnalysisService, paths: ReturnTy
   }, ctx);
   return { dir, harness };
 }
-export async function durableSetup(diagram = false, schemaId: string | null = "spm-science-en") {
+export async function durableSetup(diagram = false, schemaId: string | null = "general") {
   const f = await setup();
   const host = { grader: f.call, schemaId: async () => schemaId };
   const voiceHost: VoiceHost = {

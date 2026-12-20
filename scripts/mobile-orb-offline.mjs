@@ -27,7 +27,7 @@ await withTestElectron("yapexam-orb-", async (profile, launch) => {
 
   async function exerciseOrb(page, errors, speech, cuts) {
     const { evaluate, send, poll, openPaper, watchTracks, dispatchKey, space } = pageHelpers(page);
-    const subject = await invoke(evaluate, "subject:create", { name: "Orb", settings: { schemaId: "spm-science-en", roleOverrides: {}, customModels: [] } });
+    const subject = await invoke(evaluate, "subject:create", { name: "Orb", settings: { schemaId: "general", roleOverrides: {}, customModels: [] } });
     const first = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "orb-test", unitId: "1(a)" };
     const second = { ...first, unitId: "1(b)" };
     const units = [first, second].map(({ unitId }, i) => ({ unitId, box: [0.1, 0.1 + i * 0.45, 0.6, 0.15],

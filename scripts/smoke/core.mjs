@@ -24,10 +24,10 @@ async function exercise(userData, launch, stop, check) {
     );
     // --- subjects ---------------------------------------------------------
     const subject = await evaluate(
-      `window.harness['subject:create']({ name: 'Biology (SPM)', settings: { schemaId: 'spm-science-en', customModels: [], roleOverrides: {} } })`,
+      `window.harness['subject:create']({ name: 'Biology (SPM)', settings: { schemaId: 'general', customModels: [], roleOverrides: {} } })`,
     );
     check("subject creates", subject?.ok === true, subject?.error?.message ?? "");
-    check("subject settings round-trip", subject?.value?.settings?.schemaId === "spm-science-en" && !("medium" in subject.value.settings));
+    check("subject settings round-trip", subject?.value?.settings?.schemaId === "general" && !("medium" in subject.value.settings));
 
     const listed = await evaluate("window.harness['subject:list'](undefined)");
     check("subject is listed", listed?.value?.some((s) => s.id === subject?.value?.id));

@@ -254,7 +254,7 @@ async function runProfile(profile) {
         const nextInk=pagePdf(["0 g 300 200 12 12 re f\n"]);
         nextSession=await seedSession(userData,8,"Independent next session",nextInk,nextInk,["1","1"],[1,1]);
       }
-      await json(join(root,"subject.json"),{version:1,id:SUBJECT,name:"Raster offline",createdAt:new Date().toISOString(),settings:{schemaId:"spm-science-en",customModels:[],roleOverrides:{}},sessionCount:sessions.length+closeSessions.length+Number(Boolean(capSession))+Number(Boolean(nextSession))});
+      await json(join(root,"subject.json"),{version:1,id:SUBJECT,name:"Raster offline",createdAt:new Date().toISOString(),settings:{schemaId:"general",customModels:[],roleOverrides:{}},sessionCount:sessions.length+closeSessions.length+Number(Boolean(capSession))+Number(Boolean(nextSession))});
       const timestamp = new Date().toISOString(), baseUrl = `http://127.0.0.1:${modelPort}/v1`;
       await json(join(userData,"providers.json"),{version:1,providers:[{id:PROVIDER,label:"loopback",baseUrl,hasKey:true,manualModelIds:[],thinkingLevelMap:{},models:[{id:"fake-vision",ownedBy:null,contextLength:128000,maxOutputTokens:16384,inputModalities:["text","image"],reportedThinkingLevelMap:null}],modelConfigs:[],createdAt:timestamp,updatedAt:timestamp,lastDiscovery:null}]});
       const route={model:{providerId:PROVIDER,modelId:"fake-vision"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:4096};

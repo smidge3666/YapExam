@@ -243,7 +243,7 @@ export function voiceFixturePdf() {
 }
 
 export async function seedVoicePaper(userData, address, pdfBytes, name = "Offline Voice Paper", linked = true,
-  { schemeBytes = pdfBytes, status = "complete", fixturePages = null, schemaId = "spm-science-en" } = {}) {
+  { schemeBytes = pdfBytes, status = "complete", fixturePages = null, schemaId = "general" } = {}) {
   const { Harness, createRegistry, defineDoc, defineDocFamily } = await import("@earendil-works/pi-durable");
   const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
   const { BACKGROUND_CONTEXT: context } = await import("@earendil-works/chord/context");
@@ -473,7 +473,7 @@ export async function configureSpeech(evaluate) {
 }
 
 export async function seedPapers(userData, evaluate, { second = true } = {}) {
-  const subject = await invoke(evaluate, "subject:create", { name: "Biology (SPM)", settings: { schemaId: "spm-science-en", customModels: [], roleOverrides: {} } });
+  const subject = await invoke(evaluate, "subject:create", { name: "Biology (SPM)", settings: { schemaId: "general", customModels: [], roleOverrides: {} } });
   const address = { subjectId: subject.id, sessionId: "4".repeat(32), runId: "run-smoke", unitId: "1(a)" };
   const pdfBytes = voiceFixturePdf();
   const dir = await seedVoicePaper(userData, address, pdfBytes);

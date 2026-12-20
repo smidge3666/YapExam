@@ -152,7 +152,7 @@ export async function faultAndVoiceChecks(ctx) {
   check("reopening after SQLITE_FULL restores the last valid answer", (await ctx.value("answer:get", A)).answer?.finalText === marks.post);
   const startStats = loop.counts();
   const schemaDir = join(userData, "schemas"), promptDir = join(userData, "agents");
-  const schema = join(schemaDir, "spm-science-en.md"), prompt = join(promptDir, "formatter.md");
+  const schema = join(schemaDir, "general.md"), prompt = join(promptDir, "formatter.md");
   await mkdir(schemaDir, { recursive: true });
   await mkdir(promptDir, { recursive: true });
   await writeFile(schema, "---\nlanguage: [not closed\n---\n");

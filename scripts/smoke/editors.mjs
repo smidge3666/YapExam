@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 // A focused built-app schema editor acceptance, using the same disposable
 // profile and CDP infrastructure as the rest of this smoke script.
 async function runSchemaEditor(userData, launch, stop, check) {
-  const id = "spm-science-en", selector = '[data-schema-id="' + id + '"]';
+  const id = "general", selector = '[data-schema-id="' + id + '"]';
   const bundledPath = resolve("resources/schemas", id + ".md");
   const copyPath = join(userData, "schemas", id + ".md");
   const original = await readFile(bundledPath, "utf8");
@@ -16,7 +16,7 @@ async function runSchemaEditor(userData, launch, stop, check) {
   const source = ".schema-file-editor textarea";
   const primary = ".schema-actions .primary-button";
   const cancel = ".schema-actions .secondary-button";
-  const other = '[data-schema-id="spm-sejarah"]';
+  const otherId = "smoke-other", other = '[data-schema-id="' + otherId + '"]';
   let electron, page;
   const evaluate = expression => page.evaluate(expression);
   const poll = (expression, label) => eventually(() => evaluate(`Boolean(${expression})`), label);
@@ -62,8 +62,8 @@ async function runSchemaEditor(userData, launch, stop, check) {
     const subject = await evaluate(`window.harness["subject:create"]({name:"Schema editor subject",settings:{schemaId:${JSON.stringify(id)},customModels:[],roleOverrides:{}}})`);
     check("subject points to bundled schema with no medium override", subject.ok && !("medium" in subject.value.settings));
     await settings();
-    const expectedIds = ["a-level-science", "generic-keyword-en", "generic-keyword-ms", "spm-maths-en", "spm-maths-ms", "spm-science-en", "spm-science-ms", "spm-sejarah", "stpm-science-en", "stpm-science-ms"];
-    check("fresh profile lists all ten bundled schemas", await evaluate(`JSON.stringify([...document.querySelectorAll("[data-schema-id]")].map(e=>e.dataset.schemaId).sort())===${JSON.stringify(JSON.stringify(expectedIds))}`));
+    const expectedIds = ["general"];
+    check("fresh profile lists the bundled general schema", await evaluate(`JSON.stringify([...document.querySelectorAll("[data-schema-id]")].map(e=>e.dataset.schemaId).sort())===${JSON.stringify(JSON.stringify(expectedIds))}`));
     await select(selector);
     check("schema opens by filename with one language setting and read-only formatted body", await evaluate(`(() => {
       const notebook=document.querySelector(${JSON.stringify(editor)});
@@ -72,7 +72,7 @@ async function runSchemaEditor(userData, launch, stop, check) {
         document.querySelectorAll(".schema-settings select").length===1 &&
         document.querySelector(${JSON.stringify(language)}).value==="en" &&
         !document.querySelector(".schema-source-toggle") &&
-        notebook.querySelector(".notebook-heading")?.textContent.includes("SPM Science (Paper 2)") &&
+        notebook.querySelector(".notebook-heading")?.textContent.includes("General marking guide") &&
         notebook.getAttribute("contenteditable")==="false" && !document.querySelector(${JSON.stringify(source)}) &&
         !notebook.textContent.includes("language: en");
     })()`));
@@ -110,6 +110,10 @@ async function runSchemaEditor(userData, launch, stop, check) {
     await save();
     const saved=await readFile(copyPath,"utf8");
     check("save preserves exact header and body bytes; bundled source unchanged", saved===expectedLanguage+suffix && await readFile(bundledPath,"utf8")===original);
+    await evaluate(`window.harness["schema:write"]({id:${JSON.stringify(otherId)},text:"---\\nlanguage: ms\\n---\\n\\n# Other guide\\n"})`).then(result=>{if(!result.ok)throw Error(result.error.message)});
+    await tab("Appearance");
+    await tab("Schemas");
+    await poll(`Boolean(document.querySelector(${JSON.stringify(other)}))`, "second schema listed");
     await select(other);
     await select(selector);
     check("reopen retains saved language and stable subject selection", await value(language)==="ms" &&
@@ -203,7 +207,7 @@ async function runSchemaEditor(userData, launch, stop, check) {
     check("assigned override and subject remain intact after restart", await value(language)==="zh-Hant-TW" &&
       await readFile(copyPath,"utf8")===customSaved &&
       (await evaluate('window.harness["subject:list"]().then(r=>r.value.find(s=>s.name==="Schema editor subject").settings.schemaId)'))===id);
-    await evaluate(`window.harness["subject:updateSettings"]({subjectId:${JSON.stringify(subject.value.id)},settings:{schemaId:"spm-sejarah",customModels:[],roleOverrides:{}}})`).then(result=>{if(!result.ok)throw Error(result.error.message)});
+    await evaluate(`window.harness["subject:updateSettings"]({subjectId:${JSON.stringify(subject.value.id)},settings:{schemaId:${JSON.stringify(otherId)},customModels:[],roleOverrides:{}}})`).then(result=>{if(!result.ok)throw Error(result.error.message)});
     await click(deleteButton);
     await click(confirmation+" .primary-button");
     await poll(`document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-pressed")==="false"`,"restore bundled schema");
