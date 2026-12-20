@@ -665,6 +665,16 @@ try {
         await evaluate("document.querySelector('#session-tab-grading').click()");
         await poll("document.querySelector('.instant-mcq input:enabled')","instant switch");
         if(!await evaluate("document.querySelector('.instant-mcq input').checked")) await toggle(true);
+        await poll(`(()=>{
+          const sc=document.querySelector('.question-pane .pdf-scroll');
+          const st=document.querySelector('.question-pane .pdf-page-stack');
+          const zoom=Number(document.querySelector('.question-pane .pdf-toolbar select')?.value);
+          const pages=document.querySelectorAll('.question-pane .pdf-page');
+          if(!sc || !st || !zoom || pages.length!==2 || document.querySelector('.app-shell')?.getAnimations().length) return false;
+          const cs=getComputedStyle(st);
+          const expected=(sc.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight))*zoom;
+          return expected>0 && Math.abs(pages[0].getBoundingClientRect().width-expected)<=2;
+        })()`,"post-controls PDF layout settled");
         await select(current[0]);
         await navKey("s");
         await optionsVisible(diagram);

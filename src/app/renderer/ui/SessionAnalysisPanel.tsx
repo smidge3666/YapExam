@@ -142,7 +142,8 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     : pushedStage === "extracting" ? pushedStage : analysis.structureAction;
   const presentedStructure = activeStage && structure?.state !== activeStage
     ? { state: activeStage, code: null, canRetry: false, reviewRegions: [] } : structure;
-  const noSchemeMatches = presentedStructure?.state === "review" && !presentedStructure.code &&
+  const noSchemeMatches = status === "complete" && !(analysis.state?.failedPages.length) &&
+    presentedStructure?.state === "review" && !presentedStructure.code &&
     !presentedStructure.reviewRegions.length && analysis.units.length > 0 &&
     analysis.units.length === presentedStructure.unitCount &&
     analysis.units.every(u => !u.schemeRegions?.length && !u.manualScheme && !u.structureReview);

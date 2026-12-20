@@ -37,6 +37,11 @@ describe("analysis PDF slot actions", () => {
         fragmentId:"grid", reason:"identity_conflict", candidateUnitIds:["q"]}]);
       expect(conflict).toContain(review);
       expect(conflict).not.toContain(missing);
+      const failedScheme = render({status:"complete_with_failures", pagesFailed:1,
+        failedPages:[{pageKey:"s:01", pageNumber:1, slot:"scheme", error:"timeout"}],
+        structure:{state:"review", code:null, canRetry:false, unitCount:1, reviewRegions:[]}}, null, true, units);
+      expect(failedScheme).not.toContain(missing);
+      expect(failedScheme).toContain(review);
     } finally { vi.unstubAllGlobals(); }
   });
   it("preserves desktop headings, file names and generic actions", () => {
