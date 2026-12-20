@@ -90,6 +90,29 @@ describe("v4 whole-paper lifecycle", () => {
       expect(units.find(u => u.printedUnitId === "2")?.marks?.status).toBe("unknown");
       expect(units.find(u => u.printedUnitId === "3")?.marks?.status).toBe("resolved");
       expect((await f.service.state(SUBJECT,SESSION)).structure).toMatchObject({ state: "review", unitCount: 3 });
+
+      const ready = f.service.beginAgentLogVisit(SUBJECT, SESSION, 41);
+      ready();
+      const first = units.find(u => u.printedUnitId === "1")!;
+      const second = units.find(u => u.printedUnitId === "2")!;
+      await f.service.changeSchemeRepair({
+        subjectId: SUBJECT, sessionId: SESSION, runId: first.runId, unitId: first.unitId,
+        entry: "text", structureRevision: first.structureRevision!,
+        content: { schemeText: "Complete scheme", schemeMaxMarks: first.marks?.questionMaximum ?? 2 },
+      }, 41, false);
+      expect((await f.service.state(SUBJECT, SESSION)).structure).toMatchObject({ state: "review", unitCount: 3, reviewRegions: [] });
+
+      await f.service.changeSchemeRepair({
+        subjectId: SUBJECT, sessionId: SESSION, runId: second.runId, unitId: second.unitId,
+        entry: "text", structureRevision: second.structureRevision!,
+        content: { schemeText: "Resolved marks [3]", schemeMaxMarks: 3 },
+      }, 41, false);
+      expect((await f.service.state(SUBJECT, SESSION)).structure).toMatchObject({ state: "ready", unitCount: 3, reviewRegions: [] });
+
+      await f.service.changeSchemeRepair({
+        subjectId: SUBJECT, sessionId: SESSION, runId: second.runId, unitId: second.unitId,
+      }, 41, true);
+      expect((await f.service.state(SUBJECT, SESSION)).structure).toMatchObject({ state: "review", unitCount: 3, reviewRegions: [] });
     } finally { await f.close(); }
   }, SUBJECT_TEST_TIMEOUT);
 
