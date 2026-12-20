@@ -13,6 +13,7 @@ Graded response:
 `{"status":"graded","items":[{"id":"P1","scope":null,"availableMarks":1,"awardedMarks":0,"reason":"Required explanation is missing."}],"totalAward":0,"confidence":0.95}`
 
 - `items` (1–200): unique `id` (1–128 chars), `scope` (matching supplied child label or `null` for unit-level marks), whole nonnegative integer `availableMarks` and `awardedMarks` (`0..1000`, `awardedMarks <= availableMarks`), and nonempty `reason` (<= 2000 chars).
+- For text answers, include an optional `answerQuote` on each item with supporting or incorrect wording. Copy a short, exact, unique substring of `studentAnswer` (1–500 characters, case and spacing unchanged). Choose non-overlapping quotes. Omit this key for missing points, ambiguous matches or image answers. Keep explaining the mark in `reason`.
 - `totalAward`: integer equal to the exact sum of every item's `awardedMarks`, bounded by `effectiveMaxMarks` (and child caps where scoped).
 - `confidence`: number from `0` to `1`.
 

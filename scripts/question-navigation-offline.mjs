@@ -423,8 +423,9 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await dispatchKey("keyDown", "Enter", "Enter", 13, 2);
     await dispatchKey("keyUp", "Enter", "Enter", 13, 2);
     await eventually(async () => (await invoke(evaluate, "answer:get", second)).answer?.finalText === "save in place", "Ctrl+Enter saves second");
-    await poll("document.activeElement.matches('.answer-editor textarea') && document.activeElement.value === ''", "Ctrl+Enter clears the submitted draft in place");
+    await poll("document.activeElement.matches('.answer-editor textarea') && document.activeElement.value === 'save in place' && document.querySelector('.answer-send').disabled", "Ctrl+Enter shows saved text without a draft");
     assert.equal(await evaluate(selected(second.unitId)), true, "Ctrl+Enter stays on second");
+    await evaluate("document.activeElement.select()");
     await page.send("Input.insertText", { text: "first line" });
     await dispatchKey("keyDown", "Enter", "Enter", 13, 8, "\r");
     await dispatchKey("keyUp", "Enter", "Enter", 13, 8);
@@ -432,8 +433,16 @@ await withTestElectron("yapexam-question-nav-", async (profile, launch) => {
     await enter();
     await waitUnit(third.unitId);
     assert.equal((await invoke(evaluate, "answer:get", second)).answer?.finalText, "first line\nsecond line");
+    await poll("document.activeElement.matches('.answer-editor textarea')", "successful send focuses next answer");
+    await nativeKey("Escape", "Escape", 27);
+    assert.equal(await evaluate("document.activeElement.matches('.answer-editor textarea')"), false);
+    await press("ArrowUp");
+    await waitUnit(second.unitId);
+    await poll("document.querySelector('.answer-editor textarea').value === 'first line\\nsecond line' && document.querySelector('.answer-send').disabled", "unfocused saved answer");
+    assert.equal(await evaluate("document.activeElement.matches('.answer-editor textarea')"), false);
+    await press("ArrowDown");
+    await waitUnit(third.unitId);
     await enter();
-    await poll("document.activeElement.matches('.answer-editor textarea')", "Enter focuses next answer");
     await enter();
     await eventually(async () => (await invoke(evaluate, "answer:get", third)).answer?.finalText === "last unsent draft", "last answer saved");
     assert.equal(await evaluate(selected(third.unitId)), true);

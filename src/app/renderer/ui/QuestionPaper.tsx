@@ -19,7 +19,7 @@ import type { HandwritingController } from "./handwriting.js";
 import { COVER_UNIT_ID, type CoverInkController } from "./cover-ink.js";
 import { AnswerSheet } from "./AnswerSheet.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
-import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
+import { drawingAction, drawingShortcutBlocked, paperOverlayOpen } from "./drawing-shortcuts.js";
 import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
 import { MobileWritingControls } from "./MobileWritingControls.js";
 import { boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
@@ -43,7 +43,7 @@ function storedSchemeWidth(): number {
 }
 
 export function focusAnswerOnEnter(event: KeyboardEvent, composer: HTMLElement | null): boolean {
-  if (event.key !== "Enter" || isMobile() || event.isComposing || event.repeat ||
+  if (event.key !== "Enter" || event.defaultPrevented || paperOverlayOpen() || isMobile() || event.isComposing || event.repeat ||
       event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
   if (event.target !== document.body && !(event.target instanceof Element && event.target.matches(".question-pane .pdf-scroll"))) return false;
   const editor = composer?.querySelector<HTMLTextAreaElement>(".answer-editor textarea:not([readonly])");
@@ -281,7 +281,16 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   const questionPosition = targets.findIndex(target => target.unitId === selected?.unitId) + 1;
   const orbSelection = useRef(overlay?.selectedUnitId);
   useLayoutEffect(() => { orbSelection.current = overlay?.selectedUnitId; }, [overlay?.selectedUnitId, overlay?.runId]);
-  const selectTarget = (target: QuestionTarget | undefined, direction: "previous" | "next") => {
+  const focusAfterSend = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const target = focusAfterSend.current;
+    focusAfterSend.current = null;
+    if (target && target === selected?.unitId && !selected.choice && !selected.structureReview &&
+        document.activeElement === document.body && !paperOverlayOpen()) {
+      composerRef.current?.querySelector<HTMLTextAreaElement>(".answer-editor textarea")?.focus({ preventScroll: true });
+    }
+  }, [selected?.unitId, overlay?.runId]);
+  const selectTarget = (target: QuestionTarget | undefined, direction: "previous" | "next", focusEditor = false) => {
     if (!target) {
       boundaryFeedback(targets.length);
       return false;
@@ -289,6 +298,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     let accepted = false;
     overlay?.onSelect?.(target.unitId, () => {
       accepted = true;
+      focusAfterSend.current = focusEditor ? target.unitId : null;
       playSound(direction === "next" ? "stepNext" : "stepPrev");
       orbSelection.current = target.unitId;
       pendingReveal.current = { runId: overlay.runId, sourceHash: session.questionPdf?.sha256, unitId: target.unitId };
@@ -561,7 +571,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
         </div>
         <div className="pdf-bottom-center">
           {!mobile && drawToggle}
-          {composer && <div className="pdf-composer-island" ref={composerRef}>{composer(() => { if (next) selectTarget(next, "next"); })}</div>}
+          {composer && <div className="pdf-composer-island" ref={composerRef}>{composer(() => { if (next) selectTarget(next, "next", true); })}</div>}
           {mobile && drawToggle}
         </div>
         <div className="pdf-bottom-right" aria-hidden="true" />
