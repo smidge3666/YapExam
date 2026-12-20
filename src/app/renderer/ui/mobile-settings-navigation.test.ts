@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { adjacentSettingsTab, bindMobileSettingsSwipe, guardSettingsSwipeDeparture, revealSettingsTab, settingsSwipeDisplacement, SETTINGS_TABS } from "./mobile-settings-navigation.js";
 
@@ -15,14 +14,14 @@ class FakeElement {
   }
 }
 
-function fixture() {
+function fixture(motion?: Parameters<typeof bindMobileSettingsSwipe>[3]) {
   const content = new FakeElement(), target = new FakeElement([], content), events = new EventTarget();
   const doc = { hidden: false, querySelector: vi.fn((_selector: string): object | null => null) };
   vi.stubGlobal("document", doc);
   vi.stubGlobal("Element", FakeElement);
   vi.stubGlobal("window", Object.assign(events, { getComputedStyle: (element: FakeElement) => ({ overflowX: element.overflowX }) }));
   const active = vi.fn(() => true), navigate = vi.fn();
-  const dispose = bindMobileSettingsSwipe(content as unknown as HTMLElement, active, navigate);
+  const dispose = bindMobileSettingsSwipe(content as unknown as HTMLElement, active, navigate, motion);
   const touch = (x: number, y: number, node = target, identifier = 1) => ({ clientX: x, clientY: y, target: node, identifier });
   let time = 0;
   const dispatch = (type: string, touches: ReturnType<typeof touch>[], changedTouches = touches, cancelable = true) => {
@@ -159,16 +158,17 @@ describe("mobile Settings navigation", () => {
     f.dispose();
   });
 
-  it("wires Settings navigation through the existing guarded callbacks", () => {
-    const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
-    expect(app).toContain("if (next) setTab(next)");
-    expect(app).toContain("settingsSwipeDisplacement(offset, direction, width)");
-    expect(app).toContain("guardSettingsSwipeDeparture(origin, schemaDeparture.current");
-    expect(app).toContain("if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab))");
-    expect(app).toContain("if (!settingsClosing) guardSchema(() => setSettingsClosing(true))");
-    expect(app).toContain("if (!settingsClosing) flushSync(() => guardSchema(() => setSettingsClosing(true)))");
-    const mobileCss = readFileSync(new URL("./mobile.css", import.meta.url), "utf8");
-    expect(mobileCss).toMatch(/\.settings-pager > \.settings-content\[data-settings-page="adjacent"\]\s*\{\s*transform: translate3d\(calc\(var\(--settings-adjacent-start, 100%\) \+ var\(--settings-offset, 0px\)\), 0, 0\);/);
-    expect(mobileCss).toContain("cubic-bezier(.22, 1, .36, 1)");
+  it("hands off a claimed swipe to the pager exactly once and lets it guard departure", () => {
+    const motion = { start: vi.fn(() => true), move: vi.fn(), end: vi.fn() };
+    const f = fixture(motion);
+    f.dispatch("touchstart", [f.touch(280, 100)]);
+    f.dispatch("touchmove", [f.touch(170, 100)]);
+    f.dispatch("touchmove", [f.touch(120, 100)]);
+    f.dispatch("touchend", [], [f.touch(90, 100)]);
+    expect(motion.start).toHaveBeenCalledExactlyOnceWith(-1);
+    expect(motion.move.mock.calls).toEqual([[-110], [-160]]);
+    expect(motion.end).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ offset: -190, cancelled: false }));
+    expect(f.navigate).not.toHaveBeenCalled();
+    f.dispose();
   });
 });

@@ -1,11 +1,11 @@
 // End-to-end MCQ acceptance against a synthetic loopback provider.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withTestElectron, freePort, connectTestPage, eventually } from "./test-electron.mjs";
-import { loopbackMainEntry, pageHelpers } from "./smoke/harness.mjs";
+import { fixturePdfBytes, invoke, loopbackMainEntry, pageHelpers, seedPdfSubject, waitForRenderer } from "./smoke/harness.mjs";
 
 const address = {subjectId:"a".repeat(32),sessionId:"b".repeat(32)};
 const name = "MCQ fixture";
@@ -42,11 +42,7 @@ function fixturePdf(count){
     objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents ${4+2*i} 0 R >>`,
       `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
   }
-  let pdf="%PDF-1.4\n";
-  const offsets=objects.map((object,i)=>{const offset=pdf.length;pdf+=`${i+1} 0 obj\n${object}\nendobj\n`;return offset;});
-  const xref=pdf.length;pdf+=`xref\n0 ${offsets.length+1}\n0000000000 65535 f \n`;
-  for(const offset of offsets)pdf+=String(offset).padStart(10,"0")+" 00000 n \n";
-  return Buffer.from(pdf+`trailer\n<< /Size ${offsets.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return fixturePdfBytes(objects);
 }
 const server = createServer(async (req,res) => {
   try {
@@ -109,19 +105,16 @@ try {
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, schemaId + ".md"), "---\nlanguage: en\nvisionGrading: true\ndefaultMcqMarks: 1\n---\nFixture");
     }
-    const dir=join(profile,"subjects",address.subjectId,"sessions",address.sessionId);
-    await mkdir(dir,{recursive:true});
-    const question=fixturePdf(2),scheme=fixturePdf(1);
-    const fingerprint=pdf=>({sha256:createHash("sha256").update(pdf).digest("hex"),bytes:pdf.length});
-    await writeFile(join(dir,"question.pdf"),question);await writeFile(join(dir,"scheme.pdf"),scheme);
-    await writeFile(join(dir,"session.json"),JSON.stringify({version:1,id:address.sessionId,subjectId:address.subjectId,name,createdAt:new Date().toISOString(),questionPdf:{fileName:"question.pdf",...fingerprint(question)},schemePdf:{fileName:"scheme.pdf",...fingerprint(scheme)},pairing:"unknown",pairingNote:null,pageRanges:{question:"1-2",scheme:"1"}}));
-    await writeFile(join(profile,"subjects",address.subjectId,"subject.json"),JSON.stringify({version:1,id:address.subjectId,name:"Maths fixture",createdAt:new Date().toISOString(),sessionCount:1,settings:{schemaId,roleOverrides:{},customModels:[]}}));
+    await seedPdfSubject(profile, address.subjectId, "Maths fixture", [{
+      id: address.sessionId, name, question: fixturePdf(2), scheme: fixturePdf(1),
+      pageRanges: { question: "1-2", scheme: "1" },
+    }], schemaId);
     const port=await freePort(), entry=await loopbackMainEntry(profile);
     const page=await connectTestPage(port,launch(port,"ignore",entry,["--password-store=basic"]));
     try {
       const {evaluate,send,openPaper,dispatchKey}=pageHelpers(page);
-      const value=async(channel,input)=>{const result=await evaluate(`window.harness[${JSON.stringify(channel)}](${JSON.stringify(input)??"undefined"})`);assert.ok(result?.ok,channel+": "+JSON.stringify(result?.error));return result.value;};
-      const poll=(expr,label)=>eventually(()=>evaluate(`Boolean(${expr})`),label,15000);
+      const value = (channel, input) => invoke(evaluate, channel, input);
+      const poll = (expression, label) => waitForRenderer(evaluate, expression, label);
       const click=(label,root="body")=>eventually(()=>evaluate(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(root+" button")})].find(b=>!b.disabled&&b.getClientRects().length&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)return false;b.click();return true})()`),label,15000);
       await poll("window.harness && document.querySelector('.sidebar-footer')","shell ready");
       const provider=await value("provider:save",{id:null,label:"Maths fixture",baseUrl:`http://127.0.0.1:${server.address().port}/v1`,apiKey:"sk-offline-maths",thinkingLevelMap:{off:"off"}});

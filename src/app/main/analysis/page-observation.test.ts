@@ -146,8 +146,12 @@ describe("versioned Vision prompt", () => {
     expect(v3).toMatchObject({text:legacy,promptHash:sha256(legacy!)});
     expect(v4).toMatchObject({text:physical,promptHash:sha256(physical!)});
     expect(v3.text).toContain("pageKind");
-    expect(v4.text).toContain("Keep coarse boxes");
-    expect(v4.text).toContain("group contiguous A–D options");
+    const sample = JSON.parse(v4.text.split("```json")[1]!.split("```")[0]!);
+    expect(parse(sample)).toEqual({ ok: true, value: sample });
+    const stem = fragment({ printedLabel: "1", markdown: "1 Which number is even?" });
+    const options = fragment({ markdown: "A 1   B 2   C 3   D 5", box: [.1, .3, .7, .12] });
+    const grouped = wire([stem, options]);
+    expect(parse(grouped)).toEqual({ ok: true, value: grouped });
     expect(v4.text).not.toContain("pageKind");
     expect(v4.text).not.toContain("previousOpenUnitId");
     expect(v4.text).not.toContain("stimulusOnly");

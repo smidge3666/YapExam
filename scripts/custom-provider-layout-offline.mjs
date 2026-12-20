@@ -1,7 +1,6 @@
 // No credentials or providers: inject a rejected save in a disposable Electron profile.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
-import { setTimeout as sleep } from "node:timers/promises";
 import { withTestElectron, freePort, connectTestPage } from "./test-electron.mjs";
 import { loopbackMainEntry, pageHelpers } from "./smoke/harness.mjs";
 
@@ -39,6 +38,17 @@ await withTestElectron("yapexam-provider-layout-", async (profile, launch) => {
       await click('button[title="Settings"]');
       await poll("[...document.querySelectorAll('.settings-nav button')].some(b=>b.textContent.startsWith('Providers'))","Providers tab");
       await ev("[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent.startsWith('Providers')).click()");
+      if (mobile) {
+        await poll("!!document.querySelector('.deepgram-form input[type=password]')", "speech credentials");
+        const stacked = await ev(`(() => {
+          const form = document.querySelector('.deepgram-form');
+          const input = form.querySelector('input');
+          const button = form.querySelector('button');
+          return input.offsetHeight >= (innerWidth < 960 ? 44 : 34) && button.offsetHeight >= 44 && input.getBoundingClientRect().bottom <= button.getBoundingClientRect().top &&
+            input.offsetWidth >= form.clientWidth - 2 && button.offsetWidth >= form.clientWidth - 2;
+        })()`);
+        assert.ok(stacked, "full-width speech controls at " + width);
+      }
       await click(".provider-add-menu > button"); await click(".provider-add-options button:last-child");
       await poll(`!!document.querySelector('${form}')`,"custom-provider dialog");
       const features = await ev(`(() => {
@@ -59,7 +69,27 @@ await withTestElectron("yapexam-provider-layout-", async (profile, launch) => {
       if (mobile && width === 640) await ev('document.documentElement.style.setProperty("--mobile-keyboard-inset","100px")');
       await click(form+" .modal-actions .primary-button");
       await poll(`document.querySelector('${form} .status-line')?.textContent==='Synthetic save failure'`,"inline rejected-save copy");
-      await sleep(80);
+      await ev(`Promise.all(document.querySelector('${form}').getAnimations().map(a => a.finished)).then(() => true)`);
+      if (mobile) {
+        const scroll = await ev(`(() => {
+          const dialog = document.querySelector('${form}');
+          const body = dialog.querySelector('.panel-body');
+          const list = body.querySelector('.provider-model-list');
+          const header = dialog.querySelector('.modal-header');
+          const footer = dialog.querySelector('.modal-actions');
+          const top = el => el.getBoundingClientRect().top;
+          const fixed = [top(header), top(footer)];
+          body.scrollTop = 0;
+          list.scrollTop = list.scrollHeight;
+          body.scrollTop = body.scrollHeight;
+          return {
+            bounded: list.clientHeight <= Math.min(innerHeight * .32, 260) + 1 && list.scrollTop > 0,
+            contained: getComputedStyle(list).overscrollBehaviorY === "contain",
+            independent: body.scrollTop > 0 && top(header) === fixed[0] && top(footer) === fixed[1]
+          };
+        })()`);
+        assert.deepEqual(scroll, { bounded: true, contained: true, independent: true }, "scroll boundaries at " + width);
+      }
       const after = await ev(`(() => {
         const d=document.querySelector('${form}'),status=d.querySelector('.status-line'),body=d.querySelector('.panel-body');
         const footer=d.querySelector('.modal-actions .primary-button');

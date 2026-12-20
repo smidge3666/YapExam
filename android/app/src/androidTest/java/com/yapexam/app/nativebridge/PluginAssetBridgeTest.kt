@@ -1,9 +1,6 @@
 package com.yapexam.app.nativebridge
 
-import android.content.Context
 import android.content.ContextWrapper
-import android.net.Uri
-import android.webkit.WebResourceRequest
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.file.Files
@@ -13,19 +10,6 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PluginAssetBridgeTest {
-    private class Request(
-        private val address: String,
-        private val verb: String = "GET",
-        private val headers: Map<String, String> = emptyMap()
-    ) : WebResourceRequest {
-        override fun getUrl(): Uri = Uri.parse(address)
-        override fun getMethod(): String = verb
-        override fun getRequestHeaders(): Map<String, String> = headers
-        override fun isForMainFrame(): Boolean = false
-        override fun isRedirect(): Boolean = false
-        override fun hasGesture(): Boolean = false
-    }
-
     @Test fun gateRouteAndLinks() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val fixture = Files.createTempDirectory(target.cacheDir.toPath(), "plugins-").toFile()
@@ -37,7 +21,7 @@ class PluginAssetBridgeTest {
             script.writeText("export default {}")
             val url = "https://localhost/_yapexam_plugin/abc/"
             fun status(relative: String, method: String = "GET"): Int {
-                val response = bridge.intercept(Request(url + relative, method))!!
+                val response = bridge.intercept(BridgeRequest(url + relative, method))!!
                 response.data?.close()
                 return response.statusCode
             }
@@ -54,7 +38,7 @@ class PluginAssetBridgeTest {
             assertEquals(200, status("assets/data.json"))
             for ((name, mime) in mapOf("icon.PNG" to "image/png", "icon.SVG" to "image/svg+xml")) {
                 workspaceFile(context, "plugins", "abc", name).writeText("")
-                val response = bridge.intercept(Request(url + name))!!
+                val response = bridge.intercept(BridgeRequest(url + name))!!
                 response.data.use { assertEquals(mime, response.mimeType) }
             }
             assertEquals(404, status("main.js", "POST"))

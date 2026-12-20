@@ -6,7 +6,7 @@ import type { TaskId } from "@earendil-works/pi-durable";
 import { loadDurable, registerDurableRuntimeFactory } from "../../app/main/durable.js";
 import { MemoryMobileFsBackend, MOBILE_DATA_ROOT } from "./fs-backend.js";
 import { mobileDurableDatabaseName, registerMobileDurableRuntime, withMobileDurableCleanup } from "./durable-mobile.js";
-import { exportDurableIdb, importDurableIdb } from "./durable-backup.js";
+import { exportDurableIdb, importDurableIdb, completed, readDurableIdbWatermark, result } from "./durable-backup.js";
 import { mkdir, open, readFile, rm, setMobileFsBackend, writeFile } from "./shims/node-fs-promises.js";
 
 const subjectId = "a".repeat(32);
@@ -132,4 +132,29 @@ describe("mobile Durable runtime", () => {
     await rm(MOBILE_DATA_ROOT + "/subjects/" + subjectId, { recursive: true });
     expect(await names()).toEqual([]);
   });
+});
+
+it("round-trips binary representations, typed rows and allocation watermarks", async () => {
+  const factory = new IDBFactory();
+  await (await IndexedDbStorage.open("test", { indexedDB: factory })).close(ctx);
+  const before = await readDurableIdbWatermark("test", factory);
+  const db = await result(factory.open("test"));
+  const tx = db.transaction(["meta", "documents"], "readwrite");
+  tx.objectStore("meta").put({ key: "state", nextId: 4, nextSeq: 3 });
+  tx.objectStore("documents").add({ id: 3, draft: "work", data: [Uint8Array.of(42), Uint8Array.of(90).buffer, undefined] });
+  await completed(tx);
+  db.close();
+  const snapshot = await exportDurableIdb("test", factory);
+  expect(await readDurableIdbWatermark("test", factory)).not.toEqual(before);
+  await importDurableIdb("test", JSON.parse(JSON.stringify(snapshot)), factory);
+  expect(await exportDurableIdb("test", factory)).toEqual(snapshot);
+  const restored = await result(factory.open("test"));
+  const row = await result(restored.transaction("documents").objectStore("documents").get(3));
+  expect(row.data).toEqual([Uint8Array.of(42), Uint8Array.of(90).buffer, undefined]);
+  restored.close();
+  for (const corrupt of [{ ...snapshot, dbVersion: 2 }, { ...snapshot, nextSeq: 1 }, { ...snapshot, stores: {} },
+    { ...snapshot, stores: { ...snapshot.stores, documents: [{ id: 3 }, { id: 3 }] } }]) {
+    await expect(importDurableIdb("test", corrupt, factory)).rejects.toThrow();
+    expect(await exportDurableIdb("test", factory)).toEqual(snapshot);
+  }
 });

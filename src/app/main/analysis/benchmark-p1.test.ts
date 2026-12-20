@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Box, PageAnalysis, PageUnit, PaperSlot, VisionPage } from "@shared/analysis.js";
 import { E } from "@shared/errors.js";
@@ -27,9 +26,19 @@ function project(pages: PageAnalysis[], selectedQ?: string[]) {
 }
 
 describe("P1 source-layout contracts", () => {
-  it("documents the independent evidence needed from the question image", () => {
-    const prompt = readFileSync("resources/agents/vision.md", "utf8");
-    for (const term of ["questionScope", "stimulusOnly: true", "sectionQuestionCount"]) expect(prompt).toContain(term);
+  it("preserves section count, unmarked setup and child marks as independent evidence", () => {
+    const root = { ...printed("2", "2 Study the diagram.", 1), questionMarks: null, stimulusOnly: true as const };
+    const child = printed("2(a)", "(a) (i) Name the process.", 1, .4);
+    child.questionScope = { parentMaxMarks: null, requirement: "required", instruction: null,
+      children: [{ label: "(i)", maxMarks: 1 }] };
+    const page = extract(5, [root, child], undefined, {
+      sectionHeading: "Section A", sectionInstruction: "This section contains two questions.", sectionQuestionCount: 2,
+    });
+    expect(page).toMatchObject({ sectionQuestionCount: 2, units: [
+      { unitId: "2", stimulusOnly: true, questionMarks: null },
+      { unitId: "2(a)", questionScope: child.questionScope, questionMarks: 1 },
+    ] });
+    expect(project([page]).units.map(unit => unit.unitId)).toEqual(["2(a)"]);
   });
   it("N9 q:05 qualifies 2(a)(ii) and groups separately boxed (b)(i)/(b)(ii) without losing marks", () => {
     const prior = extract(4,[printed("2(a)","2(a)(i) Identify the bacteria.",1)]);

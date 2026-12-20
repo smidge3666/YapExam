@@ -1,5 +1,4 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessApi } from "@shared/ipc.js";
 import type { AnswerDraft, AnswerDraftSave } from "@shared/voice.js";
@@ -54,6 +53,7 @@ function draftFixture() {
 }
 
 describe("floating audio orb", () => {
+  // scripts/mobile-orb-offline.mjs also exercises these cuts through the mounted paper.
   it.each([false, true])("holds, swipes up and down, and releases without reconnecting (destination reset: %s)", async (resetDestination) => {
     const { controller, api, mic } = controllerFixture();
     const freshUnits = new Set<string>();
@@ -119,16 +119,6 @@ describe("floating audio orb", () => {
       expect(track.mock.calls).toEqual([[0, -47], [0, -48], [0, -100], [0, -160], [0, 0], [0, 48]]);
       expect(feedback.mock.calls).toEqual([["tick"], ["tick"]]);
     } finally { await controller.close(); controller.dispose(); }
-  });
-
-  it("routes orb selection through the same per-unit freshness check as other paper navigation", () => {
-    // The gesture tests exercise the real voice controller but stub the paper
-    // selection callback. Guard the actual SessionScreen wiring as well.
-    const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
-    expect(app).toMatch(/sessionVoice\.switchUnit\(\{[^}]+\},\s*freshUnits\.current\.has\(unitId\)\)/);
-    expect(app).toContain("start={startOrb} navigate={navigate}");
-    expect(app).not.toContain("orbNavigating");
-    expect(app).not.toContain("setDeepgramConfigured(false)");
   });
 
   it("rejects delayed admission after release or pause, but commits already-admitted holds immediately", async () => {

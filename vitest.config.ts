@@ -1,6 +1,9 @@
 import { defineConfig } from "vitest/config";
 import { resolve } from "node:path";
 
+const benchmark = process.env.YAPEXAM_BENCH === "1" || process.env.YAPEXAM_SCAN_ONLY === "1";
+const archive = process.env.YAPEXAM_HISTORY === "1";
+
 export default defineConfig({
   esbuild: { jsx: "automatic" },
   resolve: {
@@ -11,7 +14,10 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/*.test.mjs"],
+    include: benchmark ? ["scripts/performance.test.mjs"]
+      : archive ? ["scripts/historical.test.mjs"]
+      : ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/*.test.mjs"],
+    ...(!benchmark && !archive && { exclude: ["scripts/performance.test.mjs", "scripts/historical.test.mjs"] }),
     /**
      * Removes each test's temp directories whether it passed, failed or threw.
      * Before this, ~200 `/tmp/spm-*` directories and 40+ MB were left behind by

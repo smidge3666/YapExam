@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
 import type { CoverInk, CoverInkSave } from "@shared/cover-preview.js";
 import { CoverInkController, COVER_UNIT_ID, coverFragment } from "./cover-ink.js";
 import { HandwritingController } from "./handwriting.js";
@@ -25,7 +25,7 @@ function fixture() {
 }
 
 describe("cover ink", () => {
-  it.each([false, true])("selects written and MCQ regions while keeping ink on the page (mobile=%s)", async mobile => {
+  function bindFixture(mobile: boolean) {
     const { open } = fixture();
     const cover = open();
     cover.drawing.setEnabled(true);
@@ -76,101 +76,118 @@ describe("cover ink", () => {
     vi.stubGlobal("requestAnimationFrame", () => 1);
     vi.stubGlobal("cancelAnimationFrame", () => {});
     const binding = bindPaperHandwriting(host, [page, { ...page, pageNumber: 2 }], cover, () => ({ selectedUnitId, boxes }), select);
-    try {
-      hit(background, .2, .3); // Hydration has not completed.
-      expect(cover.drawing.hasAnyInk()).toBe(false);
-      await cover.load();
-      hit(otherPage, .2, .3);
-      expect(cover.geometry).toEqual(page);
-      hit(background, .2, .3, mobile ? "pen" : "mouse");
-      boxes.set(1, [box]); binding.refresh();
-      accept = false; hit(question, .2, .3);
-      expect(select).toHaveBeenCalledWith("1a");
-      expect(selectedUnitId).toBeNull();
-      accept = true; hit(question, .2, .3);
-      expect(selectedUnitId).toBe("1a");
-      selectedUnitId = null;
-      boxes.set(1, [{ ...box, unitId: "mcq", isChoice: true, isChoiceOption: true }]);
-      hit(question, .2, .3);
-      expect(selectedUnitId).toBe("mcq");
-      expect(cover.drawing.strokes().every(s => s.fragment.unitId === COVER_UNIT_ID)).toBe(true);
-      expect(cover.drawing.strokes()).toHaveLength(5);
-      cover.clearPage(1);
-      expect(cover.drawing.strokes().map(s => s.fragment.pageNumber)).toEqual([2]);
-      cover.drawing.undo(COVER_UNIT_ID);
-      expect(cover.drawing.strokes()).toHaveLength(5);
-      for (const owners of [["1a"], ["mcq"], ["1a", "mcq"]]) {
-        boxes.set(1, [{ ...box, unitId: "", stimulusUnitIds: owners }]);
-        hit(background, .2, .3, "pen");
-      }
-      expect(select.mock.calls.map(([id]) => id)).toEqual(["1a", "1a", "mcq", "1a", "mcq"]);
-
-      const first = "unit_" + "f".repeat(64);
-      const second = "unit_" + "a".repeat(64);
-      boxes.set(2, [
-        { ...box, unitId: second, sourceOrder: 1 },
-        { ...box, unitId: first, sourceOrder: 0 },
-      ]);
-      boxes.set(1, [{ ...box, unitId: "", stimulusUnitIds: [second, first] }]);
-      hit(background, .2, .3, "pen");
-      expect(selectedUnitId).toBe(first);
-
-      // Both prompt boxes contain the stroke. Keep the selected second hit.
-      select.mockClear();
-      hit(otherPage, .2, .3, "pen");
-      expect(select).not.toHaveBeenCalled();
-      boxes.set(1, [second, first].map(id => ({ ...box, unitId: "", stimulusUnitIds: [id] })));
-      hit(background, .2, .3, "pen");
-      expect(select).not.toHaveBeenCalled();
-      selectedUnitId = null;
-      hit(background, .2, .3, "pen");
-      expect(selectedUnitId).toBe(first);
-
-      if (mobile) {
-        const prior = cover.drawing.strokes().length;
-        hit(background, .7, .8, "touch");
-        expect(cover.drawing.strokes()).toHaveLength(prior);
-        cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
-        hit(otherPage, .7, .8, "touch");
-        boxes.set(1, [box]);
-        selectedUnitId = null;
-        pointer("pointerdown", question, .2, .3, "touch");
-        pointer("pointercancel", question, .2, .3, "touch");
-        expect(selectedUnitId).toBeNull();
-        pointer("pointerdown", question, .2, .3, "touch");
-        pointer("pointermove", question, .25, .35, "touch");
-        pointer("pointerdown", question, .3, .4, "touch", 2);
-        pointer("pointerup", question, .25, .35, "touch");
-        pointer("pointerup", question, .3, .4, "touch", 2);
-        expect(selectedUnitId).toBeNull();
-        expect(cover.drawing.strokes()).toHaveLength(prior + 1);
-        hit(question, .2, .3, "touch");
-        expect(selectedUnitId).toBe("1a");
-        expect(cover.drawing.strokes()).toHaveLength(prior + 2);
-        binding.dispose();
-        const coverOnly = bindPaperHandwriting(host, [page], cover, () => ({ selectedUnitId: null, boxes: new Map() }), select);
-        try {
-          hit(background, .9, .9, "touch");
-          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(prior + 3);
-          pointer("pointerdown", background, .8, .1, "touch");
-          pointer("pointermove", background, .85, .15, "touch");
-          pointer("pointerdown", background, .9, .2, "touch", 2);
-          pointer("pointerup", background, .8, .1, "touch");
-          pointer("pointerup", background, .9, .2, "touch", 2);
-          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(prior + 3);
-          pointer("pointerdown", background, .8, .1, "touch");
-          cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: false });
-          pointer("pointerup", background, .8, .1, "touch");
-          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(prior + 3);
-          cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
-          cover.drawing.setTool("eraser");
-          hit(background, .9, .9, "touch");
-          expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(prior + 2);
-        } finally { coverOnly.dispose(); }
-      }
-    } finally {
+    onTestFinished(() => {
       binding.dispose(); cover.dispose(); vi.unstubAllGlobals();
+    });
+    return { cover, box, boxes, select, hit, pointer, background, otherPage, question, host, binding,
+      get selectedUnitId() { return selectedUnitId; },
+      set selectedUnitId(id: string | null) { selectedUnitId = id; },
+      set accept(value: boolean) { accept = value; },
+    };
+  }
+
+  it.each([false, true])("selects written and MCQ regions while keeping ink on the page (mobile=%s)", async mobile => {
+    const f = bindFixture(mobile);
+    const { cover, box, boxes, select, hit, background, otherPage, question, binding } = f;
+    hit(background, .2, .3); // Hydration has not completed.
+    expect(cover.drawing.hasAnyInk()).toBe(false);
+    await cover.load();
+    hit(otherPage, .2, .3);
+    expect(cover.geometry).toEqual(page);
+    hit(background, .2, .3, mobile ? "pen" : "mouse");
+    boxes.set(1, [box]); binding.refresh();
+    f.accept = false; hit(question, .2, .3);
+    expect(select).toHaveBeenCalledWith("1a");
+    expect(f.selectedUnitId).toBeNull();
+    f.accept = true; hit(question, .2, .3);
+    expect(f.selectedUnitId).toBe("1a");
+    f.selectedUnitId = null;
+    boxes.set(1, [{ ...box, unitId: "mcq", isChoice: true, isChoiceOption: true }]);
+    hit(question, .2, .3);
+    expect(f.selectedUnitId).toBe("mcq");
+    expect(cover.drawing.strokes().every(s => s.fragment.unitId === COVER_UNIT_ID)).toBe(true);
+    expect(cover.drawing.strokes()).toHaveLength(5);
+    cover.clearPage(1);
+    expect(cover.drawing.strokes().map(s => s.fragment.pageNumber)).toEqual([2]);
+    cover.drawing.undo(COVER_UNIT_ID);
+    expect(cover.drawing.strokes()).toHaveLength(5);
+    for (const owners of [["1a"], ["mcq"], ["1a", "mcq"]]) {
+      boxes.set(1, [{ ...box, unitId: "", stimulusUnitIds: owners }]);
+      hit(background, .2, .3, "pen");
     }
+    expect(select.mock.calls.map(([id]) => id)).toEqual(["1a", "1a", "mcq", "1a", "mcq"]);
+  });
+
+  it.each([false, true])("orders overlapping stimuli and retains the selected hit (mobile=%s)", async mobile => {
+    const f = bindFixture(mobile);
+    const { cover, box, boxes, select, hit, background, otherPage } = f;
+    await cover.load();
+    const first = "unit_" + "f".repeat(64);
+    const second = "unit_" + "a".repeat(64);
+    boxes.set(2, [
+      { ...box, unitId: second, sourceOrder: 1 },
+      { ...box, unitId: first, sourceOrder: 0 },
+    ]);
+    boxes.set(1, [{ ...box, unitId: "", stimulusUnitIds: [second, first] }]);
+    hit(background, .2, .3, "pen");
+    expect(f.selectedUnitId).toBe(first);
+
+    // Both prompt boxes contain the stroke. Keep the selected second hit.
+    select.mockClear();
+    hit(otherPage, .2, .3, "pen");
+    expect(select).not.toHaveBeenCalled();
+    boxes.set(1, [second, first].map(id => ({ ...box, unitId: "", stimulusUnitIds: [id] })));
+    hit(background, .2, .3, "pen");
+    expect(select).not.toHaveBeenCalled();
+    f.selectedUnitId = null;
+    hit(background, .2, .3, "pen");
+    expect(f.selectedUnitId).toBe(first);
+  });
+
+  it("cancels multitouch and respects finger drawing and erasing preferences", async () => {
+    const f = bindFixture(true);
+    const { cover, box, boxes, select, hit, pointer, background, otherPage, question, host, binding } = f;
+    await cover.load();
+    const prior = cover.drawing.strokes().length;
+    hit(background, .7, .8, "touch");
+    expect(cover.drawing.strokes()).toHaveLength(prior);
+    cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
+    hit(otherPage, .7, .8, "touch");
+    boxes.set(1, [box]);
+    f.selectedUnitId = null;
+    pointer("pointerdown", question, .2, .3, "touch");
+    pointer("pointercancel", question, .2, .3, "touch");
+    expect(f.selectedUnitId).toBeNull();
+    pointer("pointerdown", question, .2, .3, "touch");
+    pointer("pointermove", question, .25, .35, "touch");
+    pointer("pointerdown", question, .3, .4, "touch", 2);
+    pointer("pointerup", question, .25, .35, "touch");
+    pointer("pointerup", question, .3, .4, "touch", 2);
+    expect(f.selectedUnitId).toBeNull();
+    expect(cover.drawing.strokes()).toHaveLength(prior + 1);
+    hit(question, .2, .3, "touch");
+    expect(f.selectedUnitId).toBe("1a");
+    expect(cover.drawing.strokes()).toHaveLength(prior + 2);
+    binding.dispose();
+    const coverOnly = bindPaperHandwriting(host, [page], cover, () => ({ selectedUnitId: null, boxes: new Map() }), select);
+    try {
+      hit(background, .9, .9, "touch");
+      expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(prior + 3);
+      pointer("pointerdown", background, .8, .1, "touch");
+      pointer("pointermove", background, .85, .15, "touch");
+      pointer("pointerdown", background, .9, .2, "touch", 2);
+      pointer("pointerup", background, .8, .1, "touch");
+      pointer("pointerup", background, .9, .2, "touch", 2);
+      expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(prior + 3);
+      pointer("pointerdown", background, .8, .1, "touch");
+      cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: false });
+      pointer("pointerup", background, .8, .1, "touch");
+      expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(prior + 3);
+      cover.drawing.setPenPreferences({ ...DEFAULT_PEN_PREFERENCES, fingerDraw: true });
+      cover.drawing.setTool("eraser");
+      hit(background, .9, .9, "touch");
+      expect(cover.drawing.draftStrokes(COVER_UNIT_ID)).toHaveLength(prior + 2);
+    } finally { coverOnly.dispose(); }
   });
 
   it("keeps session-level ink separate and restores it before allowing new gestures", async () => {

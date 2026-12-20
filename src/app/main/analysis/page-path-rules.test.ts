@@ -48,7 +48,7 @@ describe("public schema parser boundary", () => {
 });
 
 // ---------------------------------------------------------------------------
-describe("staleness has exactly one definition (owner §15b.7)", () => {
+describe("staleness has exactly one definition", () => {
   const recorded = {
     questionSha256: "q-hash",
     schemeSha256: "s-hash",
@@ -121,7 +121,7 @@ describe("run ids and page keys", () => {
 });
 
 // ---------------------------------------------------------------------------
-describe("error taxonomy (contract §16)", () => {
+describe("error taxonomy", () => {
   it("classifies statuses", () => {
     expect(classifyStatus(401).code).toBe("unauthorized");
     expect(classifyStatus(403).code).toBe("unauthorized");
@@ -220,7 +220,7 @@ describe("Retry-After parsing", () => {
   });
 });
 
-describe("page range validation matrix (contract §16f)", () => {
+describe("page range validation matrix", () => {
   const cases: { spec: string | null; pages: number; expect: string }[] = [
     { spec: null, pages: 29, expect: "all" },
     { spec: "5-12", pages: 29, expect: "ok" },
@@ -254,5 +254,17 @@ describe("page range validation matrix (contract §16f)", () => {
     const result = parsePageRange("7, 5-6, 5", 10);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.pages).toEqual([5, 6, 7]);
+  });
+});
+
+describe("page ranges: pages outside the selection are never requested", () => {
+  it("parses and validates a range spec", () => {
+    expect(parsePageRange(null, 3)).toEqual({ ok: true, pages: [1, 2, 3] });
+    expect(parsePageRange("2-3", 3)).toEqual({ ok: true, pages: [2, 3] });
+    expect(parsePageRange(" 3 , 1-2 ", 3)).toEqual({ ok: true, pages: [1, 2, 3] });
+    expect(parsePageRange("", 3)).toMatchObject({ ok: false, code: "empty" });
+    expect(parsePageRange("4", 3)).toMatchObject({ ok: false, code: "out_of_range" });
+    expect(parsePageRange("3-1", 3)).toMatchObject({ ok: false, code: "malformed" });
+    expect(parsePageRange("1,,2", 3)).toMatchObject({ ok: false, code: "malformed" });
   });
 });

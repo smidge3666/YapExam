@@ -7,8 +7,8 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { seedVoicePaper } from "./smoke.mjs";
-import { connectTestPage, eventually, freePort, openSessionByName, withTestElectron } from "./test-electron.mjs";
+import { bootPaperApp, fixturePdfBytes, invoke, seedVoicePaper, waitForRenderer } from "./smoke/harness.mjs";
+import { connectTestPage, eventually, openSessionByName, withTestElectron } from "./test-electron.mjs";
 
 // --gate-8a reuses the same built app, paper setup, UI helpers and offline transport.
 const recovery = process.argv.includes("--gate-8a") ? await import("./phase8-recovery.mjs") : null;
@@ -62,15 +62,7 @@ function fixturePdf(...pages) {
         "<< /Length " + Buffer.byteLength(stream) + " >>\nstream\n" + stream + "\nendstream"];
     }),
   ];
-  let pdf = "%PDF-1.4\n";
-  const offsets = objects.map((object, i) => {
-    const offset = Buffer.byteLength(pdf);
-    pdf += (i + 1) + " 0 obj\n" + object + "\nendobj\n";
-    return offset;
-  });
-  return Buffer.from(pdf + `xref\n0 ${objects.length + 1}\n` + "0000000000 65535 f \n" +
-    offsets.map(offset => String(offset).padStart(10, "0") + " 00000 n \n").join("") +
-    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n` + Buffer.byteLength(pdf) + "\n%%EOF\n");
+  return fixturePdfBytes(objects);
 }
 
 async function seed(userData, paper) {
@@ -195,26 +187,12 @@ async function main(userData, launch, stop, loop) {
     await page.send("Input.dispatchKeyEvent", {type:"keyUp", key:value, code, windowsVirtualKeyCode:vk});
   };
   const evaluate = expression => page.evaluate(expression);
-  const poll = (expression, label) => eventually(() => evaluate("Boolean(" + expression + ")"), label, 15000);
-  const value = async (name, args) => {
-    const result = await evaluate("window.harness[" + JSON.stringify(name) + "](" + JSON.stringify(args) + ")");
-    assert.ok(result?.ok, name + ": " + (result?.error?.code ?? "missing result"));
-    return result.value;
-  };
+  const poll = (expression, label) => waitForRenderer(evaluate, expression, label);
+  const value = (channel, args) => invoke(evaluate, channel, args);
   const state = paper => value("grading:state", address(paper));
   const boot = async () => {
-    const port = debugPort = await freePort();
-    electron = launch(port, ["ignore", "ignore", "pipe"], entry, ["--password-store=basic", ...(viewerGate ? ["--disable-gpu", "--disable-software-rasterizer", "--use-gl=disabled", "--disable-gpu-compositing"] : [])]);
-    let startup = "";
-    electron.stderr.on("data", chunk => startup = (startup + chunk).slice(-2000));
-    try { page = await connectTestPage(port, electron); }
-    catch (error) { throw Error(error.message + "\n" + startup); }
-    page.listeners.add(msg => {
-      if (msg.method === "Runtime.exceptionThrown") runtimeErrors.push(msg.params.exceptionDetails.text);
-    });
-    await page.send("Runtime.enable");
-    await page.send("Page.bringToFront");
-    await poll("window.harness && document.querySelector('button[title=Settings]')", "renderer shell ready");
+    const flags = viewerGate ? ["--disable-gpu", "--disable-software-rasterizer", "--use-gl=disabled", "--disable-gpu-compositing"] : [];
+    ({ electron, page, port: debugPort } = await bootPaperApp(launch, entry, runtimeErrors, flags));
   };
   const button = (label, container = ".answer-panel") => eventually(() => evaluate(
     "(() => { const b = [...document.querySelectorAll(" + JSON.stringify(container + " button") + ")].find(e => e.textContent.trim() === " +

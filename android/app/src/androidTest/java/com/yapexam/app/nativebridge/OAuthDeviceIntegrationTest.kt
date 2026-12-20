@@ -26,8 +26,6 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.util.concurrent.Executors
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -36,26 +34,53 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(AndroidJUnit4::class)
 class OAuthDeviceIntegrationTest {
     private val instrument = InstrumentationRegistry.getInstrumentation()
-    private fun eventually(timeout: Long, predicate: () -> Boolean): Boolean {
-        val until = SystemClock.elapsedRealtime() + timeout
-        do {
-            if (predicate()) return true
-            SystemClock.sleep(150)
-        } while (SystemClock.elapsedRealtime() < until)
-        return false
-    }
-    private fun js(activity: MainActivity, expression: String): String {
-        val result = LinkedBlockingQueue<String>()
+    // A single fresh credential store is required across dismissal, login, rejected reconnect and reopen.
+    private fun verifyDismissals(activity: MainActivity, click: (String) -> Unit, selectProvider: () -> Unit,
+                                 begin: () -> Unit, state: () -> String, auth: AtomicReference<Uri>,
+                                 noExchange: () -> Boolean) {
+        begin()
+        SystemClock.sleep(1200)
+        assertTrue("Unexpected manual action", js(activity, """
+            !document.querySelector('.native-provider input, .native-provider .panel-section button') &&
+                Boolean(document.querySelector('.native-provider .status-dot.busy'))
+        """) == "true")
+        click(".pi-native-modal .close-button")
+        assertTrue("Dismiss did not cancel", eventually(10_000) { state() == "\"disconnected\"" })
+        assertTrue("Dismiss sent a request", noExchange())
+        auth.set(null)
+        selectProvider()
+        begin()
+        // Return from Chrome without a callback. The modal stays open for retry.
         instrument.runOnMainSync {
-            activity.bridge.webView.evaluateJavascript(expression) { result.offer(it ?: "null") }
+            val plugin = activity.bridge.getPlugin("YapExamNative").instance as YapExamNativePlugin
+            val field = YapExamNativePlugin::class.java.getDeclaredField("oauth").apply { isAccessible = true }
+            val bridge = field.get(plugin) as OAuthLoopbackBridge
+            bridge.setResumed(false)
+            bridge.setResumed(true)
         }
-        return result.poll(10, TimeUnit.SECONDS) ?: "null"
+        assertTrue("Browser dismissal did not cancel", eventually(10_000) { state() == "\"disconnected\"" })
+        auth.set(null)
     }
 
-    private fun hasFocus(activity: MainActivity): Boolean {
-        var focused = false
-        instrument.runOnMainSync { focused = activity.hasWindowFocus() }
-        return focused
+    private fun verifyInvalidCallbacks(begin: () -> Unit, state: () -> String,
+                                       auth: AtomicReference<Uri>, noExchange: () -> Boolean) {
+        begin()
+        fun badCallback(query: String) {
+            Socket("127.0.0.1", 1455).use { socket ->
+                socket.soTimeout = 5000
+                socket.getOutputStream().write(("GET /auth/callback?$query HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1:1455\r\nConnection: close\r\n\r\n").toByteArray())
+                val response = socket.getInputStream().bufferedReader().readText()
+                check(response.startsWith("HTTP/1.1 400 ") && !response.contains(query))
+            }
+        }
+        badCallback("state=stale&error=access_denied")
+        assertTrue("Stale callback consumed sign-in", state() == "\"connecting\"")
+        val expected = requireNotNull(auth.get().getQueryParameter("state"))
+        badCallback("state=$expected&code=first&code=second&client_id=fixture-client")
+        assertTrue("Ambiguous callback did not settle", eventually(10_000) { state() == "\"disconnected\"" })
+        assertTrue("Failed callback sent a token request", noExchange())
+        auth.set(null)
     }
 
     @Test
@@ -170,45 +195,9 @@ class OAuthDeviceIntegrationTest {
             click(".sidebar-footer button")
             click(".settings-nav button:nth-child(4)")
             selectProvider()
-            begin()
-            SystemClock.sleep(1200)
-            assertTrue("Unexpected manual action", js(activity, """
-                !document.querySelector('.native-provider input, .native-provider .panel-section button') &&
-                    Boolean(document.querySelector('.native-provider .status-dot.busy'))
-            """) == "true")
-            click(".pi-native-modal .close-button")
-            assertTrue("Dismiss did not cancel", eventually(10_000) { state() == "\"disconnected\"" })
-            assertTrue("Dismiss sent a request", tls.requests.get() == 0 && !file.exists())
-            auth.set(null)
-            selectProvider()
-            begin()
-            // Return from Chrome without a callback. The modal stays open for retry.
-            instrument.runOnMainSync {
-                val plugin = activity.bridge.getPlugin("YapExamNative").instance as YapExamNativePlugin
-                val field = YapExamNativePlugin::class.java.getDeclaredField("oauth").apply { isAccessible = true }
-                val bridge = field.get(plugin) as OAuthLoopbackBridge
-                bridge.setResumed(false)
-                bridge.setResumed(true)
-            }
-            assertTrue("Browser dismissal did not cancel", eventually(10_000) { state() == "\"disconnected\"" })
-            auth.set(null)
-            begin()
-            fun badCallback(query: String) {
-                Socket("127.0.0.1", 1455).use { socket ->
-                    socket.soTimeout = 5000
-                    socket.getOutputStream().write(("GET /auth/callback?$query HTTP/1.1\r\n" +
-                        "Host: 127.0.0.1:1455\r\nConnection: close\r\n\r\n").toByteArray())
-                    val response = socket.getInputStream().bufferedReader().readText()
-                    check(response.startsWith("HTTP/1.1 400 ") && !response.contains(query))
-                }
-            }
-            badCallback("state=stale&error=access_denied")
-            assertTrue("Stale callback consumed sign-in", state() == "\"connecting\"")
-            val expected = requireNotNull(auth.get().getQueryParameter("state"))
-            badCallback("state=$expected&code=first&code=second&client_id=fixture-client")
-            assertTrue("Ambiguous callback did not settle", eventually(10_000) { state() == "\"disconnected\"" })
-            assertTrue("Failed callback sent a token request", tls.requests.get() == 0 && !file.exists())
-            auth.set(null)
+            val noExchange = { tls.requests.get() == 0 && !file.exists() }
+            verifyDismissals(activity, ::click, ::selectProvider, ::begin, ::state, auth, noExchange)
+            verifyInvalidCallbacks(::begin, ::state, auth, noExchange)
             suppressBrowser.set(false)
             begin()
             Log.i("YapExamOAuthFixture", "integrated browser opened; complete fixture")

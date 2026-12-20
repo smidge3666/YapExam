@@ -218,6 +218,20 @@ export async function startFakeSpeech(userData, { audioFile = null } = {}) {
   }
 }
 
+// Assemble PDF objects with byte-accurate offsets, including binary image streams.
+export function fixturePdfBytes(objects, header = "%PDF-1.4\n") {
+  const chunks = [Buffer.from(header, "latin1")];
+  const offsets = [];
+  let size = chunks[0].length;
+  for (const [i, object] of objects.entries()) {
+    offsets.push(size);
+    const bytes = Buffer.concat([Buffer.from(`${i + 1} 0 obj\n`), Buffer.from(object), Buffer.from("\nendobj\n")]);
+    chunks.push(bytes); size += bytes.length;
+  }
+  chunks.push(Buffer.from(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map(o => String(o).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${size}\n%%EOF\n`));
+  return Buffer.concat(chunks);
+}
+
 export function voiceFixturePdf() {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -225,16 +239,7 @@ export function voiceFixturePdf() {
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 200] /Resources << >> >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 200] /Resources << >> >>",
   ];
-  let pdf = "%PDF-1.4\n";
-  const offsets = objects.map((object, index) => {
-    const offset = pdf.length;
-    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
-    return offset;
-  });
-  const xref = pdf.length;
-  pdf += `xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n`;
-  for (const offset of offsets) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
-  return Buffer.from(pdf + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return fixturePdfBytes(objects);
 }
 
 export async function seedVoicePaper(userData, address, pdfBytes, name = "Offline Voice Paper", linked = true,
@@ -294,13 +299,77 @@ export async function seedVoicePaper(userData, address, pdfBytes, name = "Offlin
   return dir;
 }
 
-export async function withPage(launch, test, { entry, check } = {}) {
+/** Each session may have a scheme or a deliberately missing question file. */
+export async function seedPdfSubject(userData, subjectId, subjectName, sessions, schemaId = null) {
+  const subject = join(userData, "subjects", subjectId);
+  const createdAt = new Date().toISOString();
+  await mkdir(subject, { recursive: true });
+  await writeFile(join(subject, "subject.json"), JSON.stringify({
+    version: 1, id: subjectId, name: subjectName, createdAt,
+    settings: { schemaId, customModels: [], roleOverrides: {} }, sessionCount: sessions.length,
+  }));
+  for (const session of sessions) await seedPdfSession(userData, subjectId, session, createdAt);
+}
+
+export async function seedPdfSession(userData, subjectId, { id, name, question, scheme, pageRanges }, createdAt = new Date().toISOString()) {
+  const subject = join(userData, "subjects", subjectId);
+  const dir = join(subject, "sessions", id);
+  await mkdir(dir, { recursive: true });
+  const save = async (fileName, source) => {
+    const data = typeof source === "string" ? await readFile(source) : source;
+    await writeFile(join(dir, fileName), data);
+    return { fileName, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") };
+  };
+  await writeFile(join(dir, "session.json"), JSON.stringify({
+    version: 1, id, subjectId, name, createdAt, pageRanges,
+    questionPdf: question === null ? { fileName: "question.pdf", bytes: 1, sha256: "0".repeat(64) }
+      : await save("question.pdf", question),
+    schemePdf: scheme ? await save("scheme.pdf", scheme) : null,
+    pairing: "unknown", pairingNote: null,
+  }));
+  return dir;
+}
+
+/** Relaunch on the same disposable profile. The caller owns CDP and explicit stops. */
+export async function bootPaperApp(launch, entry, runtimeErrors, flags = []) {
   const port = await freePort();
-  const electron = launch(port, "ignore", entry);
+  const electron = launch(port, ["ignore", "ignore", "pipe"], entry, ["--password-store=basic", ...flags]);
+  let startup = "";
+  electron.stderr.on("data", data => startup = (startup + data).slice(-2000));
+  let page;
+  try { page = await connectTestPage(port, electron); }
+  catch (error) { throw Error(error.message + "\n" + startup); }
+  try {
+    page.listeners.add(msg => {
+      if (msg.method === "Runtime.exceptionThrown") runtimeErrors.push(msg.params.exceptionDetails.text);
+    });
+    await page.send("Runtime.enable");
+    await page.send("Page.bringToFront");
+    await waitForRenderer(page.evaluate, "window.harness && document.querySelector('button[title=Settings]')", "renderer shell ready");
+    return { port, electron, page };
+  } catch (error) { page.close(); throw error; }
+}
+
+export function waitForRenderer(evaluate, expression, label) {
+  return eventually(() => evaluate("Boolean(" + expression + ")"), label, 15_000);
+}
+
+export function clickEnabled(evaluate, selector, label) {
+  return evaluate(`(() => {
+    const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(b => !b.disabled && b.textContent.trim() === ${JSON.stringify(label)});
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+}
+
+export async function withPage(launch, test, { entry, check, flags, commandTimeout } = {}) {
+  const port = await freePort();
+  const electron = launch(port, "ignore", entry, flags);
   let page;
   try {
     try {
-      page = await connectTestPage(port, electron);
+      page = await connectTestPage(port, electron, "page", commandTimeout);
     } finally {
       if (check) check("app launches and exposes a page", Boolean(page), page ? "CDP target found" : "no CDP target");
     }
@@ -392,7 +461,7 @@ export function pageHelpers({ evaluate, send }) {
 
 export async function invoke(evaluate, channel, args) {
   const result = await evaluate(`window.harness[${JSON.stringify(channel)}](${JSON.stringify(args) ?? "undefined"})`);
-  if (!result.ok) throw Error(channel + ": " + result.error.code);
+  if (result?.ok !== true) throw Error(channel + ": " + (result?.error?.code ?? "missing result"));
   return result.value;
 }
 

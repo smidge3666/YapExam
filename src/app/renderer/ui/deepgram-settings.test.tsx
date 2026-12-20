@@ -1,77 +1,76 @@
-import { Children, isValidElement, type ReactNode } from "react";
-import { readFileSync } from "node:fs";
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEEPGRAM_PROFILES, type DeepgramProfile } from "@shared/types.js";
-import { DeepgramProfileControl } from "./DeepgramSettings.js";
+import { DeepgramProfileControl, DeepgramSettings } from "./DeepgramSettings.js";
 
-const render = (mobile: boolean, profile: DeepgramProfile | null) =>
-  renderToStaticMarkup(<DeepgramProfileControl mobile={mobile} profile={profile} onChange={vi.fn()} />);
+const host = document.createElement("div");
+let root: ReturnType<typeof createRoot> | null = null;
+function mount(control: React.ReactNode) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(host);
+  return act(async () => { root?.render(control); });
+}
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  vi.unstubAllGlobals();
+});
 
+// scripts/custom-provider-layout-offline.mjs also checks mobile credential geometry.
 describe("Deepgram transcription profile control", () => {
-  it("stacks the mobile credential field and full-width button instead of shrinking the field", () => {
-    const css = readFileSync(new URL("./mobile.css", import.meta.url), "utf8");
-    const rule = (selector: string) => css.split(`:root[data-mobile="true"] ${selector} {`)[1]?.split("}")[0] ?? "";
-    expect(rule(".deepgram-settings button")).toContain("width: 100%;");
-    expect(rule(".deepgram-form")).toContain("flex-direction: column;");
-    expect(rule(".deepgram-form")).toContain("align-items: stretch;");
-    expect(rule(".deepgram-form .field")).toContain("flex: none;");
+  it("requires a password and disables submission without storage", async () => {
+    const status = { storageAvailable: false, configured: false };
+    vi.stubGlobal("harness", { "deepgram:status": async () => ({ ok: true, value: status }) });
+    await mount(<DeepgramSettings />);
+    const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+    expect(input.required).toBe(true);
+    expect(input.autocomplete).toBe("new-password");
+    expect(input.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
   });
 
-  it("offers every supported profile as a labelled native radio in a single mobile group without preselecting a null profile", () => {
-    const html = render(true, null);
-    const labelId = html.match(/role="radiogroup" aria-labelledby="([^"]+)"/)?.[1];
-    expect(labelId).toBeTruthy();
-    expect(html).toContain(`<legend id="${labelId}">Transcription profile</legend>`);
-    expect(html).not.toContain("<select");
-    const radios = [...html.matchAll(/<input[^>]*type="radio"[^>]*>/g)].map(match => match[0]);
-    expect(radios).toHaveLength(DEEPGRAM_PROFILES.length);
-    expect(new Set(radios.map(radio => radio.match(/name="([^"]+)"/)?.[1])).size).toBe(1);
-    for (const [index, profile] of DEEPGRAM_PROFILES.entries()) {
-      expect(radios[index]).toContain(`value="${profile}"`);
-      expect(html).toContain(`/><span>${profile}</span></label>`);
-    }
-    expect(html).not.toContain('checked=""');
+  it("groups labelled mobile radios without preselecting a null profile", async () => {
+    await mount(<DeepgramProfileControl mobile profile={null} onChange={vi.fn()} />);
+    const group = host.querySelector('[role="radiogroup"]')!;
+    const legend = group.querySelector("legend")!;
+    expect(legend.textContent).toBe("Transcription profile");
+    expect(group.getAttribute("aria-labelledby")).toBe(legend.id);
+    expect(host.querySelector("select")).toBeNull();
+    const radios = [...group.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(new Set(radios.map(radio => radio.name)).size).toBe(1);
+    expect(radios.map(radio => radio.value)).toEqual(DEEPGRAM_PROFILES);
+    expect(radios.map(radio => radio.labels?.[0]?.textContent)).toEqual(DEEPGRAM_PROFILES);
+    expect(group.querySelector(":checked")).toBeNull();
   });
 
-  it.each([...DEEPGRAM_PROFILES])("marks the persisted mobile profile %s as the only checked choice", profile => {
-    const html = render(true, profile);
-    const checked = [...html.matchAll(/<input[^>]*checked=""[^>]*>/g)];
-    expect(checked).toHaveLength(1);
-    expect(checked[0]?.[0]).toContain(`value="${profile}"`);
+  it.each([...DEEPGRAM_PROFILES])("selects only the persisted mobile profile %s", async profile => {
+    await mount(<DeepgramProfileControl mobile profile={profile} onChange={vi.fn()} />);
+    expect(Array.from(host.querySelectorAll<HTMLInputElement>(":checked"), input => input.value)).toEqual([profile]);
   });
 
-  it.each([...DEEPGRAM_PROFILES])("only requests a profile change when the mobile radio for %s is activated", profile => {
+  it.each([...DEEPGRAM_PROFILES])("changes to %s only on activation", async profile => {
     const onChange = vi.fn<(profile: DeepgramProfile) => void>();
-    let activate: (() => void) | undefined;
-    // Capture the native input's real React callback during a server render.
-    // The offline Vitest environment has no DOM event implementation.
-    function Capture() {
-      const control = DeepgramProfileControl({ mobile: true, profile: null, onChange });
-      for (const label of Children.toArray(control.props.children as ReactNode)) {
-        if (!isValidElement<{ children: ReactNode }>(label) || label.type !== "label") continue;
-        const radio = Children.toArray(label.props.children).find(child =>
-          isValidElement<{ type: string; value: string }>(child) &&
-          child.type === "input" && child.props.type === "radio" && child.props.value === profile);
-        if (isValidElement<{ onChange: () => void }>(radio)) activate = radio.props.onChange;
-      }
-      return control;
-    }
-    renderToStaticMarkup(<Capture />);
+    await mount(<DeepgramProfileControl mobile profile={null} onChange={onChange} />);
     expect(onChange).not.toHaveBeenCalled();
-    expect(activate).toBeTypeOf("function");
-    activate!();
+    act(() => host.querySelector<HTMLInputElement>(`input[value="${profile}"]`)!.click());
     expect(onChange).toHaveBeenCalledExactlyOnceWith(profile);
   });
 
-  it("preserves the desktop select, including its disabled placeholder and persisted selection", () => {
-    const empty = render(false, null);
-    expect(empty).toContain("<select>");
-    expect(empty).toContain('<option disabled="" value="" selected="">Select a profile</option>');
-    expect(empty).not.toContain('type="radio"');
+  it("preserves the desktop select with its disabled placeholder and persisted selection", async () => {
+    const control = (profile: DeepgramProfile | null) =>
+      <DeepgramProfileControl mobile={false} profile={profile} onChange={vi.fn()} />;
+    await mount(control(null));
+    const select = host.querySelector("select")!;
+    expect(select.value).toBe("");
+    expect(select.selectedOptions[0]?.disabled).toBe(true);
+    expect(select.selectedOptions[0]?.text).toBe("Select a profile");
+    expect(host.querySelector('[type="radio"]')).toBeNull();
     for (const profile of DEEPGRAM_PROFILES) {
-      const html = render(false, profile);
-      expect(html).toContain(`<option value="${profile}" selected="">${profile}</option>`);
+      act(() => root?.render(control(profile)));
+      expect(select.value).toBe(profile);
+      expect(select.selectedOptions[0]?.text).toBe(profile);
     }
   });
 });

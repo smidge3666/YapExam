@@ -1,5 +1,5 @@
 /**
- * IPC runtime validation (contract §9; review finding 5).
+ * IPC runtime validation.
  *
  * The shared TypeScript payload declaration is a contract, not a check: a sandboxed renderer
  * can call the bridge with anything. These predicates are what the handlers actually run, so

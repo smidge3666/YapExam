@@ -7,8 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { inflateSync } from "node:zlib";
-import { seedVoicePaper } from "./smoke.mjs";
-import { connectTestPage, eventually, freePort, openSessionByName, sessionDescriptors, withTestElectron } from "./test-electron.mjs";
+import { bootPaperApp, fixturePdfBytes, invoke, seedVoicePaper, waitForRenderer } from "./smoke/harness.mjs";
+import { eventually, openSessionByName, sessionDescriptors, withTestElectron } from "./test-electron.mjs";
 
 const run = { subjectId: "5".repeat(32), sessionId: "a".repeat(32), runId: "offline-scheme" };
 const name = "Offline scheme repair";
@@ -72,15 +72,7 @@ function pdf(pages) {
     objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents " + (5 + i * 2) + " 0 R >>",
       "<< /Length " + Buffer.byteLength(stream) + " >>\nstream\n" + stream + "\nendstream");
   }
-  let result = "%PDF-1.4\n";
-  const offsets = objects.map((object, i) => {
-    const offset = Buffer.byteLength(result);
-    result += (i + 1) + " 0 obj\n" + object + "\nendobj\n";
-    return offset;
-  });
-  return Buffer.from(result + "xref\n0 " + (objects.length + 1) + "\n0000000000 65535 f \n" +
-    offsets.map(o => String(o).padStart(10, "0") + " 00000 n \n").join("") +
-    "trailer\n<< /Size " + (objects.length + 1) + " /Root 1 0 R >>\nstartxref\n" + Buffer.byteLength(result) + "\n%%EOF\n");
+  return fixturePdfBytes(objects);
 }
 
 async function seed(profile, paperRun = run, paperName = name) {
@@ -236,15 +228,11 @@ async function main(profile, launch, stop, loop) {
     "void app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest(({ url }, callback) => callback({ cancel: /^(https?|wss?):/.test(url) })));",
     "await import(" + JSON.stringify(new URL("../out/main/index.mjs", import.meta.url).href) + ");",
   ].join("\n"));
-  let electron, page, activePort;
+  let electron, page;
   const runtimeErrors = [];
   const ev = expression => page.evaluate(expression);
-  const poll = (expression, label) => eventually(() => ev("Boolean(" + expression + ")"), label, 15000);
-  const value = async (channel, args) => {
-    const result = await ev("window.harness[" + JSON.stringify(channel) + "](" + JSON.stringify(args) + ")");
-    assert.ok(result?.ok, channel + ": " + (result?.error?.code ?? "missing result"));
-    return result.value;
-  };
+  const poll = (expression, label) => waitForRenderer(ev, expression, label);
+  const value = (channel, args) => invoke(ev, channel, args);
   const unit = unitId => value("analysis:unit", { ...source, unitId });
   const state = () => value("grading:state", run);
   const answer = unitId => value("answer:get", address(unitId)).then(v => v.answer);
@@ -256,17 +244,7 @@ async function main(profile, launch, stop, loop) {
     JSON.stringify(label) + " || b.getAttribute('aria-label')===" + JSON.stringify(label) + " || b.title===" + JSON.stringify(label) +
     "));if(!b)return false;b.click();return true})()"), "click " + label);
   const boot = async () => {
-    const port = await freePort();
-    activePort = port;
-    electron = launch(port, ["ignore", "ignore", "pipe"], entry, ["--password-store=basic"]);
-    let startup = "";
-    electron.stderr.on("data", data => startup = (startup + data).slice(-2000));
-    try { page = await connectTestPage(port, electron); }
-    catch (error) { throw Error(error.message + "\n" + startup); }
-    page.listeners.add(msg => { if (msg.method === "Runtime.exceptionThrown") runtimeErrors.push(msg.params.exceptionDetails.text); });
-    await page.send("Runtime.enable");
-    await page.send("Page.bringToFront");
-    await poll("window.harness && document.querySelector('button[title=Settings]')", "shell");
+    ({ electron, page } = await bootPaperApp(launch, entry, runtimeErrors));
   };
   const open = async () => {
     await ev("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
@@ -373,6 +351,7 @@ async function main(profile, launch, stop, loop) {
     await quiet(before, "Restore sends no additional provider requests");
   };
   const grade = async (label, expected) => {
+    await ev("document.getElementById('session-tab-grading').click()");
     const before = counts();
     await button(label, "#session-panel-grading");
     await eventually(async () => {
@@ -447,7 +426,7 @@ async function main(profile, launch, stop, loop) {
   };
   const present = path => access(path).then(() => true, error => { if (error.code === "ENOENT") return false; throw error; });
   const pdfHashes = async folder => Promise.all(["question.pdf", "scheme.pdf"].map(async file => createHash("sha256").update(await readFile(join(folder, file))).digest("hex")));
-  const workers = async () => (await (await fetch(`http://127.0.0.1:${activePort}/json/list`)).json()).filter(target => target.type === "worker").length;
+  const workers = async () => (await page.workers()).length;
   const openNamed = async title => {
     await ev("document.querySelector('button[title=\"Show sidebar\"]')?.click()");
     assert.ok((await ev(openSessionByName(title))).clicked);
@@ -721,6 +700,7 @@ async function main(profile, launch, stop, loop) {
     assert.deepEqual(await unit(ids[0]), original[0]);
     await poll("document.querySelector('.pdf-overlay-box[data-unit-id=\"3(b)\"]')?.dataset.mark === 'full'", "new score shown on repaired question");
     check("explicit regrading changes only repaired question");
+    await enter(ids[1]);
     await restore(ids[1]);
     assert.deepEqual(await unit(ids[1]), original[1]);
     assert.deepEqual(await row(ids[0]), sibling);

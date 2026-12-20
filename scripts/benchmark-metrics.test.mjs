@@ -1,15 +1,13 @@
-import { copyFileSync, mkdtempSync, existsSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
+import { trackTempDirSync } from '../src/app/main/test-support/temp-dirs.js';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import { report } from './benchmark-metrics.mjs';
-import { archiveReport, transportCounts } from './benchmark-transport.mjs';
+import { transportCounts } from './benchmark-transport.mjs';
 
-const dirs=[];
-afterEach(()=>{for(const d of dirs.splice(0)) rmSync(d,{recursive:true,force:true});});
 function fixture(quoted,stopped) {
-  const dir=mkdtempSync(join(tmpdir(),'benchmark-db-')); dirs.push(dir);
+  const dir=trackTempDirSync('benchmark-db-');
   const db=new DatabaseSync(join(dir,'analysis-v5.sqlite'));
   db.exec(`CREATE TABLE documents(id INTEGER PRIMARY KEY,kind TEXT,key_value TEXT,retired_at INTEGER);
     CREATE TABLE document_revisions(document_id INTEGER,seq INTEGER,kind TEXT,content TEXT);`);
@@ -57,16 +55,4 @@ it('requires an explicit complete run-bound wire witness; permits transport-leve
   const e={pageKey:'s:03',attempt:1,kind:'vision-http'};
   expect(transportCounts('run',{runId:'run',complete:true,events:[e,e,{...e,attempt:2,kind:'local-block'}]})).toEqual({transmitted:2,locallyBlockedAttempts:1,locallyBlockedRetries:1});
   expect(()=>transportCounts('other',{runId:'run',complete:true,events:[]})).toThrow();
-});
-it.skipIf(!['legacy','candidate'].every(v=>existsSync(`tmp/pi-legacy-rehearsal/${v}.sqlite`)))('agrees across the actual pre/post-migration rehearsal snapshots',()=>{
-  const results=['legacy','candidate'].map(v=>{
-    const d=mkdtempSync(join(tmpdir(),'benchmark-migration-'));dirs.push(d);
-    copyFileSync(`tmp/pi-legacy-rehearsal/${v}.sqlite`,join(d,'analysis-v5.sqlite'));
-    return report({sessionDir:d,runId:'migration-run',startedAt:0,finishedAt:1},'.');
-  });
-  expect(results[0]).toEqual(results[1]);expect(results[0].coverage.committed).toBe(1);
-  expect(results[0].grading.outcomes.map(g=>g.state).sort()).toEqual(['committed','uncertain']);
-});
-it.skipIf(!existsSync('tmp/p0-p1-evidence'))('reconciles original stop receipt without inventing a durable snapshot',()=>{
-  expect(archiveReport('tmp/p0-p1-evidence')).toMatchObject({coverage:{expectedPages:42,committed:0,failed:2,unprocessed:40},calls:{loggedDispatches:6,loggedRetries:4,transmitted:0,locallyBlockedRetries:4},pairing:'unknown',gradableUnits:0,tokens:null,grading:'skipped'});
 });

@@ -13,7 +13,7 @@ import { trackTempDir } from "../../app/main/test-support/temp-dirs.js";
 
 // Bundle the actual service, interaction broker and pinned OpenAI provider with
 // mobile's static aliases, rather than mocking the SDK or using Node's HTTP server.
-it("exchanges a valid OpenAI callback over native HTTPS and commits protected credentials", async () => {
+async function withMobileOAuth(scenario: "login" | "reconnect" | "codex") {
   const project = fileURLToPath(new URL("../../../", import.meta.url));
   const shim = (name: string) => resolve(project, "src/platform/mobile/shims", name + ".ts");
   const outdir = await trackTempDir("mobile-openai-oauth-");
@@ -216,59 +216,64 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
       }
     }
 
-    const { pending } = await login();
-    const connection = await pending;
-    expect(connection).toMatchObject({ upstreamId: "openai", authType: "oauth", connectionState: "connected" });
-    expect(connection.models.length).toBeGreaterThan(0);
-    expect(service.get(connection.id)).toEqual(connection);
-    expect(service.status("openai")).toMatchObject({ state: "connected", providerId: connection.id });
-    expect(broker.prompt("openai", owner)).toBeNull();
-    const recordPath = mobile.piNativeAuthFile(paths, "openai");
-    expect(disk.stat(recordPath).mode).toBe(0o600);
-    const record = new TextDecoder().decode(disk.readFile(recordPath));
-    expect(record).not.toContain("fixture-access");
-    expect(record).toContain(encrypted);
-    expect(syncRename).toHaveBeenCalledOnce();
-    const reopened = new mobile.PiNativeCredentialStore(paths, native.credentials);
-    await reopened.initialize(["openai"]);
-    expect(await reopened.read("openai")).toMatchObject({ type: "oauth", access: "fixture-access", refresh: "fixture-refresh", clientId: "fixture-client" });
-    await vi.waitFor(() => expect(bridge.loopbackClose).toHaveBeenCalledOnce(), { timeout: 5_000 });
+    if (scenario === "codex") {
+      // Codex is a separate provider from OpenAI ChatGPT subscription login.
+      // Exercise both the pinned OAuth refresh path and the actual Responses
+      // account extraction used for model requests. Non-ASCII in the account ID
+      // itself ensures that byte decoding cannot silently corrupt the claim.
+      const accountId = "fixture-account-é";
+      const claim = { "https://api.openai.com/auth": { chatgpt_account_id: accountId }, fixture: "???>?>?>???é" };
+      const payload = NodeBuffer.from(JSON.stringify(claim)).toString("base64url");
+      expect(payload).toContain("-");
+      expect(payload).toContain("_");
+      expect(payload.length % 4).not.toBe(0);
+      expect(() => atob(payload)).toThrow();
+      rejectedToken = false;
+      syntheticToken.access_token = `e30.${payload}.fixture`;
+      const codex = await mobile.openaiCodexOAuth.refresh({ type: "oauth", access: "fixture-old", refresh: "fixture-refresh", expires: 0 }, new AbortController().signal);
+      expect(codex).toMatchObject({ type: "oauth", accountId });
+      expect(mobile.extractAccountId(syntheticToken.access_token)).toBe(accountId);
+      const invalidUtf8 = NodeBuffer.concat([
+        NodeBuffer.from('{"https://api.openai.com/auth":{"chatgpt_account_id":"'),
+        NodeBuffer.from([0xff]), NodeBuffer.from('"}}'),
+      ]).toString("base64url");
+      for (const invalidPayload of ["", "a", payload + "=", payload + "\n", payload.replace(/-/g, "+"), invalidUtf8]) {
+        syntheticToken.access_token = `e30.${invalidPayload}.fixture`;
+        expect(() => mobile.extractAccountId(syntheticToken.access_token)).toThrow("Failed to extract accountId from token");
+        await expect(mobile.openaiCodexOAuth.refresh({ type: "oauth", access: "fixture-old", refresh: "fixture-refresh", expires: 0 }, new AbortController().signal)).rejects.toThrow("Failed to extract accountId from token");
+      }
+    } else {
+      const { pending } = await login();
+      const connection = await pending;
+      expect(connection).toMatchObject({ upstreamId: "openai", authType: "oauth", connectionState: "connected" });
+      expect(connection.models.length).toBeGreaterThan(0);
+      expect(service.get(connection.id)).toEqual(connection);
+      expect(service.status("openai")).toMatchObject({ state: "connected", providerId: connection.id });
+      expect(broker.prompt("openai", owner)).toBeNull();
+      const recordPath = mobile.piNativeAuthFile(paths, "openai");
+      expect(disk.stat(recordPath).mode).toBe(0o600);
+      const record = new TextDecoder().decode(disk.readFile(recordPath));
+      expect(record).not.toContain("fixture-access");
+      expect(record).toContain(encrypted);
+      expect(syncRename).toHaveBeenCalledOnce();
+      const reopened = new mobile.PiNativeCredentialStore(paths, native.credentials);
+      await reopened.initialize(["openai"]);
+      expect(await reopened.read("openai")).toMatchObject({ type: "oauth", access: "fixture-access", refresh: "fixture-refresh", clientId: "fixture-client" });
+      await vi.waitFor(() => expect(bridge.loopbackClose).toHaveBeenCalledOnce(), { timeout: 5_000 });
 
-    rejectedToken = true;
-    const second = await login();
-    await expect(second.pending).rejects.toBeInstanceOf(mobile.PiNativeFault);
-    await expect(second.pending).rejects.toMatchObject({ kind: "permission", message: "Native provider authentication failed." });
-    expect(service.get(connection.id)).toEqual(connection);
-    expect(broker.prompt("openai", owner)).toBeNull();
-    expect(bridge.keystoreEncrypt).toHaveBeenCalledOnce();
-    expect(syncRename).toHaveBeenCalledOnce();
-    expect(new TextDecoder().decode(disk.readFile(recordPath))).toBe(record);
-    await vi.waitFor(() => expect(bridge.loopbackClose).toHaveBeenCalledTimes(2), { timeout: 5_000 });
-    expect(bridge.httpOpen).toHaveBeenCalledTimes(2);
-    // Codex is a separate provider from OpenAI ChatGPT subscription login.
-    // Exercise both the pinned OAuth refresh path and the actual Responses
-    // account extraction used for model requests. Non-ASCII in the account ID
-    // itself ensures that byte decoding cannot silently corrupt the claim.
-    const accountId = "fixture-account-é";
-    const claim = { "https://api.openai.com/auth": { chatgpt_account_id: accountId }, fixture: "???>?>?>???é" };
-    const payload = NodeBuffer.from(JSON.stringify(claim)).toString("base64url");
-    expect(payload).toContain("-");
-    expect(payload).toContain("_");
-    expect(payload.length % 4).not.toBe(0);
-    expect(() => atob(payload)).toThrow();
-    rejectedToken = false;
-    syntheticToken.access_token = `e30.${payload}.fixture`;
-    const codex = await mobile.openaiCodexOAuth.refresh({ type: "oauth", access: "fixture-old", refresh: "fixture-refresh", expires: 0 }, new AbortController().signal);
-    expect(codex).toMatchObject({ type: "oauth", accountId });
-    expect(mobile.extractAccountId(syntheticToken.access_token)).toBe(accountId);
-    const invalidUtf8 = NodeBuffer.concat([
-      NodeBuffer.from('{"https://api.openai.com/auth":{"chatgpt_account_id":"'),
-      NodeBuffer.from([0xff]), NodeBuffer.from('"}}'),
-    ]).toString("base64url");
-    for (const invalidPayload of ["", "a", payload + "=", payload + "\n", payload.replace(/-/g, "+"), invalidUtf8]) {
-      syntheticToken.access_token = `e30.${invalidPayload}.fixture`;
-      expect(() => mobile.extractAccountId(syntheticToken.access_token)).toThrow("Failed to extract accountId from token");
-      await expect(mobile.openaiCodexOAuth.refresh({ type: "oauth", access: "fixture-old", refresh: "fixture-refresh", expires: 0 }, new AbortController().signal)).rejects.toThrow("Failed to extract accountId from token");
+      if (scenario === "reconnect") {
+        rejectedToken = true;
+        const second = await login();
+        await expect(second.pending).rejects.toBeInstanceOf(mobile.PiNativeFault);
+        await expect(second.pending).rejects.toMatchObject({ kind: "permission", message: "Native provider authentication failed." });
+        expect(service.get(connection.id)).toEqual(connection);
+        expect(broker.prompt("openai", owner)).toBeNull();
+        expect(bridge.keystoreEncrypt).toHaveBeenCalledOnce();
+        expect(syncRename).toHaveBeenCalledOnce();
+        expect(new TextDecoder().decode(disk.readFile(recordPath))).toBe(record);
+        await vi.waitFor(() => expect(bridge.loopbackClose).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+        expect(bridge.httpOpen).toHaveBeenCalledTimes(2);
+      }
     }
     expect(unexpectedFetch).not.toHaveBeenCalled();
   } finally {
@@ -278,7 +283,11 @@ it("exchanges a valid OpenAI callback over native HTTPS and commits protected cr
     Object.defineProperty(globalThis, "fetch", fetchDescriptor);
     mobile.setMobileFsBackend(undefined);
   }
-}, 20_000);
+}
+
+it("exchanges a valid OpenAI callback over native HTTPS and commits protected credentials", () => withMobileOAuth("login"), 20_000);
+it("keeps protected credentials unchanged after a rejected reconnect", () => withMobileOAuth("reconnect"), 20_000);
+it("decodes Codex account claims and refuses malformed payloads during refresh", () => withMobileOAuth("codex"), 20_000);
 
 it("fails the mobile Codex Responses transform when the pinned snippet changes or is duplicated", async () => {
   const code = await readFile(new URL("../../../node_modules/@earendil-works/pi-ai/dist/api/openai-codex-responses.js", import.meta.url), "utf8");

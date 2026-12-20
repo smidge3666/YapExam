@@ -1,6 +1,6 @@
-import { visionPage, visionReply } from "../test-support/vision-page.js";
+import { openRunnerFixture } from "../test-support/analysis.js";
 /**
- * Whole-run progress across a single-page repair (review round 2, finding 1).
+ * Whole-run progress across a single-page repair.
  *
  * The reviewer reproduced this on the product path: a 3-page run with 1 failure, then a
  * successful repair of that page, returned **4 done / 1 total, 1 failed,
@@ -16,115 +16,24 @@ import { visionPage, visionReply } from "../test-support/vision-page.js";
  * immutable address.
  */
 
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import { Harness } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { ANALYSIS_CONFIG } from "./analysis-config.js";
 import { PageAnalysisDoc, PageAttemptDocFamily } from "./analysis-docs.js";
 import { AnalysisRunner } from "./analysis-runner.js";
-import { BitmapBroker } from "./bitmap-broker.js";
-import { createFakeModelCaller } from "./page-model-caller.js";
-import { __clearPageTaskDepsForTest } from "./analysis-host.js";
-import { type PageTaskDeps } from "./page-task.js";
-import { attemptDocKey, pageDocKey, pageKeyFor } from "./run-manifest.js";
-import { trackTempDir } from "../test-support/temp-dirs.js";
+import { attemptDocKey, pageDocKey } from "./run-manifest.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7, 7, 7, 7]);
 
 
 async function openRun(options: { readonly failing: () => Set<string> }) {
-  const dir = await trackTempDir("spm-3bi-retry-");
-  __clearPageTaskDepsForTest();
-
-  const registry = AnalysisRunner.registry();
-  const storage = await openNodeSqliteStorage(join(dir, "session.sqlite"));
-  const harness = await Harness.open(storage, { models: () => ({}) as never, registry, onReport: () => {} }, ctx);
-  const root = await harness.root(ctx);
-
-  const broker = new BitmapBroker({
-    imageBytesCap: ANALYSIS_CONFIG.imageBytesCap,
-    fallbackLongEdgePx: 1024,
-    requestTimeoutMs: 2_000,
-    isCommitted: async () => false,
-    isSelected: async () => true,
-    isRepairContextSelected: async () => true,
-  });
-
   const calls: string[] = [];
-  const deps: PageTaskDeps = {
-    config: {
-      renderLongEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
-      timeoutMs: ANALYSIS_CONFIG.timeoutMs,
-      slowEndpointWarnMs: ANALYSIS_CONFIG.slowEndpointWarnMs,
-      retryCap: 0,
-      backoffBaseMs: 1,
-      backoffMaxMs: 2,
-      lowConfidenceThreshold: ANALYSIS_CONFIG.lowConfidenceThreshold,
-    },
-    loadPrompt: async () => ({
-      role: "vision",
-      text: "synthetic",
-      promptHash: "f".repeat(64),
-      source: "bundled",
-      path: "/synthetic/vision.md",
-    }),
-    resolveTarget: async () => ({
-      target: {
-        providerId: "p",
-        baseUrl: "http://127.0.0.1:1/v1",
-        modelId: "m",
-        inputModalities: ["text", "image"],
-        contextLength: 1,
-        thinking: "off",
-        maxOutputTokens: 1,
-        temperature: null,
-      },
-      modelId: "m",
-      providerId: "p",
-      thinking: "off",
-      maxOutputTokens: 1,
-      temperature: null,
-    }),
-    caller: createFakeModelCaller((input) => {
-      const currentPage = pageKeyFor(input.slot, input.pageNumber);
-      calls.push(currentPage);
-      if (options.failing().has(currentPage)) return { text: "" };
-      return { text: visionReply(visionPage(input.slot, { unitId: `${input.pageNumber}(a)` })) };
-    }),
-    requestBitmap: async (request) => {
-      void (async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        await broker.accept({
-          runId: request.runId,
-          pageKey: request.pageKey,
-          requestId: request.requestId,
-          purpose: request.purpose,
-          reason: request.reason,
-          bytes: PNG,
-          mimeType: "image/png",
-          pixelWidth: 10,
-          pixelHeight: 10,
-          longEdgePx: request.longEdgePx,
-        });
-      })();
-      return broker.request(request);
-    },
-    logEvent: () => {},
-    sleep: async () => {},
-    now: () => 1_700_000_000_000,
-  };
-
-  harness.resume();
-  return {
-    harness,
-    deps,
-    calls,
-    conversationId: root.id,
-    close: () => harness.close(ctx),
-  };
+  const fixture = await openRunnerFixture({
+    png: PNG, promptHash: "f".repeat(64), onCall: key => calls.push(key),
+    fails: key => options.failing().has(key),
+  });
+  fixture.harness.resume();
+  return { ...fixture, calls };
 }
 
 const fingerprint = {
@@ -136,7 +45,7 @@ const fingerprint = {
 const SUBJECT = "a".repeat(32);
 const SESSION = "b".repeat(32);
 
-describe("a successful repair restores the whole run (review round 2, finding 1)", () => {
+describe("a successful repair restores the whole run", () => {
   it("3 pages, 1 failure, repaired: 3 done / 3 total, 0 failed, complete", async () => {
     const failing = new Set(["q:02"]);
     const f = await openRun({ failing: () => failing });
@@ -164,10 +73,6 @@ describe("a successful repair restores the whole run (review round 2, finding 1)
 
       // Reproduce the reviewer's repair: the provider now succeeds, and only page 2 is re-run.
       failing.clear();
-      await f.harness.commit(async (tx) => {
-        const doc = await tx.doc(PageAnalysisDoc, pageDocKey("run-1", "q:02"), "q:02");
-        void doc;
-      }, ctx).catch(() => undefined);
 
       const repair = new AnalysisRunner({ harness: f.harness });
       const repaired = await repair.start(

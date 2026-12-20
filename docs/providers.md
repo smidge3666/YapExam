@@ -45,3 +45,5 @@ Source: [safe-storage.ts](../src/app/main/safe-storage.ts), [pi-native-credentia
 The guard admits the explicitly configured Custom Provider transport only; native Pi model requests are blocked before authentication or dispatch while the guard is enabled.
 
 Request counts and estimated credit/cost are different measures; a nominal request ceiling is not a monetary guarantee. Live testing requires separate owner authorization, appropriate source/scope review, exact build and prompt binding, and a documented stop policy. Offline tests use synthetic or loopback transports only.
+
+When saving API-compatible providers, the metadata field order matches the loader so the Formatter route digest remains stable after a restart.

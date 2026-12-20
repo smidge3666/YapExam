@@ -4,17 +4,15 @@
 // Usage: node scripts/rasterizer-offline.mjs [--png-only] [--webp-only] [--close-only] [--cap-only] [--terengganu]
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { withTestElectron, freePort, connectTestPage, eventually, sessionDescriptors, openSessionByName } from "./test-electron.mjs";
-import { loopbackMainEntry } from "./smoke/harness.mjs";
+import { clickEnabled, fixturePdfBytes, invoke, loopbackMainEntry, seedPdfSession } from "./smoke/harness.mjs";
 
 const SUBJECT = "a".repeat(32), PROVIDER = "c".repeat(32);
 const id = n => n.toString(16).padStart(32, "0");
-const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const json = (path, value) => writeFile(path, JSON.stringify(value));
 const args = new Set(process.argv.slice(2));
 // --terengganu: two real lanes with the production window minimized throughout.
@@ -26,19 +24,7 @@ const SCAN_QUESTION = "paper-pdfs/2026 Selangor Biologi K2 Set 1.pdf";
 const SCAN_SCHEME = "paper-pdfs/2026 Johor PG Sejarah K1 & K2 Skema.pdf";
 const samples = { png: [], webp: [] };
 
-// Assemble PDF objects with byte-accurate offsets, including binary image streams.
-function pdf(objects) {
-  const chunks = [Buffer.from("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n", "latin1")];
-  const offsets = [];
-  let size = chunks[0].length;
-  for (const [i, object] of objects.entries()) {
-    offsets.push(size);
-    const bytes = Buffer.concat([Buffer.from(`${i + 1} 0 obj\n`), Buffer.from(object), Buffer.from("\nendobj\n")]);
-    chunks.push(bytes); size += bytes.length;
-  }
-  chunks.push(Buffer.from(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map(o => String(o).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${size}\n%%EOF\n`));
-  return Buffer.concat(chunks);
-}
+const pdf = objects => fixturePdfBytes(objects, "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
 const stream = (data, extra = "") => {
   const bytes = Buffer.from(data);
   return Buffer.concat([Buffer.from(`<< /Length ${bytes.length} ${extra} >>\nstream\n`), bytes, Buffer.from("\nendstream")]);
@@ -78,15 +64,8 @@ const oneBlank = pagePdf([""]);
 
 async function seedSession(userData, n, name, question, scheme, ranges, counts) {
   const sessionId = id(n);
-  const folder = join(userData, "subjects", SUBJECT, "sessions", sessionId);
-  await mkdir(folder, { recursive: true });
-  await Promise.all([writeFile(join(folder, "question.pdf"), question), writeFile(join(folder, "scheme.pdf"), scheme)]);
-  await json(join(folder, "session.json"), {
-    version: 1, id: sessionId, subjectId: SUBJECT, name, createdAt: new Date().toISOString(),
-    questionPdf: { fileName: "question.pdf", bytes: question.length, sha256: hash(question) },
-    schemePdf: { fileName: "scheme.pdf", bytes: scheme.length, sha256: hash(scheme) },
-    pairing: "unknown", pairingNote: null,
-    pageRanges: { question: ranges[0], scheme: ranges[1] },
+  const folder = await seedPdfSession(userData, SUBJECT, {
+    id: sessionId, name, question, scheme, pageRanges: { question: ranges[0], scheme: ranges[1] },
   });
   return { subjectId: SUBJECT, sessionId, name, folder, ranges, counts };
 }
@@ -285,12 +264,8 @@ async function runProfile(profile) {
       app = await connectTestPage(port,child);
       const evaluate = app.evaluate;
       await eventually(()=>evaluate("Boolean(window.harness && document.querySelector('.session-entry'))"),"desktop preload and seeded sessions",20000);
-      const value = async (channel,input) => {
-        const result = await evaluate(`window.harness[${JSON.stringify(channel)}](${JSON.stringify(input)})`);
-        assert.equal(result?.ok,true,`${channel}: ${JSON.stringify(result)}`);
-        return result.value;
-      };
-      const click = (selector,label) => evaluate(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(selector)})].find(x=>!x.disabled&&x.textContent.trim()===${JSON.stringify(label)});if(!b)return false;b.click();return true})()`);
+      const value = (channel, input) => invoke(evaluate, channel, input);
+      const click = (selector, label) => clickEnabled(evaluate, selector, label);
       const openDeleteMenu = async () => {
         await eventually(()=>evaluate(`(()=>{const b=document.querySelector('.paper-session-menu-toggle');if(!b||b.disabled)return false;if(b.getAttribute('aria-expanded')!=='true')b.click();return true})()`),"open session actions");
         await eventually(()=>evaluate("Boolean(document.querySelector('.paper-session-options button:not(:disabled)'))"),"delete menu ready");
@@ -309,7 +284,7 @@ async function runProfile(profile) {
         await eventually(()=>click(".page-bar button","Close"),"Close "+session.name);
         await eventually(()=>evaluate("!document.querySelector('.question-paper-page')"),"closed "+session.name,20000);
         await eventually(async()=>(await sessionDescriptors(child.pid,session.folder)).length===0,"released descriptors");
-        await eventually(async()=>!(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).some(t=>t.type==="worker"),"released PDF workers");
+        await eventually(async()=>(await app.workers()).length === 0,"released PDF workers");
         assert.equal(await evaluate("window.rasterTest.released()"),true,"analysis canvas backing stores released");
       };
       await value("provider:save",{id:PROVIDER,label:"loopback",baseUrl,apiKey:"sk-raster-offline-only",thinkingLevelMap:{off:"off"},modelConfigs:[],manualModelIds:[]});
@@ -487,7 +462,7 @@ async function runProfile(profile) {
         await eventually(()=>evaluate("!document.querySelector('.question-paper-page')"),"closed "+cut,20000);
         const departureMs=+(performance.now()-departureStarted).toFixed(1);
         await eventually(async()=>(await sessionDescriptors(child.pid,session.folder)).length===0,"closed descriptors "+cut);
-        await eventually(async()=>!(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).some(t=>t.type==="worker"),"closed workers "+cut);
+        await eventually(async()=>(await app.workers()).length === 0,"closed workers "+cut);
         assert.equal(await evaluate("window.rasterTest.released()"),true);
         const records=await evaluate("window.rasterTest.records");
         // Deletion unlinks the database after the acknowledged drain. Inspect commit
