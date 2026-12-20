@@ -761,6 +761,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .schema-edit-fields { display: flex; flex-direction: column; gap: 15px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .schema-edit-fields h3 { font-size: 14px; font-weight: 600; color: var(--text); margin: 0; }
 .schema-settings { display: flex; flex-direction: column; gap: 6px; }
+.schema-settings:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; gap: 8px; }
+.schema-settings > input[type="checkbox"] { flex: none; margin: 0; }
+.schema-checkbox-settings { display: flex; flex-direction: column; gap: 8px; }
 .schema-marks-defaults { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; }
 .schema-marks-defaults label { display: grid; gap: 6px; min-width: 0; }
 .schema-marks-defaults input { width: 100%; min-width: 0; }
