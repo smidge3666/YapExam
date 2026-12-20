@@ -33,42 +33,47 @@ it("persists a single preference and notifies only subscribed listeners on chang
 });
 
 function audio() {
-  const param = () => ({ setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() });
   const node = () => ({ connect: vi.fn(), disconnect: vi.fn() });
   const ctx = {
-    currentTime: 1, state: "running", resume: vi.fn(async () => {}), destination: {},
-    createOscillator: vi.fn(() => ({ ...node(), frequency: param(), start: vi.fn(), stop: vi.fn(), onended: () => {} })),
-    createBiquadFilter: vi.fn(() => ({ ...node(), frequency: { value: 0 } })),
-    createGain: vi.fn(() => ({ ...node(), gain: param() })),
+    state: "running", resume: vi.fn(async () => {}), destination: {},
+    decodeAudioData: vi.fn(async (data: ArrayBuffer) => new Uint8Array(data)),
+    createBufferSource: vi.fn(() => ({ ...node(), playbackRate: { value: 1 }, start: vi.fn(), onended: () => {} })),
+    createGain: vi.fn(() => ({ ...node(), gain: { value: 1 } })),
   };
   const factory = vi.fn(() => ctx as unknown as AudioContext);
   configureAudioContextFactory(factory);
   return { ctx, factory };
 }
 
-describe("procedural playback", () => {
-  const pitches: Record<SoundCue, number[]> = {
-    choiceA: [523], choiceB: [587], choiceC: [659], choiceD: [784], stepNext: [480], stepPrev: [680],
-    boundary: [190, 170], correct: [523, 659], partial: [440, 494], incorrect: [220], submit: [380],
-    voiceStart: [420], voiceStop: [520], resetArm: [310, 310], complete: [523, 659, 784],
-    reveal: [830], known: [523, 659], again: [540],
-  };
-  it.each(Object.keys(pitches) as SoundCue[])("envelopes and disconnects every %s note", cue => {
+describe("sample playback", () => {
+  const cues: SoundCue[] = [
+    "choiceA", "choiceB", "choiceC", "choiceD", "stepNext", "stepPrev", "boundary",
+    "correct", "partial", "incorrect", "submit", "voiceStart", "voiceStop", "resetArm",
+    "complete", "reveal", "known", "again",
+  ];
+  it.each(cues)("plays and releases a single bundled WAV for %s", async cue => {
     const { ctx } = audio();
     playSound(cue);
-    expect(ctx.createOscillator).toHaveBeenCalledTimes(pitches[cue].length);
-    ctx.createOscillator.mock.results.forEach(({ value }, i) => {
-      const gain = ctx.createGain.mock.results[i]!.value;
-      expect(value.frequency.setValueAtTime).toHaveBeenCalledWith(pitches[cue][i], expect.any(Number));
-      expect(gain.gain.setValueAtTime).toHaveBeenCalledWith(0.0001, expect.any(Number));
-      expect(gain.gain.exponentialRampToValueAtTime).toHaveBeenCalledWith(0.0001, expect.any(Number));
-      expect(value.start).toHaveBeenCalledOnce();
-      expect(value.stop).toHaveBeenCalledOnce();
-      value.onended();
-      expect(value.disconnect).toHaveBeenCalledOnce();
-      expect(gain.disconnect).toHaveBeenCalledOnce();
-      expect(ctx.createBiquadFilter.mock.results[i]!.value.disconnect).toHaveBeenCalledOnce();
-    });
+    await vi.waitFor(() => expect(ctx.createBufferSource).toHaveBeenCalledOnce());
+    const data = new Uint8Array(ctx.decodeAudioData.mock.calls[0]![0]);
+    expect(String.fromCharCode(...data.slice(8, 12))).toBe("WAVE");
+    const source = ctx.createBufferSource.mock.results[0]!.value;
+    expect(source.start).toHaveBeenCalledOnce();
+    source.onended();
+    expect(source.disconnect).toHaveBeenCalledOnce();
+    expect(ctx.createGain.mock.results[0]!.value.disconnect).toHaveBeenCalledOnce();
+  });
+  it("drops stale or muted requests after decoding", async () => {
+    vi.useFakeTimers();
+    const { ctx } = audio();
+    playSound("correct");
+    vi.advanceTimersByTime(101);
+    await vi.advanceTimersByTimeAsync(0);
+    playSound("choiceA");
+    updateSoundPreferences({ enabled: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(2);
+    expect(ctx.createBufferSource).not.toHaveBeenCalled();
   });
   it("does not even construct a context when disabled, silent or hidden, including previews", () => {
     const { factory } = audio();
@@ -81,19 +86,22 @@ describe("procedural playback", () => {
     playSound("complete"); testSound();
     expect(factory).not.toHaveBeenCalled();
   });
-  it("reuses the context, scales peaks and cools down independently for 25ms", () => {
+  it("reuses the context, scales peaks and cools down independently for 25ms", async () => {
     vi.useFakeTimers();
     const { ctx, factory } = audio();
     updateSoundPreferences({ volume: 1 });
     playSound("submit");
-    vi.advanceTimersByTime(24);
+    await vi.advanceTimersByTimeAsync(24);
     playSound("submit"); playSound("choiceA");
-    expect(ctx.createOscillator).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.createBufferSource).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(1);
     updateSoundPreferences({ volume: 0.5 });
     playSound("submit");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.decodeAudioData).toHaveBeenCalledOnce();
     expect(factory).toHaveBeenCalledOnce();
-    const peaks = ctx.createGain.mock.results.map(r => r.value.gain.linearRampToValueAtTime.mock.calls[0]![0]);
+    const peaks = ctx.createGain.mock.results.map(r => r.value.gain.value);
     expect(peaks[2]).toBe(peaks[0] / 2);
   });
   it("ignores unavailable, throwing and suspended audio", async () => {
@@ -106,6 +114,6 @@ describe("procedural playback", () => {
     ctx.resume.mockRejectedValueOnce(new Error("blocked"));
     playSound("known"); playSound("complete");
     await Promise.resolve();
-    expect(ctx.createOscillator).not.toHaveBeenCalled();
+    expect(ctx.createBufferSource).not.toHaveBeenCalled();
   });
 });
