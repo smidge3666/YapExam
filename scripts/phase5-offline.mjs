@@ -441,6 +441,8 @@ async function main(userData, launch, stop, loop) {
         const pixel = color => { ctx.clearRect(0,0,1,1); ctx.fillStyle=color; ctx.fillRect(0,0,1,1); return [...ctx.getImageData(0,0,1,1).data]; };
         const mix = (hex, opacity) => 'color-mix(in srgb,'+hex+' '+opacity+'%,transparent)';
         const expected = ${JSON.stringify(style)};
+        if (el.matches('[aria-pressed=true]') && (s.borderTopStyle !== "solid" || s.boxShadow === "none" ||
+            s.getPropertyValue("--selection-color").trim() !== expected.border)) throw Error("Lost selected grade outline");
         return { border:pixel(s.borderTopColor), fill:pixel(s.backgroundColor), expectedBorder:pixel(mix(expected.border,expected.borderOpacity)), expectedFill:pixel(mix(expected.fill,expected.fillOpacity)), badge:el.querySelector('.pdf-overlay-mark')?.textContent, selected:el.getAttribute('aria-pressed'), borderStyle:s.borderTopStyle };
       })()`);
       assert.deepEqual(result.border, result.expectedBorder, selector + " border");
