@@ -79,12 +79,27 @@ describe("cover ink", () => {
     onTestFinished(() => {
       binding.dispose(); cover.dispose(); vi.unstubAllGlobals();
     });
-    return { cover, box, boxes, select, hit, pointer, background, otherPage, question, host, binding,
+    return { cover, box, boxes, select, hit, pointer, first, background, otherPage, question, host, binding,
       get selectedUnitId() { return selectedUnitId; },
       set selectedUnitId(id: string | null) { selectedUnitId = id; },
       set accept(value: boolean) { accept = value; },
     };
   }
+
+  it("keeps stationary pen samples at one PDF point across layout changes and measures new motion", async () => {
+    const { cover, first, background, pointer } = bindFixture(false);
+    await cover.load();
+    const rect = vi.spyOn(first, "getBoundingClientRect");
+    pointer("pointerdown", background, .4, .75, "pen");
+    rect.mockReturnValue({ left: 0, top: 62, width: 600, height: 800 });
+    pointer("pointermove", background, .4, .75, "pen");
+    pointer("pointerup", background, .4, .75, "pen");
+    expect(cover.drawing.strokes()[0]?.points).toEqual([{ x: .4, y: .75 }]);
+
+    pointer("pointerdown", background, .4, .75, "pen");
+    pointer("pointerup", background, .5, .75, "pen");
+    expect(cover.drawing.strokes()[1]?.points).toEqual([{ x: .4, y: 538 / 800 }, { x: .5, y: 538 / 800 }]);
+  });
 
   it.each([false, true])("selects written and MCQ regions while keeping ink on the page (mobile=%s)", async mobile => {
     const f = bindFixture(mobile);

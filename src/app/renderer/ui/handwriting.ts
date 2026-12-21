@@ -179,7 +179,23 @@ export async function exportInk(strokes: readonly InkStroke[], unitId: string, r
   return blob.arrayBuffer();
 }
 
+export type BatchInkExporter = (
+  entries: readonly import("./paper-handwriting.js").DetectedPaperInk[],
+  onExported: (unitId: string, pngBytes: ArrayBuffer) => Promise<void>,
+  signal: AbortSignal,
+) => Promise<void>;
+
 export class HandwritingController {
+  #batchExporter?: BatchInkExporter;
+  registerBatchExporter(exporter: BatchInkExporter) {
+    this.#batchExporter = exporter;
+    return () => { if (this.#batchExporter === exporter) this.#batchExporter = undefined; };
+  }
+  exportBatch: BatchInkExporter = async (entries, onExported, signal) => {
+    signal.throwIfAborted();
+    if (!this.#batchExporter) throw new Error("Question source unavailable");
+    await this.#batchExporter(entries, onExported, signal);
+  };
   enabled = false;
   tool: "pen" | "eraser" = "pen";
   #penPreferences: Readonly<PenPreferences> = DEFAULT_PEN_PREFERENCES;

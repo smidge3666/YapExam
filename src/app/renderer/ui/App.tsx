@@ -57,7 +57,10 @@ import type { RoleRoutingTable } from "@shared/types.js";
 import type { DraftFlushStatus, IpcRequest } from "@shared/ipc.js";
 import { APP_STRINGS, COVER_PREVIEW_STRINGS, GRADING_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { advanceSidebarProgress, isLiveAnalysis, presentSidebarStatus, presentStatus, type SidebarAnalysisRow, type SidebarProgress } from "./session-status.js";
-import { overlayHiddenReason } from "../pdf/overlay-evidence.js";
+import { detectPaperInkUnits } from "./paper-handwriting.js";
+import { gradePaperInk } from "./grade-paper-ink.js";
+import { questionTargets } from "./question-navigation.js";
+import { boxesByPage, overlayHiddenReason } from "../pdf/overlay-evidence.js";
 import type { ViewerOverlayInput } from "./PdfViewer.js";
 import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
 import { useSessionAnalysis, structureAllowsUnits } from "./use-session-analysis.js";
@@ -2142,7 +2145,8 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     pendingCoverPick.current = undefined;
     setCoverLoss(null);
   };
-  useSyncExternalStore(coverInk?.subscribe ?? emptyCoverSubscribe, coverInk?.getSnapshot ?? emptyCoverSnapshot, coverInk?.getSnapshot ?? emptyCoverSnapshot);
+  const preparing = useRef<AbortController | null>(null);
+  const coverVersion = useSyncExternalStore(coverInk?.subscribe ?? emptyCoverSubscribe, coverInk?.getSnapshot ?? emptyCoverSnapshot, coverInk?.getSnapshot ?? emptyCoverSnapshot);
 
   useLayoutEffect(() => {
     slotVisit.current = leaving ? null : {};
@@ -2292,6 +2296,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
       onCancel?.();
       return;
     }
+    preparing.current?.abort();
     abandonedGuard.current = onCancel;
     answerPanel.current?.cancelReading();
     flushingDeparture.current = true;
@@ -2308,6 +2313,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     answerPanel.current?.cancelReading();
     handwriting.finishGesture();
     if (handwriting.hasAnyInk() || drafts.hasAnyDraft || answerPanel.current?.hasDraftText()) {
+      preparing.current?.abort();
       abandonedGuard.current = onCancel;
       setDraftInvalidate({ after, onCancel });
     } else {
@@ -2318,6 +2324,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
   useLayoutEffect(() => {
     paperDeparture.current = guardInk;
     paperFlush.current = async () => {
+      preparing.current?.abort();
       // Stop the microphone immediately, then allow an admitted finalization to checkpoint.
       heldVoice.current = null;
       await sessionVoice?.close("leave");
@@ -2419,6 +2426,22 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     { subjectId: session.subjectId, sessionId: session.id, runId } : null,
     [session.subjectId, session.id, hasQuestion, leaving, removingSlot, runId, visionActive, status, structureBlocked]);
   const grading = useGrading(gradingAddress);
+  const [preparingInk, setPreparingInk] = useState<{ current: number; total: number } | null>(null);
+  const [prepareError, setPrepareError] = useState<string | null>(null);
+  const paperBoxes = useMemo(() => boxesByPage(analysis.units, { runId, structure, hidden }), [analysis.units, runId, structure, hidden]);
+  const detect = useCallback((): ReturnType<typeof detectPaperInkUnits> => {
+    if (!gradingAddress || !grading.state || !coverInk?.ready) return new Map();
+    return detectPaperInkUnits({ units: analysis.units, boxesByPage: paperBoxes, paperStrokes: coverInk.paperStrokes,
+      answeredUnitIds: new Set(grading.state.rows.map(row => row.unitId)) });
+  }, [gradingAddress, grading.state, coverInk, analysis.units, paperBoxes]);
+  const detectedInkUnitIds = useMemo(() => new Set<string>(detect().keys()), [detect, coverVersion]);
+  const currentSelection = useRef(selectedUnit);
+  useLayoutEffect(() => { currentSelection.current = selectedUnit; }, [selectedUnit]);
+  useLayoutEffect(() => {
+    setPrepareError(null);
+    return () => { preparing.current?.abort(); };
+  }, [gradingAddress, handwriting, checkingSlot]);
+  const gradingView = preparingInk ? { ...grading, running: true } : grading;
   const { shortcut: voiceShortcut } = useContext(AnswerPreferencesContext);
   const freshUnits = useRef(new Set<string>());
   const [, setFreshVersion] = useState(0);
@@ -2594,7 +2617,46 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
   const [removeTarget, setRemoveTarget] = useState<{ runId: string; unitId: string } | null>(null);
   const [removingQuestion, setRemovingQuestion] = useState(false);
   const questionRemoval = useRef(false);
-  const removalAllowed = !!gradingAddress && !grading.running && !removingQuestion;
+  const gradeBusy = !!answerAddress && answerBusy || practiceBusy || removingQuestion || !!checkingSlot;
+  const gradeWithDetectedInk = async () => {
+    if (!gradingAddress || !grading.state || gradeBusy || grading.running || preparing.current || flushingDeparture.current) return;
+    const controller = new AbortController();
+    preparing.current = controller;
+    setPrepareError(null);
+    const finish = () => {
+      if (preparing.current === controller) {
+        preparing.current = null;
+        setPreparingInk(null);
+      }
+    };
+    try {
+      coverInk?.finishGesture();
+      handwriting.finishGesture();
+      const detected = detect();
+      const entries = questionTargets(paperBoxes).flatMap(({ unitId }) => {
+        const strokes = detected.get(unitId);
+        return strokes ? [{ unitId, strokes }] : [];
+      });
+      if (!entries.length) { finish(); await grading.run(); return; }
+      setPreparingInk({ current: 0, total: entries.length });
+      if (coverInk && !await coverInk.flush()) throw new Error("Paper ink save failed");
+      controller.signal.throwIfAborted();
+      await gradePaperInk(entries, gradingAddress, handwriting, drafts, controller.signal, id => {
+        if (currentSelection.current === id) answerPanel.current?.reloadSaved();
+        setPreparingInk(progress => progress && { ...progress, current: progress.current + 1 });
+      }, async () => {
+        finish();
+        grading.refresh();
+        await grading.run();
+      });
+    } catch {
+      if (!controller.signal.aborted) setPrepareError(GRADING_STRINGS[currentAppLanguage()].prepareInkFailed);
+    } finally {
+      if (preparing.current === controller) grading.refresh();
+      finish();
+    }
+  };
+  const removalAllowed = !!gradingAddress && !gradingView.running && !removingQuestion;
   const canRemoveQuestion = removalAllowed && !answerBusy;
   // Confirming the composer's unsent-draft dialog runs before its busy state
   // clears. Recheck run/activity, but let that explicit discard proceed.
@@ -2927,7 +2989,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
           floatingTools={<FloatingToolsLayer narrow={narrowMobile} />}
           mobileSidebarToggle={mobileSidebarToggle}
           suspendedSlot={removingSlot}
-          backgroundPaused={visionActive || grading.running || answerBusy || leaving || !!removingSlot}
+          backgroundPaused={visionActive || gradingView.running || answerBusy || leaving || !!removingSlot}
           onError={reportPdfError}
           overlay={overlay}
           audioOrb={isMobile() && selected?.choice && answerAddress ? navigate =>
@@ -2973,7 +3035,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
             const added = next?.filter(unit => unit.runId === runId && unit.manualQuestion && !previousUnits.has(unit.unitId));
             if (runId && added?.length === 1 && analysis.isActive()) setSelection({ runId, unitId: added[0]!.unitId });
           }}
-          repairBlocked={!runId || leaving || !!removingSlot || visionActive || status === "stale" || (!gradingAddress && structure?.state !== "interrupted") || (!structure && status === "stopped") || grading.running || answerBusy || practiceBusy || drafts.hasPending}
+          repairBlocked={!runId || leaving || !!removingSlot || visionActive || status === "stale" || (!gradingAddress && structure?.state !== "interrupted") || (!structure && status === "stopped") || gradingView.running || answerBusy || practiceBusy || drafts.hasPending}
           narrowMobile={narrowMobile}
           panelNavigation={<div className={paperTabs.length ? "paper-side-navigation with-plugins" : "paper-side-navigation"}>
             <div className="session-side-tabs" role="tablist" aria-label={t["session.tabs.label"]}>
@@ -3021,7 +3083,9 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
             <PdfDisplayFilter />
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
-              <GradingControls onSelectUnit={jumpToUnit} grading={grading} busy={!!answerAddress && answerBusy || practiceBusy || removingQuestion} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} analysisPending={visionActive || pendingStage === "extracting" || pendingStage === "structuring" ||
+              <GradingControls onSelectUnit={jumpToUnit} grading={grading} busy={gradeBusy || !!preparingInk}
+                detectedInkUnitIds={detectedInkUnitIds} preparingInk={preparingInk} prepareError={prepareError}
+                onGradeAll={gradeWithDetectedInk} onCancelPrepare={() => preparing.current?.abort()} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} analysisPending={visionActive || pendingStage === "extracting" || pendingStage === "structuring" ||
                 structure?.state === "extracting" || structure?.state === "structuring" ? "active"
                 : !analysis.loading && !runId && status === "not_started" ? "notStarted" : undefined} />
               {!grading.enabled && !visionActive && !removingSlot && <div className="inspector-recovery">
@@ -3034,7 +3098,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
             </>}
           composer={answerAddress && selected ? advance => selected.structureReview ? <ReadOnlyAnswerPanel key={JSON.stringify(answerAddress)} address={answerAddress} unit={selected} close={closeAnswer} onSavedChange={onSavedChange} /> : <AnswerPanel onAdvance={advance} ref={answerPanel} key={JSON.stringify([answerAddress, draftUnitRevision(selected)])}
             address={answerAddress} unit={selected} hasFormatter={hasFormatter} visionBlocksNormalize={visionBlocksNormalize}
-            policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={grading} handwriting={selected?.choice ? undefined : handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
+            policyKey={JSON.stringify([subject.settings.schemaId, activeSchema?.digest ?? null])} policyLanguage={activeSchema?.language ?? null} close={closeAnswer} grading={gradingView} handwriting={selected?.choice ? undefined : handwriting} drafts={drafts} onBusyChange={setAnswerBusy} onSavedChange={onSavedChange}
             sessionVoice={sessionVoice} voiceFresh={freshUnits.current.has(answerAddress.unitId)} onVoiceFreshChange={onVoiceFreshChange}
             onReloadChoice={analysis.refreshUnits}
             onNavigateSaveFailed={after => setDraftDeparture({ after, retry: () => answerPanel.current?.requestNavigate(after) })} />

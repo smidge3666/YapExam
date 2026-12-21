@@ -53,6 +53,7 @@ with `node scripts/<name>.mjs`.
 | Restart at a known point | `gate-3b-i-kill-driver` with `mid-call --pages 1-2`, `between-pages --pages 1-2` or `two-lane --pages 1-2` |
 | Populated overlays, Stop and teardown | `gate-3b-i-kill-driver --offline-lifecycle` and `gate-3b-i-kill-driver --two-lane-departure` |
 | Removal and measurement | `gate-5-remove-order question`, `gate-5-remove-order scheme`, `measure-viewer --passes 1 --scheme-fixture fixtures/40-text.pdf` |
+| Handwriting and batch grading | `handwriting-offline`, [`drawn-batch-offline`](../scripts/drawn-batch-offline.mjs) |
 | Mobile UI and actions | `mobile-settings-offline`, `backup-folder-offline`, `custom-provider-layout-offline`, `mobile-orb-offline`, `subject-session-cards-offline` |
 | Synthetic raster limits and teardown | `rasterizer-offline --cap-only` and `rasterizer-offline --close-only`. The full comparison additionally needs local scan PDFs. |
 
@@ -162,7 +163,7 @@ Use disposable profiles, mocked provider responses and an isolated loopback-only
 | Analysis retry | retry-first-offline.mjs |
 | Background paper analysis | background-analysis-offline.mjs (synthetic loopback; held Formatter, safe timing fields, concurrent grading, re-entry, sidebar settlement and subject deletion) |
 | Manual scheme repair | manual-scheme-repair.mjs (also --departure) |
-| Handwriting | handwriting-offline.mjs (including immediate cross-question strokes during an outgoing draft save and the virtual Answer sheet) |
+| Handwriting | handwriting-offline.mjs (including immediate cross-question strokes during an outgoing draft save and the virtual Answer sheet), drawn-batch-offline.mjs (real PDF analysis, shared figures, noise and erasure, a stationary pen tap switching from an MCQ to a written question at the final scroll limit with unchanged page geometry and one persisted point, saved-only grading during a cover write failure, Stop and resume, attributed PNG pixels, and EN/MS layouts at 280 px desktop panel width and 360 px emulated mobile viewport width) |
 | Subject and session cards | subject-session-cards-offline.mjs (synthetic PDF pair import, responsive desktop/mobile card layout, rename and confirmed deletion) |
 | Cover drawings and sidebar previews | cover-preview-offline.mjs (generate fixtures with `npm run fixtures`; pre-analysis rendering, filtered preview pixels, ink isolation across two pages, ink autosave, clean source integrity, desktop wheel scrolling, opt-in cover touch and pinch across phone and tablet sizes, including both tablet panel states and stable touch targets during Fill repaints) |
 | Draft autosave and native shutdown | draft-close-offline.mjs |

@@ -763,6 +763,9 @@ export const DRAFT_STRINGS: Readonly<Record<AppLanguage, typeof DRAFT_EN>> = {
 };
 
 const GRADING_EN = {
+  drawn: "Drawn", drawnTooltip: "Drawn — will be saved when grading", drawnCount: (n: number) => `${n} drawn`,
+  preparingInk: (current: number, total: number) => `Preparing drawn answers (${current}/${total})…`,
+  prepareInkFailed: "Could not prepare drawn answers. Grading did not start. Check your drawings and try again.",
   panel: "Saved answers", start: "Grade saved answers", resume: "Continue grading", stop: "Stop", retry: "Retry",
   clear: "Clear grade", clearTitle: "Clear grade?", clearMessage: (id: string) => `The grade for question ${id} will be removed. Your saved answer will remain unchanged.`,
   clearing: "Clearing grade…", clearCancel: "Cancel",
@@ -806,6 +809,9 @@ const GRADING_EN = {
   },
 };
 const GRADING_MS: typeof GRADING_EN = {
+  drawn: "Dilukis", drawnTooltip: "Dilukis — akan disimpan semasa pemarkahan", drawnCount: n => `${n} dilukis`,
+  preparingInk: (current, total) => `Menyediakan jawapan lukisan (${current}/${total})…`,
+  prepareInkFailed: "Jawapan lukisan tidak dapat disediakan. Pemarkahan belum bermula. Semak lukisan dan cuba lagi.",
   panel: "Jawapan tersimpan", start: "Tanda jawapan tersimpan", resume: "Sambung pemarkahan", stop: "Henti", retry: "Cuba lagi",
   clear: "Padam markah", clearTitle: "Padam markah?", clearMessage: id => `Markah untuk soalan ${id} akan dipadam. Jawapan yang disimpan tidak akan berubah.`,
   clearing: "Memadam markah…", clearCancel: "Batal",

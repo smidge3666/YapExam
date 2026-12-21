@@ -57,6 +57,22 @@ export class CoverInkController {
     this.#loading = task;
     return task;
   };
+  #viewerPages: readonly PageGeometry[] = [];
+  registerPages(pages: readonly PageGeometry[]) {
+    this.#viewerPages = pages;
+    this.#notify();
+    return () => {
+      if (this.#viewerPages === pages) { this.#viewerPages = []; this.#notify(); }
+    };
+  }
+  get paperStrokes(): readonly InkStroke[] {
+    const first = this.#viewerPages[0];
+    if (!this.ready || !first || !this.matches(first)) return [];
+    return this.drawing.draftStrokes(COVER_UNIT_ID).filter(({ fragment }) => {
+      const page = this.#viewerPages[fragment.pageNumber - 1];
+      return page && page.width === fragment.width && page.height === fragment.height;
+    });
+  }
   matches = (page: PageGeometry): boolean => {
     const first = this.geometry;
     return Number.isInteger(page.pageNumber) && page.pageNumber >= 1 && (page.pageNumber !== 1 || !first ||
