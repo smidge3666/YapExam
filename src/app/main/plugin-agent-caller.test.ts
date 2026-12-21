@@ -8,7 +8,7 @@ import { PluginAgentCaller } from "./plugin-agent-caller.js";
 import { PluginStore } from "./plugin-store.js";
 import { SettingsStore } from "./settings-store.js";
 import { SubjectStore } from "./subject-store.js";
-import { sha256, writeAgentPrompt } from "./analysis/role-prompt.js";
+import { MAX_PROMPT_BYTES, restoreAgentPrompt, sha256, writeAgentPrompt } from "./analysis/role-prompt.js";
 import type { DispatchNative, RoleChatDeps } from "./voice/formatter-caller.js";
 
 const key = "plugin:tools:ask";
@@ -166,10 +166,16 @@ it("runs the bundled Anki role in Safe Mode only while explicitly enabled and as
   await writeAgentPrompt(paths, "anki", "Custom recall instructions");
   expect(await caller.run(job)).toHaveProperty("result");
   expect(dispatchNative.mock.calls[1]![1].instructions).toBe("Custom recall instructions");
-  await writeFile(join(paths.userData, "agents", "anki.md"), " ");
-  expect(await caller.run(job)).toEqual({ reason: "prompt" });
+  for (const invalid of [" ", new Uint8Array([0xff]), "é".repeat(MAX_PROMPT_BYTES / 2 + 1)]) {
+    await writeFile(join(paths.userData, "agents", "anki.md"), invalid);
+    expect(await caller.run(job)).toEqual({ reason: "prompt" });
+  }
+  expect(dispatchNative).toHaveBeenCalledTimes(2);
+  await restoreAgentPrompt(paths, "resources", "anki");
+  expect(await caller.run(job)).toHaveProperty("result");
+  expect(dispatchNative.mock.calls[2]![1].instructions).toBe(dispatchNative.mock.calls[0]![1].instructions);
   const disable = plugins.setConfig({ enabled: { "core-anki": false } });
   expect(await caller.run(job)).toEqual({ reason: "interrupted" });
   await disable;
-  expect(dispatchNative).toHaveBeenCalledTimes(2);
+  expect(dispatchNative).toHaveBeenCalledTimes(3);
 });

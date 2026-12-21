@@ -20,6 +20,8 @@ function failure(error: unknown) {
   if (error instanceof Error && "reason" in error) {
     if (error.reason === "unassigned" || error.reason === "incompatible-model")
       return "Choose a vision model for Anki in Settings → Models → Individual models. Check the subject override too.";
+    if (error.reason === "prompt")
+      return "Could not load Anki instructions. Check anki.md in Settings → Agents or restore the default.";
     return "Card writer failed (" + error.reason + "). Check your provider before trying again.";
   }
   return error instanceof Error ? error.message : "Could not finish this action.";

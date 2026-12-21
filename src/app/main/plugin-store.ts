@@ -39,8 +39,15 @@ function validate(config: PluginsConfig) {
 }
 
 async function bounded(path: string, limit: number) {
+  const bytes = await boundedIfPresent(path, limit);
+  if (!bytes) throw Error("Missing plugin file.");
+  return bytes;
+}
+
+async function boundedIfPresent(path: string, limit: number) {
   const info = await pluginStat(path);
-  if (!info?.isFile() || info.size > limit) throw Error("Invalid plugin file or size.");
+  if (!info) return null;
+  if (!info.isFile() || info.size > limit) throw Error("Invalid plugin file or size.");
   const bytes = await readFile(path);
   if (bytes.length > limit) throw Error("Plugin file too large.");
   return bytes;
@@ -178,8 +185,10 @@ export class PluginStore {
     const enabled = this.getEnabledAgentRole(pluginId, roleId);
     if (!enabled) throw Error("Disabled.");
     if (enabled.manifest === anki) {
-      const prompt = await loadRolePrompt(this.paths, resourcesDir, "anki");
-      if (!prompt.text.trim() || Buffer.byteLength(prompt.text) > MAX_PROMPT_BYTES) throw Error("Invalid Anki prompt.");
+      const prompt = await loadRolePrompt(this.paths, resourcesDir, "anki", async path => {
+        const bytes = await boundedIfPresent(path, MAX_PROMPT_BYTES);
+        return bytes && decodePrompt(bytes);
+      });
       if (this.getEnabledAgentRole(pluginId, roleId)?.role !== enabled.role) throw Error("Disabled.");
       return { ...prompt, role: pluginRoleKey(pluginId, roleId) };
     }

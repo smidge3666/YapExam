@@ -36,12 +36,14 @@ it("stops the batch and retains returned cards for a local retry when storage fa
   }
 });
 
-it("keeps completed drafts on a failed batch, retries only queued work and clears approval on edits", async () => {
+it.each([["interrupted", "interrupted"], ["prompt", "anki.md in Settings → Agents"]])(
+  "keeps completed drafts after %s, retries only queued work and clears approval on edits", async (reason, message) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("indexedDB", new IDBFactory());
   const el = document.createElement("div");
   const root = createRoot(el);
   const run = vi.fn().mockResolvedValueOnce({ text: '{"cards":[{"front":"First","back":"1","images":[]}]}' })
-    .mockRejectedValueOnce(Object.assign(Error("interrupted"), { reason: "interrupted" }))
+    .mockRejectedValueOnce(Object.assign(Error(reason), { reason }))
     .mockResolvedValueOnce({ text: '{"cards":[{"front":"Second","back":"2","images":[]}]}' });
   const ctx = { agents: { run } } as unknown as PluginContext;
   const button = (label: string) => [...el.querySelectorAll("button")].find(b => b.textContent === label)!;
@@ -54,7 +56,7 @@ it("keeps completed drafts on a failed batch, retries only queued work and clear
     await act(async () => { await list(); });
     await click(button("Generate all queued (2)"));
     await act(async () => { await list(); });
-    expect(el.textContent).toContain("interrupted");
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain(message);
     expect((await list()).map(e => e.cards.length)).toEqual([1, 0]);
     await click(button("Generate cards"));
     await act(async () => { await list(); });
