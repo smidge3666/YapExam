@@ -2816,7 +2816,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     if (!schemeAvailable || paperPanel === "controls") setSchemeSelected(false);
     else if (schemeOpen) setSchemeSelected(true);
   }, [paperPanel, schemeAvailable, schemeOpen]);
-  const selectedTab = schemeOpen || (narrowMobile && paperPanel === null && schemeAvailable && schemeSelected)
+  const selectedTab = schemeOpen || (paperPanel === null && schemeAvailable && schemeSelected)
     ? "scheme" : sideTab;
   const chooseTab = (tab: typeof tabs[number]) => {
     if (tab !== "scheme") selectSideTab(tab);
@@ -2825,10 +2825,18 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
   useLayoutEffect(() => {
     if (requested !== sideTab) setSideChoice(null);
     if (narrowMobile && paperPanel) plugins.closeMobileTool();
-    if (pluginTab && paperPanel === "controls") {
-      document.getElementById("session-tab-" + sideTab)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-  }, [sideTab, requested, pluginTab, narrowMobile, paperPanel, plugins]);
+  }, [sideTab, requested, narrowMobile, paperPanel, plugins]);
+  useLayoutEffect(() => {
+    if (sidePanelHidden) return;
+    // scrollIntoView can also scroll the paper host while the panel slides in.
+    const tab = document.getElementById("session-tab-" + selectedTab);
+    const strip = tab?.closest<HTMLElement>(".paper-side-navigation");
+    if (!tab || !strip || strip.scrollWidth <= strip.clientWidth) return;
+    const { left, right } = tab.getBoundingClientRect();
+    const start = strip.getBoundingClientRect().left + strip.clientLeft;
+    if (left < start) strip.scrollLeft += left - start;
+    else if (right > start + strip.clientWidth) strip.scrollLeft += right - start - strip.clientWidth;
+  }, [selectedTab, sidePanelHidden, narrowMobile, paperTabs]);
   useLayoutEffect(() => {
     const grade = selected && selectedSavedAnswer && !pendingChoice && grading.state?.rows.find(row =>
       row.unitId === selected.unitId && row.state === "committed" && row.revision === selectedSavedAnswer.revision)?.grade;
@@ -3002,7 +3010,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         <h1>{session.name}</h1>
       </div>
       <div className="page-bar-actions">
-        {!narrowMobile && <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(sidePanelHidden ? "controls" : null)}><PanelRightIcon size={15} /></button>}
+        {!narrowMobile && <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(sidePanelHidden ? (selectedTab === "scheme" ? "scheme" : "controls") : null)}><PanelRightIcon size={15} /></button>}
         <div className="paper-session-menu" ref={sessionMenu}>
           <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => setSessionMenuOpen(open => !open)}><MoreHorizontalIcon size={15} /><span className="sr-only">⋯</span></button>
           {sessionMenuOpen && <div className="paper-session-options">

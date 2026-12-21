@@ -64,6 +64,14 @@ it("uses CALC for substitution and SHIFT CALC to solve an equation", () => {
   expect(calc.output).toBe("2");
 });
 
+it.each([0, 4.71238898e-7])("solves 1/12 = 1/x from a stored x of %s", start => {
+  const { calc, press } = keypad();
+  calc.memory.x = { value: start };
+  press("1","□/□","1","2","▶","ALPHA","CALC","1","□/□","x","SHIFT","CALC","=");
+  expect(calc.output).toBe("12");
+  expect(calc.memory.x?.value).toBeCloseTo(12, 10);
+});
+
 it("calculates complex products, argument, conjugate and polar output", () => {
   const {calc,press} = keypad();
   press("MENU","2","(","1","+","ENG",")","x²","=");
