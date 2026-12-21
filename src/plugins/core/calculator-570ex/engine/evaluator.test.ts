@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { evaluate, remember, type Memory } from "./evaluator.js";
 import { defaultFormat, dms, format, power, rational } from "./rational.js";
 import { Editor, serialize } from "./editor.js";
+import { solveForX } from "./calculus.js";
 
 it.each([
   ["1/3+1/6", "1/2"], ["0.1+0.2", "3/10"], ["2 1/3 - 1/3", "2"],
@@ -15,6 +16,22 @@ it.each([
   ["mixed(-2,1,3)", "-7/3"], ["dms(-12,30,0)", "-25/2"], ["12°30°", "25/2"], ["12°30°15°", "3001/240"],
   ["12°30′0″", "25/2"], ["RanInt#(3,3)", "3"], ["1/2π", "0.1591549431"],
 ])("evaluates %s", (input, output) => expect(format(evaluate(input))).toBe(output));
+
+it.each([
+  ["1/x-3", 0, 1/3],
+  ["1/x+0.4", 0, -2.5],
+  ["2/(x-3)-0.5", 3, 7],
+  ["1/(x-1)-4", 1, 1.25],
+  ["x²-4", -3, -2],
+] as const)("solves %s from %s", (expression, start, expected) => {
+  const f = (x: number) => evaluate(expression, "Deg", { x: { value: x } }).value;
+  expect(solveForX(f, start)).toBeCloseTo(expected, 10);
+});
+
+it.each(["1/x", "1/(x-1.3)", "10^(-30)/(x-1.3)", "x²+1"])("rejects %s without a finite root", expression => {
+  const f = (x: number) => evaluate(expression, "Deg", { x: { value: x } }).value;
+  expect(() => solveForX(f, 0)).toThrow("Math ERROR");
+});
 
 it("lexes Euler's number separately from digits, variables and functions", () => {
   expect(evaluate("2e+3").value).toBeCloseTo(2 * Math.E + 3);

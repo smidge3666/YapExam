@@ -327,7 +327,9 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     assert.equal(await evaluate("document.querySelector('.ex-solution').textContent"), "x₂=-1−√2i");
     await press("MENU", "1", "SHIFT", "∫", "x", "x²", "▶", "3", "=");
     assert.equal(await evaluate("document.querySelector('.ex-output').textContent"), "6");
-    console.log("PASS calculator MENU scrolling, tap selection, ratio, quadratic roots and numerical derivative");
+    await press("AC", "1", "□/□", "1", "2", "▶", "ALPHA", "CALC", "1", "□/□", "x", "SHIFT", "CALC", "0", "=");
+    assert.equal(await evaluate("document.querySelector('.ex-output').textContent"), "12");
+    console.log("PASS calculator MENU scrolling, tap selection, ratio, quadratic roots, numerical derivative and reciprocal SOLVE");
     await click("#session-tab-scheme");
     await waitPanel("scheme");
     await eventually(() => evaluate("!!document.querySelector('.controls-pane .scheme-pane canvas')"), "mobile scheme paint", 30000);
