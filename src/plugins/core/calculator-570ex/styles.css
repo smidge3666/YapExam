@@ -423,4 +423,6 @@
 .ex-coefficients small { margin-right: .4em; font-size: .68em; }
 .ex-results .ex-solution { display: grid; font-size: 1.27em; text-align: left; padding: .2em; overflow: auto; }
 .ex-solution strong { justify-self: end; align-self: end; }
+.ex-solution .ex-fraction { font-size: 1.1em; }
+.ex-solution .ex-fraction > :first-child { padding-bottom: .08em; }
 .ex-data { grid-auto-rows: minmax(0, 1fr); font-size: .87em; }

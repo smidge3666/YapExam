@@ -322,9 +322,20 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await press("MENU", "(−)", "2", "2", "1", "=", "2", "=", "3", "=");
     assert.equal(await evaluate("document.querySelector('.ex-coefficients').textContent"), "1x²+2x+3=0");
     await press("=");
-    assert.equal(await evaluate("document.querySelector('.ex-solution').textContent"), "x₁=-1+√2i");
+    assert.equal(await evaluate("document.querySelector('.ex-solution').ariaLabel"), "x₁=-1+√2i");
+    assert.equal(await evaluate("document.querySelector('.ex-solution .ex-radicand').textContent"), "2");
+    assert.equal(await evaluate("document.querySelector('.ex-solution .ex-root').nextSibling.textContent"), "i");
     await press("▼");
-    assert.equal(await evaluate("document.querySelector('.ex-solution').textContent"), "x₂=-1−√2i");
+    assert.equal(await evaluate("document.querySelector('.ex-solution').ariaLabel"), "x₂=-1−√2i");
+    await press("MENU", "(−)", "2", "2", "1", "=", "9", "=", "9", "=", "=");
+    assert.equal(await evaluate(`(() => {
+      const solution = document.querySelector('.ex-solution');
+      const [top, bottom] = solution.querySelector('.ex-fraction').children;
+      const a = top.getBoundingClientRect(), b = bottom.getBoundingClientRect();
+      return solution.ariaLabel === 'x₁=(-9+3√5)/2' && top.querySelector('.ex-radicand').textContent === '5' &&
+        bottom.textContent === '2' && a.bottom <= b.top &&
+        solution.scrollHeight <= solution.clientHeight && solution.scrollWidth <= solution.clientWidth;
+    })()`), true, "the full quadratic numerator fits above the denominator");
     await press("MENU", "1", "SHIFT", "∫", "x", "x²", "▶", "3", "=");
     assert.equal(await evaluate("document.querySelector('.ex-output').textContent"), "6");
     await press("AC", "1", "□/□", "1", "2", "▶", "ALPHA", "CALC", "1", "□/□", "x", "SHIFT", "CALC", "0", "=");

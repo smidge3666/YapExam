@@ -33,6 +33,25 @@ describe("570EX keypad", () => {
       expect(host.textContent).not.toMatch(/casio|classwiz|fx-570ex/i);
     } finally { dispose?.(); }
   });
+  it("stacks both quadratic roots over a single denominator and groups the copied numerators", () => {
+    const { api, calc, press } = fixture();
+    const host = document.createElement("div");
+    const dispose = mountCalculator(calc)(host, api);
+    try {
+      press("MENU", "A", "2", "2", "1", "=", "9", "=", "9", "=", "=");
+      expect(calc.text).toBe("x₁=(-9+3√5)/2\nx₂=(-9−3√5)/2\nx=-9/2\ny=-45/4");
+      for (const prefix of ["-9+3", "-9−3"]) {
+        const fractions = host.querySelectorAll(".ex-solution .ex-fraction");
+        expect(fractions).toHaveLength(1);
+        const [top, bottom] = fractions[0]!.children;
+        expect(top!.firstChild?.textContent).toBe(prefix);
+        expect(top!.querySelector(".ex-radicand")?.textContent).toBe("5");
+        expect(bottom!.textContent).toBe("2");
+        press("▼");
+      }
+      expect(host.querySelector(".ex-solution .ex-fraction > :first-child")?.textContent).toBe("-9");
+    } finally { dispose?.(); }
+  });
   it("retains keyboard focus only for mounted Copy and History actions", () => {
     const button = (parent: string) => ({ closest: (selector: string) => selector === parent }) as unknown as Element;
     expect(keepActionFocus(0, button(".ex-actions"), true)).toBe(true);

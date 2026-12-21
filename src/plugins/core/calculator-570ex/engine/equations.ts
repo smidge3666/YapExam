@@ -1,7 +1,7 @@
 import Complex from "complex.js";
 import { Matrix, SingularValueDecomposition, solve } from "ml-matrix";
 import { complexText, numberText } from "./algebra.js";
-import { add, fail, format, integer, multiply, rational, real, sqrt } from "./rational.js";
+import { fail, format, gcd, integer, rational, real, sqrt } from "./rational.js";
 
 export function simultaneous(rows: number[][]) {
   if (rows.flat().some(n => Math.abs(n) > 1e99)) fail();
@@ -74,23 +74,30 @@ function complexQuartic(b: number, c: number, d: number, e: number) {
   return [...quadratic(s, (p+z-delta)/2), ...quadratic(-s, (p+z+delta)/2)].map(x => x.sub(b/4));
 }
 
-// Reuse the Calculate formatter for integer-coefficient quadratics so that
-// roots like -1 ± √3 and -1 ± √2i survive in textbook form.
 function exactQuadratic(a: number, b: number, c: number) {
   if (![a,b,c].every(n => Number.isInteger(n) && Math.abs(n) <= 1e6)) return;
   const disc = b*b - 4*a*c;
   if (Math.abs(disc) > 1e8) return;
-  const centre = rational(BigInt(-b), BigInt(2*a));
-  const offset = multiply(sqrt(integer(Math.abs(disc))), integer(2*Math.abs(a)), true);
-  const roots = [1,-1].map((sign,i) => {
+  const root = sqrt(integer(Math.abs(disc))).exact;
+  if (!root) return;
+  // Keep the larger real root first even when a is negative. Cancel only
+  // factors shared by both numerator terms and the positive denominator.
+  const base = BigInt(a < 0 ? b : -b);
+  const divisor = BigInt(2*Math.abs(a));
+  const common = gcd(gcd(base, divisor), root.n);
+  const denominator = divisor / common;
+  const head = base ? String(base / common) : "";
+  const offset = format(rational(root.n / common, 1n, root.factor));
+  const tail = disc < 0 ? (offset === "1" ? "" : offset) + "i" : offset;
+  const roots = [1n,-1n].map((sign,i) => {
     const prefix = "x" + "₁₂"[i] + "=";
-    if (disc >= 0 && offset.exact?.factor === 1) return prefix + format(add(centre, offset, sign));
-    const head = centre.value ? format(centre) : "";
-    const op = sign < 0 ? "−" : head ? "+" : "";
-    const tail = disc < 0 && offset.value === 1 ? "" : format(offset);
-    return prefix + head + op + tail + (disc < 0 ? "i" : "");
+    if (disc >= 0 && root.factor === 1) return prefix + format(rational(base + sign * root.n, divisor));
+    const op = sign < 0n ? "−" : head ? "+" : "";
+    const numerator = head + op + tail;
+    if (denominator === 1n) return prefix + numerator;
+    return prefix + (head ? "(" + numerator + ")" : numerator) + "/" + denominator;
   });
-  return [...roots, "x=" + format(centre), "y=" + format(rational(BigInt(-disc), BigInt(4*a)))];
+  return [...roots, "x=" + format(rational(base, divisor)), "y=" + format(rational(BigInt(-disc), BigInt(4*a)))];
 }
 
 export function equation(coefficients: number[]) {
