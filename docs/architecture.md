@@ -159,7 +159,7 @@ Answers, unsent drafts, manual corrections, grades and clear generations are sep
 
 ## Bundled Anki plugin
 
-The [Anki manifest](../src/plugins/core/anki/manifest.ts) and [Card writer prompt](../src/plugins/core/anki/role.md) ship in the build. Main checks the reserved core ID, explicit enablement and pending revocation before capture, dispatch and export. Safe Mode and third-party trust switches apply to community code. The core role never serves a third-party asset. Generation uses the same verified vision routing and limits as other plugin roles.
+The [Anki manifest](../src/plugins/core/anki/manifest.ts) and [Anki prompt](../resources/agents/anki.md) ship in the build. Each generation loads the current prompt through the agent editor’s override mechanism and keeps the existing `plugin:core-anki:cards` routing key. Main checks the reserved core ID, explicit enablement and pending revocation before capture, dispatch and export. Safe Mode and third-party trust switches apply to community code. The core role never serves a third-party asset. Generation uses the same verified vision routing and limits as other plugin roles.
 
 A paper capture uses the Practice snapshot reservation without writing a Practice card. The [projection](../src/shared/anki.ts) takes the question, scheme, submitted answer and display figures. MCQ scheme text comes only from the verified key for that question. The projection excludes drafts, settings and grading-only full pages. Main checks saved handwriting with the [shared PNG decoder](../src/app/main/voice/handwriting.ts) before attaching it as a student answer. Generated cards exclude that image. Practice uses its own latest review answer.
 

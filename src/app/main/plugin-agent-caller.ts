@@ -75,7 +75,7 @@ export class PluginAgentCaller {
     try {
       const requiresVision = enabled.role.requiresVision === true;
       const message = validateContent(content, requiresVision);
-      const preparedPrompt = await this.plugins.readAgentRolePrompt(pluginId, roleId)
+      const preparedPrompt = await this.plugins.readAgentRolePrompt(pluginId, roleId, this.deps.resourcesDir)
         .catch(() => { throw new RoleChatFault("prompt"); });
       signal.throwIfAborted();
       if (subjectId != null && typeof subjectId !== "string") return { reason: "unassigned" };

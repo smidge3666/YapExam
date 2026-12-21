@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { manifest as anki } from "../../../plugins/core/anki/manifest.js";
 import { pluginRoleKey } from "@shared/plugin-paths.js";
 import type { PluginManifest } from "@shared/plugin-sdk.js";
 import { DEFAULT_THINKING } from "@shared/types.js";
@@ -8,7 +9,7 @@ import { SettingsSelect } from "../ui/SettingsSelect.js";
 import { unwrap } from "./host.js";
 
 type Option = ModelRef & { value: string; label: string };
-export function PluginRoles({ plugins, providers, options, levels, subjects, onSubjects }: {
+export function usePluginRoles({ plugins, providers, options, levels, subjects, onSubjects }: {
   plugins: readonly PluginManifest[]; providers: readonly ProviderSummary[]; options: readonly Option[];
   levels(providerId: string, modelId: string): readonly ThinkingLevel[];
   subjects: readonly Subject[]; onSubjects(): Promise<void>;
@@ -26,9 +27,9 @@ export function PluginRoles({ plugins, providers, options, levels, subjects, onS
     return () => { active = false; };
   }, []);
   const subject = subjects.find(s => s.id === subjectId);
-  const rows = (target?: Subject) => plugins.flatMap(plugin => (plugin.agentRoles ?? []).map(role => {
+  const rows = (manifests: readonly PluginManifest[], target?: Subject) => manifests.flatMap(plugin => (plugin.agentRoles ?? []).map(role => {
     const key = pluginRoleKey(plugin.id, role.id);
-    const title = plugin.name + " · " + role.name;
+    const title = plugin.id === anki.id ? plugin.name : plugin.name + " · " + role.name;
     const label = target ? target.name + " · " + title : title;
     const entry = target ? target.settings.pluginRoleOverrides?.[key] : routes?.[key];
     const selected = entry?.model;
@@ -93,17 +94,19 @@ export function PluginRoles({ plugins, providers, options, levels, subjects, onS
       </span>}
     </div>;
   }));
-  return <section className="panel"><div className="panel-body">
+  // Keep one routing snapshot for the built-in picker and plugin overrides.
+  const others = plugins.filter(plugin => plugin.id !== anki.id);
+  const panel = (others.length > 0 || (plugins.length > 0 && subjects.length > 0)) && <section className="panel"><div className="panel-body">
     <h2>Plugin roles</h2>
-    {error && <p role="alert">{error}</p>}
-    {rows()}
+    {rows(others)}
     {!!subjects.length && <>
       <h3>Subject overrides</h3>
       <SettingsSelect aria-label="Plugin role subject" label="Plugin role subject" value={subject?.id ?? ""} disabled={saving} onValueChange={setSubjectId}>
         <option value="">Choose subject…</option>
         {subjects.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </SettingsSelect>
-      {subject && rows(subject)}
+      {subject && rows(plugins, subject)}
     </>}
   </div></section>;
+  return { ankiRow: rows([anki]), panel, error };
 }

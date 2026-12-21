@@ -4,7 +4,7 @@ import { playSound } from "./sound-effects.js";
 import { analysisCompletedSuccessfully, feedback } from "./study-feedback.js";
 import { BackupFolderSettings } from "./BackupFolderSettings.js";
 import { choiceVerdict, savedMaximum } from "./mark-display.js";
-import { PluginRoles } from "../plugins/PluginRoles.js";
+import { usePluginRoles } from "../plugins/PluginRoles.js";
 import { PluginHost } from "../plugins/host.js";
 import { PluginHostProvider, PluginMount, usePlugins } from "../plugins/PluginMount.js";
 import { PluginsSettings } from "../plugins/PluginsSettings.js";
@@ -1919,6 +1919,9 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
     if (provider?.kind === "pi-native") return model?.thinkingLevels ?? ["off"];
     return THINKING_LEVELS.filter(level => provider?.kind !== "api-compatible" || provider.thinkingLevelMap?.[level] !== null);
   };
+  const pluginRoles = usePluginRoles({
+    plugins: agentPlugins ?? [], providers, options: providerOptions, levels: allowedThinking, subjects, onSubjects,
+  });
   const customThinkingAllowed = (() => {
     const [providerId, ...modelParts] = customModelValue.split(":");
     return allowedThinking(providerId ?? "", modelParts.join(":")).includes(customThinking);
@@ -2035,8 +2038,8 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
           <p className="field-note">{providers.length === 0 ? "Add a provider before assigning models." : "No selectable models yet. Connect a provider, or add a supported manual model in Providers."}</p>
           {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}
         </div> : null}
-        <div className="field"><SettingsHelpLabel label="Model" help="Applies to all three global roles. Subject overrides remain in effect. Each role keeps its supported thinking level; otherwise a supported level is selected." /><ModelPicker label="Shared model" value={commonValue} triggerLabel={commonLabel} disabled={saving || sharedOptions.length === 0} onChange={value => void setSharedModel(value)} options={sharedOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))} /></div>
-        {providerOptions.length > 0 && sharedOptions.length === 0 && <p className="panel-note">No model with verified image support is available for all three roles. Individual models can still be assigned below.</p>}
+        <div className="field"><SettingsHelpLabel label="Model" help="Applies to Vision, Grading and Formatting. Anki and subject overrides stay separate. Each role keeps its thinking level when supported." /><ModelPicker label="Shared model" value={commonValue} triggerLabel={commonLabel} disabled={saving || sharedOptions.length === 0} onChange={value => void setSharedModel(value)} options={sharedOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))} /></div>
+        {providerOptions.length > 0 && sharedOptions.length === 0 && <p className="panel-note">No model with verified image support is available for all three shared roles. Individual models can still be assigned below.</p>}
         {overrides.length > 0 && <div className="panel-note"><strong>Subject overrides</strong>{overrides.map(({ subject, role, model }) => <div key={`${subject.id}:${role}`}>{subject.name} · {roleLabel(role)}: {modelLabel(model, role)}</div>)}</div>}
         {routingError && <p className="panel-note" role="alert">{routingError}</p>}
         <details className="individual-models"><summary>Individual models</summary>
@@ -2063,12 +2066,14 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
             {!supportedLevels.includes(thinking) && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
           </div>;
         })}
+        {pluginRoles.ankiRow}
+        <p className="field-note">Anki uses its own vision model for card drafts.{!agentPlugins?.some(plugin => plugin.id === ankiManifest.id) && " Enable Anki in Plugins to generate cards."}</p>
         </details>
+        {pluginRoles.error && <p role="alert">{pluginRoles.error}</p>}
       </div>
     </section>
 
-    {!!agentPlugins?.length && <PluginRoles plugins={agentPlugins} providers={providers} options={providerOptions}
-      levels={allowedThinking} subjects={subjects} onSubjects={onSubjects} />}
+    {pluginRoles.panel}
 
     <section className="panel">
       <div className="panel-body">

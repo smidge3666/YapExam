@@ -1,5 +1,4 @@
 import { manifest as anki } from "../../plugins/core/anki/manifest.js";
-import ankiPrompt from "../../plugins/core/anki/role.md?raw";
 import { copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { DiscoveredPlugin, PluginImport, PluginsConfig, PluginsConfigPatch, PluginsHostSnapshot } from "@shared/plugin-ipc.js";
@@ -7,7 +6,7 @@ import { newId, writeJsonAtomic, writeTextAtomic } from "./fs.js";
 import { assertPluginId, pluginAssetPath, pluginDataFile, pluginDir, pluginBackup, pluginStage, pluginStat,
   stagedFile, PLUGIN_ID_PATTERN, type AppPaths } from "./paths.js";
 import { pluginRoleKey } from "@shared/plugin-paths.js";
-import { MAX_PROMPT_BYTES, sha256, type RolePrompt } from "./analysis/role-prompt.js";
+import { loadRolePrompt, MAX_PROMPT_BYTES, sha256, type RolePrompt } from "./analysis/role-prompt.js";
 import { decodePrompt, ASSET_LIMIT, MANIFEST_LIMIT, parsePluginManifest, parsePluginZip, ZIP_LIMIT } from "./plugin-zip.js";
 
 const DATA_LIMIT = 2 * 1024 * 1024;
@@ -175,12 +174,14 @@ export class PluginStore {
     const role = manifest?.agentRoles?.find(r => r.id === roleId);
     return manifest?.capabilities.includes("agents") && role ? { manifest, role } : null;
   }
-  async readAgentRolePrompt(pluginId: string, roleId: string): Promise<RolePrompt> {
+  async readAgentRolePrompt(pluginId: string, roleId: string, resourcesDir: string): Promise<RolePrompt> {
     const enabled = this.getEnabledAgentRole(pluginId, roleId);
     if (!enabled) throw Error("Disabled.");
     if (enabled.manifest === anki) {
-      const text = decodePrompt(Buffer.from(ankiPrompt));
-      return { role: pluginRoleKey(pluginId, roleId), path: enabled.role.prompt, source: "bundled", text, promptHash: sha256(text) };
+      const prompt = await loadRolePrompt(this.paths, resourcesDir, "anki");
+      if (!prompt.text.trim() || Buffer.byteLength(prompt.text) > MAX_PROMPT_BYTES) throw Error("Invalid Anki prompt.");
+      if (this.getEnabledAgentRole(pluginId, roleId)?.role !== enabled.role) throw Error("Disabled.");
+      return { ...prompt, role: pluginRoleKey(pluginId, roleId) };
     }
     const path = await pluginAssetPath(this.paths, pluginId, enabled.role.prompt);
     const text = decodePrompt(await bounded(path, MAX_PROMPT_BYTES));

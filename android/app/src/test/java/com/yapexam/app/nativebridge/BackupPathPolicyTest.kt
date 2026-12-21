@@ -16,6 +16,7 @@ class BackupPathPolicyTest {
         listOf("keys/key", "plugins/a/index.js", "plugins.json", "providers.json", "settings.json",
             "$base/../session.json", "/$base/question.pdf", "$base/cover-thumb.png", "agents/other.md",
             "schemas/../agents/vision.md", "schemas/a\\b.md").forEach { assertEquals(it, 0L, BackupPathPolicy.limit(it)) }
+        assertEquals(512L * 1024, BackupPathPolicy.limit("agents/anki.md"))
         assertEquals(200L * 1024 * 1024, BackupPathPolicy.limit("$base/question.pdf"))
         assertEquals("Test  X", BackupPathPolicy.folderLabel("Test/\nX"))
     }

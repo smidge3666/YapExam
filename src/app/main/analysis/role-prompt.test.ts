@@ -86,11 +86,11 @@ describe("loadRolePrompt — bundled default, user copy shadows", () => {
 });
 
 describe("Settings agent prompt editing", () => {
-  it("edits the three active prompts exactly, without touching bundled files, and restores defaults", async () => {
+  it("edits all editable prompts exactly, without touching bundled files, and restores defaults", async () => {
     const paths = appPaths(join(await tmpRoot(), "ud"));
     const resources = join(process.cwd(), "resources");
     const refs = await listAgentPrompts(paths, resources);
-    expect(refs.map(r => r.id)).toEqual(["vision", "grader", "formatter"]);
+    expect(refs.map(r => r.id)).toEqual(["vision", "grader", "formatter", "anki"]);
     for (const ref of refs) {
       const original = await readAgentPrompt(paths, resources, ref.id);
       const edited = original + "\n\n## Custom instructions\n\n- Preserve examples.\n";

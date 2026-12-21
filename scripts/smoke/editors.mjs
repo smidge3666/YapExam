@@ -229,7 +229,7 @@ async function runAgentEditor(userData, launch, stop, check) {
     await poll('Boolean(document.querySelector(".sidebar-footer .nav-item"))', "startup");
     await click(".sidebar-footer .nav-item");
     await tab("Agents");
-    await poll('document.querySelectorAll("[data-agent-id]").length===3', "agent list");
+    await poll('document.querySelectorAll("[data-agent-id]").length===4', "agent list");
     await click(selector);
     await poll('Boolean(document.querySelector(".schema-notebook .cm-content"))', "grader notebook");
   };
@@ -242,7 +242,7 @@ async function runAgentEditor(userData, launch, stop, check) {
   };
   try {
     await open();
-    check("Agents shows three role prompts without schema controls", await page.evaluate(`[...document.querySelectorAll("[data-agent-id]")].map(e=>e.dataset.agentId).join(",")==="vision,grader,formatter" && !document.querySelector("[data-testid=schema-answer-language]") && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"`));
+    check("Agents shows four role prompts without schema controls", await page.evaluate(`[...document.querySelectorAll("[data-agent-id]")].map(e=>e.dataset.agentId).join(",")==="vision,grader,formatter,anki" && !document.querySelector("[data-testid=schema-answer-language]") && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"`));
     await click(".schema-pencil");
     await page.evaluate('document.querySelector(".schema-notebook .cm-content").focus()');
     await key("End", "End", 2);
@@ -273,6 +273,11 @@ async function runAgentEditor(userData, launch, stop, check) {
     await click(".schema-actions .danger-link");
     await poll('document.querySelector(".schema-status")?.textContent==="Default restored"', "restore default");
     check("Restore default removes override and exposes original", await readFile(copyPath,"utf8").then(()=>false,e=>e.code==="ENOENT") && await page.evaluate('window.harness["agent:read"]({id:"grader"}).then(r=>r.value)') === original);
+    await tab("Models");
+    await poll('Boolean(document.querySelector(".individual-models summary"))', "role settings");
+    await click(".individual-models summary");
+    check("Anki can be assigned before plugin activation", await poll(
+      `document.querySelectorAll('.individual-models button[aria-label="Anki model"]:enabled').length === 1`, "independent Anki model"));
   } finally { page?.close(); }
 }
 

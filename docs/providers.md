@@ -16,7 +16,7 @@ Source: [ModelPicker.tsx](../src/app/renderer/ui/ModelPicker.tsx), [model-select
 
 ### Plugin roles
 
-Plugin roles start unassigned and never inherit a core model. The shared picker controls only Vision, Grader and Formatter. For a call with a subject ID, the subject model takes precedence and unset thinking, temperature and output limits inherit individually from that plugin role’s global entry. Omitting the subject uses only the global entry.
+Plugin roles start unassigned and never inherit a core model. The Anki picker appears under **Individual models** even while the plugin is off. It uses the existing Card writer assignment and requires verified image input. Generation requires an enabled plugin. The shared picker controls only Vision, Grader and Formatter. For a call with a subject ID, the subject model takes precedence and unset thinking, temperature and output limits inherit individually from that plugin role’s global entry. Omitting the subject uses only the global entry.
 
 The [role-chat transport](../src/app/main/voice/formatter-caller.ts) applies the same credential handling, output bounds, cancellation and no-retry policy to plugin requests. Text roles reject images. For `requiresVision: true`, both the picker and main require verified image input for Pi-native and Custom Provider models, even for a text-only request. An unverified manual ID cannot qualify. The SDK returns typed failure reasons from `run` without exposing raw errors or credentials.
 

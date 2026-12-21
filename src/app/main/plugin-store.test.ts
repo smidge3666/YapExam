@@ -161,8 +161,8 @@ it("validates agent declarations and bounded UTF-8 prompts before publication an
   await writeFile(path, archive([role], text));
   await store.install(path);
   await store.setConfig({ enabled: { [id]: true }, thirdPartyEnabled: true });
-  expect(await store.readAgentRolePrompt(id, role.id)).toMatchObject({ role: "plugin:math-tools:help", text: "Prompt" });
+  expect(await store.readAgentRolePrompt(id, role.id, "resources")).toMatchObject({ role: "plugin:math-tools:help", text: "Prompt" });
   await writeFile(join(pluginDir(paths, id), role.prompt), new Uint8Array([255]));
-  await expect(store.readAgentRolePrompt(id, role.id)).rejects.toThrow();
+  await expect(store.readAgentRolePrompt(id, role.id, "resources")).rejects.toThrow();
   expect((await store.state(true)).plugins).toEqual([]);
 });

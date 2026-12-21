@@ -3,7 +3,13 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { Subject, PluginRoleRoutingTable } from "@shared/types.js";
-import { PluginRoles } from "./PluginRoles.js";
+import { manifest as anki } from "../../../plugins/core/anki/manifest.js";
+import { usePluginRoles } from "./PluginRoles.js";
+
+function PluginRoles(props: Parameters<typeof usePluginRoles>[0]) {
+  const { ankiRow, panel } = usePluginRoles(props);
+  return <>{ankiRow}{panel}</>;
+}
 
 it("filters vision choices and saves global and subject models independently", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -28,7 +34,7 @@ it("filters vision choices and saves global and subject models independently", a
   const models = ["text", "vision", "limited"].map(id => ({ id, inputModalities: id === "text" ? ["text"] : ["text", "image"],
     contextLength: null, ownedBy: null, reportedThinkingLevelMap: null }));
   const render = async () => root.render(<PluginRoles subjects={[subject]} onSubjects={render} levels={(_, id) => id === "limited" ? ["off"] : ["off", "high"]}
-    plugins={[{ id: "tools", name: "Tools", description: "", capabilities: ["agents"], apiVersion: 1, version: "1", minAppVersion: "1",
+    plugins={[anki, { id: "tools", name: "Tools", description: "", capabilities: ["agents"], apiVersion: 1, version: "1", minAppVersion: "1",
       agentRoles: [{ id: "ask", name: "Ask", prompt: "ask.md", requiresVision: true }] }]}
     providers={[{ kind: "api-compatible", id: "p", label: "P", models, hasKey: true, createdAt: "", updatedAt: "",
       modelConfigs: [], lastDiscovery: null, baseUrl: "", manualModelIds: [] }]}
@@ -38,8 +44,8 @@ it("filters vision choices and saves global and subject models independently", a
     field.value = value;
     field.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  const pick = async (row: number, value: string) => {
-    const picker = container.querySelectorAll(".model-picker")[row]!;
+  const pick = async (name: string, value: string) => {
+    const picker = container.querySelector('button[aria-label="' + name + ' model"]')!.parentElement!;
     await act(async () => picker.querySelector("button")!.click());
     await act(async () => picker.querySelector<HTMLButtonElement>('[role="option"][data-value="' + value + '"]')!.click());
   };
@@ -47,11 +53,14 @@ it("filters vision choices and saves global and subject models independently", a
     await act(render);
     expect(container.querySelector('[data-value="p:text"]')).toBeNull();
     expect(container.querySelector("button")?.textContent).toContain("Unassigned");
-    await pick(0, "p:vision");
+    expect(container.querySelectorAll('button[aria-label="Anki model"]')).toHaveLength(1);
+    await pick("Anki", "p:vision");
+    await pick("Tools · Ask", "p:vision");
+    expect(routing["plugin:core-anki:cards"]?.model?.modelId).toBe("vision");
     await select("Tools · Ask thinking level", "high");
     expect(routing[key]?.thinking).toEqual({ kind: "preset", level: "high" });
     await select("Plugin role subject", "s");
-    await pick(1, "p:limited");
+    await pick("Science · Tools · Ask", "p:limited");
     expect(subject.settings.pluginRoleOverrides?.[key]).toMatchObject({ model: { modelId: "limited" }, thinking: null });
     const warning = () => container.querySelector('[role="alert"]')?.textContent;
     expect(warning()).toContain("global thinking level (high)");
@@ -63,7 +72,7 @@ it("filters vision choices and saves global and subject models independently", a
     await select("Science · Tools · Ask thinking level", "off");
     expect(subject.settings.pluginRoleOverrides?.[key]).toMatchObject({ thinking: { level: "off" } });
     expect(warning()).toBeUndefined();
-    await pick(1, "");
+    await pick("Science · Tools · Ask", "");
     expect(subject.settings.pluginRoleOverrides).toEqual({});
     expect(routing[key]?.thinking).toMatchObject({ level: "high" });
   } finally {

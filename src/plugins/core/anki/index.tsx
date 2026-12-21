@@ -19,7 +19,7 @@ const count = (n: number, noun: string) => n + " " + noun + (n === 1 ? "" : "s")
 function failure(error: unknown) {
   if (error instanceof Error && "reason" in error) {
     if (error.reason === "unassigned" || error.reason === "incompatible-model")
-      return "Choose a vision model for Anki · Card writer in Settings → Models → Roles. Check the subject override too.";
+      return "Choose a vision model for Anki in Settings → Models → Individual models. Check the subject override too.";
     return "Card writer failed (" + error.reason + "). Check your provider before trying again.";
   }
   return error instanceof Error ? error.message : "Could not finish this action.";
@@ -123,7 +123,7 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
       {busy.startsWith("Generating") && <button className="secondary-button" onClick={() => active.current?.abort()}>Stop</button>}</div>}
     {!rows.length ? <div className="anki-empty"><h2>Save your first question</h2>
       <p>Open a question’s ⋯ menu or a Practice card and choose <strong>Flag for Anki</strong>.</p>
-      <p>Write cards here or choose a vision model in Settings → Models → Roles → Anki · Card writer.</p></div> :
+      <p>Write cards here or choose a vision model in Settings → Models → Individual models → Anki.</p></div> :
     <div className="anki-layout">
       <aside>
         <input type="search" aria-label="Search questions" placeholder="Search questions…" value={search}
