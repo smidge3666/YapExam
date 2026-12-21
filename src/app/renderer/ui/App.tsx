@@ -1,6 +1,8 @@
 import { playSound } from "./sound-effects.js";
 import { analysisCompletedSuccessfully, feedback } from "./study-feedback.js";
 import { BackupFolderSettings } from "./BackupFolderSettings.js";
+import { choiceVerdict, savedMaximum } from "./mark-display.js";
+import { PluginRoles } from "../plugins/PluginRoles.js";
 import { PluginHost } from "../plugins/host.js";
 import { PluginHostProvider, PluginMount, usePlugins } from "../plugins/PluginMount.js";
 import { PluginsSettings } from "../plugins/PluginsSettings.js";
@@ -1222,6 +1224,9 @@ function PdfSlotButton({ label, value, onClick, disabled }: { label: string; val
 /* ------------------------------------------------------------------- settings */
 
 function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { closing: boolean; tab: SettingsTab; setTab: (tab: SettingsTab) => void; setTabAfterDeparture: (tab: SettingsTab) => void; schemaDeparture: SchemaDeparture; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
+  const { config } = usePlugins();
+  const agentPlugins = config?.thirdPartyEnabled && !config.safeMode ? config.plugins.filter(plugin =>
+    config.enabled[plugin.id] === true && !Object.hasOwn(config.crashDisabled, plugin.id) && plugin.agentRoles?.length) : [];
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, name: "Custom", [key]: value });
   const closeRef = useRef<HTMLButtonElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
@@ -1349,7 +1354,7 @@ function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture,
     </section>}
 
     {pageTab === "providers" && <Providers providers={providers} models={models} onModels={onModels} onSaved={onSaved} onDeleted={onDeleted} />}
-    {pageTab === "models" && <ModelSelection subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} onConfigureProviders={() => setTab("providers")} />}
+    {pageTab === "models" && <ModelSelection agentPlugins={agentPlugins} subjects={subjects} providers={providers} roleRouting={roleRouting} onRoleRouting={onRoleRouting} onSubjects={onSubjects} onConfigureProviders={() => setTab("providers")} />}
     {(pageTab === "schemas" || pageTab === "agents") && <SchemaFiles key={pageTab} departure={schemaDeparture} agents={pageTab === "agents"} preview={preview} />}
   </>;
   return <div className="modal-backdrop settings-backdrop" data-closing={closing} onMouseDown={event => { if (!closing && event.target === event.currentTarget) onClose(); }}>
@@ -1852,7 +1857,7 @@ function ModelThinkingRow({ model, value, onChange }: { model: DiscoveredModel; 
   </details>;
 }
 
-export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting, onSubjects, nativeFactories, onConfigureProviders }: { subjects: readonly Subject[]; providers: readonly ProviderSummary[]; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onSubjects: () => Promise<void>; nativeFactories?: readonly import("@shared/types.js").PiNativeFactory[]; onConfigureProviders?: () => void }) {
+export function ModelSelection({ agentPlugins, subjects, providers, roleRouting, onRoleRouting, onSubjects, nativeFactories, onConfigureProviders }: { agentPlugins?: readonly import("@shared/plugin-sdk.js").PluginManifest[]; subjects: readonly Subject[]; providers: readonly ProviderSummary[]; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onSubjects: () => Promise<void>; nativeFactories?: readonly import("@shared/types.js").PiNativeFactory[]; onConfigureProviders?: () => void }) {
   const [adding, setAdding] = useState<string | null>(null);
   const savingRef = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -2039,6 +2044,9 @@ export function ModelSelection({ subjects, providers, roleRouting, onRoleRouting
         </details>
       </div>
     </section>
+
+    {!!agentPlugins?.length && <PluginRoles plugins={agentPlugins} providers={providers} options={providerOptions}
+      levels={allowedThinking} subjects={subjects} onSubjects={onSubjects} />}
 
     <section className="panel">
       <div className="panel-body">
@@ -2793,6 +2801,8 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     }
   }, [sideTab, requested, pluginTab, narrowMobile, paperPanel, plugins]);
   useLayoutEffect(() => {
+    const grade = selected && selectedSavedAnswer && !pendingChoice && grading.state?.rows.find(row =>
+      row.unitId === selected.unitId && row.state === "committed" && row.revision === selectedSavedAnswer.revision)?.grade;
     plugins.setPaper({
       subjectId: session.subjectId, sessionId: session.id, page: pages.question, schemePage: schemeAvailable ? pages.scheme : null,
       selectedUnit: selected ? { id: selected.unitId, label: selected.printedUnitId ?? selected.unitId, choice: !!selected.choice } : null,
@@ -2813,7 +2823,18 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         if (paperPanel === "controls" && sideTab === "plugin:" + key) setPaperPanel(null);
         else chooseTab(`plugin:${key}`);
       },
-    });
+    }, selected && answerAddress && !leaving ? Object.freeze({
+      subjectId: session.subjectId, sessionId: session.id, unitId: selected.unitId,
+      label: selected.printedUnitId ?? selected.unitId, choice: !!selected.choice,
+      questionText: selected.questionText || null, schemeText: selected.rubric?.schemeText || selected.choice?.key?.id || null,
+      answerText: selectedSavedAnswer?.text || null,
+      draftText: pendingChoice?.latest ?? (drafts.peek(answerAddress)?.text || null),
+      grade: grade ? Object.freeze({
+        awarded: grade.finalMarks, maximum: savedMaximum(grade),
+        feedback: grade.items.map(item => item.reason).filter(Boolean).join("\n") || null,
+        verdict: grade.choiceResult ? choiceVerdict(grade.choiceResult, currentAppLanguage()) : null,
+      }) : null,
+    }) : null);
   });
   useLayoutEffect(() => () => { plugins.setPaper(null); plugins.closeMobileTool(); }, [plugins]);
   const closeAnswer = () => {

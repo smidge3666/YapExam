@@ -1,5 +1,6 @@
-import type { Role, RoleRouting, RoleRoutingTable } from "@shared/types.js";
-import { ROLES } from "@shared/types.js";
+import { PLUGIN_ROLE_KEY_PATTERN } from "@shared/plugin-paths.js";
+import type { PluginRoleRoutingTable, Role, RoleRouting, RoleRoutingTable } from "@shared/types.js";
+import { ROLES, THINKING_LEVELS } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
 import { readJson, writeJsonAtomic } from "./fs.js";
 import {
@@ -31,6 +32,7 @@ const ALLOWED_ANALYSIS_PREFERENCE_KEYS = new Set([
 interface SettingsFile {
   version: 1;
   roleRouting: RoleRoutingTable;
+  pluginRoleRouting?: PluginRoleRoutingTable;
   pageTimeoutSeconds?: number;
   visionPagesPerCall?: VisionPagesPerCall;
   visionConcurrency?: number;
@@ -38,7 +40,35 @@ interface SettingsFile {
 }
 const EMPTY: SettingsFile = { version: 1, roleRouting: {} };
 
+function pluginRoutes(table?: PluginRoleRoutingTable): PluginRoleRoutingTable {
+  const routes: PluginRoleRoutingTable = {};
+  for (const [key, entry] of Object.entries(table ?? {})) {
+    if (!PLUGIN_ROLE_KEY_PATTERN.test(key) || !entry) continue;
+    const { model, thinking, temperature, maxOutputTokens } = entry;
+    if (model !== null && (typeof model?.providerId !== "string" || !model.providerId ||
+        typeof model.modelId !== "string" || !model.modelId)) continue;
+    if (!(thinking?.kind === "preset" && THINKING_LEVELS.includes(thinking.level) ||
+        thinking?.kind === "custom" && typeof thinking.json === "string")) continue;
+    if (temperature !== null && (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) ||
+        maxOutputTokens !== null && (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1)) continue;
+    routes[key] = { model, thinking, temperature, maxOutputTokens };
+  }
+  return routes;
+}
+
 export class SettingsStore {
+  #pluginRoutes: PluginRoleRoutingTable = {};
+  get pluginRoleRouting() { return structuredClone(this.#pluginRoutes); }
+  async updatePluginRoleRouting(table: PluginRoleRoutingTable) {
+    return this.#enqueue(async () => {
+      const next = pluginRoutes(table);
+      if (!table || typeof table !== "object" || Array.isArray(table) || Object.keys(next).length !== Object.keys(table).length)
+        throw appError(E.INVALID, "Invalid plugin role routing.");
+      await writeJsonAtomic(this.paths.settingsFile, this.#snapshot({ pluginRoleRouting: next }));
+      this.#pluginRoutes = next;
+      return this.pluginRoleRouting;
+    });
+  }
   #value: RoleRoutingTable = {};
   #pageTimeoutSeconds = PAGE_TIMEOUT_DEFAULT_SECONDS;
   #visionPagesPerCall: VisionPagesPerCall = VISION_PAGES_PER_CALL_DEFAULT;
@@ -48,6 +78,7 @@ export class SettingsStore {
   constructor(private readonly paths: AppPaths) {}
   async load(): Promise<void> {
     const file = await readJson<SettingsFile>(this.paths.settingsFile, EMPTY);
+    this.#pluginRoutes = pluginRoutes(file.pluginRoleRouting);
     const stored = file.roleRouting;
     this.#pageTimeoutSeconds = validPageTimeoutSeconds(file.pageTimeoutSeconds) ? file.pageTimeoutSeconds : PAGE_TIMEOUT_DEFAULT_SECONDS;
     this.#visionPagesPerCall = validVisionPagesPerCall(file.visionPagesPerCall) ? file.visionPagesPerCall : VISION_PAGES_PER_CALL_DEFAULT;
@@ -86,6 +117,7 @@ export class SettingsStore {
   #snapshot(overrides?: Partial<SettingsFile>): SettingsFile {
     return {
       version: 1,
+      pluginRoleRouting: overrides?.pluginRoleRouting ?? this.#pluginRoutes,
       roleRouting: overrides?.roleRouting ?? this.#value,
       pageTimeoutSeconds: overrides?.pageTimeoutSeconds ?? this.#pageTimeoutSeconds,
       visionPagesPerCall: overrides?.visionPagesPerCall ?? this.#visionPagesPerCall,
@@ -95,7 +127,8 @@ export class SettingsStore {
   }
   async update(roleRouting: RoleRoutingTable): Promise<RoleRoutingTable> {
     return this.#enqueue(async () => {
-      const next = { ...roleRouting };
+      const next: RoleRoutingTable = {};
+      for (const role of ROLES) if (roleRouting[role]) next[role] = roleRouting[role];
       await writeJsonAtomic(this.paths.settingsFile, this.#snapshot({ roleRouting: next }));
       this.#value = next;
       return this.roleRouting;

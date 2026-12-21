@@ -15,6 +15,7 @@ import { SCHEMA_ID, loadSchema, readSchemaSource } from "./analysis/schema-parse
 import { listAgentPrompts, readAgentPrompt, writeAgentPrompt, restoreAgentPrompt } from "./analysis/role-prompt.js";
 import { createGrader, GradeFault, hasVisualGradeSources, visualGradeRequired } from "./grading/grader.js";
 import { assertId } from "./paths.js";
+import { PluginAgentCaller } from "./plugin-agent-caller.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
 import { preparePaperStructureCaller } from "./analysis/paper-structure-caller.js";
 import { isUnitKey } from "@shared/gradable-unit.js";
@@ -304,6 +305,9 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   handle("backup:disconnect", () => backup()["backup:disconnect"]());
 
   const plugins = services.plugins ?? new PluginStore(paths, host.appVersion);
+  const pluginAgents = new PluginAgentCaller(plugins, settings, subjects, { ...roleChatDeps, fetch: host.fetcher });
+  handle("plugins:runAgent", request => pluginAgents.run(request));
+  handle("plugins:cancelAgent", async request => pluginAgents.cancel(request));
   handle("plugins:state", () => plugins.state());
   handle("plugins:rescan", () => plugins.state(true));
   handle("plugins:setConfig", request => plugins.setConfig(request));
@@ -376,6 +380,8 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     } satisfies Bootstrap;
   });
 
+  handle("settings:getPluginRoleRouting", async () => settings.pluginRoleRouting);
+  handle("settings:updatePluginRoleRouting", ({ routing }) => settings.updatePluginRoleRouting(routing));
   handle("settings:updateRoleRouting", async ({ routing }) => settings.update(routing));
   handle("settings:pageTimeout", async () => settings.pageTimeoutSeconds);
   handle("settings:updatePageTimeout", async request => settings.updatePageTimeout(request?.seconds));
@@ -522,8 +528,9 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
 
   const validateSubjectSettings = (value: SubjectSettings): SubjectSettings => {
     if (!value || typeof value !== "object" || Array.isArray(value) ||
-        Object.keys(value).some(key => !["schemaId", "customModels", "roleOverrides"].includes(key)) ||
+        Object.keys(value).some(key => !["schemaId", "customModels", "roleOverrides", "pluginRoleOverrides"].includes(key)) ||
         (value.schemaId !== null && (typeof value.schemaId !== "string" || !SCHEMA_ID.test(value.schemaId))) ||
+        value.pluginRoleOverrides !== undefined && (!value.pluginRoleOverrides || typeof value.pluginRoleOverrides !== "object" || Array.isArray(value.pluginRoleOverrides)) ||
         !Array.isArray(value.customModels) || !value.roleOverrides || typeof value.roleOverrides !== "object" || Array.isArray(value.roleOverrides)) {
       throw appError(E.INVALID, "Subject settings are not valid. Select a schema or leave it unset.");
     }

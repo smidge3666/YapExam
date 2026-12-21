@@ -4,7 +4,9 @@ import type { DiscoveredPlugin, PluginImport, PluginsConfig, PluginsConfigPatch,
 import { newId, writeJsonAtomic, writeTextAtomic } from "./fs.js";
 import { assertPluginId, pluginAssetPath, pluginDataFile, pluginDir, pluginBackup, pluginStage, pluginStat,
   stagedFile, PLUGIN_ID_PATTERN, type AppPaths } from "./paths.js";
-import { ASSET_LIMIT, MANIFEST_LIMIT, parsePluginManifest, parsePluginZip, ZIP_LIMIT } from "./plugin-zip.js";
+import { pluginRoleKey } from "@shared/plugin-paths.js";
+import { MAX_PROMPT_BYTES, sha256, type RolePrompt } from "./analysis/role-prompt.js";
+import { decodePrompt, ASSET_LIMIT, MANIFEST_LIMIT, parsePluginManifest, parsePluginZip, ZIP_LIMIT } from "./plugin-zip.js";
 
 const DATA_LIMIT = 2 * 1024 * 1024;
 const crash = "Plugin failed during startup and was disabled.";
@@ -98,10 +100,14 @@ export class PluginStore {
         await pluginAssetPath(this.paths, id, plugin.entry);
         if (!plugin.styles && await pluginStat(stagedFile(dir, "styles.css"))) plugin.styles = "styles.css";
         if (plugin.styles) await pluginAssetPath(this.paths, id, plugin.styles);
+        for (const role of plugin.agentRoles ?? []) {
+          decodePrompt(await bounded(await pluginAssetPath(this.paths, id, role.prompt), MAX_PROMPT_BYTES));
+        }
         plugins.push(plugin);
       } catch { warnings.push(id + " has unsafe files or an incompatible manifest."); }
     }
     this.plugins = plugins;
+    this.onAgentAccessChange?.();
     this.warnings = warnings;
   }
 
@@ -119,10 +125,22 @@ export class PluginStore {
     await pluginStat(this.paths.pluginsFile);
     await writeJsonAtomic(this.paths.pluginsFile, validate(config));
     this.config = config;
+    this.onAgentAccessChange?.();
     return this.snapshot();
   }
+  // Revoke before queued file writes, including when another save holds the queue.
+  private pendingRevocations = new Set<(id: string) => boolean>();
+  private revokeDuring<T>(blocks: (id: string) => boolean, work: () => Promise<T>) {
+    this.pendingRevocations.add(blocks);
+    this.onAgentAccessChange?.();
+    return this.run(work).finally(() => this.pendingRevocations.delete(blocks));
+  }
+  isAgentAccessAllowed(id: string) {
+    return this.isAssetServingAllowed(id) && ![...this.pendingRevocations].some(blocks => blocks(id));
+  }
   setConfig(patch: PluginsConfigPatch) {
-    return this.run(async () => {
+    return this.revokeDuring(id => patch.safeMode === true || patch.thirdPartyEnabled === false ||
+      patch.enabled?.[id] === false, async () => {
       const next = structuredClone(this.config);
       if (patch.thirdPartyEnabled !== undefined) next.thirdPartyEnabled = patch.thirdPartyEnabled;
       if (patch.safeMode !== undefined) next.safeMode = patch.safeMode;
@@ -133,7 +151,7 @@ export class PluginStore {
     });
   }
   recordBootCrash(id: string) {
-    return this.run(async () => {
+    return this.revokeDuring(candidate => candidate === id, async () => {
       const next = structuredClone(this.config);
       next.enabled[assertPluginId(id)] = false;
       next.crashDisabled[id] = crash; // Never persist arbitrary thrown plugin strings.
@@ -144,6 +162,21 @@ export class PluginStore {
     const c = this.config;
     return c.thirdPartyEnabled && !c.safeMode && c.enabled[id] === true &&
       !Object.hasOwn(c.crashDisabled, id) && this.plugins.some(p => p.id === id);
+  }
+  onAgentAccessChange?: () => void;
+  getEnabledAgentRole(pluginId: string, roleId: string) {
+    if (!this.isAgentAccessAllowed(pluginId)) return null;
+    const manifest = this.plugins.find(p => p.id === pluginId);
+    const role = manifest?.agentRoles?.find(r => r.id === roleId);
+    return manifest?.capabilities.includes("agents") && role ? { manifest, role } : null;
+  }
+  async readAgentRolePrompt(pluginId: string, roleId: string): Promise<RolePrompt> {
+    const enabled = this.getEnabledAgentRole(pluginId, roleId);
+    if (!enabled) throw Error("Disabled.");
+    const path = await pluginAssetPath(this.paths, pluginId, enabled.role.prompt);
+    const text = decodePrompt(await bounded(path, MAX_PROMPT_BYTES));
+    if (this.getEnabledAgentRole(pluginId, roleId)?.role !== enabled.role) throw Error("Disabled.");
+    return { role: pluginRoleKey(pluginId, roleId), path, source: "user", text, promptHash: sha256(text) };
   }
   async asset(id: string, relative: string) {
     if (!this.isAssetServingAllowed(id)) throw Error("Disabled.");
@@ -237,7 +270,7 @@ export class PluginStore {
     });
   }
   uninstall(id: string, deleteData: boolean) {
-    return this.run(async () => {
+    return this.revokeDuring(candidate => candidate === id, async () => {
       if (typeof deleteData !== "boolean" || !this.plugins.some(p => p.id === id)) throw Error("Unknown plugin.");
       return this.replace(id, null, !deleteData);
     });

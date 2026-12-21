@@ -1,6 +1,7 @@
 import { inflateSync } from "fflate";
 import { PLUGIN_API_VERSION, PLUGIN_CAPABILITIES, type PluginManifest } from "@shared/plugin-sdk.js";
-import { assetSegments, assertPluginId } from "@shared/plugin-paths.js";
+import { MAX_PROMPT_BYTES } from "./analysis/role-prompt.js";
+import { PLUGIN_ROLE_ID_PATTERN, assetSegments, assertPluginId } from "@shared/plugin-paths.js";
 import type { DiscoveredPlugin } from "@shared/plugin-ipc.js";
 import { crc32 } from "./crc32.js";
 
@@ -29,6 +30,13 @@ function compatible(min: string, current: string) {
   return true;
 }
 
+export function decodePrompt(bytes?: Uint8Array) {
+  if (!bytes || bytes.length > MAX_PROMPT_BYTES) throw Error("Missing or oversized plugin prompt.");
+  const text = decode(bytes);
+  if (!text.trim()) throw Error("Empty plugin prompt.");
+  return text;
+}
+
 export function parsePluginManifest(bytes: Uint8Array, appVersion: string): DiscoveredPlugin {
   if (bytes.length > MANIFEST_LIMIT) throw Error("Manifest too large.");
   const m: PluginManifest = JSON.parse(decode(bytes));
@@ -39,6 +47,20 @@ export function parsePluginManifest(bytes: Uint8Array, appVersion: string): Disc
       !Array.isArray(m.capabilities) || !m.capabilities.every(c => PLUGIN_CAPABILITIES.includes(c)) ||
       new Set(m.capabilities).size !== m.capabilities.length ||
       !compatible(m.minAppVersion, appVersion)) throw Error("Invalid or incompatible plugin manifest.");
+  if (m.agentRoles !== undefined && (!Array.isArray(m.agentRoles) || m.agentRoles.length > 8 ||
+      m.agentRoles.length && !m.capabilities.includes("agents"))) throw Error("Invalid agent roles.");
+  const seen = new Set<string>();
+  const agentRoles = m.agentRoles?.map(role => {
+    const { id, name, description, prompt, requiresVision } = role;
+    if (typeof id !== "string" || !PLUGIN_ROLE_ID_PATTERN.test(id) || seen.has(id) ||
+        !valid(name, 60) || !name.trim() || /[\x7f-\x9f]/.test(name) ||
+        description !== undefined && (!valid(description, 160) || /[\x7f-\x9f]/.test(description)) ||
+        requiresVision !== undefined && typeof requiresVision !== "boolean" ||
+        typeof prompt !== "string" || !prompt.endsWith(".md")) throw Error("Invalid agent role.");
+    assetSegments(prompt);
+    seen.add(id);
+    return { id, name: name.trim(), description, prompt, requiresVision };
+  });
   version(m.version);
   const entry = m.entry === undefined ? "main.js" : m.entry;
   assetSegments(entry);
@@ -48,7 +70,7 @@ export function parsePluginManifest(bytes: Uint8Array, appVersion: string): Disc
     if (!m.styles.endsWith(".css")) throw Error("Invalid stylesheet.");
   }
   const { id, name, description, author, minAppVersion, apiVersion, styles, capabilities } = m;
-  return { id, name, version: m.version, description, author, minAppVersion, apiVersion, entry, styles, capabilities };
+  return { id, name, version: m.version, description, author, minAppVersion, apiVersion, entry, styles, capabilities, ...(agentRoles && { agentRoles }) };
 }
 
 /** Read the central directory ourselves: unzipSync's filter omits Unix file
@@ -120,5 +142,6 @@ export function parsePluginZip(bytes: Uint8Array, appVersion: string) {
   const plugin = parsePluginManifest(manifest, appVersion);
   if (!files.has(plugin.entry) || plugin.styles && !files.has(plugin.styles)) throw invalid();
   if (!plugin.styles && files.has("styles.css")) plugin.styles = "styles.css";
+  for (const role of plugin.agentRoles ?? []) decodePrompt(files.get(role.prompt));
   return { plugin, files };
 }

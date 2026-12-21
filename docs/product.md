@@ -94,6 +94,10 @@ The layout follows the [fx-570EX guide](https://support.casio.com/en/manual/004/
 
 Import a local ZIP on either platform. On desktop you can also open the plugins folder, put a plugin in its own ID-named directory and choose **Reload Plugins**. Accept the trust warning and turn on each desired plugin individually. A ZIP update keeps the plugin’s saved data and requires enabling the new code again. Uninstall offers to keep or delete the data. Safe Mode pauses third-party code without uninstalling it. A startup failure disables the affected plugin and displays a recovery notice.
 
+Plugin details list requested capabilities and declared agent roles, including which roles require vision. **paper.content** allows a plugin to read the selected question, marking scheme, saved answer, draft and grade. **agents** lets it send content to an assigned provider, which may incur charges.
+
+In **Settings → Models → Roles**, enabled plugins with agent roles have a **Plugin roles** section. Choose a model and thinking level for each role. Vision roles require verified image input. Roles start unassigned and the Shared model picker only changes the three built-in roles. Under **Subject overrides**, choose a subject and model, or choose **Use global** to clear the override. A subject model can inherit global thinking. Disabling a plugin, turning on Safe Mode or uninstalling it stops its agent calls and hides its assignments. Re-enabling the same plugin and role restores those assignments, including after reinstall.
+
 Plugins can add sidebar views, paper tabs, settings and tools. **Tools** toggles a single tool or lists available tools. Drag and resize desktop tool windows. On a narrow mobile screen one tool opens as a half-height sheet that can expand, collapse or close. Opening either drawer closes the sheet. Android Back dismisses an open dialog or Tools menu before closing the tool.
 
 ### Mobile interface

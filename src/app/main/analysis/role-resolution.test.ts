@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RoleOverride, RoleRouting, RoleRoutingTable, ThinkingSetting } from "@shared/types.js";
-import { clearOverride, normaliseOverrideInput, resolveRole } from "./role-resolution.js";
+import { clearOverride, normaliseOverrideInput, resolveRole, resolvePluginRole } from "./role-resolution.js";
 
 const high: ThinkingSetting = { kind: "preset", level: "high" };
 const low: ThinkingSetting = { kind: "preset", level: "low" };
@@ -173,4 +173,13 @@ describe("normaliseOverrideInput — the store never keeps two 'use global' form
     });
     expect(out && "temperature" in out ? out.temperature : null).toBe(0.2);
   });
+});
+
+it("inherits each field only from the matching qualified plugin role", () => {
+  const key = "plugin:tools:vision";
+  expect(resolvePluginRole(key, { vision: globalEntry("core") }).origin).toBe("unassigned");
+  expect(resolvePluginRole(key, { [key]: globalEntry("global") }, {
+    [key]: { model: { providerId: "p2", modelId: "local" }, thinking: null, temperature: 0, maxOutputTokens: null },
+  })).toEqual({ role: key, origin: "subject", model: { providerId: "p2", modelId: "local" },
+    thinking: high, temperature: 0, maxOutputTokens: 4096 });
 });

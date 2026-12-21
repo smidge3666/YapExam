@@ -79,7 +79,6 @@ export async function prepareRoleChatRoute(deps: RoleChatDeps, subjectId: string
 }
 export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" | "grader" | "vision", policy?: RoleChatPolicy) {
   const maxMessageBytes = policy?.maxMessageBytes ?? C.maxMessageBytes;
-  const maxOutputBytes = policy?.maxOutputBytes ?? C.maxMessageBytes;
   const timeoutMs = policy?.timeoutMs ?? deps.timeoutMs ?? C.formatterMs;
   return async (subjectId: string, content: string | (TextContent | ImageContent)[], signal: AbortSignal,
     report: (phase: "start" | "response", metadata: FormatterLog) => void,
@@ -97,102 +96,122 @@ export function createRoleChatCaller(deps: RoleChatDeps, roleName: "formatter" |
     // credential or durable dispatch admission is being resolved.
     const role = policy?.route.role ?? resolved;
     const provider = policy?.route.provider ?? currentProvider;
-    if (!role.model || !provider) throw new RoleChatFault("route");
-    if (qaBudgetEnabled() && provider.kind === "pi-native") throw new RoleChatFault("route");
-    const preset = role.thinking.kind === "preset" ? role.thinking.level : null;
-    if (provider.kind === "pi-native") {
-      const model = provider.models?.find(m => m.id === role.model!.modelId);
-      if (provider.connectionState !== "connected" || !deps.dispatchNative || preset === null ||
-        model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") ||
-        !model.thinkingLevels?.includes(preset)) throw new RoleChatFault("route");
-      const payload = nativeContent(content);
-      if (payload.images?.length && (roleName === "formatter" || !model.inputModalities.includes("image"))) throw new RoleChatFault("image");
-      const prompt = preparedPrompt ?? await loadRolePrompt(deps.paths, deps.resourcesDir, roleName).catch(() => { throw new RoleChatFault("prompt"); });
-      if (!prompt.text.trim() || Buffer.byteLength(prompt.text) > maxMessageBytes) throw new RoleChatFault("prompt");
-      const deadline = AbortSignal.timeout(timeoutMs);
-      const abort = AbortSignal.any([deadline, signal]);
-      const provenance: FormatterLog = { ...(label(role.model.modelId) ? { model: role.model.modelId } : {}),
-        ...(label(provider.id) ? { providerId: provider.id } : {}), thinking: preset, promptHash: prompt.promptHash, promptSource: prompt.source };
-      let startedAt = Date.now(), boundaryError: unknown;
-      try {
-        const result = await deps.dispatchNative(provider.id, { model: role.model.modelId, instructions: prompt.text, ...payload,
-          thinking: preset, maxOutputTokens: policy?.maxOutputTokens ?? role.maxOutputTokens, temperature: role.temperature, signal: abort, maxOutputBytes }, async () => {
-          abort.throwIfAborted();
-          if (beforeDispatch) try { await beforeDispatch(provenance); } catch (error) { boundaryError = error; throw error; }
-          abort.throwIfAborted();
-          startedAt = Date.now();
-          report("start", provenance);
-        });
-        abort.throwIfAborted();
-        const text = result.text.trim();
-        if (!text || Buffer.byteLength(text) > maxOutputBytes || !policy && roleName === "formatter" && text.length > C.maxText) throw new RoleChatFault("response");
-        report("response", { ...provenance, ms: Date.now() - startedAt, usage: result.usage });
-        return text;
-      } catch (error) {
-        if (boundaryError !== undefined && error === boundaryError) throw error;
-        if (error instanceof RoleChatFault) throw error;
-        if (signal.aborted || deadline.aborted) throw new RoleChatFault(signal.aborted ? "interrupted" : "timeout");
-        const fault = error instanceof NativeTransportFault ? error : undefined;
-        throw new RoleChatFault(fault && ["permission", "model", "route", "unsupported", "entitlement"].includes(fault.kind) ? "route" :
-          fault?.kind === "interrupted" ? "interrupted" : fault?.kind === "timeout" ? "timeout" : "response", fault);
-      }
-    }
-    if (preset !== null && provider.thinkingLevelMap[preset] === null) throw new RoleChatFault("route");
-    const custom = role.thinking.kind === "custom" ? customThinking(role.thinking.json) : null;
-    if (role.maxOutputTokens !== null && (!Number.isSafeInteger(role.maxOutputTokens) || role.maxOutputTokens <= 0) ||
-        role.temperature !== null && (!Number.isFinite(role.temperature) || role.temperature < 0 || role.temperature > 2)) throw new RoleChatFault("route");
-    const discovered = provider.models.find(m => m.id === role.model!.modelId);
+    if (!provider) throw new RoleChatFault("route");
+    return dispatchRoleChat(deps, { role, provider, roleName, content, signal, report, preparedPrompt, beforeDispatch,
+      timeoutMs, maxMessageBytes, policy });
+  };
+}
+
+export async function dispatchRoleChat(deps: RoleChatDeps, options: {
+  role: Omit<ResolvedRole, "role">; provider: Provider; content: string | (TextContent | ImageContent)[];
+  signal: AbortSignal; report: Parameters<Formatter>[4]; timeoutMs: number; maxMessageBytes: number;
+  beforeDispatch?: (metadata: FormatterLog) => Promise<void>; policy?: RoleChatPolicy;
+} & ({ roleName: "vision" | "formatter" | "grader"; preparedPrompt?: RolePrompt } |
+     { roleName: "plugin"; preparedPrompt: RolePrompt; requiresVision: boolean; qaTag: `plugin:${string}:${string}` })) {
+  const { role, provider, roleName, content, signal, report, preparedPrompt, beforeDispatch, timeoutMs, maxMessageBytes, policy } = options;
+  const maxOutputBytes = policy?.maxOutputBytes ?? C.maxMessageBytes;
+  if (!role.model || !provider) throw new RoleChatFault("route");
+  if (signal.aborted) throw new RoleChatFault("interrupted");
+  if (options.roleName === "plugin") {
     const images = Array.isArray(content) && content.some(part => part.type === "image");
-    if (images && !discovered?.inputModalities?.includes("image")) throw new RoleChatFault("image");
+    const model = provider.models?.find(m => m.id === role.model!.modelId);
+    if (images && !options.requiresVision || options.requiresVision && !model?.inputModalities?.includes("image"))
+      throw new RoleChatFault("image");
+  }
+  if (qaBudgetEnabled() && provider.kind === "pi-native") throw new RoleChatFault("route");
+  const preset = role.thinking.kind === "preset" ? role.thinking.level : null;
+  if (provider.kind === "pi-native") {
+    const model = provider.models?.find(m => m.id === role.model!.modelId);
+    if (provider.connectionState !== "connected" || !deps.dispatchNative || preset === null ||
+      model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") ||
+      !model.thinkingLevels?.includes(preset)) throw new RoleChatFault("route");
+    const payload = nativeContent(content);
+    if (payload.images?.length && (roleName === "formatter" || !model.inputModalities.includes("image"))) throw new RoleChatFault("image");
     const prompt = preparedPrompt ?? await loadRolePrompt(deps.paths, deps.resourcesDir, roleName).catch(() => { throw new RoleChatFault("prompt"); });
     if (!prompt.text.trim() || Buffer.byteLength(prompt.text) > maxMessageBytes) throw new RoleChatFault("prompt");
-    const credential = await deps.credential(provider.id).catch(() => null);
-    if (!credential) throw new RoleChatFault("route");
-    if (signal.aborted) throw new RoleChatFault("interrupted");
-    const provenance = {
-      ...(label(role.model.modelId) && !role.model.modelId.includes(credential) ? { model: role.model.modelId } : {}),
-      ...(label(provider.id) ? { providerId: provider.id } : {}),
-      thinking: preset ?? "custom", promptHash: prompt.promptHash, promptSource: prompt.source,
-    };
-    if (beforeDispatch) await beforeDispatch(provenance);
-    if (signal.aborted) throw new RoleChatFault("interrupted");
-    const startedAt = Date.now();
-    report("start", provenance);
-    const model: Model<"openai-completions"> = {
-      id: role.model.modelId, name: role.model.modelId, provider: provider.id, baseUrl: provider.baseUrl,
-      api: "openai-completions", type: "chat", input: images ? ["text", "image"] : ["text"], reasoning: true,
-      thinkingLevelMap: provider.thinkingLevelMap,
-      contextWindow: discovered?.contextLength ?? 128_000,
-      maxTokens: policy?.maxOutputTokens ?? (roleName !== "formatter" ? Math.min(role.maxOutputTokens ?? 8192, 8192) : role.maxOutputTokens ?? 8192),
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    };
-    const models = createModels();
-    models.setProvider(createProvider({ id: provider.id, baseUrl: provider.baseUrl, models: [model], api: openAICompletionsApi(),
-      auth: { apiKey: { name: provider.id, resolve: async () => ({ auth: { apiKey: credential }, source: "safeStorage" }) } } }));
     const deadline = AbortSignal.timeout(timeoutMs);
     const abort = AbortSignal.any([deadline, signal]);
+    const provenance: FormatterLog = { ...(label(role.model.modelId) ? { model: role.model.modelId } : {}),
+      ...(label(provider.id) ? { providerId: provider.id } : {}), thinking: preset, promptHash: prompt.promptHash, promptSource: prompt.source };
+    let startedAt = Date.now(), boundaryError: unknown;
     try {
-      const response = await models.completeSimple(model, {
-        systemPrompt: prompt.text,
-        messages: [{ role: "user", content, timestamp: Date.now() }],
-      }, {
-        maxRetries: 0, signal: abort, maxTokens: model.maxTokens,
-        ...(preset && preset !== "off" ? { reasoning: preset } : {}),
-        ...(role.temperature !== null ? { temperature: role.temperature } : {}),
-        ...(custom ? { onPayload: (payload: unknown) => ({ ...(payload as object), ...custom }) } : {}),
-        fetch: (input, init) => qaBudgetFetch(roleName, provider.id, model.id, deps.fetch ?? fetch, input,
-          { ...init, redirect: "error", signal: abort }),
+      const result = await deps.dispatchNative(provider.id, { model: role.model.modelId, instructions: prompt.text, ...payload,
+        thinking: preset, maxOutputTokens: policy?.maxOutputTokens ?? role.maxOutputTokens, temperature: role.temperature, signal: abort, maxOutputBytes }, async () => {
+        abort.throwIfAborted();
+        if (beforeDispatch) try { await beforeDispatch(provenance); } catch (error) { boundaryError = error; throw error; }
+        abort.throwIfAborted();
+        startedAt = Date.now();
+        report("start", provenance);
       });
       abort.throwIfAborted();
-      report("response", { ...provenance, ms: Date.now() - startedAt, usage: { inputTokens: response.usage.input, outputTokens: response.usage.output,
-        reasoningTokens: response.usage.reasoning ?? 0, cost: response.usage.cost.totalFromProvider ? response.usage.cost.total : null } });
-      const result = response.content.flatMap(part => part.type === "text" ? [part.text] : []).join("").trim();
-      if (response.stopReason !== "stop" || response.content.some(part => part.type === "toolCall") || !result || Buffer.byteLength(result) > (policy ? maxOutputBytes : roleName !== "formatter" ? C.maxMessageBytes : Infinity) || !policy && roleName === "formatter" && result.length > C.maxText) throw new RoleChatFault("response");
-      return result;
-    } catch {
-      throw new RoleChatFault(signal.aborted ? "interrupted" : deadline.aborted ? "timeout" : "response");
+      const text = result.text.trim();
+      if (!text || Buffer.byteLength(text) > maxOutputBytes || !policy && roleName === "formatter" && text.length > C.maxText) throw new RoleChatFault("response");
+      report("response", { ...provenance, ms: Date.now() - startedAt, usage: result.usage });
+      return text;
+    } catch (error) {
+      if (boundaryError !== undefined && error === boundaryError) throw error;
+      if (error instanceof RoleChatFault) throw error;
+      if (signal.aborted || deadline.aborted) throw new RoleChatFault(signal.aborted ? "interrupted" : "timeout");
+      const fault = error instanceof NativeTransportFault ? error : undefined;
+      throw new RoleChatFault(fault && ["permission", "model", "route", "unsupported", "entitlement"].includes(fault.kind) ? "route" :
+        fault?.kind === "interrupted" ? "interrupted" : fault?.kind === "timeout" ? "timeout" : "response", fault);
     }
+  }
+  if (preset !== null && provider.thinkingLevelMap[preset] === null) throw new RoleChatFault("route");
+  const custom = role.thinking.kind === "custom" ? customThinking(role.thinking.json) : null;
+  if (role.maxOutputTokens !== null && (!Number.isSafeInteger(role.maxOutputTokens) || role.maxOutputTokens <= 0) ||
+      role.temperature !== null && (!Number.isFinite(role.temperature) || role.temperature < 0 || role.temperature > 2)) throw new RoleChatFault("route");
+  const discovered = provider.models.find(m => m.id === role.model!.modelId);
+  const images = Array.isArray(content) && content.some(part => part.type === "image");
+  if (images && !discovered?.inputModalities?.includes("image")) throw new RoleChatFault("image");
+  const prompt = preparedPrompt ?? await loadRolePrompt(deps.paths, deps.resourcesDir, roleName).catch(() => { throw new RoleChatFault("prompt"); });
+  if (!prompt.text.trim() || Buffer.byteLength(prompt.text) > maxMessageBytes) throw new RoleChatFault("prompt");
+  const credential = await deps.credential(provider.id).catch(() => null);
+  if (!credential || roleName === "plugin" && (role.model.modelId.includes(credential) || provider.id.includes(credential))) throw new RoleChatFault("route");
+  if (signal.aborted) throw new RoleChatFault("interrupted");
+  const provenance = {
+    ...(label(role.model.modelId) && !role.model.modelId.includes(credential) ? { model: role.model.modelId } : {}),
+    ...(label(provider.id) ? { providerId: provider.id } : {}),
+    thinking: preset ?? "custom", promptHash: prompt.promptHash, promptSource: prompt.source,
   };
+  if (beforeDispatch) await beforeDispatch(provenance);
+  if (signal.aborted) throw new RoleChatFault("interrupted");
+  const startedAt = Date.now();
+  report("start", provenance);
+  const model: Model<"openai-completions"> = {
+    id: role.model.modelId, name: role.model.modelId, provider: provider.id, baseUrl: provider.baseUrl,
+    api: "openai-completions", type: "chat", input: images ? ["text", "image"] : ["text"], reasoning: true,
+    thinkingLevelMap: provider.thinkingLevelMap,
+    contextWindow: discovered?.contextLength ?? 128_000,
+    maxTokens: policy?.maxOutputTokens ?? (roleName !== "formatter" ? Math.min(role.maxOutputTokens ?? 8192, 8192) : role.maxOutputTokens ?? 8192),
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
+  const models = createModels();
+  models.setProvider(createProvider({ id: provider.id, baseUrl: provider.baseUrl, models: [model], api: openAICompletionsApi(),
+    auth: { apiKey: { name: provider.id, resolve: async () => ({ auth: { apiKey: credential }, source: "safeStorage" }) } } }));
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const abort = AbortSignal.any([deadline, signal]);
+  try {
+    const response = await models.completeSimple(model, {
+      systemPrompt: prompt.text,
+      messages: [{ role: "user", content, timestamp: Date.now() }],
+    }, {
+      maxRetries: 0, signal: abort, maxTokens: model.maxTokens,
+      ...(preset && preset !== "off" ? { reasoning: preset } : {}),
+      ...(role.temperature !== null ? { temperature: role.temperature } : {}),
+      ...(custom ? { onPayload: (payload: unknown) => ({ ...(payload as object), ...custom }) } : {}),
+      fetch: (input, init) => qaBudgetFetch(options.roleName === "plugin" ? options.qaTag : options.roleName, provider.id, model.id, deps.fetch ?? fetch, input,
+        { ...init, redirect: "error", signal: abort }),
+    });
+    abort.throwIfAborted();
+    report("response", { ...provenance, ms: Date.now() - startedAt, usage: { inputTokens: response.usage.input, outputTokens: response.usage.output,
+      reasoningTokens: response.usage.reasoning ?? 0, cost: response.usage.cost.totalFromProvider ? response.usage.cost.total : null } });
+    const result = response.content.flatMap(part => part.type === "text" ? [part.text] : []).join("").trim();
+    if (roleName === "plugin" && result.includes(credential) || response.stopReason !== "stop" || response.content.some(part => part.type === "toolCall") || !result || Buffer.byteLength(result) > (policy ? maxOutputBytes : roleName !== "formatter" ? C.maxMessageBytes : Infinity) || !policy && roleName === "formatter" && result.length > C.maxText) throw new RoleChatFault("response");
+    return result;
+  } catch {
+    throw new RoleChatFault(signal.aborted ? "interrupted" : deadline.aborted ? "timeout" : "response");
+  }
 }
 
 export function createFormatterCaller(deps: RoleChatDeps): Formatter {

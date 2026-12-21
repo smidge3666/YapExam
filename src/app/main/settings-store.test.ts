@@ -1,3 +1,4 @@
+import { SubjectStore } from "./subject-store.js";
 import { describe, expect, it } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { appPaths } from "./paths.js";
@@ -104,4 +105,26 @@ describe("analysis preferences", () => {
     expect(analysisEncodingOverrideFromArgs(["--user-data-dir=/tmp/yapexam-isolated-dir", "--analysis-encoding-profile=webp-trial"])).toBe("webp");
     expect(analysisEncodingOverrideFromArgs(["--user-data-dir=/tmp/yapexam-isolated-dir"])).toBeNull();
   });
+});
+
+it("keeps qualified plugin assignments separate across settings saves and omits cleared subject overrides", async () => {
+  const paths = appPaths(await trackTempDir("plugin-routing-"));
+  const store = new SettingsStore(paths), subjects = new SubjectStore(paths);
+  const key = "plugin:tools:grader";
+  const route = { model: { providerId: "p", modelId: "m" }, thinking: { kind: "preset", level: "high" }, temperature: null, maxOutputTokens: null } as const;
+  await writeFile(paths.settingsFile, JSON.stringify({ version: 1, roleRouting: { [key]: route }, pluginRoleRouting: { grader: route } }));
+  await store.load();
+  expect(store.pluginRoleRouting).toEqual({});
+  expect(store.roleRouting).toEqual({});
+  await expect(store.updatePluginRoleRouting({ checker: route })).rejects.toBeDefined();
+  await Promise.all([store.updatePluginRoleRouting({ [key]: route }), store.update({ grader: route }), store.updatePageTimeout(90)]);
+  const reopened = new SettingsStore(paths);
+  await reopened.load();
+  expect(reopened.roleRouting).toEqual({ grader: route });
+  expect(reopened.pluginRoleRouting).toEqual({ [key]: route });
+  const base = { schemaId: null, customModels: [], roleOverrides: {} };
+  const { id } = await subjects.create("Biology", { ...base, pluginRoleOverrides: { grader: route, [key]: route } });
+  expect((await subjects.get(id))?.settings.pluginRoleOverrides).toEqual({ [key]: route });
+  await subjects.update(id, { settings: { ...base, pluginRoleOverrides: { [key]: { model: null } } } });
+  expect((await subjects.get(id))?.settings).toEqual(base);
 });

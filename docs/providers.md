@@ -14,6 +14,12 @@ Subject override takes precedence over the global assignment; Use global removes
 
 Source: [ModelPicker.tsx](../src/app/renderer/ui/ModelPicker.tsx), [model-selection.ts](../src/app/renderer/ui/model-selection.ts), [role-resolution.ts](../src/app/main/analysis/role-resolution.ts).
 
+### Plugin roles
+
+Plugin roles start unassigned and never inherit a core model. The shared picker controls only Vision, Grader and Formatter. For a call with a subject ID, the subject model takes precedence and unset thinking, temperature and output limits inherit individually from that plugin role’s global entry. Omitting the subject uses only the global entry.
+
+The [role-chat transport](../src/app/main/voice/formatter-caller.ts) applies the same credential handling, output bounds, cancellation and no-retry policy to plugin requests. Text roles reject images. For `requiresVision: true`, both the picker and main require verified image input for Pi-native and Custom Provider models, even for a text-only request. An unverified manual ID cannot qualify. The SDK returns typed failure reasons from `run` without exposing raw errors or credentials.
+
 ## Provider kinds
 
 **Custom API-compatible:** configure name, endpoint, secret and models. The mobile dialog keeps the save actions visible while the form scrolls, with 44 px minimum targets for text fields and buttons on phones and tablets. Explicit discovery uses the compatible /models endpoint; manual IDs are supported. Do not follow redirects, expose raw response bodies or assume image capability from an unrelated model. The custom provider picker shows its own models, not the entire native catalog.
@@ -43,6 +49,8 @@ Source: [safe-storage.ts](../src/app/main/safe-storage.ts), [pi-native-credentia
 [qa-budget.ts](../src/app/main/qa-budget.ts) provides opt-in, main-owned campaign accounting at the actual outbound transport boundary. For authorized live QA use a fresh isolated profile, exact-route binding, durable reservation before dispatch, request ceiling/deadline, and sticky stop on guard-defined transport/status failures. Never reset the stop latch, refund uncertain requests, reuse an uncertain receipt, circumvent the configured guard or switch providers to finish a campaign.
 
 The guard admits the explicitly configured Custom Provider transport only; native Pi model requests are blocked before authentication or dispatch while the guard is enabled.
+
+QA configurations still require all three core routes. To admit a plugin request, explicitly add its qualified `plugin:<pluginId>:<roleId>` route with the same endpoint, provider, model and budget checks. Its receipts consume the shared campaign budget. Unlisted routes fail closed.
 
 Request counts and estimated credit/cost are different measures; a nominal request ceiling is not a monetary guarantee. Live testing requires separate owner authorization, appropriate source/scope review, exact build and prompt binding, and a documented stop policy. Offline tests use synthetic or loopback transports only.
 

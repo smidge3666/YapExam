@@ -1,4 +1,4 @@
-import type { PluginManifest } from "./plugin-sdk.js";
+import type { PluginAgentRunInput, PluginAgentRunResult, PluginAgentErrorReason, PluginManifest } from "./plugin-sdk.js";
 
 export interface DiscoveredPlugin extends PluginManifest { entry: string }
 export interface PluginsConfig {
@@ -19,7 +19,13 @@ export type PluginImport = {
   snapshot: PluginsHostSnapshot;
 };
 type Channel<Request, Response = PluginsHostSnapshot> = { request: Request; response: Response };
+export type AgentRequest = PluginAgentRunInput & {
+  pluginId: string; requestId: string; roleId: string; subjectId?: string | null; timeoutMs?: number;
+};
+export type AgentReply = { result: PluginAgentRunResult } | { reason: PluginAgentErrorReason };
 export interface PluginsIpc {
+  "plugins:runAgent": Channel<AgentRequest, AgentReply>;
+  "plugins:cancelAgent": Channel<Pick<AgentRequest, "pluginId" | "requestId">, { ok: true }>;
   "plugins:state": Channel<undefined>;
   "plugins:setConfig": Channel<PluginsConfigPatch>;
   "plugins:recordBootCrash": Channel<{ id: string }>;
@@ -31,6 +37,7 @@ export interface PluginsIpc {
   "plugins:writeData": Channel<{ id: string; data: unknown }, { ok: true }>;
 }
 export const PLUGIN_CHANNELS = [
+  "plugins:runAgent", "plugins:cancelAgent",
   "plugins:state", "plugins:setConfig", "plugins:recordBootCrash", "plugins:rescan",
   "plugins:importZip", "plugins:uninstall", "plugins:openFolder", "plugins:readData", "plugins:writeData",
 ] as const satisfies readonly (keyof PluginsIpc)[];

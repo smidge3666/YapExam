@@ -143,6 +143,7 @@ export interface CustomModel {
 }
 
 /** Universal role routing, shared by all subjects. */
+export type PluginRoleRoutingTable = Record<string, RoleRouting>;
 export type RoleRoutingTable = Partial<Record<Role, RoleRouting>>;
 
 /** Summary of the last discovery attempt, for display. */
@@ -296,6 +297,7 @@ export interface SubjectSettings {
    * The store normalises `{ model: null }` to "override absent", so a subject file
    * never holds two representations of "use global" (contract §14, decision §7).
    */
+  readonly pluginRoleOverrides?: Record<string, RoleOverride>;
   readonly roleOverrides: Partial<Record<Role, RoleOverride>>;
 }
 
