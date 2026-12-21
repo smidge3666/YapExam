@@ -14,13 +14,16 @@ export function real(value: number): Value {
   if (!Number.isFinite(value)) fail();
   return { value };
 }
+export function gcd(a: bigint, b: bigint) {
+  while (b) [a, b] = [b, a % b];
+  return a < 0n ? -a : a;
+}
 export function rational(n: bigint, d = 1n, factor: "π" | number = 1): Value {
   if (!d) fail();
   if (d < 0) { n = -n; d = -d; }
   if (!n) factor = 1;
-  let a = n < 0 ? -n : n, b = d;
-  while (b) [a, b] = [b, a % b];
-  n /= a; d /= a;
+  const divisor = gcd(n, d);
+  n /= divisor; d /= divisor;
   const result = real(Number(n) / Number(d) * (factor === "π" ? Math.PI : Math.sqrt(factor)));
   if (n.toString().length <= 100 && d.toString().length <= 100) result.exact = { n, d, factor };
   return result;

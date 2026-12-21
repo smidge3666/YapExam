@@ -275,6 +275,13 @@ it("retains exact quadratic solutions, including imaginary square roots and vert
   expect(equation([2,1,-3])).toEqual(["x₁=1", "x₂=-3/2", "x=-1/4", "y=-25/8"]);
 });
 
+it("reduces the whole quadratic numerator against one positive denominator", () => {
+  expect(equation([-2,-18,-18])).toEqual(["x₁=(-9+3√5)/2", "x₂=(-9−3√5)/2", "x=-9/2", "y=45/2"]);
+  expect(equation([6,6,1]).slice(0,2)).toEqual(["x₁=(-3+√3)/6", "x₂=(-3−√3)/6"]);
+  expect(equation([2,2,1]).slice(0,2)).toEqual(["x₁=(-1+i)/2", "x₂=(-1−i)/2"]);
+  expect(equation([2,0,-1]).slice(0,2)).toEqual(["x₁=√2/2", "x₂=−√2/2"]);
+});
+
 it("follows the matrix editor OPTN path and chains matrix and scalar answers", () => {
   const {calc,press} = keypad();
   press("MENU","4","1","2","2","1","=","2","=","3","=","4","=","OPTN");

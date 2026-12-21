@@ -84,12 +84,12 @@ export function expression(row: Row, editor?: Editor, select?: (row: Row) => voi
 
 export function resultLine(value: string) {
   const line = element("span", "ex-math");
-  const [numerator, denominator] = value.split("/");
+  const [numerator, denominator] = value.replace(/^\((.+)\)\//, "$1/").split("/");
   const [whole, remainder] = numerator!.split(" ");
   if (remainder) line.append(whole!);
-  const [prefix, root] = (remainder ?? whole!).split("√");
+  const [prefix, root, suffix = ""] = (remainder ?? whole!).split(/√(\d+)/);
   const body = element("span", "ex-math", prefix);
-  if (root) body.append(radical(element("span", "", root)));
+  if (root) body.append(radical(element("span", "", root)), suffix);
   line.append(denominator ? fraction(body, element("span", "", denominator)) : body);
   return line;
 }

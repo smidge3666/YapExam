@@ -2,7 +2,7 @@ import type { Calculator } from "../calculator.js";
 import { numberText } from "../engine/algebra.js";
 import { address } from "../engine/sheet.js";
 import { modes, shortcuts, type Grid, type ModeSession } from "../modes.js";
-import { element, expression } from "./display.js";
+import { element, expression, resultLine } from "./display.js";
 
 // Original single-colour strokes on a 32 × 20 LCD grid.
 const paths = [
@@ -180,11 +180,15 @@ export function modeScreen(calc: Calculator, session: ModeSession) {
       info.textContent = (p.index+1) + "/" + p.lines.length;
       const list = element("div", "ex-list");
       if (session.mode === "Equation/Func") {
-        const [name, solution] = p.lines[p.index]!.split("=");
+        const line = p.lines[p.index]!;
+        const [name, solution] = line.split("=");
         const answer = control("", () => calc.press(["="]), false);
         answer.className = "ex-solution";
+        answer.setAttribute("aria-label", line);
         if (solution) answer.append(element("span", "", name + "="));
-        answer.append(element("strong", "", solution ?? name));
+        const value = element("strong", "");
+        value.append(solution ? resultLine(solution) : line);
+        answer.append(value);
         screen.append(answer);
         break;
       }
