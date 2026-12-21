@@ -409,10 +409,13 @@ export function questionVisualLinks(unit: GradableUnit, pages: readonly PageAnal
 
 /** Original PDF evidence for one unit. Structured evidence is verified at region
  * level before projecting it to unique physical pages. */
-export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[]): DiagramLink[] {
+export function linksForVisual(unit: GradableUnit, pages: readonly PageAnalysis[], scope: "grading" | "anki" = "grading"): DiagramLink[] {
   const question = questionVisualLinks(unit, pages);
+  // Shared multiple-choice tables must never leave the paper with one question.
+  if (scope === "anki" && (unit.choice || !unit.schemeRegions?.length)) return question;
   if (isStructured(unit)) {
     const scheme = isDirectScheme(unit) ? [] : structuredSchemeLinks(unit, pages);
+    if (scope === "anki") return [...question, ...scheme];
     const fullPages = (links: readonly DiagramLink[], evidenceKind: PaperSlot): DiagramLink[] =>
       [...new Set(links.map(l => l.pageKey))]
         .sort((a,b) => Number(a.slice(2)) - Number(b.slice(2)))

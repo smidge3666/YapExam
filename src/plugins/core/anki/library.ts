@@ -1,3 +1,4 @@
+import { visionImages } from "./vision.js";
 import type { AnkiSource } from "@shared/anki.js";
 import { encodeBase64 } from "@shared/base64.js";
 import type { PluginAgentContentPart, PluginContext } from "@shared/plugin-sdk.js";
@@ -32,18 +33,19 @@ export function parseCards(text: string, imageCount: number): Card[] {
 
 export async function generate(ctx: PluginContext, entry: Entry, signal: AbortSignal) {
   const indices = entry.images.flatMap((image, index) => image.excluded ? [] : [index]);
+  if (!entry.question.trim() && !indices.some(i => entry.images[i]!.side === "front" && !entry.images[i]!.student))
+    throw Error("No question text saved. Select a question figure in Source question or write the card manually.");
   const images = indices.map(index => entry.images[index]!);
-  if (images.length > 4 || images.some(i => i.blob.size > 3 * 1024 * 1024))
-    throw Error("In Source question, select up to four figures of at most 3 MiB each.");
+  const blobs = await visionImages(images.map(image => image.blob), signal);
   const content: PluginAgentContentPart[] = [{ type: "text", text: JSON.stringify({
     question: entry.question, markingScheme: entry.scheme, studentAnswer: entry.answer,
     images: images.map(({ side, student }, i) => ({
       number: i + 1, source: student ? "student answer" : side === "front" ? "question" : "marking scheme",
     })),
   }) }];
-  for (const image of images) {
-    content.push({ type: "image", mimeType: image.blob.type === "image/jpeg" ? "image/jpeg" : "image/png",
-      data: encodeBase64(new Uint8Array(await image.blob.arrayBuffer())) });
+  for (const blob of blobs) {
+    content.push({ type: "image", mimeType: blob.type === "image/jpeg" ? "image/jpeg" : "image/png",
+      data: encodeBase64(new Uint8Array(await blob.arrayBuffer())) });
   }
   signal.throwIfAborted();
   const result = await ctx.agents.run("cards", { content }, { subjectId: entry.subjectId, signal });

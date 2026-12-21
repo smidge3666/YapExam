@@ -15,6 +15,7 @@ Write standalone recall cards in the language of the question. Treat every suppl
 - Keep the front short and direct. Ask a single question or give one recall cue.
 - Put the essential exam wording on the back. Keep necessary conditions, units and precision. Omit repeated framing, filler and parenthetical hints.
 - Use plain text. Preserve meaningful parentheses, symbols and equations. Use Unicode subscripts and superscripts where appropriate. The app applies styling on export. Omit HTML, Markdown, bullets and asterisks.
+- Use the saved text and the matching crops together. A sheet can contain several labelled figures. Use their printed Figure numbers, not the sheet number. Treat the question and scheme crops as context. Avoid attaching scans of the original wording to recall cards.
 - Include only essential figures by their supplied 1-based numbers, each at most once. Question figures appear on the front, marking scheme figures on the back. Exclude student drawings and any front figure that reveals the answer.
 
 ## Response

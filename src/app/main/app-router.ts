@@ -46,6 +46,7 @@ import { VOICE_CONFIG } from "./voice/voice-config.js";
 import { createHash } from "node:crypto";
 import type { StoredAnswer } from "@shared/voice.js";
 
+import { practiceAnkiSource } from "./analysis/practice-capture.js";
 import { ankiSource } from "@shared/anki.js";
 import { manifest as anki } from "../../plugins/core/anki/manifest.js";
 import { PluginStore } from "./plugin-store.js";
@@ -312,8 +313,16 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   function checkAnki(peer: ClientPeer | null) {
     if (!peer?.isLive() || !plugins.isAgentAccessAllowed(anki.id)) throw appError(E.INVALID, "Anki is unavailable.");
   }
-  handle("plugins:ankiCapture", (address, peer) => {
+  handle("plugins:ankiCapture", async (address, peer) => {
     checkAnki(peer);
+    if ("practiceId" in address) {
+      const card = await getPractice().detail(address.practiceId);
+      if (!card || card.revision !== address.revision || card.assessmentRevision !== address.assessmentRevision ||
+          card.digest !== address.digest) throw appError(E.INVALID, "Practice changed. Reopen the question and try again.");
+      const source = await practiceAnkiSource(card);
+      checkAnki(peer);
+      return source;
+    }
     const { subjectId, sessionId, runId, unitId } = address;
     return analysis.withPracticeSnapshot({ subjectId, sessionId, runId, unitId }, peer!.id, (snapshot, answer, row) => {
       checkAnki(peer);
@@ -333,7 +342,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         source.images.push({ side: "back", student: true, bytes: new Uint8Array(bytes), mimeType: "image/png" });
       }
       return source;
-    });
+    }, "anki");
   });
   handle("plugins:ankiExport", async (bytes, peer) => {
     checkAnki(peer);

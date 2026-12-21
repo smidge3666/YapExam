@@ -36,6 +36,19 @@ it("uses only the selected MCQ's verified key, even when the rubric contains a s
   expect(ankiSource(input, "A").scheme).toBe("");
 });
 
+it("sends saved text without excluded figures and stops before dispatch for an empty question", async () => {
+  const run = vi.fn().mockResolvedValue({ text: '{"cards":[{"front":"Q","back":"A","images":[]}]}' });
+  const ctx = { agents: { run } } as unknown as PluginContext;
+  const entry = { ...source, created: 0, cards: [], images: [{ side: "front" as const, blob: new Blob(), excluded: true }] };
+  const signal = new AbortController().signal;
+  await generate(ctx, entry, signal);
+  expect(run.mock.calls[0]![1].content).toEqual([{ type: "text", text: JSON.stringify({
+    question: "What?", markingScheme: "Solution", studentAnswer: "Guess", images: [],
+  }) }]);
+  await expect(generate(ctx, { ...entry, question: "" }, signal)).rejects.toThrow("Select a question figure");
+  expect(run).toHaveBeenCalledOnce();
+});
+
 it("persists independent drafts, suppresses duplicate flags and sends the selected snapshot once", async () => {
   expect(await Promise.all([flag(source), flag(source)])).toEqual([true, false]);
   const [entry] = await list();
@@ -75,4 +88,24 @@ it("maps the model's image numbers back to selected figures and keeps student in
     { type: "text", text: expect.stringContaining("student answer") }, expect.anything(), expect.anything(),
   ] }, expect.anything());
   expect(cards[0]?.images).toEqual([1]);
+});
+
+it("packs long sources into numbered sheets in one generation call and preserves original image indices", async () => {
+  const ctx2d = { fillRect: vi.fn(), scale: vi.fn(), fillText: vi.fn(), drawImage: vi.fn() };
+  const close = vi.fn();
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 320, height: 80, close }));
+  vi.stubGlobal("document", { createElement: () => ({
+    getContext: () => ctx2d, toBlob: (done: BlobCallback) => done(new Blob(["sheet"], { type: "image/jpeg" })),
+  }) });
+  try {
+    const images = Array.from({ length: 7 }, () => ({ side: "front" as const, blob: new Blob(["crop"]) }));
+    const run = vi.fn().mockResolvedValue({ text: '{"cards":[{"front":"Q","back":"A","images":[7]}]}' });
+    const cards = await generate({ agents: { run } } as unknown as PluginContext,
+      { ...source, created: 1, cards: [], images }, new AbortController().signal);
+    expect(run).toHaveBeenCalledOnce();
+    expect(run.mock.calls[0]![1].content).toHaveLength(5);
+    expect(ctx2d.fillText.mock.calls.map(c => c[0])).toEqual(images.map((_, i) => "Figure " + (i + 1)));
+    expect(cards[0]?.images).toEqual([6]);
+    expect(close).toHaveBeenCalledTimes(7);
+  } finally { vi.unstubAllGlobals(); }
 });
