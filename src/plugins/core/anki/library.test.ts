@@ -11,7 +11,7 @@ const source: AnkiSource = {
 };
 
 it("projects visible Practice content only, keeping scheme figures on the back", () => {
-  const input = { source: { sessionLabel: "Session", locator: "q1" }, unit: { questionText: 'What? <figure id="f1"/>', choice: { key: { id: "A" } } },
+  const input = { source: { sessionLabel: "Session", locator: "q1" }, unit: { questionText: 'What? <figure id="f1"/>', rubric: { schemeText: "A" } },
     draft: "private", settings: { unrelated: true }, images: [
       { pageKey: "q:01", figureId: "f1" }, { pageKey: "s:01", figureId: "solution", evidenceKind: "scheme" },
       { pageKey: "q:01", figureId: "source-page-q:01", evidenceKind: "question" },
@@ -20,6 +20,20 @@ it("projects visible Practice content only, keeping scheme figures on the back",
   expect(result).toMatchObject({ question: "What?", scheme: "A", answer: "B" });
   expect(result.images.map(i => i.side)).toEqual(["front", "back"]);
   expect(JSON.stringify(result)).not.toMatch(/unrelated|private/);
+});
+
+it("uses only the selected MCQ's verified key, even when the rubric contains a shared key table", async () => {
+  const input = { source: { sessionLabel: "Paper", locator: "q2" }, unit: {
+    questionText: "Select a metal. A Oxygen B Iron", printedUnitId: "2",
+    rubric: { schemeText: "1 A | 2 B | 3 C" }, choice: { key: { id: "B" } },
+  }, images: [] } as unknown as PracticeDetail;
+  const projected = ankiSource(input, "A");
+  expect(projected.scheme).toBe("B");
+  const run = vi.fn().mockResolvedValue({ text: '{"cards":[{"front":"Name a metal","back":"Iron","images":[]}]}' });
+  await generate({ agents: { run } } as unknown as PluginContext, { ...projected, created: 0, cards: [], images: [] }, new AbortController().signal);
+  expect(JSON.parse(run.mock.calls[0]![1].content[0].text)).toMatchObject({ markingScheme: "B", studentAnswer: "A" });
+  delete input.unit.choice!.key;
+  expect(ankiSource(input, "A").scheme).toBe("");
 });
 
 it("persists independent drafts, suppresses duplicate flags and sends the selected snapshot once", async () => {

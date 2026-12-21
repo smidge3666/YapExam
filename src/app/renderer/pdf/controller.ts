@@ -595,8 +595,6 @@ export class PdfViewerController {
         menu.dataset.boxId = item.id;
         const actions = document.createElement("div");
         actions.className = "pdf-scheme-menu-action";
-        actions.style.left = menu.style.left;
-        actions.style.top = menu.style.top;
         actions.hidden = true;
         const buttons: HTMLButtonElement[] = [];
         const close = (focus = false) => {
@@ -621,6 +619,21 @@ export class PdfViewerController {
         menu.addEventListener("click", () => {
           if (!actions.hidden) { close(); return; }
           actions.hidden = false;
+          // Both the page and its scroll pane clip the menu. Measure only on open.
+          const page = layer.getBoundingClientRect();
+          const pane = this.#scroll.getBoundingClientRect();
+          const anchor = menu.getBoundingClientRect();
+          const left = Math.max(page.left, pane.left);
+          const right = Math.min(page.right, pane.right);
+          const above = anchor.top - Math.max(page.top, pane.top) - 4;
+          const below = Math.min(page.bottom, pane.bottom) - anchor.bottom - 4;
+          actions.style.maxWidth = `${Math.max(0, Math.min(180, right - left))}px`;
+          actions.style.maxHeight = `${Math.max(0, above, below)}px`;
+          const height = actions.offsetHeight;
+          const top = above >= below || above >= height ? anchor.top - 4 - height : anchor.bottom + 4;
+          actions.style.top = `${top - page.top}px`;
+          actions.style.left = `${Math.max(left, Math.min(anchor.right, right) - actions.offsetWidth) - page.left}px`;
+          actions.scrollTop = 0;
           menu.setAttribute("aria-expanded", "true");
           buttons[0]?.focus({ preventScroll: true });
         });

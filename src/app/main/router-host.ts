@@ -43,8 +43,8 @@ export interface ShellHost {
   pickPluginZipFile?(peer: ClientPeer): Promise<{ path: string; release?: () => Promise<void> } | null>;
   openPluginsFolder?(): Promise<boolean>;
   pickPdfFile(slot: PdfSlot, peer: ClientPeer): Promise<PickedPdfFile | null>;
-  /** The analysis service validates and writes the chosen export path itself. */
   saveAnkiPackage?(bytes: Uint8Array, peer: ClientPeer, check: () => void): Promise<"saved" | "canceled">;
+  /** The analysis service validates and writes the chosen export path itself. */
   pickJsonFile?(defaultName: string, peer: ClientPeer): Promise<string | null>;
   beginLogShare?(defaultName: string, peer: ClientPeer): Promise<LogShareSink>;
   readonly automaticOpenAiOAuth?: boolean;

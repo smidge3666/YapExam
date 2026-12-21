@@ -2404,7 +2404,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
   const practiceLoaded = !!answerAddress && practiceLookup?.address === answerAddress;
   const existingPractice = practiceLoaded ? practiceLookup.card : null;
   const captureReady = !!answerAddress && !!selected?.questionText.trim() && !selected.structureReview && !!selected.fragments.length && !selected.driftFlags.includes("family_uncertain") && !selected.childCollisions?.length && !visionActive &&
-    ["complete", "complete_with_failures", "stopped"].includes(status ?? "") && !leaving;
+    (status === "complete" || status === "complete_with_failures") && !leaving;
   const practiceReady = captureReady && practiceLoaded;
   const savePractice = async (address: AnswerAddress, options: { expected?: {id:string;revision:number}; regions?: PracticeRegion[]; distinct?: boolean } = {}) => {
     if (practiceLock.current || currentAnswerAddress.current !== address || !practiceReady || structureBlocked || selected?.structureReview) return;
@@ -2885,7 +2885,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         label: !practiceReady ? practiceT.notReady : existingPractice ? practiceT.saved : practiceT.bookmark,
         onClick: togglePractice,
       } : undefined,
-      onAnki: anki && answerAddress && captureReady && !practiceBusy && !structureBlocked ? unitId => {
+      onAnki: anki && answerAddress && captureReady && !practiceBusy && !answerBusy && !gradingView.running ? unitId => {
         if (unitId !== answerAddress.unitId || currentAnswerAddress.current !== answerAddress || practiceLock.current) return;
         practiceLock.current = true;
         setPracticeBusy(true);
@@ -2928,7 +2928,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         return switched;
       },
     };
-  }, [hidden, answerBusy, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, anki, captureReady, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress, sessionVoice, session.subjectId, session.id, handwriting]);
+  }, [hidden, answerBusy, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, gradingView.running, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, anki, captureReady, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress, sessionVoice, session.subjectId, session.id, handwriting]);
 
   const [unitReveal, setUnitReveal] = useState<{ runId: string; unitId: string } | null>(null);
   const jumpToUnit = (unitId: string) => {

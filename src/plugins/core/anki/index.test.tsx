@@ -7,6 +7,35 @@ import type { PluginContext } from "@shared/plugin-sdk.js";
 import { AnkiPage } from "./index.js";
 import { flag, list } from "./library.js";
 
+it("stops the batch and retains returned cards for a local retry when storage fails", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const run = vi.fn().mockResolvedValue({ text: '{"cards":[{"front":"Recovered","back":"Answer","images":[]}]}' });
+  const button = (label: string) => [...el.querySelectorAll("button")].find(b => b.textContent === label)!;
+  try {
+    for (const key of ["one", "two"]) await flag({ key, subjectId: key, title: key, question: key, scheme: "A", answer: "", images: [] });
+    await act(async () => { root.render(<AnkiPage ctx={{ agents: { run } } as unknown as PluginContext} />); });
+    await act(async () => { await list(); });
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    await act(async () => { button("Generate all queued (2)").click(); await list(); });
+    await act(async () => { await list(); });
+    expect(el.querySelector("textarea")?.value).toBe("Recovered");
+    expect(el.textContent).toContain("Unsaved changes");
+    expect((await list()).map(e => e.cards.length)).toEqual([0, 0]);
+    await act(async () => { button("Retry save").click(); await list(); });
+    await act(async () => { await list(); });
+    expect(el.textContent).toContain("Saved locally");
+    expect((await list()).map(e => e.cards.length)).toEqual([1, 0]);
+    expect(run).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps completed drafts on a failed batch, retries only queued work and clears approval on edits", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("div");

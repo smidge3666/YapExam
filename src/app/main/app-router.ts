@@ -21,6 +21,7 @@ import { preparePaperStructureCaller } from "./analysis/paper-structure-caller.j
 import { availableChoices, choiceAnswerRevision, isChoice, isUnitKey } from "@shared/gradable-unit.js";
 import type { VoiceFaultContext } from "@shared/voice.js";
 import { createVoiceIpc, VOICE_INVOKES } from "./voice/voice-ipc.js";
+import { decodeHandwritingImage } from "./voice/handwriting.js";
 import { VoiceFault } from "./voice/voice-config.js";
 import { resolveVoicePolicy, type VoicePeer } from "./voice/answer-service.js";
 import { DeepgramCredentials } from "./voice/deepgram-credentials.js";
@@ -321,10 +322,10 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         (unit.choice ? answer.inputBasis === "choice" && answer.choiceRevision === choiceAnswerRevision(unit) &&
           isChoice(answer.finalText) && availableChoices(unit.choice).includes(answer.finalText) : answer.inputBasis !== "choice");
       const source = ankiSource(snapshot, matches ? answer.finalText : "");
-      if (matches && answer.inputBasis === "handwriting" && answer.handwritingImage) {
-        const bytes = Buffer.from(answer.handwritingImage.pngBase64, "base64");
-        if (createHash("sha256").update(bytes).digest("hex") !== answer.handwritingImage.sha256)
-          throw appError(E.INVALID, "Could not verify the saved drawing.");
+      if (matches && answer.inputBasis === "handwriting") {
+        let bytes;
+        try { bytes = decodeHandwritingImage(answer.handwritingImage); }
+        catch { throw appError(E.INVALID, "Could not verify the saved drawing."); }
         source.images.push({ side: "back", student: true, bytes: new Uint8Array(bytes), mimeType: "image/png" });
       }
       return source;

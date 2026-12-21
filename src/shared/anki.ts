@@ -19,7 +19,8 @@ export function ankiSource(card: PracticeSnapshot | PracticeDetail, answer: stri
     subjectId: card.liveSubjectId,
     title: [card.subjectLabel, source.sessionLabel, unit.printedUnitId ?? unit.unitId].join(" · "),
     question: [unit.questionText, unit.questionScope?.instruction].filter(Boolean).join("\n").replace(/<figure\s+id="[^"]+"\s*\/>/g, "").trim(),
-    scheme: unit.rubric?.schemeText || unit.choice?.key?.id || "",
+    // A shared MCQ rubric can contain the keys to the entire paper.
+    scheme: unit.choice ? unit.choice.key?.id ?? "" : unit.rubric?.schemeText ?? "",
     answer,
     images: assets.filter(a => !isFullPageEvidence(a)).map(a => ({
       side: a.evidenceKind === "scheme" ? "back" : "front", bytes: a.bytes, mimeType: a.mimeType,

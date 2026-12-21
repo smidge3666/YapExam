@@ -51,11 +51,17 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
   const cards = rows.flatMap(e => e.cards);
   const approved = cards.filter(c => c.approved).length;
   const locked = !!busy;
-  function update(next: Entry) {
+  async function update(next: Entry) {
     setError(""); setNotice("");
     setRows(prev => prev?.map(e => e.key === next.key ? next : e));
     setWriting(n => n + 1);
-    void save(next).catch(() => setWriteError(true)).finally(() => setWriting(n => n - 1));
+    try {
+      await save(next);
+      return true;
+    } catch {
+      setWriteError(true);
+      return false;
+    } finally { setWriting(n => n - 1); }
   }
   const edit = (card: Card, patch: Partial<Card>) => {
     if (!entry) return;
@@ -80,9 +86,8 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
       select(item.key);
       const result = await generate(ctx, item, signal);
       signal.throwIfAborted();
-      const next = { ...item, cards: result };
-      await save(next);
-      setRows(prev => prev?.map(e => e.key === next.key ? next : e));
+      // Keep a completed response editable on storage failure. Retry only the local write.
+      if (!await update({ ...item, cards: result })) return;
     }
     setNotice("Drafts saved. Review and approve the cards you want to export.");
   });
@@ -113,7 +118,7 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
     {writeError && <p role="alert">Some edits could not be saved. Keep this page open and check storage.
       <button className="secondary-button" onClick={() => void run(async () => {
         setBusy("Saving…"); for (const row of rows) await save(row); setWriteError(false);
-      })} disabled={locked}>Retry save</button></p>}
+      })} disabled={locked || !!writing}>Retry save</button></p>}
     {(busy || notice) && <div className="anki-actions" role="status">{busy || notice}
       {busy.startsWith("Generating") && <button className="secondary-button" onClick={() => active.current?.abort()}>Stop</button>}</div>}
     {!rows.length ? <div className="anki-empty"><h2>Save your first question</h2>
@@ -132,7 +137,7 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
             <small>{item.cards.length ? `${item.cards.filter(c => c.approved).length} of ${item.cards.length} approved` : "Queued"}</small>
           </button>)}
         </div>
-        {pending.length > 1 && !search && <button className="secondary-button" disabled={locked || !!writing}
+        {pending.length > 1 && !search && <button className="secondary-button" disabled={locked || !!writing || writeError}
           onClick={() => void compile(pending)}>Generate all queued ({pending.length})</button>}
         <small>Generate sends the question, saved answer, scheme and selected figures to Card writer. Provider charges may apply.</small>
       </aside>
@@ -162,7 +167,7 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
           </figure>)}
         </details>
         <div className="anki-actions">
-          {!entry.cards.length && <button className="primary-button" disabled={locked} onClick={() => void compile([entry])}>Generate cards</button>}
+          {!entry.cards.length && <button className="primary-button" disabled={locked || !!writing || writeError} onClick={() => void compile([entry])}>Generate cards</button>}
           <button className="secondary-button" disabled={locked} onClick={() => update({ ...entry,
             cards: [...entry.cards, entry.cards.length ? draft("", "", []) : draft(entry.question, entry.scheme, entry.images.flatMap((image, i) => image.student ? [] : [i]))] })}>
             {entry.cards.length ? "+ Add card" : "Write manually"}</button>
