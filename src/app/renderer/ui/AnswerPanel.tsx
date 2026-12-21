@@ -962,9 +962,9 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
 
   useLayoutEffect(() => {
     if (!handwriting) return;
-    return handwriting.registerEditAdmission(unitId => !unit.choice && unitId === address.unitId && draftLoaded && !lock.current && !discard && !pendingNavRef.current &&
+    return handwriting.registerEditAdmission(unitId => !textGradeRef.current && !unit.choice && unitId === address.unitId && draftLoaded && !lock.current && !discard && !pendingNavRef.current &&
       capturePhase.current === "idle" && !inkAttempt.current);
-  }, [handwriting, address, draftLoaded, discard, unit.choice]);
+  }, [handwriting, address, draftLoaded, discard, unit.choice, textGrade]);
   const inkCurrent = (attempt: InkAttempt) => live.current && inkAttempt.current === attempt &&
     (attempt.inkRevision === null || handwriting?.submissionRevision(address.unitId) === attempt.inkRevision);
   const finishInk = (attempt: InkAttempt) => {

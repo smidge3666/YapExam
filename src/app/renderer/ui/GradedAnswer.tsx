@@ -5,6 +5,10 @@ import { currentAppLanguage, VOICE_STRINGS } from "../i18n.js";
 import { UnitScheme } from "./SchemeMarkdown.js";
 import { savedScore, structuredGradingNeedsReview } from "./mark-display.js";
 
+function itemLabel(item: StoredGrade["items"][number]) {
+  return `${item.id}${item.scope !== null ? ` · ${item.scope}` : ""} · ${item.awardedMarks}/${item.availableMarks}`;
+}
+
 function highlightedAnswer(text: string, items: StoredGrade["items"]) {
   const spans = items.flatMap(item => {
     const quote = item.answerQuote;
@@ -21,7 +25,7 @@ function highlightedAnswer(text: string, items: StoredGrade["items"]) {
     const { start, end, item } = span;
     const tone = !item.awardedMarks ? "zero" : item.awardedMarks === item.availableMarks ? "full" : "partial";
     parts.push(text.slice(cursor, start), <mark key={start} data-grade={tone}
-      title={item.id + " · " + item.awardedMarks + "/" + item.availableMarks + " · " + item.reason}>{text.slice(start, end)}</mark>);
+      title={itemLabel(item) + " · " + item.reason}>{text.slice(start, end)}</mark>);
     cursor = end;
   }
   return [...parts, text.slice(cursor)];
@@ -45,7 +49,7 @@ export function GradedAnswer({ unit, grade, text, close }: {
           : <>
             <div className="graded-text">{highlightedAnswer(text, grade.items)}</div>
             {grade.items.map(item => <div className="graded-reason" key={item.id}>
-              <strong>{item.id} · {item.awardedMarks}/{item.availableMarks}</strong> {item.reason}
+              <strong>{itemLabel(item)}</strong> {item.reason}
             </div>)}
             <small>{ms ? "Padam markah dalam Pemarkahan untuk mengedit." : "Clear the grade in Grading to edit."}</small>
           </>}
