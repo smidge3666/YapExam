@@ -24,6 +24,8 @@ export type AgentRequest = PluginAgentRunInput & {
 };
 export type AgentReply = { result: PluginAgentRunResult } | { reason: PluginAgentErrorReason };
 export interface PluginsIpc {
+  "plugins:ankiCapture": Channel<import("./voice.js").AnswerAddress, import("./anki.js").AnkiSource>;
+  "plugins:ankiExport": Channel<Uint8Array, "saved" | "shared" | "canceled">;
   "plugins:runAgent": Channel<AgentRequest, AgentReply>;
   "plugins:cancelAgent": Channel<Pick<AgentRequest, "pluginId" | "requestId">, { ok: true }>;
   "plugins:state": Channel<undefined>;
@@ -37,7 +39,7 @@ export interface PluginsIpc {
   "plugins:writeData": Channel<{ id: string; data: unknown }, { ok: true }>;
 }
 export const PLUGIN_CHANNELS = [
-  "plugins:runAgent", "plugins:cancelAgent",
+  "plugins:ankiCapture", "plugins:ankiExport", "plugins:runAgent", "plugins:cancelAgent",
   "plugins:state", "plugins:setConfig", "plugins:recordBootCrash", "plugins:rescan",
   "plugins:importZip", "plugins:uninstall", "plugins:openFolder", "plugins:readData", "plugins:writeData",
 ] as const satisfies readonly (keyof PluginsIpc)[];

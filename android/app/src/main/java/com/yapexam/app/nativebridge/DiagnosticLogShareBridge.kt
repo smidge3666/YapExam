@@ -17,9 +17,9 @@ import java.util.Base64
 internal fun diagnosticLogShareChooser(context: Context, file: File): Intent {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val send = Intent(Intent.ACTION_SEND).apply {
-        type = "application/json"
+        type = if (file.extension == "apkg") "application/apkg" else "application/json"
         putExtra(Intent.EXTRA_STREAM, uri)
-        clipData = ClipData.newRawUri("Diagnostic log", uri)
+        clipData = ClipData.newRawUri(file.name, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     return Intent.createChooser(send, null)

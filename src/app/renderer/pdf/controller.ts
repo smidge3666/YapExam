@@ -77,6 +77,7 @@ export interface ViewerCallbacks {
   readonly onQuestionRepair?: (unitId: string) => void;
   readonly onReviewRepair?: (fragmentId: string) => void;
   readonly onQuestionRestore?: (unitId: string) => void;
+  readonly onAnki?: (unitId: string) => void;
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
   readonly onPracticeBookmark?: (unitId: string) => void;
@@ -110,6 +111,7 @@ export interface ViewOverlayBox {
   readonly savedRevision?: number;
   readonly savedLabel?: string;
   readonly savedButtonText?: string;
+  readonly ankiLabel?: string;
   readonly schemeMenuLabel?: string;
   readonly schemeRepairLabel?: string;
   readonly questionRepairLabel?: string;
@@ -579,7 +581,7 @@ export class PdfViewerController {
         fragment.append(bookmark);
         if (focusedKind === "practice-bookmark" && item.id === focusedId && !bookmark.hidden && !bookmark.disabled) restoreFocus = bookmark;
       }
-      if (item.schemeMenuLabel && (item.schemeRepairLabel || item.removeQuestionLabel || item.questionRepairLabel || item.questionRestoreLabel)) {
+      if (item.schemeMenuLabel && (item.ankiLabel || item.schemeRepairLabel || item.removeQuestionLabel || item.questionRepairLabel || item.questionRestoreLabel)) {
         const menu = document.createElement("button");
         menu.type = "button";
         menu.className = "pdf-overlay-disclosure pdf-scheme-menu";
@@ -614,6 +616,7 @@ export class PdfViewerController {
         if (item.schemeRepairLabel) addAction(item.schemeRepairLabel, () => this.#callbacks.onSchemeRepair?.(item.unitId));
         if (item.questionRepairLabel) addAction(item.questionRepairLabel, () => this.#callbacks.onQuestionRepair?.(item.unitId));
         if (item.questionRestoreLabel) addAction(item.questionRestoreLabel, () => this.#callbacks.onQuestionRestore?.(item.unitId));
+        if (item.ankiLabel) addAction(item.ankiLabel, () => this.#callbacks.onAnki?.(item.unitId));
         if (item.removeQuestionLabel) addAction(item.removeQuestionLabel, () => this.#callbacks.onRemoveQuestion?.(item.unitId), true);
         menu.addEventListener("click", () => {
           if (!actions.hidden) { close(); return; }

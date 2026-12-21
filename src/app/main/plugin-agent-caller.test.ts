@@ -150,3 +150,21 @@ it("rejects Custom Provider credential echoes and raw HTTP error bodies", async 
   expect(await caller.run(request)).toEqual({ reason: "response" });
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it("runs the bundled Anki role in Safe Mode only while explicitly enabled and assigned", async () => {
+  const { caller, plugins, settings, dispatchNative, inputModalities } = await setup();
+  const job = { ...request, pluginId: "core-anki", roleId: "cards", content: [image] };
+  expect(await caller.run(job)).toEqual({ reason: "interrupted" });
+  await plugins.setConfig({ enabled: { "core-anki": true }, thirdPartyEnabled: false, safeMode: true });
+  expect(plugins.isAssetServingAllowed("core-anki")).toBe(false);
+  expect(await caller.run(job)).toEqual({ reason: "unassigned" });
+  await settings.updatePluginRoleRouting({ "plugin:core-anki:cards": route });
+  expect(await caller.run(job)).toEqual({ reason: "incompatible-model" });
+  inputModalities.push("image");
+  expect(await caller.run(job)).toHaveProperty("result");
+  expect(dispatchNative.mock.calls[0]![1].instructions).toBe(await readFile("src/plugins/core/anki/role.md", "utf8"));
+  const disable = plugins.setConfig({ enabled: { "core-anki": false } });
+  expect(await caller.run(job)).toEqual({ reason: "interrupted" });
+  await disable;
+  expect(dispatchNative).toHaveBeenCalledTimes(1);
+});

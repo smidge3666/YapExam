@@ -1,3 +1,5 @@
+import { manifest as anki } from "../../plugins/core/anki/manifest.js";
+import ankiPrompt from "../../plugins/core/anki/role.md?raw";
 import { copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { DiscoveredPlugin, PluginImport, PluginsConfig, PluginsConfigPatch, PluginsHostSnapshot } from "@shared/plugin-ipc.js";
@@ -136,10 +138,13 @@ export class PluginStore {
     return this.run(work).finally(() => this.pendingRevocations.delete(blocks));
   }
   isAgentAccessAllowed(id: string) {
-    return this.isAssetServingAllowed(id) && ![...this.pendingRevocations].some(blocks => blocks(id));
+    const allowed = id === anki.id
+      ? this.config.enabled[id] === true && !Object.hasOwn(this.config.crashDisabled, id)
+      : this.isAssetServingAllowed(id);
+    return allowed && ![...this.pendingRevocations].some(blocks => blocks(id));
   }
   setConfig(patch: PluginsConfigPatch) {
-    return this.revokeDuring(id => patch.safeMode === true || patch.thirdPartyEnabled === false ||
+    return this.revokeDuring(id => (id !== anki.id && (patch.safeMode === true || patch.thirdPartyEnabled === false)) ||
       patch.enabled?.[id] === false, async () => {
       const next = structuredClone(this.config);
       if (patch.thirdPartyEnabled !== undefined) next.thirdPartyEnabled = patch.thirdPartyEnabled;
@@ -166,13 +171,17 @@ export class PluginStore {
   onAgentAccessChange?: () => void;
   getEnabledAgentRole(pluginId: string, roleId: string) {
     if (!this.isAgentAccessAllowed(pluginId)) return null;
-    const manifest = this.plugins.find(p => p.id === pluginId);
+    const manifest = pluginId === anki.id ? anki : this.plugins.find(p => p.id === pluginId);
     const role = manifest?.agentRoles?.find(r => r.id === roleId);
     return manifest?.capabilities.includes("agents") && role ? { manifest, role } : null;
   }
   async readAgentRolePrompt(pluginId: string, roleId: string): Promise<RolePrompt> {
     const enabled = this.getEnabledAgentRole(pluginId, roleId);
     if (!enabled) throw Error("Disabled.");
+    if (enabled.manifest === anki) {
+      const text = decodePrompt(Buffer.from(ankiPrompt));
+      return { role: pluginRoleKey(pluginId, roleId), path: enabled.role.prompt, source: "bundled", text, promptHash: sha256(text) };
+    }
     const path = await pluginAssetPath(this.paths, pluginId, enabled.role.prompt);
     const text = decodePrompt(await bounded(path, MAX_PROMPT_BYTES));
     if (this.getEnabledAgentRole(pluginId, roleId)?.role !== enabled.role) throw Error("Disabled.");

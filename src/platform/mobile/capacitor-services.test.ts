@@ -70,6 +70,20 @@ describe("Capacitor native credentials and pickers", () => {
     expect(f.rpc.keystoreDecrypt).toHaveBeenCalledWith({ blob: base64 });
   });
 
+  it("preserves the fixed Anki filename and raw package bytes across native chunks", async () => {
+    const f = fixture();
+    const sink = await createCapacitorNativePlugin(f.bridge).beginLogShare("YapExam.apkg");
+    const bytes = new Uint8Array(256 * 1024 + 3).fill(255);
+    bytes.set([80, 75, 0]);
+    await sink.write(bytes);
+    await sink.publish();
+    expect(await sink.finish()).toBe("shared");
+    expect(f.rpc.logShareBegin).toHaveBeenCalledWith({ defaultName: "YapExam.apkg" });
+    const chunks = f.rpc.logShareWrite.mock.calls.map(([request]) => decodeBase64(request.base64));
+    expect(chunks).toHaveLength(2);
+    expect(Buffer.concat(chunks).equals(bytes)).toBe(true);
+  });
+
   it("sanitizes share names, accepts canonical PDF path and rejects unsafe native paths", async () => {
     const f = fixture();
     const native = createCapacitorNativePlugin(f.bridge);

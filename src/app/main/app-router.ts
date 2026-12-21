@@ -18,7 +18,7 @@ import { assertId } from "./paths.js";
 import { PluginAgentCaller } from "./plugin-agent-caller.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
 import { preparePaperStructureCaller } from "./analysis/paper-structure-caller.js";
-import { isUnitKey } from "@shared/gradable-unit.js";
+import { availableChoices, choiceAnswerRevision, isChoice, isUnitKey } from "@shared/gradable-unit.js";
 import type { VoiceFaultContext } from "@shared/voice.js";
 import { createVoiceIpc, VOICE_INVOKES } from "./voice/voice-ipc.js";
 import { VoiceFault } from "./voice/voice-config.js";
@@ -45,6 +45,8 @@ import { VOICE_CONFIG } from "./voice/voice-config.js";
 import { createHash } from "node:crypto";
 import type { StoredAnswer } from "@shared/voice.js";
 
+import { ankiSource } from "@shared/anki.js";
+import { manifest as anki } from "../../plugins/core/anki/manifest.js";
 import { PluginStore } from "./plugin-store.js";
 
 export interface CoreServices {
@@ -306,6 +308,49 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
 
   const plugins = services.plugins ?? new PluginStore(paths, host.appVersion);
   const pluginAgents = new PluginAgentCaller(plugins, settings, subjects, { ...roleChatDeps, fetch: host.fetcher });
+  function checkAnki(peer: ClientPeer | null) {
+    if (!peer?.isLive() || !plugins.isAgentAccessAllowed(anki.id)) throw appError(E.INVALID, "Anki is unavailable.");
+  }
+  handle("plugins:ankiCapture", (address, peer) => {
+    checkAnki(peer);
+    const { subjectId, sessionId, runId, unitId } = address;
+    return analysis.withPracticeSnapshot({ subjectId, sessionId, runId, unitId }, peer!.id, (snapshot, answer) => {
+      checkAnki(peer);
+      const { unit } = snapshot;
+      const matches = answer?.answered && answer.runId === runId && answer.unitId === unitId &&
+        (unit.choice ? answer.inputBasis === "choice" && answer.choiceRevision === choiceAnswerRevision(unit) &&
+          isChoice(answer.finalText) && availableChoices(unit.choice).includes(answer.finalText) : answer.inputBasis !== "choice");
+      const source = ankiSource(snapshot, matches ? answer.finalText : "");
+      if (matches && answer.inputBasis === "handwriting" && answer.handwritingImage) {
+        const bytes = Buffer.from(answer.handwritingImage.pngBase64, "base64");
+        if (createHash("sha256").update(bytes).digest("hex") !== answer.handwritingImage.sha256)
+          throw appError(E.INVALID, "Could not verify the saved drawing.");
+        source.images.push({ side: "back", student: true, bytes: new Uint8Array(bytes), mimeType: "image/png" });
+      }
+      return source;
+    });
+  });
+  handle("plugins:ankiExport", async (bytes, peer) => {
+    checkAnki(peer);
+    if (!(bytes instanceof Uint8Array) || bytes.length > 64 * 1024 * 1024 || bytes[0] !== 80 || bytes[1] !== 75)
+      throw appError(E.INVALID, "Invalid or oversized Anki package.");
+    if (host.saveAnkiPackage) return host.saveAnkiPackage(bytes, peer!, () => checkAnki(peer));
+    if (!host.beginLogShare || bytes.length > 16 * 1024 * 1024)
+      throw appError(E.INVALID, "Share up to 16 MiB at a time. Select fewer cards.");
+    const sink = await host.beginLogShare("YapExam.apkg", peer!);
+    let shared = false;
+    try {
+      await sink.write(bytes);
+      await sink.publish();
+      checkAnki(peer);
+      if (!peer!.isFocused()) return "canceled";
+      const result = await sink.finish();
+      shared = result === "shared";
+      return result;
+    } finally {
+      if (!shared) await sink.abort().catch(() => {});
+    }
+  });
   handle("plugins:runAgent", request => pluginAgents.run(request));
   handle("plugins:cancelAgent", async request => pluginAgents.cancel(request));
   handle("plugins:state", () => plugins.state());
@@ -994,6 +1039,10 @@ export function toAppError(channel: IpcChannel, error: unknown): AppError {
     if (isAppError(error) && [E.INVALID, E.ANSWER_BUSY].some(code => error.code === code)) return error;
     return appError(E.INVALID, "Could not complete the backup operation. Check the backup status and folder.");
   }
+  if (channel === "plugins:ankiCapture" || channel === "plugins:ankiExport")
+    return isAppError(error) ? error : appError(E.INVALID, channel === "plugins:ankiCapture"
+      ? "Could not capture this question. Check the question and marking scheme."
+      : "Could not export the deck. Choose an .apkg file outside app storage.");
   if (channel.startsWith("plugins:")) {
     log.warn("plugins.ipc", "Plugin operation failed", { operation: channel, code: E.INVALID });
     return appError(E.INVALID, channel === "plugins:importZip"

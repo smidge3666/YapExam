@@ -1,3 +1,5 @@
+import { flagForAnki } from "../plugins/anki.js";
+import type { PluginContext } from "@shared/plugin-sdk.js";
 import { playSound } from "./sound-effects.js";
 import { feedback, gradeFeedback } from "./study-feedback.js";
 import { encodeBase64 } from "@shared/base64.js";
@@ -195,7 +197,7 @@ export function PracticeEmpty({ hasCards, query, filter, busy, reset }: {
   </div>;
 }
 
-export function Practice({ subjects, openSource, departure }: { subjects: readonly Subject[]; openSource: (session: SessionSummary, unitId: string) => void; departure: PracticeDeparture }) {
+export function Practice({ subjects, openSource, departure, anki }: { anki?: PluginContext; subjects: readonly Subject[]; openSource: (session: SessionSummary, unitId: string) => void; departure: PracticeDeparture }) {
   const t = PRACTICE_STRINGS[currentAppLanguage()];
   const [stats, setStats] = useState({ reviewed: 0, known: 0 });
   const ms = currentAppLanguage() === "ms";
@@ -431,6 +433,7 @@ export function Practice({ subjects, openSource, departure }: { subjects: readon
             {stats.reviewed > 0 && <span className="practice-status" role="status">{stats.reviewed} {ms ? "disemak" : "reviewed"} · {stats.known} {ms ? t.known : "known"}</span>}
           </div>
           <header className="practice-question-head"><h2>{detail.unit.printedUnitId ?? detail.unit.unitId}</h2><strong>{marks ?? "?"} {t.marks}</strong>
+            {anki && <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => void flagForAnki(anki, detail)}>{ms ? "Simpan ke Anki" : "Flag for Anki"}</button>}
             {source && <button type="button" className="secondary-button" disabled={controlsBusy} onClick={sourceClick}>{t.openOriginal}</button>}
           </header>
           <p className="hint">{detail.source.sessionLabel} · {detail.capture === "reviewed" ? t.reviewedContext : t.captured}</p>

@@ -78,7 +78,7 @@ import { GradeFault, type DiagramLink, type LinkedDiagram } from "../grading/gra
 import { activeScheme, isFinalAnalysis, parseSchemeReply, repairError, saveScheme, validatePieces, validateSchemeContent } from "./manual-scheme.js";
 import { activeQuestionRepairs, checkQuestionCollision, parseQuestionReply, printedId, questionRegions, sameQuestionScope, validateQuestionContent } from "./manual-question.js";
 import type { QuestionApply, QuestionRead, QuestionPreview, QuestionRepairAddress, ManualQuestion, QuestionContent, SchemeApply, SchemeRead, SchemePreview, SchemeRegion } from "@shared/analysis.js";
-import type { AnswerAddress } from "@shared/voice.js";
+import type { AnswerAddress, StoredAnswer } from "@shared/voice.js";
 import type { PracticeSaveRequest, PracticeSnapshot } from "@shared/practice.js";
 import type { SessionSummary } from "@shared/types.js";
 import { SubjectStore } from "../subject-store.js";
@@ -288,7 +288,7 @@ export class SessionAnalysisService {
   }
 
   /** Keep the exact current source alive and idle through the caller's durable commit. */
-  async withPracticeSnapshot<T>(request: PracticeSaveRequest, senderId: number, commit: (snapshot: PracticeSnapshot) => Promise<T> | T): Promise<T> {
+  async withPracticeSnapshot<T>(request: PracticeSaveRequest, senderId: number, commit: (snapshot: PracticeSnapshot, answer: StoredAnswer | null) => Promise<T> | T): Promise<T> {
     const initial = this.#repairVisit(request, senderId);
     return this.withLifecycle(request.subjectId, request.sessionId, async () => {
       const {subjectId,sessionId,runId,unitId} = request;
@@ -355,7 +355,7 @@ export class SessionAnalysisService {
           source:{subjectId,sessionId,runId,unitId,questionSha256:manifest.questionSha256,schemeSha256:manifest.schemeSha256,sessionLabel:session.name,locator:evidence.locator},
           unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,schemaVisionGrading,gradingBlock:evidence.gradingBlock ?? (!matchingSchema ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
         };
-        return await commit({...snapshot,digest:practiceDigest(snapshot)});
+        return await commit({...snapshot,digest:practiceDigest(snapshot)}, answer?.current ?? null);
       } finally {
         this.#practiceRaster.delete(key);
         this.#practiceGradeReads.delete(key);

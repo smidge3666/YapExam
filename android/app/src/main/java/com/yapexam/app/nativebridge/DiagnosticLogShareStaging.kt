@@ -76,7 +76,7 @@ internal class DiagnosticLogShareStaging(
                     val name = entry.fileName.toString()
                     runCatching {
                         if (abandonedTemps && name.endsWith(".tmp") ||
-                            name.endsWith(".json") && Files.getLastModifiedTime(entry, NOFOLLOW_LINKS).toMillis() <= now() - RETENTION_MS) {
+                            (name.endsWith(".json") || name.endsWith(".apkg")) && Files.getLastModifiedTime(entry, NOFOLLOW_LINKS).toMillis() <= now() - RETENTION_MS) {
                             Files.deleteIfExists(entry)
                         }
                     }
@@ -98,7 +98,7 @@ internal class DiagnosticLogShareStaging(
         val stem = (if (safe.endsWith(".json", ignoreCase = true)) safe.dropLast(5) else safe)
             .take(80).trim('.').ifBlank { "agent-log" }
         val temp = directory.resolve("$id.tmp")
-        val target = directory.resolve("$stem-$id.json")
+        val target = directory.resolve(if (defaultName == "YapExam.apkg") "YapExam-$id.apkg" else "$stem-$id.json")
         Files.createFile(temp, FILE_MODE)
         try {
             active = Export(id, temp, target, FileChannel.open(temp, WRITE, NOFOLLOW_LINKS), elapsed())
