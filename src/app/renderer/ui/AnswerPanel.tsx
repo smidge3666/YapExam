@@ -263,7 +263,7 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
 type FlagGrades = (rows: GradeRow[], progress: (done: number) => void) => Promise<void>;
 
 function AnkiGradeActions({ groups, disabled, flag }: {
-  groups: Record<"zero" | "partial" | "full", GradeRow[]>;
+  groups: Record<"zero" | "partial", GradeRow[]>;
   disabled: boolean;
   flag: FlagGrades;
 }) {
@@ -293,12 +293,10 @@ function AnkiGradeActions({ groups, disabled, flag }: {
     <button type="button" ref={toggle} className="secondary-button" disabled={disabled}
       aria-label={ms ? "Pilihan Anki lain" : "More Anki options"} aria-expanded={open}
       onClick={() => setOpen(!open)}>▾</button>
-    {open && (["partial", "full"] as const).map(kind =>
-      <button key={kind} type="button" className="secondary-button" disabled={disabled || !groups[kind].length}
-        onClick={() => void run(groups[kind])}>
-        {kind === "partial" ? (ms ? "Semua markah separa" : "Flag all partial marks")
-          : (ms ? "Semua markah penuh" : "Flag all full marks")} ({groups[kind].length})
-      </button>)}
+    {open && <button type="button" className="secondary-button" disabled={disabled || !groups.partial.length}
+      onClick={() => void run(groups.partial)}>
+      {ms ? "Semua markah separa" : "Flag all partial marks"} ({groups.partial.length})
+    </button>}
   </div>;
 }
 
@@ -315,14 +313,14 @@ function GradingNavigator({ onFlagAnki, disabled, detectedInkUnitIds, units, row
   const ms = language === "ms";
   const labels = APP_STRINGS[language]["overlay.mark"];
   const byUnit = new Map(rows.map(row => [row.unitId, row]));
-  const groups: Record<"zero" | "partial" | "full", GradeRow[]> = { zero: [], partial: [], full: [] };
+  const groups: Record<"zero" | "partial", GradeRow[]> = { zero: [], partial: [] };
   const counts = { full: 0, partial: 0, zero: 0, answered: 0, drawn: 0 };
   const questions = units.filter(unit => !unit.structureReview).map(unit => {
     const row = byUnit.get(unit.unitId);
     const mark = row && savedMark(row, labels);
     const status = structuredGradingNeedsReview(unit) || mark?.kind === "unknownMax" ? "review"
       : mark?.kind ?? (row ? "answered" : !unit.choice && detectedInkUnitIds?.has(unit.unitId) ? "drawn" : "unanswered");
-    if (row && (status === "zero" || status === "partial" || status === "full")) groups[status].push(row);
+    if (row && (status === "zero" || status === "partial")) groups[status].push(row);
     if (status === "drawn") counts.drawn++;
     else if (row) counts[status === "review" || status === "unanswered" ? "answered" : status]++;
     const description = mark?.label ?? (status === "review" ? labels.review
@@ -340,7 +338,7 @@ function GradingNavigator({ onFlagAnki, disabled, detectedInkUnitIds, units, row
     <div className="grading-progress-bar" aria-hidden="true">
       {Object.entries(counts).map(([status, count]) => <span key={status} data-grade={status} style={{ width: count / questions.length * 100 + "%" }} />)}
     </div>
-    {onFlagAnki && graded > 0 && <AnkiGradeActions groups={groups} disabled={disabled} flag={onFlagAnki} />}
+    {onFlagAnki && counts.zero + counts.partial > 0 && <AnkiGradeActions groups={groups} disabled={disabled} flag={onFlagAnki} />}
     <div className="grading-question-grid">{questions}</div>
   </>;
 }

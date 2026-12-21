@@ -32,12 +32,14 @@ it("offers separate Anki batches only when enabled and counts committed verdicts
     await act(() => root.render(<GradingControls grading={grading} units={units} onFlagAnki={save} />));
     expect(buttons()[0]?.textContent).toContain("(2)");
     await act(async () => buttons()[0]!.click());
-    for (const index of [2, 3]) {
-      await act(() => buttons()[1]!.click());
-      await act(async () => buttons()[index]!.click());
-      expect(buttons()).toHaveLength(2);
-    }
-    expect(save.mock.calls.map(([batch]) => batch.map(r => r.unitId))).toEqual([["0", "3"], ["1"], ["2"]]);
+    await act(() => buttons()[1]!.click());
+    expect(buttons()).toHaveLength(3);
+    expect(buttons()[2]?.textContent).toContain("Flag all partial marks (1)");
+    await act(async () => buttons()[2]!.click());
+    expect(buttons()).toHaveLength(2);
+    expect(save.mock.calls.map(([batch]) => batch.map(r => r.unitId))).toEqual([["0", "3"], ["1"]]);
+    await act(() => root.render(<GradingControls grading={grading} units={[units[2]!]} onFlagAnki={save} />));
+    expect(buttons()).toHaveLength(0);
   } finally { await act(() => root.unmount()); }
 });
 

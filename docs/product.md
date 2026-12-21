@@ -104,7 +104,7 @@ Plugins can add sidebar views, paper tabs, settings and tools. **Tools** toggles
 
 Turn on **Anki** in **Settings → Plugins → Core Plugins**. Once analysis finishes, select a question and choose **⋯ → Flag for Anki**, or use **Flag for Anki** on an open Practice card. The actions menu opens above or below the button to fit the visible page. Flagging saves a local copy without changing the paper or Practice. Flagging the same snapshot again keeps your original copy and edits.
 
-In a paper’s **Grading** tab, choose **Anki · Flag all wrong** to save every zero-mark or incorrect answer. Open the adjacent dropdown to flag all partial marks or all full marks separately. Correctness-only MCQs count as wrong or full. Counts include previously flagged questions. The summary shows how many were saved, already flagged or failed. If a grade changes during capture, that question fails and the batch continues.
+In a paper’s **Grading** tab, choose **Anki · Flag all wrong** to save every zero-mark or incorrect answer. Open the adjacent dropdown to flag all partial marks. Incorrect MCQs count as wrong even when no marks are assigned. Counts include previously flagged questions. The summary shows how many were saved, already flagged or failed. If a grade changes during capture, that question fails and the batch continues.
 
 Open **Anki** in the sidebar. **Write manually** starts a card from the question and marking scheme. For an MCQ, the scheme contains only the selected question’s verified key. If the key is missing, the answer field starts blank.
 
