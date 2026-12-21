@@ -1,7 +1,8 @@
 import { useProviderSheetGesture } from "./useProviderSheetGesture.js";
 import { SettingsSelect } from "./SettingsSelect.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { PiNativeFactory, PiNativePrompt, PiNativeStatus, ProviderSummary, Role } from "@shared/types.js";
+import type { PiNativeFactory, PiNativePrompt, PiNativeStatus, ProviderSummary, Role, ThinkingLevel } from "@shared/types.js";
+import { THINKING_LEVELS } from "@shared/types.js";
 import { isMobile } from "../mobile-lifecycle.js";
 import { E } from "@shared/errors.js";
 import { PROVIDER_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage, type AppLanguage } from "../i18n.js";
@@ -29,6 +30,30 @@ export function useNativeInventory(enabled: boolean) {
     return () => { active = false; };
   }, [enabled]);
   return { inventory, failed };
+}
+
+export function useModelOptions(providers: readonly ProviderSummary[], nativeFactories?: readonly PiNativeFactory[]) {
+  const { inventory } = useNativeInventory(!nativeFactories && providers.some(provider => provider.kind === "pi-native"));
+  const factories = nativeFactories ?? inventory ?? [];
+  const roleAllowed = (providerId: string, role?: Role) => {
+    const provider = providers.find(row => row.id === providerId);
+    return !!provider && nativeRoleAllowed(provider, factories, role);
+  };
+  const providerOptions = providers.flatMap((provider) => {
+    if (!roleAllowed(provider.id)) return [];
+    const discovered = provider.models.map((model) => ({ providerId: provider.id, modelId: model.id, value: `${provider.id}:${model.id}`, label: `${provider.label} / ${model.displayName ?? model.id}` }));
+    const manual = (provider.manualModelIds ?? [])
+      .filter((id) => !provider.models.some((model) => model.id === id))
+      .map((id) => ({ providerId: provider.id, modelId: id, value: `${provider.id}:${id}`, label: `${provider.label} / ${id} (manual)` }));
+    return [...discovered, ...manual];
+  });
+  const allowedThinking = (providerId: string, modelId: string): readonly ThinkingLevel[] => {
+    const provider = providers.find(p => p.id === providerId);
+    const model = provider?.models.find(m => m.id === modelId);
+    if (provider?.kind === "pi-native") return model?.thinkingLevels ?? ["off"];
+    return THINKING_LEVELS.filter(level => provider?.kind !== "api-compatible" || provider.thinkingLevelMap?.[level] !== null);
+  };
+  return { providerOptions, allowedThinking, roleAllowed };
 }
 
 export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {

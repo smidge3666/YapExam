@@ -34,7 +34,7 @@ export async function generate(ctx: PluginContext, entry: Entry, signal: AbortSi
   const indices = entry.images.flatMap((image, index) => image.excluded ? [] : [index]);
   const images = indices.map(index => entry.images[index]!);
   if (images.length > 4 || images.some(i => i.blob.size > 3 * 1024 * 1024))
-    throw Error("In Source question, select up to four figures of at most 3 MiB each for Card writer.");
+    throw Error("In Source question, select up to four figures of at most 3 MiB each.");
   const content: PluginAgentContentPart[] = [{ type: "text", text: JSON.stringify({
     question: entry.question, markingScheme: entry.scheme, studentAnswer: entry.answer,
     images: images.map(({ side, student }, i) => ({

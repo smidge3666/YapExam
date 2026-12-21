@@ -302,6 +302,41 @@ try {
       await evaluate("document.querySelector('.custom-form [role=option][data-value=' + CSS.escape(" + JSON.stringify(provider.id + ":offline-typed-id") + ") + ']').click()");
       await button(".custom-form", "Add model");
       await eventually(async () => (await invoke("subject:list"))[0].settings.customModels.some(m => m.providerId === provider.id && m.modelId === "offline-typed-id"), "subject model persists");
+      await click(".individual-models > summary");
+      const ankiKey = "plugin:core-anki:cards";
+      const ankiModel = provider.id + ":fixture-alpha";
+      await click('.individual-models button[aria-label="Anki model"]:enabled');
+      await click('[role=listbox][aria-label="Anki model"] [data-value="' + ankiModel + '"]');
+      await eventually(async () => (await invoke("settings:getPluginRoleRouting"))[ankiKey]?.model?.modelId === "fixture-alpha", "Anki global model");
+      await button("[role=tablist]", "Plugins");
+      await click('input[aria-label="Enable Anki"]');
+      const ankiNav = "[...document.querySelectorAll('.sidebar-main-nav button')].find(b => b.lastChild.textContent === 'Anki')";
+      await poll(ankiNav, "Anki navigation");
+      check("Anki override outside Plugins", await evaluate("!document.querySelector('.plugin-settings .subject-override')"));
+      await button("[role=tablist]", "Models");
+      await click(".individual-models > summary");
+      check("Anki listed once with the other roles", await evaluate(`
+        document.querySelectorAll('.individual-models button[aria-label="Anki model"]').length === 1 &&
+        document.querySelector('[aria-label="Anki model"]').closest('.routing-grid').firstChild.textContent === 'Anki' &&
+        !/Subject override|Plugin roles/.test(document.querySelector('.settings-current').textContent)`));
+      await click(".settings-close-button");
+      await poll("!document.querySelector('.settings-window')", "closed settings");
+      await evaluate("(" + ankiNav + ").click()");
+      const override = ".plugin-override .routing-grid .model-picker-trigger:enabled";
+      await click(".anki-actions .subject-override");
+      await click(override);
+      await click('.plugin-override [role=option][data-value="' + ankiModel + '"]');
+      const savedOverride = async () => (await invoke("subject:list"))[0].settings.pluginRoleOverrides?.[ankiKey];
+      await eventually(async () => (await savedOverride())?.model?.modelId === "fixture-alpha", "subject model saved");
+      await click(".anki-page dialog .close-button:enabled");
+      await click(".anki-actions .subject-override");
+      await click(override + '[data-value="' + ankiModel + '"]');
+      await click('.plugin-override [role=option][data-value=""]');
+      await eventually(async () => !await savedOverride(), "Use global clears subject model");
+      check("Anki override leaves the global model and subject schema intact",
+        (await invoke("settings:getPluginRoleRouting"))[ankiKey]?.model?.modelId === "fixture-alpha" &&
+        (await invoke("subject:list"))[0].settings.schemaId === schemaId);
+      await click(".anki-page dialog .close-button:enabled");
       check("manual model and subject selection remain provider-qualified", (await readFile(blocked, "utf8")) === "" && requests.every(r => r === "GET /v1/models"));
       await quit();
     } finally {

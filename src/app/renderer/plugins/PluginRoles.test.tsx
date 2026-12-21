@@ -6,9 +6,11 @@ import type { Subject, PluginRoleRoutingTable } from "@shared/types.js";
 import { manifest as anki } from "../../../plugins/core/anki/manifest.js";
 import { usePluginRoles } from "./PluginRoles.js";
 
-function PluginRoles(props: Parameters<typeof usePluginRoles>[0]) {
-  const { ankiRow, panel } = usePluginRoles(props);
-  return <>{ankiRow}{panel}</>;
+function PluginRoles({ subject, ...props }: Parameters<typeof usePluginRoles>[0] & { subject: Subject }) {
+  const { rows } = usePluginRoles(props);
+  const plugins = [anki, { id: "tools", name: "Tools", description: "", capabilities: ["agents"], apiVersion: 1, version: "1", minAppVersion: "1",
+    agentRoles: [{ id: "ask", name: "Ask", prompt: "ask.md", requiresVision: true }] }] as const;
+  return <>{rows(plugins)}{rows(plugins, subject)}</>;
 }
 
 it("filters vision choices and saves global and subject models independently", async () => {
@@ -33,9 +35,7 @@ it("filters vision choices and saves global and subject models independently", a
   const root = createRoot(container);
   const models = ["text", "vision", "limited"].map(id => ({ id, inputModalities: id === "text" ? ["text"] : ["text", "image"],
     contextLength: null, ownedBy: null, reportedThinkingLevelMap: null }));
-  const render = async () => root.render(<PluginRoles subjects={[subject]} onSubjects={render} levels={(_, id) => id === "limited" ? ["off"] : ["off", "high"]}
-    plugins={[anki, { id: "tools", name: "Tools", description: "", capabilities: ["agents"], apiVersion: 1, version: "1", minAppVersion: "1",
-      agentRoles: [{ id: "ask", name: "Ask", prompt: "ask.md", requiresVision: true }] }]}
+  const render = async () => root.render(<PluginRoles subject={subject} onSaved={render} levels={(_, id) => id === "limited" ? ["off"] : ["off", "high"]}
     providers={[{ kind: "api-compatible", id: "p", label: "P", models, hasKey: true, createdAt: "", updatedAt: "",
       modelConfigs: [], lastDiscovery: null, baseUrl: "", manualModelIds: [] }]}
     options={models.map(({ id }) => ({ providerId: "p", modelId: id, value: "p:" + id, label: id }))} />);
@@ -59,7 +59,7 @@ it("filters vision choices and saves global and subject models independently", a
     expect(routing["plugin:core-anki:cards"]?.model?.modelId).toBe("vision");
     await select("Tools · Ask thinking level", "high");
     expect(routing[key]?.thinking).toEqual({ kind: "preset", level: "high" });
-    await select("Plugin role subject", "s");
+    expect(container.querySelector(".routing-role")?.textContent).toBe("Anki");
     await pick("Science · Anki", "p:limited");
     const ankiKey = "plugin:core-anki:cards";
     expect(subject.settings.pluginRoleOverrides?.[ankiKey]?.model?.modelId).toBe("limited");

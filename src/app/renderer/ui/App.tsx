@@ -40,7 +40,7 @@ import type {
 } from "@shared/types.js";
 import { ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { DeepgramSettings } from "./DeepgramSettings.js";
-import { PiNativeSettings, nativeRoleAllowed, useNativeInventory } from "./PiNativeSettings.js";
+import { PiNativeSettings, useModelOptions } from "./PiNativeSettings.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { assignModel, commonAssignment } from "./model-selection.js";
 import { MarkdownNotebook } from "./SchemaEditor.js";
@@ -1890,20 +1890,7 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
 
   const strings = PROVIDER_STRINGS[currentAppLanguage()];
   const nativeStrings = PI_NATIVE_STRINGS[currentAppLanguage()];
-  const { inventory } = useNativeInventory(!nativeFactories && providers.some(provider => provider.kind === "pi-native"));
-  const factories = nativeFactories ?? inventory ?? [];
-  const roleAllowed = (providerId: string, role?: import("@shared/types.js").Role) => {
-    const provider = providers.find(row => row.id === providerId);
-    return !!provider && nativeRoleAllowed(provider, factories, role);
-  };
-  const providerOptions = providers.flatMap((provider) => {
-    if (!roleAllowed(provider.id)) return [];
-    const discovered = provider.models.map((model) => ({ providerId: provider.id, modelId: model.id, value: `${provider.id}:${model.id}`, label: `${provider.label} / ${model.displayName ?? model.id}` }));
-    const manual = (provider.manualModelIds ?? [])
-      .filter((id) => !provider.models.some((model) => model.id === id))
-      .map((id) => ({ providerId: provider.id, modelId: id, value: `${provider.id}:${id}`, label: `${provider.label} / ${id} (manual)` }));
-    return [...discovered, ...manual];
-  });
+  const { providerOptions, allowedThinking, roleAllowed } = useModelOptions(providers, nativeFactories);
   const customOptions: readonly (CustomModel & { label: string })[] = subjects.flatMap((subject) => (subject.settings.customModels ?? []).map((model) => ({
     ...model,
     label: `${subject.name} / ${providerLabel(model.providerId)} / ${model.modelId}`,
@@ -1913,15 +1900,7 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
     (role !== "vision" || providers.find(p => p.id === providerId)?.kind !== "pi-native" ||
       !!providers.find(p => p.id === providerId)?.models.find(m => m.id === modelId)?.inputModalities.includes("image")) &&
     providerOptions.some(option => option.providerId === providerId && option.modelId === modelId);
-  const allowedThinking = (providerId: string, modelId: string): readonly import("@shared/types.js").ThinkingLevel[] => {
-    const provider = providers.find(p => p.id === providerId);
-    const model = provider?.models.find(m => m.id === modelId);
-    if (provider?.kind === "pi-native") return model?.thinkingLevels ?? ["off"];
-    return THINKING_LEVELS.filter(level => provider?.kind !== "api-compatible" || provider.thinkingLevelMap?.[level] !== null);
-  };
-  const pluginRoles = usePluginRoles({
-    plugins: agentPlugins ?? [], providers, options: providerOptions, levels: allowedThinking, subjects, onSubjects,
-  });
+  const pluginRoles = usePluginRoles({ providers, options: providerOptions, levels: allowedThinking });
   const customThinkingAllowed = (() => {
     const [providerId, ...modelParts] = customModelValue.split(":");
     return allowedThinking(providerId ?? "", modelParts.join(":")).includes(customThinking);
@@ -1969,10 +1948,6 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
   const commonLabel = common.kind === "mixed" ? "Mixed assignments" : common.kind === "empty" ? "Choose model…"
     : modelLabel(common.model) + (sharedAvailable(common.model) ? "" : " (not eligible for shared assignment)");
   const roleLabel = (role: import("@shared/types.js").Role) => ({ vision: "Vision", grader: "Grading", formatter: "Formatting" })[role];
-  const overrides = subjects.flatMap(subject => ROLES.flatMap(role => {
-    const override = subject.settings.roleOverrides?.[role];
-    return override?.model ? [{ subject, role, model: override.model }] : [];
-  }));
 
   const saveRouting = async (routing: import("@shared/types.js").RoleRoutingTable) => {
     if (savingRef.current) return;
@@ -2038,9 +2013,8 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
           <p className="field-note">{providers.length === 0 ? "Add a provider before assigning models." : "No selectable models yet. Connect a provider, or add a supported manual model in Providers."}</p>
           {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}
         </div> : null}
-        <div className="field"><SettingsHelpLabel label="Model" help="Applies to Vision, Grading and Formatting. Anki and subject overrides stay separate. Each role keeps its thinking level when supported." /><ModelPicker label="Shared model" value={commonValue} triggerLabel={commonLabel} disabled={saving || sharedOptions.length === 0} onChange={value => void setSharedModel(value)} options={sharedOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))} /></div>
+        <div className="field"><SettingsHelpLabel label="Model" help="Sets Vision, Grading and Formatting." /><ModelPicker label="Shared model" value={commonValue} triggerLabel={commonLabel} disabled={saving || sharedOptions.length === 0} onChange={value => void setSharedModel(value)} options={sharedOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))} /></div>
         {providerOptions.length > 0 && sharedOptions.length === 0 && <p className="panel-note">No model with verified image support is available for all three shared roles. Individual models can still be assigned below.</p>}
-        {overrides.length > 0 && <div className="panel-note"><strong>Subject overrides</strong>{overrides.map(({ subject, role, model }) => <div key={`${subject.id}:${role}`}>{subject.name} · {roleLabel(role)}: {modelLabel(model, role)}</div>)}</div>}
         {routingError && <p className="panel-note" role="alert">{routingError}</p>}
         <details className="individual-models"><summary>Individual models</summary>
         <div className="routing-grid header"><span>Role</span><span>Model ID</span><span>Thinking</span></div>
@@ -2066,14 +2040,11 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
             {!supportedLevels.includes(thinking) && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
           </div>;
         })}
-        {pluginRoles.ankiRow}
-        <p className="field-note">Anki uses its own vision model for card drafts.{!agentPlugins?.some(plugin => plugin.id === ankiManifest.id) && " Enable Anki in Plugins to generate cards."}</p>
+        {pluginRoles.rows([ankiManifest, ...(agentPlugins ?? []).filter(plugin => plugin.id !== ankiManifest.id)])}
         </details>
         {pluginRoles.error && <p role="alert">{pluginRoles.error}</p>}
       </div>
     </section>
-
-    {pluginRoles.panel}
 
     <section className="panel">
       <div className="panel-body">

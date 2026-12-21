@@ -80,3 +80,40 @@ it.each([["interrupted", "interrupted"], ["prompt", "anki.md in Settings → Age
     vi.unstubAllGlobals();
   }
 });
+
+it("opens the override for the selected question and never substitutes a different subject", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  // jsdom does not implement native dialog methods.
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  const subjects = ["Maths", "History"].map(id => ({ id, name: id, settings: {} }));
+  vi.stubGlobal("harness", {
+    "subject:list": async () => ({ ok: true, value: subjects }),
+    "provider:list": async () => ({ ok: true, value: [] }),
+    "settings:getPluginRoleRouting": async () => ({ ok: true, value: {} }),
+  });
+  const el = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(el);
+  const click = async (selector: string) => act(async () => { el.querySelector<HTMLButtonElement>(selector)!.click(); });
+  try {
+    for (const key of ["Archived", "History"]) await flag({ key, subjectId: key, title: key, question: key, scheme: "", answer: "", images: [] });
+    await act(async () => root.render(<AnkiPage ctx={{} as PluginContext} />));
+    await act(async () => { await list(); });
+    await click(".anki-list button:last-child");
+    await click(".subject-override");
+    expect(el.querySelector<HTMLSelectElement>('select[aria-label="Subject"]')?.value).toBe("History");
+    expect(el.querySelector('[aria-label="History · Anki model"]')).toBeTruthy();
+    await click("dialog .close-button");
+    await click(".anki-list button:first-child");
+    await click(".subject-override");
+    expect(el.querySelector<HTMLSelectElement>('select[aria-label="Subject"]')?.value).toBe("");
+    expect(el.querySelector("dialog .routing-grid")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    el.remove();
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+    vi.unstubAllGlobals();
+  }
+});

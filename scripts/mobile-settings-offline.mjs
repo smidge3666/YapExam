@@ -190,8 +190,32 @@ await withMobileRenderer(async ({ send, evaluate }) => {
   await wait("document.querySelector('.schema-discard-dialog')");
   await click(".schema-discard-dialog .primary-button");
   await wait("document.querySelector('.settings-current[aria-label=plugins]')");
+  assert.ok((await evaluate('window.harness["subject:create"]({name:"Biology",settings:{schemaId:null, customModels:[], roleOverrides:{}}})')).ok);
+  await wait('document.querySelector(\'input[aria-label="Enable Anki"]\')');
+  await click('input[aria-label="Enable Anki"]');
+  const anki = "[...document.querySelectorAll('.sidebar-main-nav button')].find(b => b.lastChild.textContent === 'Anki')";
+  await wait(anki);
   await click(".settings-close-button");
   await wait("!document.querySelector('.settings-window')");
+  await evaluate("(" + anki + ").click()");
+  await wait("document.querySelector('.anki-actions .subject-override')");
+  await click(".anki-actions .subject-override");
+  await wait("document.querySelector('.plugin-override .routing-grid .model-picker-trigger:enabled')");
+  for (const [width, height] of [[320, 568], [640, 360], [960, 600], [360, 640]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+    assert.ok(await run(() => {
+      const modal = document.querySelector(".anki-page dialog[open]");
+      return modal.scrollWidth <= modal.clientWidth && modal.offsetWidth <= innerWidth &&
+        [...document.querySelectorAll(".anki-page :is(.subject-override, .close-button, .model-picker-trigger)")].every(el => el.offsetHeight >= 44);
+    }), width + "px subject override");
+  }
+  await click(".plugin-override .routing-grid .model-picker-trigger");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+  await wait("document.querySelector('.anki-page dialog[open]') && !document.querySelector('.plugin-override [aria-expanded=true]')");
+  await click(".anki-page dialog .close-button");
+  await wait("!document.querySelector('.anki-page dialog')");
+  console.log("PASS Anki override layout and picker dismissal");
   await run(paperAndHome);
   await checkPress({ evaluate, send });
   console.log("PASS paper and Home controls");
