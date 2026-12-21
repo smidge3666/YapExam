@@ -178,6 +178,13 @@ it("gives app shortcuts, dialogs, editors and disabled bindings priority", async
   dialog = false;
   press("c", true);
   for (const key of ["s", "p"]) { state.shortcutOverrides["example:go"] = key; press(key); }
+  vi.spyOn(host, "hasChoice", "get").mockReturnValueOnce(true);
+  state.shortcutOverrides["example:go"] = "5";
+  press("5");
+  expect(run).not.toHaveBeenCalled();
+  press("5");
+  expect(run).toHaveBeenCalledOnce();
+  run.mockClear();
   state.shortcutOverrides["example:go"] = null;
   press("c");
   expect(run).not.toHaveBeenCalled();

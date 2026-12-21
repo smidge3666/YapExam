@@ -1,8 +1,10 @@
+import { CHOICES } from "@shared/gradable-unit.js";
+import { choiceLayoutStyle, DEFAULT_CHOICE_LAYOUT, layoutLimits } from "./choice-layout.js";
 import { testSound, updateSoundPreferences, useSoundPreferences } from "./sound-effects.js";
 import { BackupFolderSettings } from "./BackupFolderSettings.js";
 import { isMobile } from "../mobile-lifecycle.js";
 import { SettingsSelect } from "./SettingsSelect.js";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { PRELOAD_PAGE_OPTIONS, resolvePreloadPages } from "../pdf/preload-window.js";
 import { updatePdfPreload, usePdfPreloadPages } from "./pdf-preload-preference.js";
 import { clearPdfRenderCache, pdfRenderCacheUsage } from "../pdf/render-cache.js";
@@ -24,7 +26,7 @@ import {
   type AnalysisImageFormat,
   type AnalysisPreferences,
 } from "@shared/analysis-preferences.js";
-import { AnswerPreferenceControls, DrawingPreferenceControls, QuestionPreferenceControls } from "./AnswerPreferences.js";
+import { AnswerPreferencesContext, AnswerPreferenceControls, DrawingPreferenceControls, QuestionPreferenceControls } from "./AnswerPreferences.js";
 import { SettingsHelpLabel } from "./SettingsHelp.js";
 
 export interface AnalysisPreferencesDraft {
@@ -145,6 +147,31 @@ export function AnalysisPreferencesForm(props: {
   </form>;
 }
 
+function ChoiceLayoutSettings() {
+  const { choiceLayout: layout, updateChoiceLayout: update } = useContext(AnswerPreferencesContext);
+  return <div className="settings-card choice-layout-settings">
+    <div className="sound-setting-row">
+      <h3 className="settings-card-title">MCQ buttons</h3>
+      <button type="button" className="secondary-button" onClick={() => update(DEFAULT_CHOICE_LAYOUT)}>Reset</button>
+    </div>
+    <div className="choice-layout-body">
+      <div className="choice-layout-preview" aria-hidden="true" inert>
+        <div data-choice-visible data-arc-left={layout.left || undefined} style={choiceLayoutStyle(layout)}>
+          <div className="choice-buttons">{CHOICES.map(id => <button key={id} type="button">{id}</button>)}</div>
+        </div>
+      </div>
+      <div className="choice-layout-inputs">
+        <label><input type="checkbox" checked={layout.left} onChange={e => update({ ...layout, left: e.currentTarget.checked })} /> Left-handed</label>
+        {(["x", "y", "curve"] as const).map(key => <label key={key}>
+          {key === "x" ? "X · Edge inset" : key === "y" ? "Y · Height" : "Curve"} {layout[key]}{key === "y" ? "%" : "px"}
+          <input type="range" min={0} max={layoutLimits[key]} value={layout[key]} data-layout={key}
+            onChange={e => update({ ...layout, [key]: e.currentTarget.valueAsNumber })} />
+        </label>)}
+      </div>
+    </div>
+  </div>;
+}
+
 function SoundSettings() {
   const { enabled, volume } = useSoundPreferences();
   const percent = Math.round(volume * 100);
@@ -229,6 +256,7 @@ export function GeneralSettings() {
   return <section className="panel">
     <div className="panel-body settings-stack">
       <h2>General</h2>
+      {isMobile() && <ChoiceLayoutSettings />}
       <div className="settings-card">
         <h3 className="settings-card-title">PDF viewer &amp; cache</h3>
         <div className="field">

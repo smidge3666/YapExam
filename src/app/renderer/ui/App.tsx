@@ -66,12 +66,12 @@ import { SessionAnalysisPanel } from "./SessionAnalysisPanel.js";
 import { useSessionAnalysis, structureAllowsUnits } from "./use-session-analysis.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { invalidatePdfRenderCache } from "../pdf/render-cache.js";
-import { AnswerActionsContext, AnswerPanel, ReadOnlyAnswerPanel, GradingControls, useGrading, choiceFeedback, savedChoiceGrade, savedTextGrade, currentToastAction, type AnswerActions, type PanelHandle, type SavedAnswerView } from "./AnswerPanel.js";
+import { AnswerActionsContext, AnswerPanel, ReadOnlyAnswerPanel, GradingControls, useGrading, savedTextGrade, currentToastAction, type AnswerActions, type PanelHandle, type SavedAnswerView } from "./AnswerPanel.js";
 import { AgentLogPanel } from "./AgentLogPanel.js";
 import { stopSessionCapture } from "../voice/capture.js";
 import { SessionVoiceController } from "../voice/session-voice.js";
 import { PaperTypePicker } from "./PaperTypePicker.js";
-import { ChoiceOrb, FloatingAudioOrb } from "./FloatingAudioOrb.js";
+import { FloatingAudioOrb } from "./FloatingAudioOrb.js";
 import { consumeHoldKeyDown, consumeHoldKeyUp, wasHoldKeyConsumed, forgetConsumedHoldKey, prepareHeldUnit, matchesHoldShortcut, releasesHold, type HeldKey } from "../voice/shortcut.js";
 import { AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
 import { OverlayAppearance, useOverlayAppearance } from "./OverlayAppearance.js";
@@ -2993,16 +2993,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
           backgroundPaused={visionActive || gradingView.running || answerBusy || leaving || !!removingSlot}
           onError={reportPdfError}
           overlay={overlay}
-          audioOrb={isMobile() && selected?.choice && answerAddress ? navigate =>
-            <ChoiceOrb key={runId} choice={selected.choice!} disabled={!!selected.structureReview || leaving || !!removingSlot || settingsOpen ||
-              !!contextReview || !!coverLoss || !!checkingSlot || !!draftDeparture || !!draftInvalidate || !!removeTarget ||
-              (narrowMobile && !!paperPanel) || sessionMenuOpen}
-              feedback={choiceFeedback(savedChoiceGrade(grading.state?.rows, selected, selectedSavedAnswer, !!pendingChoice))}
-              value={pendingChoice ? pendingChoice.latest :
-                selectedSavedAnswer?.inputBasis === "choice" ? selectedSavedAnswer.text : null}
-              ready={() => !!answerPanel.current?.canChoose()}
-              choose={id => !!answerPanel.current?.choose(id)} navigate={navigate} />
-            : isMobile() && deepgramConfigured && sessionVoice ? navigate =>
+          audioOrb={isMobile() && !selected?.choice && deepgramConfigured && sessionVoice ? navigate =>
             <FloatingAudioOrb key={`${runId}/${session.questionPdf?.sha256}`} controller={sessionVoice} disabled={!answerAddress || !!selected?.structureReview || leaving || !!removingSlot || settingsOpen || !!contextReview || !!coverLoss || !!checkingSlot}
               locked={!!gradedText} start={startOrb} navigate={navigate}
               canReset={() => !!answerPanel.current?.canResetOrb()}

@@ -22,6 +22,7 @@ export const STORAGE_KEYS = {
   drawingShortcuts: "yapexam-drawing-shortcuts",
   questionShortcuts: "yapexam-question-shortcuts",
   penPreferences: "yapexam-pen-preferences",
+  choiceLayout: "yapexam-choice-layout",
   debugMode: "yapexam-debug-mode",
   animationSpeed: "yapexam-animation-speed",
   soundEffects: "yapexam-sound-effects",

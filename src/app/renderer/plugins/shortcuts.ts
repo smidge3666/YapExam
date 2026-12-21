@@ -16,7 +16,7 @@ export function reserved(event: KeyboardEvent, prefs: Preferences, mobile: boole
   if (!mobile && (matchesHoldBinding(event, prefs.shortcut) || drawingAction(event, prefs.drawingShortcuts))) return true;
   if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  return key === prefs.questionShortcuts.next || !mobile && (key === prefs.questionShortcuts.previous || choice && /^[1-4]$/.test(key));
+  return key === prefs.questionShortcuts.next || !mobile && (key === prefs.questionShortcuts.previous || choice && /^[1-5]$/.test(key));
 }
 
 export function dispatchCommand(host: PluginHost, prefs: Preferences, event: KeyboardEvent) {

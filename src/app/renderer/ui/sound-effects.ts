@@ -56,7 +56,7 @@ function sample(url: string, rate = 1, level = 1) {
 
 const selection = sample(latch);
 const cues = {
-  choiceA: selection, choiceB: selection, choiceC: selection, choiceD: selection,
+  choiceA: selection, choiceB: selection, choiceC: selection, choiceD: selection, choiceE: selection,
   stepNext: sample(latch, 1.08, 0.72), stepPrev: sample(latch, 0.94, 0.72),
   boundary: sample(clack, 0.72),
   correct: sample(bell), partial: sample(rustle, 0.85), incorrect: sample(clack, 0.6),

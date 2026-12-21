@@ -128,7 +128,7 @@ describe("MCQ grounding", () => {
     const result = verifyStructure(snap, JSON.stringify({ version: 5, inputDigest: "digest", units: [row] }));
     return assembleStructure(snap, result.verified).units[0]!.choice;
   }
-  it.each(["A", "AB", "ABC", "ABCD", "AC"])("keeps the printed set %s across pages", letters => {
+  it.each(["A", "AB", "ABC", "ABCD", "ABCDE", "AC"])("keeps the printed set %s across pages", letters => {
     const key = letters.at(-1)!;
     for (const mode of ["auto", "objective"] as const) {
       const choice = shortQuestion(letters, [...letters].reverse().join(""), key, mode);
@@ -142,7 +142,7 @@ describe("MCQ grounding", () => {
     expect(choice?.options.map(o => o.id)).toEqual(["A", "B"]);
     expect(choice?.key).toBeUndefined();
   });
-  it.each(["", "AA", "ABC", "E", "ABCDE"])("rejects unsupported or ungrounded options %s", proposed => {
+  it.each(["", "AA", "ABC", "E", "ABCDE", "F"])("rejects unsupported or ungrounded options %s", proposed => {
     expect(shortQuestion("AB", proposed, "A", "auto")).toBeUndefined();
     expect(shortQuestion("AB", proposed, "A", "objective")).toEqual({ options: [] });
   });

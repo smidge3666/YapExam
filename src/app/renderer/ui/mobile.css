@@ -40,7 +40,7 @@
   font-size: 14px;
   border-radius: var(--mobile-pill-radius);
 }
-:root[data-mobile="true"] .question-pane .pdf-page-stack { padding-bottom: max(calc(max(24px, var(--composer-clearance, 24px)) + var(--mobile-keyboard-inset)), var(--choice-orb-clearance, 0px)); }
+:root[data-mobile="true"] .question-pane .pdf-page-stack { padding-bottom: max(calc(max(24px, var(--composer-clearance, 24px)) + var(--mobile-keyboard-inset)), var(--choice-clearance, 0px)); }
 :root[data-mobile="true"] .modal-backdrop { bottom: var(--mobile-keyboard-inset); }
 :root[data-mobile="true"] .modal { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
 :root[data-mobile="true"] .settings-window { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
@@ -895,3 +895,135 @@
 
 :root[data-mobile="true"] .subject-hero .breadcrumb-link { min-height: 44px; display: inline-flex; align-items: center; }
 :root[data-mobile="true"] .paper-links .breadcrumb-link { min-height: 32px; display: inline-flex; align-items: center; }
+
+/* Mobile MCQ arc and mode switch */
+:root[data-mobile=true] .pdf-swipe-toggle {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  box-shadow: 0 2px 8px #0003;
+}
+:root[data-mobile=true] .pdf-swipe-toggle[aria-pressed=true] {
+  background: var(--accent);
+  color: var(--app-bg);
+}
+:root[data-mobile=true] [data-choice-mode=swipe] .pdf-scroll { touch-action: pan-x; }
+:root[data-mobile=true] .pdf-composer-island:has(.choice-composer),
+:root[data-mobile=true] .choice-row { display: contents; }
+:root[data-mobile=true] .choice-details > small:not([role]),
+:root[data-mobile=true] .choice-row > :is(.answer-close, .choice-clear[data-prior=false]),
+:root[data-mobile=true] .choice-buttons { display: none; }
+/* Keep the arc positioned against the bar, outside the scrolling status area. */
+:root[data-mobile=true] .choice-composer { display: contents; }
+:root[data-mobile=true] .choice-details {
+  line-height: 1.1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  width: fit-content;
+  max-width: calc(100% - 58px);
+  max-height: 50px;
+  box-sizing: border-box;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  background: var(--panel);
+  padding: 4px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+}
+:root[data-mobile=true] .choice-row > span { padding: 0; min-width: fit-content; }
+:root[data-mobile=true] .choice-row small { display: inline; margin-inline-start: 4px; }
+:root[data-mobile=true] .choice-details > small { font-size: 12px; }
+:root[data-mobile=true] .choice-details .choice-feedback { padding: 1px 5px; }
+:root[data-mobile=true] .question-pane:not([data-choice-visible]) .choice-composer:not(:has(.choice-alert, .choice-inline-action, .choice-clear[data-prior=true])) { display: none; }
+:root[data-mobile=true] [data-choice-visible] {
+  --arc-lift: calc(56px + max(0px, var(--arc-screen, 100dvh) - 480px) * var(--arc-height));
+  --choice-clearance: calc(var(--arc-lift) + 300px);
+}
+:root[data-mobile=true] [data-choice-visible] .choice-buttons {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  height: 272px;
+  position: absolute;
+  right: min(var(--arc-inset), max(0px, 100% - 112px));
+  bottom: var(--arc-lift);
+  pointer-events: none;
+}
+:root[data-mobile=true] .choice-buttons button {
+  position: relative;
+  pointer-events: auto;
+  touch-action: manipulation;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  font-size: 18px;
+  background: color-mix(in srgb, var(--panel) 50%, transparent);
+  border-color: color-mix(in srgb, var(--text) 38%, transparent);
+  text-shadow: 0 1px 3px var(--panel), 0 0 2px var(--panel);
+  box-shadow: 0 2px 6px #0002;
+}
+:root[data-mobile=true] .choice-composer .choice-buttons button[aria-pressed=true] {
+  background: color-mix(in srgb, var(--choice-color, var(--accent)) 80%, transparent);
+  border-color: var(--choice-color, var(--accent));
+  text-shadow: 0 1px 2px var(--choice-color, var(--accent));
+}
+:root[data-mobile=true] [data-arc-left] .choice-buttons {
+  right: auto;
+  left: min(var(--arc-inset), max(0px, 100% - 112px));
+}
+:root[data-mobile=true] [data-arc-left] .pdf-swipe-toggle { position: absolute; left: 0; bottom: 0; }
+/* Mirror the bow without reversing letter order. */
+:root[data-mobile=true] .choice-buttons button:not(:first-child, :last-child) { right: calc(.72 * var(--arc-bend)); }
+:root[data-mobile=true] .choice-buttons button:nth-child(3):nth-last-child(3) { right: var(--arc-bend); }
+@media (max-height: 460px) {
+  :root[data-mobile=true] .question-pane[data-choice-visible] { --choice-clearance: 132px; }
+  :root[data-mobile=true] .question-pane[data-choice-visible] .choice-buttons {
+    flex-direction: row;
+    height: auto;
+    inset-inline: 0;
+    bottom: 58px;
+  }
+  :root[data-mobile=true] .question-pane .choice-buttons button:nth-child(n) { position: static; width: 44px; height: 44px; }
+}
+
+:root[data-mobile=true] .choice-layout-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+}
+:root[data-mobile=true] .choice-layout-preview {
+  --arc-screen: 800px;
+  position: relative;
+  width: 360px;
+  height: var(--arc-screen);
+  zoom: .3;
+  border-radius: 42px;
+  border: 4px solid var(--line);
+  background: color-mix(in srgb, var(--text) 82%, var(--panel));
+  pointer-events: none;
+}
+:root[data-mobile=true] .choice-layout-preview [data-choice-visible] { position: absolute; inset: 8px; }
+:root[data-mobile=true] .choice-layout-inputs { font-size: 13px; }
+:root[data-mobile=true] .choice-layout-inputs label { display: block; min-height: 44px; }
+:root[data-mobile=true] .choice-layout-inputs input[type=range] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  touch-action: none;
+  accent-color: var(--accent);
+}

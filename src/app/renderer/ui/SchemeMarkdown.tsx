@@ -10,7 +10,7 @@ export function UnitScheme({ unit, empty }: { unit: GradableUnit; empty: string 
   const label = unit.printedUnitId?.trim().replace(/[.:)]$/, "");
   if (unit.choice.key) return <p>{label && label + ". "}<strong>{unit.choice.key.id}</strong></p>;
   const rows = text?.split(/\r?\n/).filter(line => {
-    const row = line.trim().match(/^(\d+)[.:)]?\s+([A-D](?:\s*\/\s*[A-D])+)$/);
+    const row = line.trim().match(/^(\d+)[.:)]?\s+([A-E](?:\s*\/\s*[A-E])+)$/);
     return row && row[1] === label;
   });
   return <p>{rows?.length === 1 && rows[0] + " · "}{GRADING_STRINGS[currentAppLanguage()].needsReview}</p>;

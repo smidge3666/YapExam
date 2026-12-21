@@ -1,3 +1,4 @@
+import { DEFAULT_CHOICE_LAYOUT, readChoiceLayout, type ChoiceLayout } from "./choice-layout.js";
 import { SettingsSelect } from "./SettingsSelect.js";
 import { createContext, useContext, useRef, useState } from "react";
 import { currentAppLanguage, VOICE_STRINGS } from "../i18n.js";
@@ -26,10 +27,16 @@ export function useAnswerPreferences() {
   const [shortcut, setShortcut] = useState(readHoldShortcut);
   const [drawingShortcuts, setDrawingShortcuts] = useState(() => readDrawingShortcuts(shortcut));
   const [questionShortcuts, setQuestionShortcuts] = useState(() => readQuestionShortcuts(shortcut, drawingShortcuts));
+  const [choiceLayout, setChoiceLayout] = useState(readChoiceLayout);
   const [penPreferences, setPenPreferences] = useState(readPenPreferences);
   const [debugMode, setDebugMode] = useState(() => readStored(STORAGE_KEYS.debugMode) === "true");
   return {
     shortcut, drawingShortcuts, questionShortcuts, penPreferences, debugMode,
+    choiceLayout,
+    updateChoiceLayout(next: ChoiceLayout) {
+      setChoiceLayout(next);
+      writeStored(STORAGE_KEYS.choiceLayout, JSON.stringify(next));
+    },
     updatePen(patch: Partial<PenPreferences>) {
       const next = resolvePenPreferences({ ...penPreferences, ...patch });
       setPenPreferences(next); writePenPreferences(next);
@@ -58,6 +65,7 @@ export function useAnswerPreferences() {
   };
 }
 export const AnswerPreferencesContext = createContext<ReturnType<typeof useAnswerPreferences>>({
+  choiceLayout: DEFAULT_CHOICE_LAYOUT, updateChoiceLayout: () => {},
   shortcut: DEFAULT_HOLD_SHORTCUT, drawingShortcuts: DEFAULT_DRAWING_SHORTCUTS, questionShortcuts: DEFAULT_QUESTION_SHORTCUTS, penPreferences: DEFAULT_PEN_PREFERENCES, updatePen: () => {}, debugMode: false, bind: () => false, bindDrawing: () => {}, bindQuestion: () => {}, showDebug: () => {},
 });
 

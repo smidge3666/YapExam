@@ -365,7 +365,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     return () => { inkRefresh.current = null; inkInversion.current = null; binding.dispose(); };
   }, [handwriting, coverInk, drawingAllowed, pages, slot, documentKey, url]);
   useLayoutEffect(() => {
-    if (slot !== "question" || !coverInk?.ready || !pages.length || !drawingAllowed) return;
+    if (slot !== "question" || !coverInk?.ready || !pages.length) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const capture = () => {
       clearTimeout(timer);
@@ -397,7 +397,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       previewRefresh.current = null;
       coverInk.flushPreview = undefined;
     };
-  }, [coverInk, coverInk?.ready, current, displayPreferences, drawingAllowed, pages, slot]);
+  }, [coverInk, coverInk?.ready, current, displayPreferences, pages, slot]);
   useLayoutEffect(() => { inkInversion.current?.(displayPreferences.invert); }, [handwriting, coverInk, drawingAllowed, pages, slot, documentKey, url, displayPreferences.invert]);
   useLayoutEffect(() => {
     if (slot !== "question" || !handwriting || !sourceHash) return;

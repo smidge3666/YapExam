@@ -55,7 +55,7 @@ On Android, the document picker copies content URIs into a private UUID-named st
 
 Relevant source: [workspace-version.ts](../src/app/main/workspace-version.ts), [subject-store.ts](../src/app/main/subject-store.ts), [session-store.ts](../src/app/main/session-store.ts).
 
-The session manifest pins the paper type alongside the analysis inputs. The shared desktop and mobile hosts accept `answer:choice` through the existing answer IPC boundary. It uses the same per-unit answer records and the same writer as other submissions. The mobile choice orb belongs to the paper pane so pointer capture survives a change of composer. The zoom value 1 is displayed as Fill and continues to use the PDF controller's width measurement.
+The session manifest pins the paper type alongside the analysis inputs. The shared desktop and mobile hosts accept `answer:choice` through the existing answer IPC boundary. It uses the same per-unit answer records and the same writer as other submissions. On mobile, the answer panel renders MCQ buttons in an arc. The question pane uses the shared single-touch swipe recognizer to navigate through the normal selection and save path. Free scroll restores native panning. The zoom value 1 is displayed as Fill and continues to use the PDF controller's width measurement.
 
 ## Study feedback
 

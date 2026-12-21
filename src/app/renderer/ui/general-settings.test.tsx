@@ -21,6 +21,30 @@ const DEFAULTS: AnalysisPreferences = {
 };
 
 describe("GeneralSettings analysis preferences", () => {
+  it("persists mobile MCQ placement and bounds restored values", () => {
+    let stored = "";
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => key === STORAGE_KEYS.choiceLayout ? stored : null,
+      setItem: (key: string, value: string) => { if (key === STORAGE_KEYS.choiceLayout) stored = value; },
+    });
+    try {
+      let preferences!: ReturnType<typeof useAnswerPreferences>;
+      function Probe() { preferences = useAnswerPreferences(); return null; }
+      const render = () => renderToStaticMarkup(createElement(Probe));
+      render();
+      const defaults = preferences.choiceLayout;
+      const custom = { left: true, x: 38, y: 44, curve: 0 };
+      preferences.updateChoiceLayout(custom);
+      render();
+      expect(preferences.choiceLayout).toEqual(custom);
+      stored = '{"left":"false","x":-1,"y":999,"curve":null}';
+      render();
+      expect(preferences.choiceLayout).toEqual({ left: false, x: 0, y: 100, curve: defaults.curve });
+      stored = "invalid";
+      render();
+      expect(preferences.choiceLayout).toEqual(defaults);
+    } finally { vi.unstubAllGlobals(); }
+  });
   it.each([false, true])("applies active shortcut collisions and preserves hidden bindings (mobile=%s)", mobile => {
     const voice = JSON.stringify({ ...DEFAULT_HOLD_SHORTCUT, key: "v" });
     const values = new Map<string, string>([
@@ -48,6 +72,7 @@ describe("GeneralSettings analysis preferences", () => {
         return option![0].includes("disabled");
       };
       const html = render();
+      expect(html.includes("MCQ buttons")).toBe(mobile);
       expect(html).toContain("Sound effects");
       expect(html).toContain('aria-label="Help: Enable sound effects"');
       expect(html).toMatch(/<input[^>]*id="sound-effects-enabled"[^>]*checked/);

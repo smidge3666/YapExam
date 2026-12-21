@@ -154,7 +154,7 @@ function compareReadingOrder(a: OverlayBox, b: OverlayBox): number {
 }
 
 /** Merge contiguous same-page MCQ option boxes of one unit into a single overlay box
- * when Vision split individual A–D options into separate fragments. */
+ * when Vision split individual A–E options into separate fragments. */
 function coalesceChoiceOptions(list: OverlayBox[]): OverlayBox[] {
   const groups = new Map<string, OverlayBox[]>();
   for (const box of list) {

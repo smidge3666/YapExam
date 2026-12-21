@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindInteractiveSwipe, resistSwipe, shouldCommitSwipe } from "./useInteractiveSwipe.js";
 
-class Target {
+class Target extends EventTarget {
   contains(node: Target) { return this === node; }
 }
-function fixture(axis: "x" | "y" = "x") {
+function fixture(axis: "x" | "y" = "x", followDetachedTarget = false) {
   const window = new EventTarget(), target = new Target();
   vi.stubGlobal("Element", Target);
   vi.stubGlobal("window", window);
   vi.stubGlobal("document", { hidden: false });
   const start = vi.fn(() => true), move = vi.fn(), end = vi.fn(), enabled = vi.fn(() => true);
-  const dispose = bindInteractiveSwipe(window as unknown as Window, { axis, enabled, allow: () => true, start, move, end });
+  const dispose = bindInteractiveSwipe(window as unknown as Window, { axis, followDetachedTarget, enabled, allow: () => true, start, move, end });
   const touch = (x: number, y: number, identifier = 1) => ({ clientX: x, clientY: y, identifier, target });
   const dispatch = (type: string, time: number, touches: ReturnType<typeof touch>[], changedTouches = touches, cancelable = true) => {
     const event = Object.assign(new Event(type, { cancelable }), { touches, changedTouches });
@@ -42,6 +42,16 @@ describe("shared interactive mobile swipe", () => {
     expect(f.dispatch("touchmove", 20, [f.touch(100, 100)]).defaultPrevented).toBe(true);
     expect(f.dispatch("touchend", 200, [], [f.touch(90, 100)], false).defaultPrevented).toBe(false);
     expect(f.end).toHaveBeenCalledExactlyOnceWith({ offset: -110, velocity: 0, cancelled: false });
+    f.dispose();
+  });
+  it("cancels once when the touched PDF box is removed during a swipe", () => {
+    const f = fixture("y", true);
+    const touch = f.touch(50, 100);
+    f.dispatch("touchstart", 0, [touch]);
+    f.dispatch("touchmove", 20, [f.touch(50, 150)]);
+    touch.target.dispatchEvent(new Event("touchcancel"));
+    f.dispatch("touchend", 80, [], [f.touch(50, 180)]);
+    expect(f.end).toHaveBeenCalledExactlyOnceWith({ offset: 50, velocity: 0, cancelled: true });
     f.dispose();
   });
   it("measures a recent fling instead of the whole drag", () => {

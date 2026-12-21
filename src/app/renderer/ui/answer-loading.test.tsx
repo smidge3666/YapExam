@@ -1,8 +1,9 @@
 import { TestDomEventTarget } from "./test-dom-event-target.js";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { emptyUnit } from "@shared/gradable-unit.js";
-import { AnswerPanel, ReadOnlyAnswerPanel, GradingControls, inkPreviewUrl, bindDiscardEscape, VoicePipelineNotice, type GradingView } from "./AnswerPanel.js";
+import type { GradeRow } from "@shared/analysis.js";
+import { choiceAnswerRevision, emptyUnit } from "@shared/gradable-unit.js";
+import { savedChoiceGrade, AnswerPanel, ReadOnlyAnswerPanel, GradingControls, inkPreviewUrl, bindDiscardEscape, VoicePipelineNotice, type GradingView } from "./AnswerPanel.js";
 import { HandwritingController } from "./handwriting.js";
 import { E } from "@shared/errors.js";
 import type { VoicePipelineEvent } from "@shared/voice.js";
@@ -161,4 +162,20 @@ describe("answer composer loading", () => {
     expect(html).toContain('class="primary-button" disabled=""');
     expect(html).not.toContain('class="secondary-button"');
   });
+});
+
+it("does not reuse the old score after a fresh letter is saved without immediate grading", () => {
+  const unit = emptyUnit("choice-item");
+  unit.choice = { options: [{ id: "A", sources: ["q"] }, { id: "B", sources: ["q"] }], key: { id: "A", source: "s" } };
+  const row: GradeRow = {
+    unitId: unit.unitId, revision: 1, state: "committed", code: null, grade: {
+      choiceResult: { selected: "A", correct: "A" }, finalMarks: 1, schemeMaxMarks: 1, awardedMarks: 1,
+      items: [], confidence: null, gradingInputDigest: "fixture", committedAt: 1,
+      route: { providerId: null, model: null, thinking: null },
+    },
+  };
+  const saved = { inputBasis: "choice" as const, choiceRevision: choiceAnswerRevision(unit), revision: 1, text: "A" };
+  expect(savedChoiceGrade([row], unit, saved, false)).toBe(row.grade);
+  expect(savedChoiceGrade([row], unit, saved, true)).toBeUndefined();
+  expect(savedChoiceGrade([row], unit, { ...saved, revision: 2, text: "B" }, false)).toBeUndefined();
 });

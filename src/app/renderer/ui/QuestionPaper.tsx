@@ -1,3 +1,4 @@
+import { choiceLayoutStyle } from "./choice-layout.js";
 import { playSound } from "./sound-effects.js";
 import { boundaryFeedback } from "./study-feedback.js";
 import { createRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -27,6 +28,7 @@ import { adjacentQuestion, consumeQuestionShortcut, questionKeyLabel, questionRe
 import { structuredGradingNeedsReview } from "./mark-display.js";
 import { SidebarIcon } from "./WindowChrome.js";
 import { ArrowDownIcon, ArrowUpIcon } from "./icons.js";
+import { bindInteractiveSwipe, shouldCommitSwipe } from "./useInteractiveSwipe.js";
 import { bindMobilePanelSwipe } from "./mobile-panel-swipe.js";
 import { isMobile, isMobileDrawer, isMobileAppActive } from "../mobile-lifecycle.js";
 
@@ -193,8 +195,14 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
   const questionRepair = useQuestionRepair({ runId: overlay?.runId ?? null, subjectId, sessionId: session.id, sourceHash: session.questionPdf?.sha256, blocked: !questionRepairAllowed, onChanged: onRepairChanged });
   const reviewRepairAllowed = questionRepairAllowed && overlay?.structure?.reviewRegions.some(region => region.slot === "question" && reviewRegionRepairable(overlay.structure, region, overlay.units));
   const selectingByStroke = useRef(false);
+  const [autoSelect, setAutoSelect] = useState(true);
+  const [manualUnit, setManualUnit] = useState<string | null>(null);
   const questionOverlay: ViewerOverlayInput | undefined = overlay && {
     ...overlay,
+    onSelect: !autoSelect && overlay.onSelect ? (id, accept) => {
+      setManualUnit(id);
+      overlay.onSelect?.(id, accept);
+    } : overlay.onSelect,
     onDrawSelect: unitId => {
       selectingByStroke.current = true;
       try { return overlay.onDrawSelect?.(unitId) ?? false; }
@@ -216,7 +224,13 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
       onPanelChange("scheme");
     } : undefined,
   };
-  const writingEnabled = !!(coverDrawing?.enabled ?? handwriting?.enabled) && hasQuestion && !practiceSelection && !questionRepair.active;
+  const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
+  // A pen-down selection on a mixed paper must keep the paper binding alive.
+  const drawing = !!(coverDrawing?.enabled ?? handwriting?.enabled);
+  const drawingMixed = drawing && overlay?.units.some(unit => !unit.choice);
+  const mobileChoice = mobile && !drawingMixed && !selected?.structureReview && (selected ? !!selected.choice :
+    session.paperType === "objective" || !!overlay?.units.length && overlay.units.every(unit => unit.choice));
+  const writingEnabled = !mobileChoice && drawing && hasQuestion && !practiceSelection && !questionRepair.active;
   // Leave scrollable room below the final page so the floating bottom bar and
   // composer cannot permanently cover a question at the bottom of the document.
   useLayoutEffect(() => {
@@ -259,9 +273,8 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
     });
   };
 
-  const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
   const writingUnit = !sheetLocked && selected && !selected.choice && !selected.structureReview && structureAllowsUnits(questionOverlay?.structure) && selected.fragments.some(fragment => /^q:\d+$/.test(fragment.pageKey)) && questionOverlay?.status !== "stale" ? selected.unitId : null;
-  const { drawingShortcuts, questionShortcuts, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
+  const { drawingShortcuts, questionShortcuts, penPreferences, updatePen, choiceLayout } = useContext(AnswerPreferencesContext);
   const targets = useMemo(() => overlay ? questionTargets(boxesByPage(overlay.units, {
     runId: overlay.runId, structure: overlay.structure,
     hidden: overlayHiddenReason({ slot: "question", status: overlay.status, hasRun: !!overlay.runId }),
@@ -367,14 +380,7 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
     observer.observe(scroll);
     return () => { observer.disconnect(); host?.style.removeProperty("--mobile-writing-toolbar-height"); };
   }, [writingEnabled, session.questionPdf?.sha256, mobile]);
-  // Reserve resting orb room before revealing the selected question. CSS handles
-  // the small-screen fallback without using the held orb position or moving its dock.
-  useLayoutEffect(() => {
-    const pane = questionPaneRef.current;
-    if (!pane) return;
-    pane.toggleAttribute("data-choice-orb", mobile && !!selected?.choice && !writingEnabled &&
-      navigationEnabled && !!pane.querySelector(".choice-orb"));
-  }, [mobile, selected?.choice, writingEnabled, navigationEnabled, audioOrb]);
+
   useLayoutEffect(() => {
     if (unitReveal) pendingReveal.current = { ...unitReveal, sourceHash: session.questionPdf?.sha256 };
   }, [unitReveal]);
@@ -430,6 +436,32 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
   }, [navigationEnabled, previous, next, questionShortcuts, overlay?.onSelect]);
   useLayoutEffect(() => { handwriting?.setPenPreferences(penPreferences); coverDrawing?.setPenPreferences(penPreferences); }, [handwriting, coverDrawing, penPreferences]);
   const panelOpen = activePanel === "controls" || schemeOpen;
+  const swipeActive = mobileChoice && autoSelect && navigationEnabled && targets.length > 0 && !suspendedSlot &&
+    !(narrowMobile && panelOpen) && !paperMenuOpen;
+  const step = useRef(navigateOrb);
+  useLayoutEffect(() => { step.current = navigateOrb; });
+  useLayoutEffect(() => {
+    const scroll = questionPaneRef.current?.querySelector<HTMLElement>(".pdf-scroll");
+    if (!scroll) return;
+    if (!autoSelect && manualUnit) {
+      const clearSelection = () => setManualUnit(null);
+      scroll.addEventListener("touchmove", clearSelection, { passive: true });
+      return () => scroll.removeEventListener("touchmove", clearSelection);
+    }
+    if (!swipeActive) return;
+    return bindInteractiveSwipe(scroll, {
+      axis: "y",
+      followDetachedTarget: true,
+      enabled: () => isMobileAppActive() && !paperOverlayOpen() && !scroll.closest("[inert]"),
+      allow: target => !target.closest("button:not(.pdf-overlay-box), [data-gesture-exclude], input, textarea"),
+      start: () => true,
+      move: () => {},
+      end: ({ cancelled, offset, velocity }) => {
+        if (!cancelled && Math.abs(offset) >= 20 && shouldCommitSwipe(offset, velocity, 48))
+          step.current(offset > 0 ? "next" : "previous");
+      },
+    });
+  }, [swipeActive, autoSelect, manualUnit, overlay?.runId, session.questionPdf?.sha256]);
   const panelToggle = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(panelOpen);
   useLayoutEffect(() => {
@@ -485,10 +517,18 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
     ? selected.manualQuestion.answerSpaceRegions.map(r => r.pageNumber)
     : selected?.answerSpaces?.filter(f => /^q:\d+$/.test(f.pageKey)).map(f => Number(f.pageKey.slice(2))) ?? [])];
   const detachedPages = answerPages.filter(n => !questionPages.includes(n));
-  const drawAllowed = hasQuestion && !practiceSelection && !questionRepair.active && Boolean(handwriting || coverInk);
+  const drawAllowed = !mobileChoice && hasQuestion && !practiceSelection && !questionRepair.active && Boolean(handwriting || coverInk);
   const questionPagesLoaded = hasQuestion && questionPageCount.hash === session.questionPdf?.sha256 && questionPageCount.count > 0;
   const drawLabel = ms ? "Mod lukisan" : "Draw mode";
   const toggleWriting = () => { coverDrawing?.setEnabled(!writingEnabled); handwriting?.setEnabled(!writingEnabled); };
+  const swipeLabel = ms ? "Leret untuk memilih soalan" : "Swipe to select questions";
+  const swipeToggle = mobileChoice && navigationEnabled && targets.length > 0 && <button type="button" className="pdf-swipe-toggle"
+    aria-label={swipeLabel} title={swipeLabel} aria-pressed={autoSelect}
+    onClick={() => { setManualUnit(null); setAutoSelect(value => !value); }}>
+    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 6l4-4 4 4M8 18l4 4 4-4"/><rect x="4" y="9" width="16" height="6" rx="2"/>
+    </svg>
+  </button>;
   const drawToggle = drawAllowed && <button type="button" className="write-mode pdf-draw-toggle" aria-label={drawLabel} title={drawLabel} aria-pressed={writingEnabled} disabled={!questionPagesLoaded} onClick={toggleWriting}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z"/><path d="m13 6 5 5"/></svg></button>;
   const actions = navigationEnabled && targets.length > 0 ? <div className="pdf-question-navigation" role="group" aria-label={ms ? "Navigasi soalan" : "Question navigation"}>
     <button type="button" className="secondary-button pdf-nav-step" disabled={!previous} aria-keyshortcuts={mobile ? undefined : questionShortcuts.previous.length === 1 ? questionShortcuts.previous.toUpperCase() : questionShortcuts.previous} aria-label={ms ? "Soalan sebelumnya" : "Previous question"} title={(ms ? "Soalan sebelumnya" : "Previous question") + (mobile ? "" : ` (${questionKeyLabel(questionShortcuts.previous)})`)} onClick={() => selectTarget(previous, "previous")}><ArrowUpIcon size={13} /></button>
@@ -515,7 +555,7 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
       aria-expanded={panelOpen} aria-controls="paper-controls" onClick={() => panelOpen ? onPanelChange(null) : reopenPanel()}>
       <SidebarIcon collapsed={!panelOpen} />
     </button>}</> : headerEnd;
-  const showBottomBar = !questionRepair.active && (!mobile && showSelectQuestion || drawAllowed || hasComposer);
+  const showBottomBar = !questionRepair.active && (!mobile && showSelectQuestion || !!swipeToggle || drawAllowed || hasComposer);
   const address = { subjectId, sessionId: session.id };
   // Keep the outgoing page visible as the pane slides away. Tab changes are immediate.
   const renderScheme = hasSchemePane && (schemeOpen || (!panelOpen && schemeRetained));
@@ -534,8 +574,11 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
   // placeholder in its place would swallow the failure the user most needs to see. The session
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
   return <div className="question-paper" data-active-panel={activePanel ?? "none"} data-sheet-open={sheetOpen || undefined} data-sheet-peek={mobile && sheetPeek || undefined} data-resizing={resizingPanel || undefined} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
-    <div className="pdf-pane question-pane" inert={narrowMobile && panelOpen} ref={questionPaneRef}>
-      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} focus={focus} onFocusChange={setFocus} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} mobileStartActions={mobile && (narrowMobile || !schemeOpen) ? mobileSidebarToggle : undefined} actions={toolbarActions} centerActions={centerActions} endActions={endActions} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!practiceSelection && !questionRepair.active} onCurrentPage={page => { setCurrentPage(page); onPluginPage?.("question", page); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => { setQuestionPageCount({ hash: session.questionPdf?.sha256, count }); onPageCount?.("question", count); }} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
+    <div className="pdf-pane question-pane" data-choice-mode={swipeActive ? "swipe" : mobileChoice ? "scroll" : undefined}
+      style={mobileChoice ? choiceLayoutStyle(choiceLayout) : undefined}
+      data-arc-left={mobileChoice && choiceLayout.left || undefined}
+      data-choice-visible={mobileChoice && navigationEnabled && (autoSelect || manualUnit === selected?.unitId) || undefined} inert={narrowMobile && panelOpen} ref={questionPaneRef}>
+      {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} focus={focus} onFocusChange={setFocus} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} mobileStartActions={mobile && (narrowMobile || !schemeOpen) ? mobileSidebarToggle : undefined} actions={toolbarActions} centerActions={centerActions} endActions={endActions} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!mobileChoice && !practiceSelection && !questionRepair.active} onCurrentPage={page => { setCurrentPage(page); onPluginPage?.("question", page); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => { setQuestionPageCount({ hash: session.questionPdf?.sha256, count }); onPageCount?.("question", count); }} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
         : <div className="pdf-toolbar" data-compact={mobile || undefined}>{mobile && (narrowMobile || !schemeOpen) && mobileSidebarToggle && <div className="pdf-mobile-sidebar">{mobileSidebarToggle}</div>}<div className="pdf-toolbar-start">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{toolbarActions}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>}
       {floatingTools}
       {showPaperMenu && paperMenuOpen && <div ref={paperMenu} className="mobile-pdf-menu" data-gesture-exclude role="group" aria-label={ms ? "Tindakan PDF" : "PDF actions"} onClick={event => {
@@ -572,11 +615,11 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
         <div className="pdf-bottom-center">
           {!mobile && drawToggle}
           {composer && <div className="pdf-composer-island" ref={composerRef}>{composer(() => { if (next) selectTarget(next, "next", true); })}</div>}
-          {mobile && drawToggle}
+          {mobile && (swipeToggle || drawToggle)}
         </div>
         <div className="pdf-bottom-right" aria-hidden="true" />
       </div>}
-      {mobile && !(selected?.choice && (writingEnabled || !navigationEnabled)) && audioOrb?.(navigateOrb)}
+      {mobile && !mobileChoice && !selected?.choice && audioOrb?.(navigateOrb)}
     </div>
     {narrowMobile && panelOpen && <div className="paper-panel-backdrop" aria-hidden="true" onClick={() => onPanelChange(null)} />}
     <aside id="paper-controls" className="paper-overlay controls-pane" data-open={panelOpen} inert={!panelOpen} aria-hidden={!panelOpen}>

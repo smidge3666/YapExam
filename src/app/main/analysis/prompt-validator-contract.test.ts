@@ -7,7 +7,7 @@ const prompt = readFileSync(new URL("../../../../resources/agents/vision.md", im
 it("requires individual printed labels alongside grouped v4 option visuals", () => {
   const v4 = prompt.split("<!-- yapexam:vision-contract-v4 -->")[1];
   expect(v4).toMatch(/grouped option figure or table fragments.*transcribe each individual printed option label.*markdown.*figure tag or table/i);
-  expect(v4).toMatch(/do not omit labels or collapse them into a range such as .A–D/i);
+  expect(v4).toMatch(/do not omit labels or collapse them into a range such as .A–E/i);
 });
 
 // The v3 examples list enum alternatives. Select one legal value before validation.

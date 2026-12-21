@@ -4,6 +4,7 @@ export type SwipeDirection = 1 | -1;
 export type SwipeResult = { offset: number; velocity: number; cancelled: boolean };
 export interface InteractiveSwipeOptions {
   axis: "x" | "y";
+  followDetachedTarget?: boolean;
   enabled: () => boolean;
   allow: (target: Element) => boolean;
   start: (direction: SwipeDirection) => boolean;
@@ -39,6 +40,12 @@ type Tracking = { id: number; primary: number; cross: number; claimed: boolean; 
 
 export function bindInteractiveSwipe(root: HTMLElement | Window, options: InteractiveSwipeOptions): () => void {
   let tracking: Tracking | null = null;
+  let targetListeners: AbortController | undefined;
+  const release = () => {
+    tracking = null;
+    targetListeners?.abort();
+    targetListeners = undefined;
+  };
   let suppressClick = false;
   let suppressUntil = 0;
   const pens = new Set<number>();
@@ -47,7 +54,7 @@ export function bindInteractiveSwipe(root: HTMLElement | Window, options: Intera
   const cross = (touch: Touch) => options.axis === "x" ? touch.clientY : touch.clientX;
   const cancel = () => {
     const current = tracking;
-    tracking = null;
+    release();
     if (current?.claimed) options.end({ offset: current.offset, velocity: 0, cancelled: true });
   };
   const record = (current: Tracking, offset: number, time: number) => {
@@ -63,6 +70,18 @@ export function bindInteractiveSwipe(root: HTMLElement | Window, options: Intera
     const touch = event.touches[0]!;
     const target = touch.target;
     if (!(target instanceof Element) || (root !== window && !(root as HTMLElement).contains(target)) || !options.allow(target)) return;
+    // Touch events stay addressed to the initial node even after an overlay
+    // redraw disconnects it. Handle only events that bypass window capture.
+    if (options.followDetachedTarget) {
+      targetListeners = new AbortController();
+      const config = { signal: targetListeners.signal, passive: false };
+      const detached = (handle: (event: TouchEvent) => void) => (event: Event) => {
+        if (!event.composedPath().includes(window)) handle(event as TouchEvent);
+      };
+      target.addEventListener("touchmove", detached(move), config);
+      target.addEventListener("touchend", detached(end), config);
+      target.addEventListener("touchcancel", detached(touchCancel), config);
+    }
     tracking = { id: touch.identifier, primary: primary(touch), cross: cross(touch), claimed: false, offset: 0, samples: [{ offset: 0, time: event.timeStamp }] };
   };
   const move = (event: TouchEvent) => {
@@ -77,7 +96,7 @@ export function bindInteractiveSwipe(root: HTMLElement | Window, options: Intera
     if (!current.claimed) {
       if (Math.max(Math.abs(offset), perpendicular) < SLOP) return;
       if (Math.abs(offset) < SLOP || Math.abs(offset) < perpendicular * DOMINANCE || !options.start(offset < 0 ? -1 : 1)) {
-        tracking = null; return;
+        release(); return;
       }
       current.claimed = true;
       suppressClick = true;
@@ -88,7 +107,7 @@ export function bindInteractiveSwipe(root: HTMLElement | Window, options: Intera
   };
   const end = (event: TouchEvent) => {
     const current = tracking;
-    tracking = null;
+    release();
     if (suppressClick && !event.touches.length) suppressUntil = event.timeStamp + 500;
     if (!current?.claimed) return;
     const touch = Array.from(event.changedTouches).find(item => item.identifier === current.id);
