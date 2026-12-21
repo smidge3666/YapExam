@@ -212,6 +212,33 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     assert.equal(await evaluate("!!document.querySelector('.scheme-pane[data-open=false]')"), true, "outgoing scheme must survive beyond normal-speed duration");
     await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "slow scheme release");
     assert.deepEqual(await geometry(), original);
+    await click(controls);
+    await waitPanel("scheme");
+    await eventually(() => evaluate("!!document.querySelector('#paper-scheme canvas')"), "desktop scheme remount");
+    await eventually(() => evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "scheme reopens");
+    assert.equal((await overlayState()).selectedTab, "session-tab-scheme");
+    await click(".paper-scheme-close");
+    await waitPanel("controls");
+    assert.equal((await overlayState()).selectedTab, "session-tab-analysis");
+    await click('[role="tab"][id^="session-tab-plugin:core-calculator"]');
+    await eventually(() => evaluate("!!document.querySelector('.controls-pane .ex-key[data-key=MENU]')"), "desktop calculator");
+    await click(controls);
+    await eventually(async () => !(await visible(".controls-pane")), "calculator exit");
+    // Force the selected plugin tab out of view in the narrowest desktop strip.
+    await evaluate("document.querySelector('.question-paper').style.setProperty('--scheme-width', '280px'); document.querySelector('.paper-side-navigation').scrollLeft = 0");
+    await click(controls);
+    await waitPanel("controls");
+    await eventually(async () => {
+      assert.deepEqual(await geometry(), original, "reopening Calculator must keep the paper stationary throughout the slide");
+      return evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'");
+    }, "calculator reopens");
+    assert.match((await overlayState()).selectedTab, /^session-tab-plugin:core-calculator/);
+    assert.equal(await evaluate(`(() => {
+      const strip = document.querySelector('.paper-side-navigation');
+      const tab = strip.querySelector('[aria-selected=true]').getBoundingClientRect();
+      return strip.scrollLeft > 0 && tab.right <= strip.getBoundingClientRect().right + 1;
+    })()`), true, "only the overflowing tab strip scrolls to reveal Calculator");
+    console.log("PASS desktop marking scheme restoration and stable Calculator reopen");
     await page.send("Page.reload");
     await eventually(() => evaluate("!!document.querySelector('.app-frame') && document.documentElement.style.getPropertyValue('--motion-factor') === '10'"), "saved animation preference after reload", 20000);
     assert.equal(await evaluate("localStorage.getItem('yapexam-debug-mode')"), debugBefore);
@@ -300,7 +327,9 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     assert.equal(await evaluate("document.querySelector('.ex-solution').textContent"), "x₂=-1−√2i");
     await press("MENU", "1", "SHIFT", "∫", "x", "x²", "▶", "3", "=");
     assert.equal(await evaluate("document.querySelector('.ex-output').textContent"), "6");
-    console.log("PASS calculator MENU scrolling, tap selection, ratio, quadratic roots and numerical derivative");
+    await press("AC", "1", "□/□", "1", "2", "▶", "ALPHA", "CALC", "1", "□/□", "x", "SHIFT", "CALC", "0", "=");
+    assert.equal(await evaluate("document.querySelector('.ex-output').textContent"), "12");
+    console.log("PASS calculator MENU scrolling, tap selection, ratio, quadratic roots, numerical derivative and reciprocal SOLVE");
     await click("#session-tab-scheme");
     await waitPanel("scheme");
     await eventually(() => evaluate("!!document.querySelector('.controls-pane .scheme-pane canvas')"), "mobile scheme paint", 30000);
@@ -449,9 +478,8 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: true });
     await eventually(() => evaluate("innerWidth === 1100 && !!document.querySelector('.page-bar .paper-controls-toggle')"), "second return to wide Android");
     await click(".page-bar .paper-controls-toggle");
-    await waitPanel("controls");
-    await click(scheme);
     await waitPanel("scheme");
+    assert.equal((await overlayState()).selectedTab, "session-tab-scheme", "closed scheme survives the phone to tablet transition");
     await click(rail);
     await eventually(() => evaluate("!document.querySelector('.app-frame').classList.contains('rail-collapsed') && getComputedStyle(document.querySelector('.scheme-pane')).visibility === 'visible'"), "wide Android navigation and scheme coexist");
     assert.equal((await overlayState()).backdrops, 0, "wide Scheme and navigation have no narrow backdrops");

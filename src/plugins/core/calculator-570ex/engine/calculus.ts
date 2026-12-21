@@ -1,4 +1,4 @@
-import { fail, real } from "./rational.js";
+import { CalculatorError, fail, real } from "./rational.js";
 
 type FunctionOfX = (x: number) => number;
 
@@ -34,7 +34,7 @@ export function derivative(f: FunctionOfX, x: number) {
   return fail();
 }
 
-export function solveForX(f: FunctionOfX, x: number) {
+function newton(f: FunctionOfX, x: number) {
   for (let i = 0; i < 60; i++) {
     const y = f(x);
     if (y === 0) return x;
@@ -43,6 +43,49 @@ export function solveForX(f: FunctionOfX, x: number) {
     const step = y / slope;
     if (Math.abs(step) < 1e-11 * (1 + Math.abs(x)) && Math.abs(y) < 1e-8) return x - step;
     x = real(x - step).value;
+  }
+  return fail();
+}
+
+export function solveForX(f: FunctionOfX, start: number) {
+  try {
+    return newton(f, start);
+  } catch (error) {
+    if (!(error instanceof CalculatorError && error.kind === "Math")) throw error;
+  }
+
+  // A saved guess at or near a pole can make both f and its slope unusable.
+  // Search outwards from an undefined guess, or from zero for a stale guess.
+  const sample = (x: number) => {
+    try { return f(x); }
+    catch (error) {
+      if (error instanceof CalculatorError && error.kind === "Math") return NaN;
+      throw error;
+    }
+  };
+  const center = Number.isFinite(sample(start)) ? 0 : start;
+  let bisections = 256;
+  for (const sign of start < 0 ? [-1, 1] : [1, -1]) {
+    let previous = NaN;
+    for (let radius = 2 ** -32; radius <= 2 ** 32; radius *= 2) {
+      const x = center + sign * radius, y = sample(x);
+      if (y === 0) return x;
+      if (Math.sign(previous) * Math.sign(y) < 0) {
+        let a = center + sign * radius / 2, b = x;
+        // A sign change can also straddle a pole. Require a small residual
+        // in the original equation as well as a converged interval.
+        const tolerance = Math.min(1e-8, Math.abs(previous), Math.abs(y));
+        while (bisections-- > 0) {
+          const mid = (a + b) / 2, value = sample(mid);
+          if (!Number.isFinite(value)) break;
+          if (value === 0 || (Math.abs(b - a) <= 1e-13 * Math.abs(mid) && Math.abs(value) < tolerance)) return mid;
+          if (mid === a || mid === b) break;
+          if (Math.sign(value) === Math.sign(previous)) a = mid;
+          else b = mid;
+        }
+      }
+      previous = y;
+    }
   }
   return fail();
 }
