@@ -364,13 +364,14 @@ export function FloatingAudioOrb({ controller, disabled, locked = false, start, 
     if (disabled) finish();
   }, [disabled, finish]);
   const ms = currentAppLanguage() === "ms";
+  const active = gesture.held || !!voice.active;
   const recording = !!voice.active && voice.sessionState === "streaming";
   const state = recording ? "recording" : gesture.held || voice.active ? "connecting" :
     voice.sessionState === "warm" ? "warm" : "idle";
   const waveform = voice.active?.waveform.slice(-7) ?? [];
   return <div ref={dock} className="floating-audio-orb" data-held={gesture.held} data-armed={gesture.armed}>
     {gesture.held && !gesture.armed && <ArrowStrip />}
-    <button type="button" className="audio-orb-button" disabled={disabled || (locked && !recording)}
+    <button type="button" className="audio-orb-button" disabled={disabled || (locked && !active)}
       aria-label={ms ? "Tahan untuk bercakap" : "Hold to talk"} aria-pressed={recording}
       aria-description={ms ? "Aktifkan untuk mula atau hentikan imlak. Leret ke atas untuk soalan seterusnya, ke bawah untuk soalan sebelumnya, ke kiri untuk set semula draf." :
         "Activate to start or stop dictation. Swipe up for next question, down for previous, left to reset the draft."}

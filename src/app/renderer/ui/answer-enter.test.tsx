@@ -113,6 +113,31 @@ it("leaves composition alone and consumes Escape before the full-screen handler"
   expect(send).not.toHaveBeenCalled();
 });
 
+it("blocks Answer sheet strokes until a failed saved-answer read succeeds on retry", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const handwriting = new HandwritingController();
+  handwriting.setEnabled(true);
+  const draw = () => handwriting.begin(answerSheetFragment(address.unitId), { x: .2, y: .3 });
+  let failRead!: () => void;
+  const pending = new Promise<void>(resolve => { failRead = resolve; });
+  vi.stubGlobal("harness", {
+    "answer:get": vi.fn().mockImplementationOnce(async () => {
+      await pending;
+      return { ok: false };
+    }).mockResolvedValue({ ok: true, value: { answer: { revision: 1, finalText: "saved" } } }),
+  });
+  root = createRoot(document.body.appendChild(host));
+  await act(async () => root.render(<AnswerPanel address={address} unit={unit} hasFormatter={false}
+    visionBlocksNormalize={false} policyLanguage={null} policyKey="" close={vi.fn()}
+    grading={grading} handwriting={handwriting} />));
+  expect(draw()).toBeNull();
+  await act(async () => failRead());
+  expect(draw()).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>(".answer-read-error button")!.click());
+  await act(async () => draw()!.finish());
+  expect(handwriting.draftStrokes(address.unitId)).toHaveLength(1);
+});
+
 it("shows saved wording without a draft, locks only the graded revision and restores edits on clear", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const handwriting = new HandwritingController();
@@ -285,7 +310,10 @@ it("keeps full screen on handled Escape and open overlays, then exits on plain E
   expect(toggle).toHaveBeenCalledTimes(2);
 });
 
-it.each(["hold", "toggle"] as const)("locks idle orb starts but preserves %s release when a grade arrives", async mode => {
+it.each([
+  ["hold", "connecting"], ["toggle", "connecting"],
+  ["hold", "streaming"], ["toggle", "streaming"],
+] as const)("locks idle orb starts but preserves %s release while %s when a grade arrives", async (mode, sessionState) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const voice = new SessionVoiceController(address, window.harness);
   const stop = vi.spyOn(voice, "stopStreaming").mockResolvedValue(undefined);
@@ -310,7 +338,7 @@ it.each(["hold", "toggle"] as const)("locks idle orb starts but preserves %s rel
     expect(start).toHaveBeenCalledWith(expect.any(Function), "hold");
   }
   vi.spyOn(voice, "getSnapshot").mockReturnValue({
-    sessionState: "streaming", pipelines: new Map(),
+    sessionState, pipelines: new Map(),
     active: { unitId: unit.unitId, utteranceId: "take", mode, fresh: false, final: "", interim: "", waveform: [] },
   });
   await render(false);
