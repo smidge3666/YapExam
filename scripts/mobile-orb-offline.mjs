@@ -96,7 +96,7 @@ await withTestElectron("yapexam-orb-", async (profile, launch) => {
       await touch("touchStart", point);
       await state("recording");
       assert.deepEqual(await evaluate("Array.from(document.querySelector('.orb-arrows').children, el => [el.tagName, el.dataset.dir])"), [["SPAN","up"],["SPAN","down"]]);
-      assert.equal(await evaluate("document.querySelectorAll('.choice-target').length"), 0);
+      assert.equal(await evaluate("document.querySelectorAll('.choice-buttons button').length"), 0);
       await eventually(() => speech.frameSizes.length > before, "new PCM");
       await atFinger(point);
       return point;

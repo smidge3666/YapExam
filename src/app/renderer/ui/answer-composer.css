@@ -60,34 +60,16 @@
 @media (prefers-reduced-motion: reduce) {
   .instant-mcq input, .instant-mcq input::before { transition: none; }
 }
-:is(.choice-composer, .choice-orb)[data-result=correct] { --choice-color: #167344; }
-:is(.choice-composer, .choice-orb)[data-result=incorrect] { --choice-color: #b33238; }
-.choice-composer[data-result] .choice-buttons button[aria-pressed=true],
-[data-mobile=true] .choice-orb[data-result] .choice-target[aria-pressed=true],
-[data-mobile=true] .choice-orb[data-result] .audio-orb-button {
+.choice-composer[data-result=correct] { --choice-color: #167344; }
+.choice-composer[data-result=incorrect] { --choice-color: #b33238; }
+.choice-composer[data-result] .choice-buttons button[aria-pressed=true] {
   background: var(--choice-color); border-color: var(--choice-color); outline-color: var(--choice-color);
   color: white; text-shadow: none;
 }
-[data-mobile=true] .choice-orb[data-result=incorrect] .choice-target[aria-pressed=true]::after { content: "×"; }
 .choice-composer .choice-feedback {
   display: block; padding: 5px 10px; border-radius: 12px; font-size: 12px; font-weight: 600;
   background: var(--choice-color); color: white; text-shadow: none;
 }
-[data-mobile=true] .answer-panel.choice-composer {
-  background: color-mix(in srgb,var(--panel) 42%,transparent);
-  text-shadow: 0 0 2px var(--panel), 0 0 4px var(--panel);
-}
-[data-mobile=true] .pdf-composer-island:has(.choice-composer) { box-shadow: none; }
-[data-mobile=true] .choice-row > span { font-weight: 600; }
-[data-mobile=true] .choice-row small { font-size: 12px; color: var(--text); display:inline-block; margin-left: 8px; }
-[data-mobile=true] .choice-row > button { min-height: 44px; color: inherit; text-shadow: inherit; background: transparent; border: 0; padding-inline: 10px; }
-[data-mobile=true] .choice-row > .composer-icon { width: 44px; height: 44px; padding-inline: 0; }
-[data-mobile=true] .choice-buttons { display: none; }
-@media (max-height: 460px), (max-width: 300px) {
-  [data-mobile=true] .choice-buttons { display: flex; order: 4; width: 100%; justify-content: center; }
-  [data-mobile=true] .choice-buttons button { min-height: 44px; min-width: 44px; }
-}
-
 /* One compact composer row; warnings, transcript and debug expand only when needed. */
 .answer-panel.answer-island-panel {
   gap: 4px;

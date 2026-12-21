@@ -1,6 +1,6 @@
 import type { Box, QuestionScope, ResolvedMarks, StitchedRubric, SchemeRegion } from "./analysis.js";
 import type { DriftFlag } from "./pairing.js";
-export const CHOICES = ["A", "B", "C", "D"] as const;
+export const CHOICES = ["A", "B", "C", "D", "E"] as const;
 export type Choice = typeof CHOICES[number];
 export const isChoice = (value: unknown): value is Choice => CHOICES.some(id => id === value);
 export type ChoiceEvidence = {

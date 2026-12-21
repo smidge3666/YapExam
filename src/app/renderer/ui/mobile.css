@@ -40,7 +40,7 @@
   font-size: 14px;
   border-radius: var(--mobile-pill-radius);
 }
-:root[data-mobile="true"] .question-pane .pdf-page-stack { padding-bottom: max(calc(max(24px, var(--composer-clearance, 24px)) + var(--mobile-keyboard-inset)), var(--choice-orb-clearance, 0px)); }
+:root[data-mobile="true"] .question-pane .pdf-page-stack { padding-bottom: max(calc(max(24px, var(--composer-clearance, 24px)) + var(--mobile-keyboard-inset)), var(--choice-clearance, 0px)); }
 :root[data-mobile="true"] .modal-backdrop { bottom: var(--mobile-keyboard-inset); }
 :root[data-mobile="true"] .modal { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
 :root[data-mobile="true"] .settings-window { max-height: calc(100dvh - var(--mobile-keyboard-inset) - 32px); }
@@ -895,3 +895,83 @@
 
 :root[data-mobile="true"] .subject-hero .breadcrumb-link { min-height: 44px; display: inline-flex; align-items: center; }
 :root[data-mobile="true"] .paper-links .breadcrumb-link { min-height: 32px; display: inline-flex; align-items: center; }
+
+/* Keep the answer editor mounted for saves and conflicts. Only the letters
+   and the mode switch float over a healthy MCQ. */
+:root[data-mobile=true] .pdf-swipe-toggle {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  box-shadow: 0 2px 8px #0003;
+}
+:root[data-mobile=true] .pdf-swipe-toggle[aria-pressed=true] {
+  background: var(--accent);
+  color: var(--app-bg);
+}
+:root[data-mobile=true] [data-choice-mode=swipe] .pdf-scroll { touch-action: pan-x; }
+:root[data-mobile=true] .pdf-composer-island:has(.choice-composer),
+:root[data-mobile=true] .choice-composer,
+:root[data-mobile=true] .choice-row { display: contents; }
+:root[data-mobile=true] .choice-composer > small,
+:root[data-mobile=true] .choice-row > :is(span, .answer-close, .choice-clear[data-prior=false]),
+:root[data-mobile=true] .choice-buttons { display: none; }
+:root[data-mobile=true] .choice-composer :is([role=alert], .choice-inline-action, .choice-clear) {
+  pointer-events: auto;
+  background: var(--panel);
+  padding: 8px;
+  border-radius: 12px;
+}
+:root[data-mobile=true] [data-choice-visible] {
+  --arc-lift: clamp(68px, 25dvh - 80px, 170px);
+  --choice-clearance: calc(var(--arc-lift) + 300px);
+}
+:root[data-mobile=true] [data-choice-visible] .choice-buttons {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  height: 272px;
+  position: absolute;
+  right: 8px;
+  bottom: var(--arc-lift);
+  pointer-events: none;
+}
+:root[data-mobile=true] .choice-buttons button {
+  position: relative;
+  pointer-events: auto;
+  touch-action: manipulation;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  font-size: 18px;
+  background: color-mix(in srgb, var(--panel) 50%, transparent);
+  border-color: color-mix(in srgb, var(--text) 38%, transparent);
+  text-shadow: 0 1px 3px var(--panel), 0 0 2px var(--panel);
+  box-shadow: 0 2px 6px #0002;
+}
+:root[data-mobile=true] .choice-composer .choice-buttons button[aria-pressed=true] {
+  background: color-mix(in srgb, var(--choice-color, var(--accent)) 80%, transparent);
+  border-color: var(--choice-color, var(--accent));
+  text-shadow: 0 1px 2px var(--choice-color, var(--accent));
+}
+/* A shallow left bow around the right thumb, symmetric for four or five letters. */
+:root[data-mobile=true] .choice-buttons button:not(:first-child, :last-child) { right: 12px; }
+:root[data-mobile=true] .choice-buttons button:nth-child(3):nth-last-child(3) { right: 17px; }
+@media (max-height: 460px) {
+  :root[data-mobile=true] [data-choice-visible] { --choice-clearance: 132px; }
+  :root[data-mobile=true] [data-choice-visible] .choice-buttons {
+    flex-direction: row;
+    height: auto;
+    right: 0;
+    bottom: 58px;
+  }
+  :root[data-mobile=true] .choice-buttons button:nth-child(n) { position: static; width: 44px; height: 44px; }
+}

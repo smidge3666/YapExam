@@ -17,20 +17,20 @@ const schemaId = process.argv.includes("--with-schema") ? "general" : null;
 const calls = [], errors = [];
 let paperType = "auto";
 let mixed = false, holdWrittenGrade = false, heldWrittenGrade;
-const firstOptions = () => paperType === "objective" ? "A" : mixed ? "AB" : "ABCD";
+const firstOptions = () => paperType === "objective" ? "A" : mixed ? "AB" : schemaId ? "ABCDE" : "ABCD";
 const vision = (await readFile("resources/agents/vision.md", "utf8")).split("\n<!-- yapexam:vision-contract-v4 -->\n")[1];
 const mcq = await readFile("resources/agents/vision-mcq.md", "utf8");
 
 const obs = (printedLabel,markdown,box,marks,kind="text") => ({printedLabel,markdown,box,kind,marks:marks===null?null:{text:`[${marks}]`,amounts:[marks]},requiresVisualGrading:false,figureRefs:[]});
 const pages = {
-  "question:1":[obs("1","1 Which colour has a shorter wavelength than green?",[.075,.13,.85,.08],1), obs("A","A red B blue C orange D yellow",[.12,.21,.75,.24],null)],
+  "question:1":[obs("1","1 Which colour has a shorter wavelength than green?",[.075,.13,.85,.08],1), obs("A","A red B blue C orange D yellow" + (schemaId ? " E amber" : ""),[.12,.21,.75,.24],null)],
   "question:2":[obs("2","2 Which direction is opposite to north?",[.075,.13,.85,.08],2), obs("A","A north B east C south",[.12,.72,.75,.23],null)],
   "scheme:1":[obs(null,"| 1 | B | 2 | C |",[.1,.1,.8,.1],null)]
 };
 // Match the physical page inventory to the selected scope so pairing can be ready.
 function fixturePdf(count, variant){
   const questions=[
-    ["Which colour has a shorter wavelength than green?", "Red", "Blue", "Orange", "Yellow"],
+    ["Which colour has a shorter wavelength than green?", "Red", "Blue", "Orange", "Yellow", ...(schemaId ? ["Amber"] : [])],
     ["Which direction is opposite to north?", "North", "East", "South"]
   ];
   const text=(x,y,size,words)=>`BT /F ${size} Tf ${x} ${y} Td (${words}) Tj ET`;
@@ -49,7 +49,7 @@ function fixturePdf(count, variant){
       ].join("\n") : count===1 ? text(50,700,20,"1   |   B   |   2   |   C") :
       [text(50,745,16,"PHYSICS     /     Multiple choice"),text(510,745,16,(i+1)+" / 2"),
         "0.4 G 50 729 m 550 729 l S",text(60,661,18,(i+1)+"    "+stem),
-        ...options.map((o,j)=>text(92,(i===1?205:608)-j*46,19,"ABCD"[j]+"       "+o)),
+        ...options.map((o,j)=>text(92,(i===1?205:608)-j*46,19,"ABCDE"[j]+"       "+o)),
         text(50,46,13,"Practice paper     /     Select one answer for each question.")].join("\n");
     objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents ${4+2*i} 0 R >>`,
       `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
@@ -193,7 +193,7 @@ try {
         await poll("document.querySelector('.choice-buttons button:enabled')","choices");
       };
       const navKey=async letter=>{for(const type of ["keyDown","keyUp"]) await dispatchKey(type,letter,"Key"+letter.toUpperCase(),letter.toUpperCase().charCodeAt(0));};
-      const optionsVisible = async (u, pinned = false) => {
+      const optionsVisible = async (u, mobile = false) => {
         const selector=JSON.stringify('.pdf-overlay-box[data-unit-id="'+u.unitId+'"]');
         await poll(`(()=>{
           const pane=document.querySelector('.question-pane'), boxes=pane.querySelectorAll(${selector});
@@ -202,11 +202,7 @@ try {
           const controls=[...pane.querySelectorAll('.pdf-composer-island, .pdf-bottom-bar')].filter(el=>el.getClientRects().length);
           if(!controls.length)return false;
           let limit=Math.min(v.bottom,...controls.map(el=>el.getBoundingClientRect().top));
-          if(${pinned}){
-            const arrows=pane.querySelector('.choice-orb[data-held=false] .choice-fan .orb-arrows');
-            if(!arrows?.getClientRects().length)return false;
-            limit=Math.min(limit,arrows.getBoundingClientRect().top);
-          }
+          if(${mobile}) limit=Math.min(limit,...Array.from(pane.querySelectorAll(".choice-buttons button"), b=>b.getBoundingClientRect().top));
           // Leave a visible gap even after rounding the 12px control inset.
           return r.top>=v.top-2 && r.bottom<=limit-8;
         })()`,"printed options above visible controls");
@@ -345,151 +341,57 @@ try {
       await evaluate("document.querySelector('.paper-panel-close')?.click()");
       await evaluate("(()=>{const z=document.querySelector('.question-pane .pdf-toolbar select'); z.value='1'; z.dispatchEvent(new Event('change',{bubbles:true}));})()");
       await select(shared);
-      await poll("document.querySelector('.choice-orb .audio-orb-button:enabled')","mobile selector");
-      // CSS clearance must track the resting dock even if the orb is hidden by
-      // a short viewport, and a resize alone must not reveal the selected MCQ.
-      const padding = () => evaluate("parseFloat(getComputedStyle(document.querySelector('.question-pane .pdf-page-stack')).paddingBottom)");
-      const dockPadding=await padding();
-      await send("Emulation.setDeviceMetricsOverride",{width:360,height:450,deviceScaleFactor:1,mobile:true});
-      await poll("getComputedStyle(document.querySelector('.choice-orb')).display==='none'","short viewport hides choice orb");
-      assert.ok(await padding()<dockPadding);
-      await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
-      await poll("getComputedStyle(document.querySelector('.choice-orb')).display!=='none'","choice orb restored");
-      await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop=40");
-      await new Promise(resolve=>setTimeout(resolve,350));
-      const manualTop=await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop");
-      await send("Emulation.setDeviceMetricsOverride",{width:360,height:700,deviceScaleFactor:1,mobile:true});
-      await new Promise(resolve=>setTimeout(resolve,350));
-      assert.ok(Math.abs(await evaluate("document.querySelector('.question-pane .pdf-scroll').scrollTop")-manualTop)<=2,"resize must not initiate a new reveal");
-      await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
-      await new Promise(resolve=>setTimeout(resolve,350));
-      console.log("PASS hidden orb fallback and resize without a new reveal");
-      const orbTop=()=>evaluate("document.querySelector('.choice-orb').getBoundingClientRect().top");
-      const rest=()=>poll(`(()=>{
-        const orb=document.querySelector('.choice-orb[data-held=false]');
-        return orb && ['none','0px','0px 0px'].includes(getComputedStyle(orb).translate) && !orb.getAnimations().length;
-      })()`,"choice orb at rest");
-      let origin;
-      const touch=async(type,dx=0,dy=0)=>{
-        if(type==="touchStart"){
-          await rest();
-          origin=await evaluate("(()=>{const r=document.querySelector('.choice-orb .audio-orb-button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
-        }
-        await send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"||type==="touchCancel"?[]:[{x:origin.x+dx,y:origin.y+dy}]});
+      const letters=()=>evaluate("[...document.querySelectorAll('.choice-buttons button:enabled')].filter(b=>b.getClientRects().length).map(b=>b.dataset.choice).join('')");
+      const swipe=async(dy,cancel=false)=>{
+        await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:135,y:310}]});
+        await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:135,y:310+dy}]});
+        await send("Input.dispatchTouchEvent",{type:cancel?"touchCancel":"touchEnd",touchPoints:[]});
       };
-      const move=(dx,dy)=>touch("touchMove",dx,dy);
-      const onFirst=()=>evaluate("document.querySelector('.choice-row')?.innerText.includes('1M')");
-      const firstReady=async()=>await onFirst() && await evaluate("!!document.querySelector('.choice-buttons button:enabled')");
-      // CDP touchEnd takes no points. Supply the final sample on the captured
-      // pointerup so no intermediate pointermove can select a letter or arm a swipe.
-      const quickRelease=async(dx,dy)=>{
-        await evaluate(`(()=>{
-          const button=document.querySelector('.choice-orb .audio-orb-button');
-          button.addEventListener('pointerdown',down=>{
-            button.addEventListener('pointerup',up=>Object.defineProperties(up,{
-              clientX:{value:down.clientX+${dx}},
-              clientY:{value:down.clientY+${dy}},
-              timeStamp:{value:down.timeStamp+30}
-            }),{once:true});
-          },{once:true});
-        })()`);
-        await touch("touchStart");
-        await touch("touchEnd");
-        await rest();
-        assert.equal(await evaluate("!!document.querySelector('.choice-fan')"),false,"release must not pin");
+      const tapLetter=async letter=>{
+        const point=await evaluate(`(()=>{const r=document.querySelector('.choice-buttons button[data-choice=${letter}]').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+        await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point]});
+        await send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
       };
-      await quickRelease(-50,-50);
-      await eventually(async()=> (await answer(shared))?.finalText==="A","diagonal release selects A");
-      assert.ok(await onFirst(),"diagonal release stays on the same question");
-      await quickRelease(0,-36);
-      await poll("document.querySelector('.choice-row')?.innerText.includes('2M') && document.querySelector('.choice-buttons button:enabled')","release-only flick advances");
-      await touch("touchStart"); await move(0,58); await touch("touchEnd");
-      await eventually(firstReady,"return after quick flick");
-      console.log("PASS final-frame diagonal selection and quick flick without pinning");
-      await touch("touchStart");
-      await poll("document.querySelectorAll('.choice-target').length===4","four choices");
-      assert.deepEqual(await evaluate("Array.from(document.querySelector('.choice-orb .orb-arrows').children, el => [el.tagName, el.dataset.dir])"), [["BUTTON","up"],["BUTTON","down"]]);
-      const preview = name => evaluate("document.querySelector('.choice-orb').style.getPropertyValue('" + name + "')");
-      await move(-24,24);
-      await poll("document.querySelector('.choice-orb[data-approaching=C]')","diagonal preview");
-      assert.ok(Number(await preview("--choice-approach")) > 0);
-      await move(-50,50);
-      await eventually(async()=> (await answer(shared))?.finalText==="C","mobile C on four-choice question");
-      await move(0,50); await move(50,50);
-      await eventually(async()=> (await answer(shared))?.finalText==="D","mobile D on four-choice question");
-      await move(-50,-50);
-      await eventually(async()=> (await answer(shared))?.finalText==="A","mobile A");
-      await move(0,-50); // Cross the previous arrow without returning to the centre.
-      await move(50,-50);
-      await eventually(async()=> (await answer(shared))?.finalText==="B","mobile B");
-      await poll("document.querySelector('.choice-orb[data-result=correct] .choice-target[data-choice=B][aria-pressed=true]')","held correct feedback");
-      assert.equal(await evaluate("getComputedStyle(document.querySelector('.choice-orb .choice-target[aria-pressed=true]')).backgroundColor"),"rgb(22, 115, 68)");
-      assert.equal(await evaluate("document.querySelectorAll('.pdf-overlay-saved-control').length"),0);
+      assert.equal(await letters(),firstOptions());
+      assert.equal(await evaluate("!!document.querySelector('.floating-audio-orb,.pdf-draw-toggle')"),false);
+      if (schemaId) {
+        await tapLetter("E");
+        await poll("document.querySelector('.choice-composer[data-result=incorrect] button[data-choice=E][aria-pressed=true]')","graded E");
+        assert.equal((await answer(shared)).finalText,"E");
+      }
+      await tapLetter("C");
+      await eventually(async()=> (await answer(shared))?.finalText==="C","mobile C");
+      await tapLetter("C");
+      await eventually(async()=> !(await answer(shared))?.finalText,"tap again clears");
+      await tapLetter("B");
+      await poll("document.querySelector('.choice-composer[data-result=correct] button[data-choice=B][aria-pressed=true]')","correct B");
       if(process.env.YAPEXAM_MCQ_PREVIEW){
-        await poll("document.querySelector('.choice-target[data-choice=B][aria-pressed=true]')","selected B");
+        await poll("document.querySelector('.choice-buttons button[data-choice=B][aria-pressed=true]')","selected B");
         await new Promise(resolve=>setTimeout(resolve,350));
         const screenshot=await send("Page.captureScreenshot",{format:"png"});
         await writeFile(process.env.YAPEXAM_MCQ_PREVIEW,Buffer.from(screenshot.data,"base64"));
       }
-      await move(0,0); await move(0,-58);
-      assert.equal(await preview("--orb-up"), "0");
-      await touch("touchEnd");
-      await rest();
-      assert.equal(await preview("--choice-approach"), "");
-      assert.equal(await evaluate("document.querySelector('.choice-orb').hasAttribute('data-approaching')"), false);
-      assert.ok(await onFirst(), "lifting after a letter must not navigate");
-      const restingOrbTop=await orbTop();
-      await touch("touchStart"); await move(0,-58);
-      await poll("document.querySelector('.choice-orb').getBoundingClientRect().top < "+restingOrbTop,"upward follow");
-      assert.ok(Math.abs(restingOrbTop-await orbTop()-29)<1,"damped pod movement");
-      assert.ok(await onFirst(),"wait for release");
-      assert.equal(await preview("--orb-up"), "1");
-      await touch("touchCancel");
-      await rest();
-      assert.equal(await preview("--orb-up"), "");
-      assert.ok(await onFirst(),"cancelled swipe");
-      await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
-      for(const event of ["yapexam:choice-back","yapexam:mobile-pause","blur","Escape"]){
-        await touch("touchStart"); await move(0,-58);
-        await poll("document.querySelector('.choice-orb').getBoundingClientRect().top < "+restingOrbTop,"held before "+event);
-        await evaluate(event==="Escape" ? "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))" :
-          `window.dispatchEvent(new Event('${event}',{cancelable:true}))`);
-        await rest();
-        assert.equal(await evaluate("getComputedStyle(document.querySelector('.choice-orb')).transitionDuration"),"0s");
-        await touch("touchEnd");
-        assert.ok(await onFirst(),event);
-      }
-      await send("Emulation.setEmulatedMedia",{features:[]});
-      await touch("touchStart"); await move(0,-58); await touch("touchEnd");
-      await rest();
-      await poll("document.querySelector('.choice-row')?.innerText.includes('2M') && document.querySelector('.choice-buttons button:enabled')","next");
-      await touch("touchStart"); await touch("touchEnd");
+      await swipe(80,true);
+      assert.equal(await letters(),firstOptions());
+      await swipe(80);
+      await eventually(async()=>await letters()==="ABC","swipe down for second question");
       await optionsVisible(other,true);
-      await click("↑",".choice-fan");
-      await eventually(firstReady,"pinned up goes to previous");
-      await click("↓",".choice-fan");
-      await optionsVisible(other,true);
-      assert.equal(await evaluate("[...document.querySelectorAll('.choice-target')].map(b=>b.dataset.choice).join('')"),"ABC");
-      assert.equal(await evaluate("document.querySelectorAll('.choice-orb svg circle').length"),3);
-      console.log("PASS damped swipe, cancellation, spring-back and final-page clearance above the pinned fan");
-      await touch("touchStart"); await move(-50,50);
-      await eventually(async()=> (await answer(other))?.finalText==="C","mobile C");
-      await move(0,50); await move(50,50);
-      await move(50,-50);
-      await eventually(async()=> (await answer(other))?.finalText==="B","mobile B after crossing absent D");
-      assert.equal((await answer(other)).revision,2);
-      await touch("touchEnd");
-      await poll("!document.querySelector('.choice-target')","collapse");
-      await touch("touchStart"); await move(0,58); await touch("touchEnd");
-      await poll("document.querySelector('.choice-row')?.innerText.includes('1M')","previous");
-      await touch("touchStart"); await touch("touchEnd");
-      await poll("document.querySelector('.choice-target[data-choice=B][aria-pressed=true]')","revisit B");
-      await click("A",".choice-fan");
-      await eventually(async()=> (await answer(shared))?.finalText==="A","tap A");
-      await click("B",".choice-fan");
-      await eventually(async()=> (await answer(shared))?.finalText==="B","tap B");
-      console.log("PASS direct A to B and C to B slides past an absent D across two questions, restored choice and pinned buttons without speech configuration");
-      await poll("document.querySelector('.choice-orb[data-result=correct] .choice-target[data-choice=B][aria-pressed=true]')","pinned correct feedback");
+      await tapLetter("B");
+      await eventually(async()=> (await answer(other))?.finalText==="B","second answer");
+      await swipe(-80);
+      await eventually(async()=>await letters()===firstOptions(),"swipe up for first question");
+      await poll("document.querySelector('.choice-buttons button[data-choice=B][aria-pressed=true]')","restored B");
+      await evaluate("document.querySelector('.pdf-swipe-toggle').click()");
+      await eventually(async()=>await letters()==="","hide letters until selection");
+      await swipe(-90);
+      await poll("document.querySelector('.question-pane .pdf-scroll').scrollTop>0","free scroll");
+      await select(shared);
+      await eventually(async()=>await letters()===firstOptions(),"manual selection");
+      await evaluate("document.querySelector('.pdf-swipe-toggle').click()");
+      await send("Emulation.setDeviceMetricsOverride",{width:360,height:450,deviceScaleFactor:1,mobile:true});
+      await poll("getComputedStyle(document.querySelector('.choice-buttons')).flexDirection==='row'","short viewport");
+      await send("Emulation.setDeviceMetricsOverride",{width:360,height:800,deviceScaleFactor:1,mobile:true});
+      console.log("PASS thumb arc, clear, PDF swipes, cancellation and free scroll");
       assert.deepEqual((await value("grading:state",run)).rows.map(r=>r.grade?.finalMarks),[1,0]);
       await value("grading:start",run);
       const rows=await eventually(async()=>{
@@ -538,19 +440,13 @@ try {
           await openPaper(name);
           await evaluate("document.querySelector('.paper-panel-close')?.click()");
           await select(current[0]);
-          const before=await evaluate("(()=>{const r=document.querySelector('.choice-orb .audio-orb-button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
-          await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[before]});
-          await poll("document.querySelector('.choice-target')","short choice list");
-          const targets=await evaluate("[...document.querySelectorAll('.choice-target')].map(b=>{const r=b.getBoundingClientRect();return [b.dataset.choice,r.x+r.width/2,r.y+r.height/2]})");
-          assert.equal(targets.map(t=>t[0]).join(""),firstOptions());
-          for(const [letter,x,y] of targets) assert.ok(y < before.y && (letter==="A"? x < before.x : x > before.x));
-          if (mixed) await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...before,y:before.y-58}]});
-          await touch("touchEnd");
+          assert.equal(await letters(),firstOptions());
+          if (mixed) await swipe(80);
         }
         if (mixed) {
           assert.deepEqual(current.map(u=>!!u.choice),[true,false]);
-          await poll("document.querySelector('.answer-editor textarea') && !document.querySelector('.choice-orb')","mixed boundary");
-          assert.equal(await evaluate("document.querySelector('.question-pane').hasAttribute('data-choice-orb')"),false);
+          await poll("document.querySelector('.answer-editor textarea') && document.querySelector('.pdf-draw-toggle')","mixed boundary");
+          assert.equal(await evaluate("document.querySelector('.question-pane').hasAttribute('data-choice-mode')"),false);
           assert.equal(await evaluate("document.querySelectorAll('.audio-orb-button').length"),0);
           if (schemaId) {
             const mixedRun={...address,runId:state.runId};
@@ -570,12 +466,7 @@ try {
             await poll("document.querySelector('.instant-mcq input:disabled')","instant toggle locked during grading");
             await evaluate("document.querySelector('.paper-panel-close')?.click()");
             await select(choice);
-            const chooseLetter = async letter => {
-              const point=await evaluate("(()=>{const r=document.querySelector('.choice-orb .audio-orb-button:enabled').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
-              await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point]});
-              await send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
-              await click(letter,".choice-fan");
-            };
+            const chooseLetter = tapLetter;
             await chooseLetter("A");
             await eventually(async()=> (await value("answer:get",choiceAddress)).answer?.finalText==="A","MCQ saved while written grade is held");
             const during=await value("grading:state",mixedRun);
@@ -587,9 +478,7 @@ try {
             assert.equal(settled.rows.find(row=>row.unitId===written.unitId).grade?.finalMarks,2);
             assert.equal(settled.rows.find(row=>row.unitId===choice.unitId).grade,null);
             await poll("document.querySelector('.instant-mcq input:enabled') || !document.querySelector('.grading-controls')", "instant grading is no longer blocked");
-            const alreadyOpen=await evaluate("!!document.querySelector('.choice-fan button[data-choice=B]')");
-            if(alreadyOpen) await click("B",".choice-fan");
-            else await chooseLetter("B");
+            await chooseLetter("B");
             const scored=await eventually(async()=> (await value("grading:state",mixedRun)).rows
               .find(row=>row.unitId===choice.unitId)?.grade,"instant comparison resumes");
             assert.equal(scored.choiceResult.selected,"B");
@@ -628,7 +517,7 @@ try {
         }
       }
       assert.equal(calls.length,schemaId ? 17 : 16); assert.deepEqual(errors,[]);
-      console.log("PASS one and two choices on original diagonals, forced paper types, duplicate save, review for ungrounded key and MCQ to written transition on release");
+      console.log("PASS one and two choices in the arc, forced paper types, duplicate save, review for ungrounded key and MCQ to written transition on release");
 
       await send("Page.removeScriptToEvaluateOnNewDocument",{identifier:mobileScript.identifier});
       await send("Emulation.setTouchEmulationEnabled",{enabled:false});

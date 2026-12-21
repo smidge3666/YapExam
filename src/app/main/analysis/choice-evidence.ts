@@ -49,15 +49,15 @@ export const printedLabel = (s: string) => clean(s).toLowerCase();
 
 const unreadableCell = (cell: string) => /^\[unreadable\]$/i.test(cell);
 const struckOutToken = (token: string) =>
-  /^~~(?:[A-D]|\[unreadable\])~~$/.test(token.replace(/\[unreadable\]/i, "[unreadable]"));
+  /^~~(?:[A-E]|\[unreadable\])~~$/.test(token.replace(/\[unreadable\]/i, "[unreadable]"));
 export const correctedPair = (line: string): readonly [string, string, Choice] | null => {
   const m = line.trim().replace(/^\||\|$/g, "").trim()
-    .match(/^(\d+)[.:)]?(?:\s*\|\s*|\s+)(~~[^\s]+~~)\s+([A-D])$/);
+    .match(/^(\d+)[.:)]?(?:\s*\|\s*|\s+)(~~[^\s]+~~)\s+([A-E])$/);
   return m && struckOutToken(m[2]!) && isChoice(m[3]) ? [m[0], m[1]!, m[3]] as const : null;
 };
 
 type KeyEntry = { label: string; id: Choice | null };
-const slashAlternatives = (cell: string) => /^[A-D](?:\s*\/\s*[A-D])+$/.test(cell);
+const slashAlternatives = (cell: string) => /^[A-E](?:\s*\/\s*[A-E])+$/.test(cell);
 const labelCell = (cell: string) => /^[a-zA-Z]*\d+[a-zA-Z]*(?:\([a-zA-Z0-9]+\))*$/.test(cell);
 const answerCell = (cell: string) => !cell || isChoice(cell) || slashAlternatives(cell) || unreadableCell(cell);
 
@@ -66,9 +66,9 @@ function splitKeyCells(line: string): string[] {
     : line.trim()
       .replace(/\s*\/\s*/g, "/")
       .replace(/\[unreadable\]/gi, "[UNREADABLE]")
-      .replace(/([A-D]|\[UNREADABLE\])\s*[,;]\s*(?=\d)/g, "$1 ")
-      .replace(/(\d)\s*[-–]\s*(?=(?:[A-D]\b|\[UNREADABLE\]))/g, "$1 ")
-      .split(/\s+|(?<=\d)[.:)](?=(?:[A-D]\b|\[UNREADABLE\]))/).map(clean);
+      .replace(/([A-E]|\[UNREADABLE\])\s*[,;]\s*(?=\d)/g, "$1 ")
+      .replace(/(\d)\s*[-–]\s*(?=(?:[A-E]\b|\[UNREADABLE\]))/g, "$1 ")
+      .split(/\s+|(?<=\d)[.:)](?=(?:[A-E]\b|\[UNREADABLE\]))/).map(clean);
 }
 
 /** Recognize positions in complete alternating pairs or aligned rows only.

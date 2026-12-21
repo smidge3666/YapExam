@@ -34,7 +34,7 @@ export function compactAnswerPlaceholder(unit: Pick<GradableUnit, "printedUnitId
   return maximum === null || maximum === undefined ? id : `${id} (${maximum}M)`;
 }
 
-export type PanelHandle = { reloadSaved(): void; insertDraftText: PluginContext["paper"]["insertDraftText"]; choose(choice: Choice | null): boolean; canChoose(): boolean; requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; whenAnswerLoaded(): Promise<void> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
+export type PanelHandle = { reloadSaved(): void; insertDraftText: PluginContext["paper"]["insertDraftText"]; requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; whenAnswerLoaded(): Promise<void> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -832,7 +832,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       const host = choiceHost.current;
       if (!event.isTrusted || !document.hasFocus() || !host || event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
           event.altKey || event.shiftKey || drawingShortcutBlocked(event, host) || choiceKeys.current.reserved(event.key) ||
-          !/^[1-4]$/.test(event.key) || !host.getClientRects().length ||
+          !/^[1-5]$/.test(event.key) || !host.getClientRects().length ||
           document.querySelector('[role="menu"], .paper-session-options, .mobile-pdf-menu, .scheme-repair, .model-picker-menu')) return;
       if (choiceKeys.current.choose(CHOICES[Number(event.key) - 1]!)) event.preventDefault();
     };
@@ -861,7 +861,6 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       current: draftRef.current?.text ?? savedText,
       selection: mode === "insert" ? editorRef.current : null,
     }, editText),
-    choose, canChoose,
     requestDiscard, requestNavigate, cancelReading,
     whenNavigationSettled: () => pendingNavRef.current?.settled,
     whenAnswerLoaded: () => loaded || answerReadFailed ? undefined : new Promise<void>(resolve => {
@@ -1078,10 +1077,10 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           const key = String(CHOICES.indexOf(id) + 1);
           const hint = !isMobile() && !reserved(key);
           return <button key={id} type="button" aria-keyshortcuts={hint ? key : undefined}
-            aria-pressed={letter === id} disabled={!canChoose()} onClick={() => chooseInline(id)}>
+            data-choice={id} aria-pressed={letter === id} disabled={!canChoose()} onClick={() => isMobile() && letter === id && !changed ? choose(null) : chooseInline(id)}>
             {id}{hint && <kbd>{key}</kbd>}</button>;
         })}</div>
-        <button type="button" className="secondary-button choice-clear" disabled={!canSaveChoice() || (priorWritten ? !!pendingChoice : !letter)} onClick={() => choose(null)}>
+        <button type="button" className="secondary-button choice-clear" data-prior={priorWritten} disabled={!canSaveChoice() || (priorWritten ? !!pendingChoice : !letter)} onClick={() => choose(null)}>
           {priorWritten ? (ms ? "Kosongkan jawapan lama" : "Clear previous answer") : (ms ? "Kosongkan" : "Clear")}
         </button>
         <button type="button" className="composer-icon answer-close" aria-label={t.close} onClick={close}>

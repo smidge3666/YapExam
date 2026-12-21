@@ -1,7 +1,5 @@
 import { playSound } from "./sound-effects.js";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { availableChoices, CHOICES, isChoice, type Choice, type ChoiceEvidence } from "@shared/gradable-unit.js";
-import { ChoiceGesture, choiceGesturePreview, choiceOrbOffset } from "./choice-gesture.js";
 import type { SessionVoiceController } from "../voice/session-voice.js";
 import { currentAppLanguage } from "../i18n.js";
 import { orbHaptic } from "./orb-haptics.js";
@@ -37,8 +35,7 @@ export function voiceOrbTension(dx: number, dy: number, canReset: boolean) {
 
 function clearPreview(dock: HTMLElement | null) {
   if (!dock) return;
-  for (const name of ["--orb-up", "--orb-down", "--orb-reset", "--choice-approach"]) dock.style.removeProperty(name);
-  delete dock.dataset.approaching;
+  for (const name of ["--orb-up", "--orb-down", "--orb-reset"]) dock.style.removeProperty(name);
 }
 
 /** Pointer ownership and thresholds are independent of React selection renders. */
@@ -135,135 +132,9 @@ export class OrbUndoWindow {
   }
 }
 
-function ArrowStrip({ navigate }: { navigate?: (direction: Direction) => void }) {
-  const ms = currentAppLanguage() === "ms";
-  return <div className="orb-arrows" aria-hidden={!navigate}>
-    {navigate ? <>
-      <button type="button" data-dir="up" aria-label={ms ? "Soalan sebelumnya" : "Previous question"} onClick={() => navigate("previous")}>↑</button>
-      <button type="button" data-dir="down" aria-label={ms ? "Soalan seterusnya" : "Next question"} onClick={() => navigate("next")}>↓</button>
-    </> : <><span data-dir="up">↑</span><span data-dir="down">↓</span></>}
-  </div>;
-}
 
-/** Stays mounted at the paper dock across consecutive questions, independent of speech. */
-export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, navigate }: {
-  feedback?: "correct" | "incorrect";
-  choice: ChoiceEvidence;
-  disabled: boolean;
-  value: string | null;
-  ready(): boolean;
-  choose(id: Choice): boolean;
-  navigate(direction: Direction): string | null;
-}) {
-  const ms = currentAppLanguage() === "ms";
-  const dock = useRef<HTMLDivElement>(null);
-  const choices = availableChoices(choice);
-  const contact = useRef<ChoiceGesture | null>(null);
-  const [held, setHeld] = useState(false);
-  const [pinned, setPinned] = useState(false);
-  const open = held || pinned;
-  const cancel = useCallback(() => {
-    const gesture = contact.current;
-    contact.current = null;
-    clearPreview(dock.current);
-    const button = dock.current?.querySelector("button.audio-orb-button");
-    if (gesture && button?.hasPointerCapture(gesture.id)) button.releasePointerCapture(gesture.id);
-    setHeld(false);
-    setPinned(false);
-  }, []);
-  useEffect(() => { if (disabled) cancel(); }, [disabled, cancel]);
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") cancel(); };
-    const other = (event: PointerEvent) => { if (contact.current && contact.current.id !== event.pointerId) cancel(); };
-    const back = (event: Event) => { if (contact.current || pinned) { event.preventDefault(); cancel(); } };
-    const hidden = () => { if (document.hidden) cancel(); };
-    document.addEventListener("pointerdown", other, true);
-    document.addEventListener("visibilitychange", hidden);
-    window.addEventListener("keydown", escape);
-    window.addEventListener("blur", cancel);
-    window.addEventListener("yapexam:mobile-pause", cancel);
-    window.addEventListener("yapexam:choice-back", back);
-    return () => {
-      document.removeEventListener("pointerdown", other, true);
-      document.removeEventListener("visibilitychange", hidden);
-      window.removeEventListener("keydown", escape);
-      window.removeEventListener("blur", cancel);
-      window.removeEventListener("yapexam:mobile-pause", cancel);
-      window.removeEventListener("yapexam:choice-back", back);
-    };
-  }, [cancel, pinned]);
-  const act = (action: Choice | Direction) => {
-    if (disabled || !ready() || document.querySelector('[aria-modal="true"], dialog[open], .app-shell[inert]')) return;
-    if (isChoice(action)) {
-      if (choices.includes(action) && choose(action)) {
-        playSound(`choice${action}`);
-        orbHaptic("tick");
-      }
-    } else if (navigate(action) !== null) orbHaptic("tick");
-  };
-  const move = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const gesture = contact.current;
-    const host = dock.current;
-    if (!host || !gesture || event.pointerId !== gesture.id) return;
-    const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
-    const { x, y } = choiceOrbOffset(dx, dy);
-    const action = gesture.move(event.pointerId, event.clientX, event.clientY, event.timeStamp);
-    const preview = choiceGesturePreview(dx, dy, gesture.hasChosen);
-    host.style.setProperty("--choice-x", x + "px");
-    host.style.setProperty("--choice-y", y + "px");
-    host.style.setProperty("--orb-up", String(preview.upProgress));
-    host.style.setProperty("--orb-down", String(preview.downProgress));
-    host.style.setProperty("--choice-approach", String(preview.approachProgress));
-    if (preview.approaching) host.dataset.approaching = preview.approaching;
-    else delete host.dataset.approaching;
-    if (action) act(action);
-  };
-  return <div ref={dock} className="floating-audio-orb choice-orb" data-result={feedback} data-held={held}>
-    {open && <div className="choice-fan">
-      <ArrowStrip navigate={act} />
-      {choices.map(id => <button type="button" className="choice-target" key={id} data-choice={id}
-        aria-pressed={value === id} onClick={() => act(id)}>{id}</button>)}
-    </div>}
-    <button type="button" className="audio-orb-button" disabled={disabled} aria-expanded={open}
-      aria-label={ms ? "Pilih jawapan" : "Choose answer"}
-      aria-description={ms ? "Tahan dan seret antara huruf untuk menukar jawapan. Leret ke atas untuk soalan seterusnya, ke bawah untuk soalan sebelumnya." :
-        "Tap for choices or hold and slide between letters. Swipe up for the next question or down for the previous question."}
-      onContextMenu={e => e.preventDefault()}
-      onClick={e => { if (e.detail === 0 && !held) setPinned(p => !p); }}
-      onPointerDown={e => {
-        if (!e.isPrimary || e.button !== 0 || contact.current || disabled || !ready()) return;
-        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { return; }
-        e.preventDefault();
-        e.stopPropagation();
-        contact.current = new ChoiceGesture(e.pointerId, e.clientX, e.clientY, e.timeStamp);
-        const pane = dock.current!.parentElement!.getBoundingClientRect();
-        const rect = e.currentTarget.getBoundingClientRect();
-        dock.current!.style.setProperty("--orb-x", rect.left + rect.width / 2 - pane.left + "px");
-        dock.current!.style.setProperty("--orb-y", rect.top + rect.height / 2 - pane.top + "px");
-        dock.current!.style.setProperty("--choice-x", "0px");
-        dock.current!.style.setProperty("--choice-y", "0px");
-        setHeld(true);
-      }}
-      onPointerMove={move}
-      onPointerUp={e => {
-        const gesture = contact.current;
-        if (gesture?.id !== e.pointerId) return;
-        move(e);
-        const direction = gesture.end(e.pointerId, e.clientX, e.clientY, e.timeStamp);
-        contact.current = null;
-        clearPreview(dock.current);
-        if (direction) act(direction);
-        setPinned(!gesture.moved && !pinned);
-        setHeld(false);
-      }}
-      onPointerCancel={cancel}
-      onLostPointerCapture={e => { if (contact.current?.id === e.pointerId) cancel(); }}>
-      <svg aria-hidden="true" viewBox="0 0 24 24">
-        {CHOICES.map((id, i) => choices.includes(id) && <circle key={id} cx={i % 2 ? 18 : 6} cy={i < 2 ? 6 : 18} r="3.5"
-          fill={id === value ? "currentColor" : "none"} />)}
-      </svg>
-    </button>
-  </div>;
+function ArrowStrip() {
+  return <div className="orb-arrows" aria-hidden="true"><span data-dir="up">↑</span><span data-dir="down">↓</span></div>;
 }
 
 export function FloatingAudioOrb({ controller, disabled, locked = false, start, navigate, canReset, reset }: {
