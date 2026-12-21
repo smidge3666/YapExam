@@ -266,9 +266,10 @@ export function ChoiceOrb({ choice, disabled, value, feedback, ready, choose, na
   </div>;
 }
 
-export function FloatingAudioOrb({ controller, disabled, start, navigate, canReset, reset }: {
+export function FloatingAudioOrb({ controller, disabled, locked = false, start, navigate, canReset, reset }: {
   controller: SessionVoiceController;
   disabled: boolean;
+  locked?: boolean;
   start(admit: () => boolean, mode: "hold" | "toggle"): Promise<boolean>;
   navigate(direction: Direction): string | null;
   canReset(): boolean;
@@ -363,13 +364,14 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
     if (disabled) finish();
   }, [disabled, finish]);
   const ms = currentAppLanguage() === "ms";
+  const active = gesture.held || !!voice.active;
   const recording = !!voice.active && voice.sessionState === "streaming";
   const state = recording ? "recording" : gesture.held || voice.active ? "connecting" :
     voice.sessionState === "warm" ? "warm" : "idle";
   const waveform = voice.active?.waveform.slice(-7) ?? [];
   return <div ref={dock} className="floating-audio-orb" data-held={gesture.held} data-armed={gesture.armed}>
     {gesture.held && !gesture.armed && <ArrowStrip />}
-    <button type="button" className="audio-orb-button" disabled={disabled}
+    <button type="button" className="audio-orb-button" disabled={disabled || (locked && !active)}
       aria-label={ms ? "Tahan untuk bercakap" : "Hold to talk"} aria-pressed={recording}
       aria-description={ms ? "Aktifkan untuk mula atau hentikan imlak. Leret ke atas untuk soalan seterusnya, ke bawah untuk soalan sebelumnya, ke kiri untuk set semula draf." :
         "Activate to start or stop dictation. Swipe up for next question, down for previous, left to reset the draft."}
@@ -379,13 +381,14 @@ export function FloatingAudioOrb({ controller, disabled, start, navigate, canRes
         if (!event.nativeEvent.isTrusted || event.detail !== 0 || gesture.held || undoBusy.current) return;
         const button = event.currentTarget;
         if (controller.isStreaming) finish();
-        else void start(() => live.current && !button.disabled && document.hasFocus(), "toggle");
+        else if (!locked) void start(() => live.current && !button.disabled && document.hasFocus(), "toggle");
       }}
       onContextMenu={event => event.preventDefault()}
       onPointerDown={event => {
         const anchor = dock.current;
         if (event.button !== 0 || !event.isPrimary || disabled || undoBusy.current || !anchor?.parentElement) return;
         if (controller.getSnapshot().active?.mode === "toggle") return finish();
+        if (locked) return;
         try { event.currentTarget.setPointerCapture(event.pointerId); }
         catch { return; }
         if (!recognizer.current?.down(event.pointerId, event.clientX, event.clientY)) {
