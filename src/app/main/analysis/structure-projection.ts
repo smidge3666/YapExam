@@ -408,15 +408,17 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
       value.manualScheme?.revision??null,value.structureReview??null])};
   }));
   const missing=manifest.pageKeys.filter(k=>!pageMap.has(k));
+  const reviewRegions = projectReviewRegions(manifest, active);
   const reasons: PairingResult["reasons"] = [];
-  if (projection.pairing === "suspicious") {
-    if (projection.reviewRegions.length || active.some(u => u.structureReview)) reasons.push("group_unresolved");
+  if (projection.pairing !== "unknown") {
+    if (reviewRegions.length || active.some(u => u.structureReview)) reasons.push("group_unresolved");
     if (active.some(u => !u.structureReview && !u.schemeRegions?.length && !u.manualScheme)) reasons.push("question_only");
     if (active.some(u => !u.structureReview && (u.schemeRegions?.length || u.manualScheme) &&
         (u.rubric?.completeness !== "complete" || (u.choice && !u.choice.key)))) reasons.push("scheme_incomplete");
   }
   const pairing:PairingResult={
-    status:projection.pairing,reasons,
+    status: projection.pairing === "unknown" || !active.length ? "unknown" : reasons.length ? "suspicious" : "paired",
+    reasons,
     coverage:pageMap.size===0?"none":missing.length?"partial":"complete",missingPageKeys:missing,
   };
   // Hierarchical choice caps are metadata only and must not enter the v3

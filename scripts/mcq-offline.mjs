@@ -698,7 +698,9 @@ try {
           assert.deepEqual(row.grade.choiceResult,{selected:letter,correct:"C"});
           assert.equal(row.grade.route.providerId,null);
           assert.equal(row.grade.finalMarks,letter==="C"?1:0);
-          await poll("document.querySelectorAll('.pdf-overlay-box[data-unit-id=\""+diagram.unitId+"\"][aria-pressed=true]')[1]?.dataset.mark","highlighted diagram verdict");
+          const expectedMark = letter === "C" ? "full" : "zero";
+          await poll(`document.querySelectorAll('.pdf-overlay-box[data-unit-id="${diagram.unitId}"][aria-pressed=true]')[1]?.dataset.mark === '${expectedMark}'`,
+            "highlighted diagram verdict " + expectedMark);
         }
         console.log("PASS paired Objective batch, clickable diagram grid and instant local verdicts");
       }
