@@ -523,9 +523,23 @@ describe("whole-paper ink", () => {
     expect(winners(false,true,["b"])).toEqual(["a"]);
     expect(winners(false,false)).toEqual(["a","b"]);
     expect(winners(true,true)).toEqual(["a"]);
-    expect(winners(true,true,["a","b"])).toEqual(["c"]);
+    expect(winners(true,true,["a"])).toEqual([]);
+    expect(winners(true,true,["a","b"])).toEqual([]);
+    expect(winners(true,undefined,["b"])).toEqual([]);
+    expect(winners(false,false,["a"])).toEqual(["b"]);
+    expect(winners(false,false,["a","b"])).toEqual([]);
     expect(drawTarget(setup(false,true), page, { x: .251, y: .12 })).toBe("a");
     expect(drawTarget(setup(false,false), page, { x: .4, y: .12 })).toBe("b");
     expect(drawTarget(setup(false,true,["a"]), page, { x: .4, y: .12 })).toBe("b");
+  });
+  it("keeps a saved figure out of a sibling's direct answer while allowing manual capture", () => {
+    const figure = box("", .1, { stimulusUnitIds: ["a", "b"], sourceId: "figure" });
+    const boxesByPage = new Map([[1, [figure, box("a", .4), box("b", .6)]]]);
+    const paperStrokes = [line(.4,.12), line(.4,.42)];
+    const detected = detectPaperInkUnits({ boxesByPage, paperStrokes, answeredUnitIds: new Set(["b"]),
+      units: units.map(u => u.unitId === "a" ? { ...u, answerSpaces: spaces } : u) });
+    expect([...detected.keys()]).toEqual(["a"]);
+    expect(detected.get("a")?.map(s => s.points)).toEqual([paperStrokes[1]!.points]);
+    expect(captureUnitStrokes("a", paperStrokes, boxesByPage)).toHaveLength(2);
   });
 });

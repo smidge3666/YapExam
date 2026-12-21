@@ -95,7 +95,8 @@ export function detectPaperInkUnits({ units, paperStrokes, boxesByPage, answered
   answeredUnitIds: ReadonlySet<string>;
   minStrokeLengthPt?: number;
 }): ReadonlyMap<string, readonly InkStroke[]> {
-  const eligible = new Map(units.filter(u => !u.choice && !structuredGradingNeedsReview(u) && !answeredUnitIds.has(u.unitId)).map(u => [u.unitId, u]));
+  // Resolve ownership before filtering saved answers so retained ink cannot move to a runner-up.
+  const eligible = new Map(units.filter(u => !u.choice && !structuredGradingNeedsReview(u)).map(u => [u.unitId, u]));
   const direct = new Map<string, InkStroke[]>();
   const shared = new Map<OverlayBox, InkStroke[]>();
   for (const stroke of paperStrokes) {
@@ -107,7 +108,7 @@ export function detectPaperInkUnits({ units, paperStrokes, boxesByPage, answered
       const group = shared.get(box) ?? [];
       group.push(stroke);
       shared.set(box, group);
-    } else if (eligible.has(box.unitId)) {
+    } else if (eligible.has(box.unitId) && !answeredUnitIds.has(box.unitId)) {
       const group = direct.get(box.unitId) ?? [];
       group.push(project(stroke, box, box.unitId));
       direct.set(box.unitId, group);
@@ -120,7 +121,10 @@ export function detectPaperInkUnits({ units, paperStrokes, boxesByPage, answered
     if (!meaningful(group)) continue;
     const { ids, local, preferred } = stimulusCandidates(boxesByPage, group[0]!.fragment.pageNumber, box.stimulusUnitIds!, order, eligible);
     const winners = preferred.length ? preferred : local.length ? local.slice(0, 1) : ids.filter(id => eligible.has(id)).slice(0, 1);
-    for (const id of winners) detected.set(id, [...detected.get(id) ?? [], ...group.map(stroke => project(stroke, box, id))]);
+    for (const id of winners) {
+      if (answeredUnitIds.has(id)) continue;
+      detected.set(id, [...detected.get(id) ?? [], ...group.map(stroke => project(stroke, box, id))]);
+    }
   }
   return detected;
 }

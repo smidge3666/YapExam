@@ -142,7 +142,7 @@ try {
         if (channel === "handwriting:save") {
           const {unitId,expectedRevision,submittedDraftRevision} = request;
           record({channel,unitId,expectedRevision,submittedDraftRevision,ok:result.ok});
-          while (mode() === "hold") await new Promise(resolve => setTimeout(resolve,25));
+          while (mode() === "hold" || mode() === "hold:" + unitId) await new Promise(resolve => setTimeout(resolve,25));
         }
         return result;
       });
@@ -393,7 +393,27 @@ try {
       await layout(true,4);
       assert.equal((await saves()).length,2,"no following save while the previous receipt is held");
       assert.equal(await starts(),1);
+      // Stop after Q4 commits so the next batch must detect the unchanged figure from scratch.
+      await writeFile(gate,"hold:"+addr(4).unitId);
+      await eventually(async () => (await saves()).length === 3,"figure saved");
+      assert.equal((await answer(4)).revision,1);
+      await button(".grading-controls .answer-actions","Stop");
       await writeFile(gate,"open");
+      const checkSibling = async status => {
+        await poll(`document.querySelector('.grading-question-grid button:nth-child(4)')?.dataset.grade==='${status}'`,"Q4 "+status);
+        assert.equal(await evaluate("document.querySelector('.grading-question-grid button:nth-child(3)').dataset.grade"),"unanswered");
+        assert.equal(await answer(3),null);
+      };
+      await drawn([5,6]);
+      await checkSibling("answered");
+      assert.equal(await starts(),1);
+      await send("Page.reload");
+      await poll("document.querySelector('.sidebar-footer')","reloaded shell");
+      await openPaper(name);
+      await panel();
+      await drawn([5,6]);
+      await checkSibling("answered");
+      await button(".grading-controls .answer-actions","Continue grading");
       await eventually(async () => {
         if (errors.length) throw errors[0];
         return (await rows()).filter(r=>r.state==="committed").length===6;
@@ -412,7 +432,10 @@ try {
         assert.equal(saved.handwritingImage.pngBase64,grades.get(id));
         assert.equal((await rows()).find(r=>r.unitId===addr(id).unitId).grade.finalMarks,1);
       }
-      assert.equal(await answer(3),null);
+      await checkSibling("full");
+      await drawn([]);
+      await poll("document.querySelector('.grading-controls .answer-actions .primary-button:disabled')?.textContent==='Continue grading'","no remaining work");
+      console.log("PASS Q3 stayed unanswered after Q4 save refresh, reopen and Continue grading without new ink");
       assert.equal(await answer(8),null);
       assert.equal((await answer(7)).finalText,"A");
       console.log("PASS five sequential revision-zero saves before grading, five bounded isolated PNGs, clean references, exact saved images, six committed grades");
