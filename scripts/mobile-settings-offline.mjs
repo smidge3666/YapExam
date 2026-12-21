@@ -165,6 +165,12 @@ await withMobileRenderer(async ({ send, evaluate }) => {
   assert.equal(await evaluate(`[...document.querySelectorAll('.routing-grid:not(.header)')].every(row =>
     row.scrollWidth <= row.clientWidth && row.children[0].offsetTop < row.children[1].offsetTop)
     && document.querySelector('.routing-grid:not(.header)') !== null`), true);
+  await wait(`document.querySelector('.individual-models button[aria-label="Anki model"]:enabled')`);
+  for (const [width, height] of [[960, 600], [1024, 768], [360, 640]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+    assert.equal(await evaluate(`['summary', 'button[aria-label="Anki model"]', 'button[aria-label="Anki thinking level"]']
+      .every(selector => document.querySelector('.individual-models ' + selector)?.offsetHeight >= 44)`), true, width + "px Anki controls");
+  }
   await click("[data-settings-tab=schemas]");
   await wait("document.querySelector('.schema-list-item:not(:disabled)')");
   await click(".schema-workspace .panel-head button");

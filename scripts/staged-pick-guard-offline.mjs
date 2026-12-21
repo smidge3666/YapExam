@@ -38,7 +38,7 @@ await withTestElectron("yapexam-pick-guard-", async (profile, launch) => {
         await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile});
         if (mobile && width===320) await ev(`(()=>{document.documentElement.dataset.mobile="true";const s=document.createElement("style");
           s.id="qa-viewport";s.textContent=${JSON.stringify(css)};document.head.append(s);return true;})()`);
-        const actions=await ev(`[...document.querySelectorAll('${modal} .modal-actions button')].map(b=>{
+        const actions=await ev(`[...document.querySelectorAll('${modal} .modal-actions button, ${modal} .section-head .link-button')].map(b=>{
           b.scrollIntoView({block:"nearest"});
           const r=b.getBoundingClientRect();return {visible:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&
             b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),w:r.width,h:r.height};
@@ -54,9 +54,18 @@ await withTestElectron("yapexam-pick-guard-", async (profile, launch) => {
     await poll("!!document.querySelector('.home-new-session-tile')","Home import tile");
     await ev("document.querySelector('.home-new-session-tile').click()");
     await poll(`!!document.querySelector('${importDialog} .pdf-slot')`,"paired import dialog");
-    await checkActions(importDialog,2);
+    await checkActions(importDialog,3);
     const pick = () => ev(`document.querySelector('${importDialog} .pdf-slot').click()`);
     await pick(); await eventually(async()=> (await dump()).length===1,"initial pick");
+    await poll(`document.querySelector('${importDialog} input').value==="40-text"`, "default session name");
+    await ev(`(() => {
+      const form = document.querySelector('${importDialog} form');
+      form.querySelector('input').select();
+      const type = form.querySelector('label select');
+      type.value = "objective";
+      type.dispatchEvent(new Event("change", {bubbles:true}));
+    })()`);
+    await send("Input.insertText",{text:"Custom session"});
     const addSubject = () => ev(`document.querySelector('${importDialog} .link-button').click()`);
     const subjectDialog = "dialog.small-modal[open]";
     await addSubject();
@@ -68,9 +77,11 @@ await withTestElectron("yapexam-pick-guard-", async (profile, launch) => {
     await send("Input.insertText",{text:"New import subject"});
     await ev(`document.querySelector('${subjectDialog} .primary-button').click()`);
     await poll(`!document.querySelector('${subjectDialog}') && document.querySelector('${importDialog} select').selectedOptions[0]?.textContent==="New import subject"`, "new subject selected in import");
-    assert.ok(await ev(`document.querySelector('${importDialog} input').value==="40-text" && document.querySelector('${importDialog} .pdf-slot.chosen').textContent.includes("40-text.pdf")`));
+    assert.ok(await ev(`document.querySelector('${importDialog} input').value==="Custom session" &&
+      document.querySelector('${importDialog} label select').value==="objective" &&
+      document.querySelector('${importDialog} .pdf-slot.chosen').textContent.includes("40-text.pdf")`));
     assert.equal((await dump()).length,1);
-    console.log("PASS subject creation retains the import name and pending PDF, Cancel keeps the original subject");
+    console.log("PASS subject creation retains the custom name, paper type and pending PDF, Cancel keeps the original subject");
     await pick(); await eventually(async()=> (await dump()).length===3,"superseded pick released");
     await ev(`document.querySelector('${importDialog} .modal-actions .secondary-button').click()`);
     await eventually(async()=> (await dump()).length===4,"cancel releases selected pick");

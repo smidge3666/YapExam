@@ -60,6 +60,9 @@ it("filters vision choices and saves global and subject models independently", a
     await select("Tools · Ask thinking level", "high");
     expect(routing[key]?.thinking).toEqual({ kind: "preset", level: "high" });
     await select("Plugin role subject", "s");
+    await pick("Science · Anki", "p:limited");
+    const ankiKey = "plugin:core-anki:cards";
+    expect(subject.settings.pluginRoleOverrides?.[ankiKey]?.model?.modelId).toBe("limited");
     await pick("Science · Tools · Ask", "p:limited");
     expect(subject.settings.pluginRoleOverrides?.[key]).toMatchObject({ model: { modelId: "limited" }, thinking: null });
     const warning = () => container.querySelector('[role="alert"]')?.textContent;
@@ -73,7 +76,10 @@ it("filters vision choices and saves global and subject models independently", a
     expect(subject.settings.pluginRoleOverrides?.[key]).toMatchObject({ thinking: { level: "off" } });
     expect(warning()).toBeUndefined();
     await pick("Science · Tools · Ask", "");
+    expect(subject.settings.pluginRoleOverrides?.[ankiKey]?.model?.modelId).toBe("limited");
+    await pick("Science · Anki", "");
     expect(subject.settings.pluginRoleOverrides).toEqual({});
+    expect(routing[ankiKey]?.model?.modelId).toBe("vision");
     expect(routing[key]?.thinking).toMatchObject({ level: "high" });
   } finally {
     await act(async () => root.unmount());
