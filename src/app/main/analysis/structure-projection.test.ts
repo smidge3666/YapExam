@@ -105,6 +105,8 @@ describe("Objective answer tables", () => {
   it("returns unknown after removing every question from a suspicious projection", async () => {
     const {settled, pages, harness, projection} = schemeCover();
     expect(projection.pairing).toBe("suspicious");
+    projection.reviewRegions.push({fragmentId:"unassigned", slot:"scheme", pageKey:pageKeyFor("scheme",1),
+      box:[.1,.1,.5,.1], reason:"identity_conflict", candidateUnitIds:[]});
     const removedUnitIds = projection.units.map(u => u.unitId);
     const result = await projectCommittedUnits({...settled, removedUnitIds}, pages, harness, ctx);
     expect(result.units).toEqual([]);

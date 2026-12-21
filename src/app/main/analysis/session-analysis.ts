@@ -468,6 +468,9 @@ export class SessionAnalysisService {
         }, this.#context);
         this.#repairPreviews.delete(target.key);
         this.#questionPreviews.delete(target.key);
+        if (target.manifest.extractionVersion === 4) {
+          await this.deriveUnitsAndPairing(request.subjectId, request.sessionId, { expectedRunId: request.runId });
+        }
       } finally { target.extras.admissions -= 1; target.extras.admissionRevision += 1; }
     });
   }

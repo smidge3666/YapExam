@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { pageKeyFor } from "./run-manifest.js";
+import { AnalysisManifestDoc } from "./analysis-docs.js";
 import { log } from "../logger.js";
 import { StructureCallFault, type PaperStructureCaller } from "./paper-structure-caller.js";
 import { PaperStructureDoc, paperStructureKey } from "./paper-structure-task.js";
@@ -70,6 +72,45 @@ describe("v4 whole-paper lifecycle", () => {
     } finally { warn.mockRestore(); await f.close(); }
   }, SUBJECT_TEST_TIMEOUT);
 
+
+  it("persists and mirrors pairing when a scheme repair covers and restores an unmatched region", async () => {
+    const structure = structureFixture({ proposal: input => {
+      const output = v5Proposal(input);
+      output.units[0]!.scheme = [];
+      return output;
+    } });
+    const f = await setup({ v4: true, ...structure, respond: v4Observation });
+    try {
+      await f.openForWork();
+      await f.startRun(v4Selection);
+      const harness = await f.service.harnessForTest(SUBJECT, SESSION);
+      const manifest = () => harness.snapshot(AnalysisManifestDoc, ctx);
+      await harness.commit(async tx => {
+        const doc = await tx.doc(AnalysisManifestDoc);
+        doc.structure!.projection!.reviewRegions.push({ fragmentId: "unassigned", slot: "scheme",
+          pageKey: pageKeyFor("scheme", 1), box: [.1,.1,.8,.1], reason: "identity_conflict", candidateUnitIds: [] });
+      }, ctx);
+      await f.service.deriveUnitsAndPairing(SUBJECT, SESSION);
+      const suspicious = { pairing: "suspicious", pairingReasons: ["group_unresolved", "question_only"] };
+      expect(await manifest()).toMatchObject(suspicious);
+      const unit = (await f.service.readUnits(SUBJECT, SESSION)).find(u => u.printedUnitId === "1")!;
+      const address = { ...v4Ids, unitId: unit.unitId };
+      f.service.beginAgentLogVisit(SUBJECT, SESSION, 41)();
+      const png = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=", "base64")).buffer;
+      const preview = await f.service.readSchemeRepair({ ...address,
+        pieces: [{ pageNumber: 1, box: [0,0,1,1], bytes: png, pixelWidth: 1, pixelHeight: 1 }],
+      }, 41, async () => JSON.stringify({ unitId: unit.unitId, schemeText: "Blue [1]", schemeMaxMarks: 1, requiresVisualGrading: false }));
+      const mirror = vi.fn(async () => {});
+      f.service.setPairingMirror(mirror);
+      await f.service.changeSchemeRepair({ ...address, previewId: preview.previewId, content: preview.content }, 41, false);
+      expect(await manifest()).toMatchObject({ pairing: "paired", pairingReasons: [] });
+      expect(mirror).toHaveBeenLastCalledWith(expect.objectContaining({ status: "paired", note: null }));
+
+      await f.service.changeSchemeRepair(address, 41, true);
+      expect(await manifest()).toMatchObject(suspicious);
+      expect(mirror).toHaveBeenLastCalledWith(expect.objectContaining({ status: "suspicious", note: "group_unresolved, question_only" }));
+    } finally { await f.close(); }
+  }, SUBJECT_TEST_TIMEOUT);
 
   it("publishes grounded answerable units while marking missing scheme or marks for review", async () => {
     const structure = structureFixture({ proposal: input => {

@@ -410,7 +410,7 @@ export async function projectCommittedUnits(manifest:ManifestDoc,pages:readonly 
   const missing=manifest.pageKeys.filter(k=>!pageMap.has(k));
   const reviewRegions = projectReviewRegions(manifest, active);
   const reasons: PairingResult["reasons"] = [];
-  if (projection.pairing !== "unknown") {
+  if (projection.pairing !== "unknown" && active.length) {
     if (reviewRegions.length || active.some(u => u.structureReview)) reasons.push("group_unresolved");
     if (active.some(u => !u.structureReview && !u.schemeRegions?.length && !u.manualScheme)) reasons.push("question_only");
     if (active.some(u => !u.structureReview && (u.schemeRegions?.length || u.manualScheme) &&
