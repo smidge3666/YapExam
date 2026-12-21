@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useImperativeHandle,
 import { createPortal, flushSync } from "react-dom";
 import { E } from "@shared/errors.js";
 import type { AppNotification } from "@shared/types.js";
-import { drawingShortcutBlocked, voiceUsesDrawingKey } from "./drawing-shortcuts.js";
+import { drawingShortcutBlocked, paperOverlayOpen, voiceUsesDrawingKey } from "./drawing-shortcuts.js";
 import { availableChoices, choiceAnswerRevision, CHOICES, correctnessOnly, type Choice, type GradableUnit } from "@shared/gradable-unit.js";
 import type { AnswerAddress, AnswerRun, DraftAddress, ReviewedAnswer, SendAnswer, VoicePipelineEvent } from "@shared/voice.js";
 import type { GradeRow, GradingState } from "@shared/analysis.js";
@@ -18,6 +18,7 @@ import { labelHoldShortcut } from "../voice/shortcut.js";
 import type { SessionVoiceController } from "../voice/session-voice.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { CloseIcon } from "./icons.js";
+import { GradedAnswer } from "./GradedAnswer.js";
 import { MarkingSchemeDebug } from "./MarkingSchemeDebug.js";
 import { allocationLine, reviewCode, savedScore, structuredGradingNeedsReview } from "./mark-display.js";
 import type { HandwritingController } from "./handwriting.js";
@@ -33,7 +34,7 @@ export function compactAnswerPlaceholder(unit: Pick<GradableUnit, "printedUnitId
   return maximum === null || maximum === undefined ? id : `${id} (${maximum}M)`;
 }
 
-export type PanelHandle = { insertDraftText: PluginContext["paper"]["insertDraftText"]; choose(choice: Choice | null): boolean; canChoose(): boolean; requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
+export type PanelHandle = { reloadSaved(): void; insertDraftText: PluginContext["paper"]["insertDraftText"]; choose(choice: Choice | null): boolean; canChoose(): boolean; requestDiscard(after: () => void): void; requestNavigate(after: () => void, options?: { drawSwitch?: boolean }): void; whenNavigationSettled(): Promise<boolean> | undefined; whenAnswerLoaded(): Promise<void> | undefined; cancelReading(): void; savingInk(): boolean; draftWorkPending(): boolean; hasDraftText(): boolean; canStartOrb(): boolean; canResetOrb(): boolean; resetOrb(): Promise<OrbUndo | null> };
 type Action = "re-record" | "retry";
 type Retry = { operation: "answer:normalize" | "answer:send"; id: string; run(): void };
 export type AnswerActions = {
@@ -259,7 +260,8 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
   return code && Object.hasOwn(t.faults, code) ? t.faults[code as keyof typeof t.faults] : t.unavailable;
 }
 
-function GradingNavigator({ units, rows, selectedUnitId, onSelectUnit }: {
+function GradingNavigator({ detectedInkUnitIds, units, rows, selectedUnitId, onSelectUnit }: {
+  detectedInkUnitIds?: ReadonlySet<string>;
   units: readonly GradableUnit[];
   rows: readonly GradeRow[];
   selectedUnitId: string | null;
@@ -269,14 +271,16 @@ function GradingNavigator({ units, rows, selectedUnitId, onSelectUnit }: {
   const ms = language === "ms";
   const labels = APP_STRINGS[language]["overlay.mark"];
   const byUnit = new Map(rows.map(row => [row.unitId, row]));
-  const counts = { full: 0, partial: 0, zero: 0, answered: 0 };
+  const counts = { full: 0, partial: 0, zero: 0, answered: 0, drawn: 0 };
   const questions = units.filter(unit => !unit.structureReview).map(unit => {
     const row = byUnit.get(unit.unitId);
     const mark = row && savedMark(row, labels);
     const status = structuredGradingNeedsReview(unit) || mark?.kind === "unknownMax" ? "review"
-      : mark?.kind ?? (row ? "answered" : "unanswered");
-    if (row) counts[status === "review" || status === "unanswered" ? "answered" : status]++;
+      : mark?.kind ?? (row ? "answered" : !unit.choice && detectedInkUnitIds?.has(unit.unitId) ? "drawn" : "unanswered");
+    if (status === "drawn") counts.drawn++;
+    else if (row) counts[status === "review" || status === "unanswered" ? "answered" : status]++;
     const description = mark?.label ?? (status === "review" ? labels.review
+      : status === "drawn" ? GRADING_STRINGS[language].drawnTooltip
       : row ? (ms ? "Dijawab" : "Answered") : (ms ? "Belum dijawab" : "Unanswered"));
     const id = unit.printedUnitId ?? unit.unitId;
     return <button key={unit.unitId} type="button" data-grade={status} title={description}
@@ -286,7 +290,7 @@ function GradingNavigator({ units, rows, selectedUnitId, onSelectUnit }: {
   if (!questions.length) return null;
   const graded = counts.full + counts.partial + counts.zero;
   return <>
-    <span className="field-note">{graded + counts.answered}/{questions.length} {ms ? "dijawab" : "answered"} · {graded} {ms ? "dinilai" : "graded"}</span>
+    <span className="field-note">{graded + counts.answered}/{questions.length} {ms ? "dijawab" : "answered"} · {counts.drawn > 0 && GRADING_STRINGS[language].drawnCount(counts.drawn) + " · "}{graded} {ms ? "dinilai" : "graded"}</span>
     <div className="grading-progress-bar" aria-hidden="true">
       {Object.entries(counts).map(([status, count]) => <span key={status} data-grade={status} style={{ width: count / questions.length * 100 + "%" }} />)}
     </div>
@@ -294,7 +298,21 @@ function GradingNavigator({ units, rows, selectedUnitId, onSelectUnit }: {
   </>;
 }
 
-export function GradingControls({ onSelectUnit, grading, busy = false, units = [], selectedUnitId = null, runId = null, analysisPending }: { onSelectUnit?: (unitId: string) => void; analysisPending?: "notStarted" | "active"; grading: GradingView; busy?: boolean; units?: readonly GradableUnit[]; selectedUnitId?: string | null; runId?: string | null }) {
+export function GradingControls({ onSelectUnit, grading, busy = false, units = [], selectedUnitId = null, runId = null,
+  analysisPending, detectedInkUnitIds, preparingInk, onGradeAll, onCancelPrepare, prepareError }: {
+  onSelectUnit?: (unitId: string) => void;
+  analysisPending?: "notStarted" | "active";
+  grading: GradingView;
+  busy?: boolean;
+  units?: readonly GradableUnit[];
+  selectedUnitId?: string | null;
+  runId?: string | null;
+  detectedInkUnitIds?: ReadonlySet<string>;
+  preparingInk?: { current: number; total: number } | null;
+  onGradeAll?: () => void;
+  onCancelPrepare?: () => void;
+  prepareError?: string | null;
+}) {
   const t = GRADING_STRINGS[currentAppLanguage()];
   const [confirmation, setConfirmation] = useState<{ row: GradeRow; runId: string | null } | null>(null);
   const blocked = (id: string) => units.some(unit => unit.unitId === id && structuredGradingNeedsReview(unit));
@@ -308,7 +326,9 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
   const displayId = (id: string) => units.find(unit => unit.unitId === id)?.printedUnitId ?? id;
   const marked = rows.filter(row => row.state === "committed" && row.grade !== null).length;
   const retryable = rows.filter(row => row.state === "failed" || row.state === "uncertain");
-  const remaining = rows.some(row => !blocked(row.unitId) && row.code !== E.GRADE_UNCONFIRMED && (row.state !== "committed" || row.grade === null));
+  const drawn = units.some(u => detectedInkUnitIds?.has(u.unitId) && !u.choice && !structuredGradingNeedsReview(u) &&
+    !rows.some(row => row.unitId === u.unitId));
+  const remaining = drawn || rows.some(row => !blocked(row.unitId) && row.code !== E.GRADE_UNCONFIRMED && (row.state !== "committed" || row.grade === null));
   const mcqs = new Set(units.filter(u => u.choice).map(u => u.unitId));
   const answers = rows.filter(r => mcqs.has(r.unitId));
   const scores = answers.flatMap(r => r.state === "committed" && r.grade?.choiceResult ? [r.grade] : []);
@@ -324,11 +344,12 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
   return <div className="grading-controls" aria-label={t.panel}>
     <div className="answer-actions">
       <strong>{t.panel}</strong>
-      {grading.state && <span data-testid="grading-progress" role="status">{t.progress(marked, rows.length)}</span>}
-      {grading.clearing ? <button type="button" className="secondary-button" disabled>{t.clearing}</button>
+      {preparingInk ? <span className="preparing-ink" role="status">{t.preparingInk(preparingInk.current, preparingInk.total)}</span> : grading.state && <span data-testid="grading-progress" role="status">{t.progress(marked, rows.length)}</span>}
+      {preparingInk ? <button type="button" className="secondary-button" onClick={onCancelPrepare}>{t.stop}</button>
+        : grading.clearing ? <button type="button" className="secondary-button" disabled>{t.clearing}</button>
         : grading.running ? <button type="button" className="secondary-button" onClick={() => void grading.stop()} disabled={grading.stopping}>{t.stop}</button>
         : <button type="button" className="primary-button" disabled={busy || !grading.state || !remaining}
-          onClick={() => void grading.run()}>{continued ? t.resume : t.start}</button>}
+          onClick={onGradeAll ?? (() => void grading.run())}>{continued ? t.resume : drawn ? HANDWRITING_STRINGS[currentAppLanguage()].grade : t.start}</button>}
     </div>
     {scores.length > 0 && <strong className="mcq-score" role="status">
       MCQ · {correct}/{mcqs.size} {ms ? "betul" : "correct"}
@@ -344,7 +365,7 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
       {practiceScores.length > 0 && <> · {ms ? "Pemarkahan latihan" : "Practice score"} {practiceScores.reduce((sum, g) => sum + g.finalMarks!, 0)}/{practiceScores.length}</>}
       {numeric.length > 0 && <> · {numeric.reduce((sum, g) => sum + g.award, 0)}/{numeric.reduce((sum, g) => sum + g.maximum, 0)} {ms ? "markah dinilai" : "graded marks"}</>}
     </p>}
-    {grading.state && <GradingNavigator units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />}
+    {grading.state && <GradingNavigator detectedInkUnitIds={detectedInkUnitIds} units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />}
     {selected && <div className="grading-clear" data-testid="grade-clear-selected">
       <span><strong>{t.unit(displayId(selected.unitId))}</strong> · {savedScore(selected.grade!, currentAppLanguage())}</span>
       <button type="button" className="secondary-button" disabled={busy || grading.running} onClick={() => setConfirmation({ row: selected, runId })}>{t.clear}</button>
@@ -366,11 +387,12 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
     </div></div>, document.body)}
     {grading.stopping && grading.running && <p className="field-note" role="status">{t.stopping}</p>}
     {!grading.state && !grading.error && <p className="field-note" role="status">{t.loading}</p>}
+    {prepareError && <p className="field-note" role="alert">{prepareError}</p>}
     {grading.error && <p className="field-note" role="alert">{gradeFault(grading.error, t)}</p>}
     {!grading.state && grading.error && !grading.running && <button type="button" className="secondary-button"
       onClick={grading.refresh}>{t.refresh}</button>}
-    {grading.state && rows.length === 0 && <p className="field-note">{t.noAnswers}</p>}
-    {rows.length > 0 && marked === rows.length && <p className="field-note">{t.complete}</p>}
+    {grading.state && rows.length === 0 && !drawn && !preparingInk && <p className="field-note">{t.noAnswers}</p>}
+    {!drawn && !preparingInk && rows.length > 0 && marked === rows.length && <p className="field-note">{t.complete}</p>}
     {rows.filter(row => row.state === "failed" || row.state === "uncertain" || row.state === "ungraded" && row.code).map(row => {
       const marks = units.find(unit => unit.unitId === row.unitId)?.marks;
       const needsReview = reviewCode(undefined, row);
@@ -415,6 +437,11 @@ type InkAttempt = { inkRevision: number | null; expectedRevision: number; grade:
 export type SavedAnswerView = { revision: number; text: string; inputBasis?: "handwriting" | "choice"; choiceRevision?: string; imageBase64?: string };
 
 /** A pending change or a stale revision must never borrow the previous mark. */
+export function savedTextGrade(rows: GradeRow[] | undefined, unit: GradableUnit, saved: SavedAnswerView | null) {
+  if (unit.choice || unit.structureReview || !saved?.text.trim() || saved.inputBasis === "handwriting" || saved.inputBasis === "choice") return;
+  return rows?.find(row => row.unitId === unit.unitId && row.state === "committed" && row.revision === saved.revision)?.grade;
+}
+
 export function savedChoiceGrade(rows: GradeRow[] | undefined, unit: GradableUnit, saved: SavedAnswerView | null, pending: boolean) {
   if (pending || saved?.inputBasis !== "choice" || saved.choiceRevision !== choiceAnswerRevision(unit)) return;
   const grade = rows?.find(r => r.unitId === unit.unitId && r.state === "committed" && r.revision === saved.revision)?.grade;
@@ -664,6 +691,19 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
 
   const hasText = !!draft?.text.trim();
   const hasSavedText = !!saved?.text.trim() && saved.inputBasis !== "handwriting";
+  const savedText = saved && hasSavedText && saved.inputBasis !== "choice" && !voiceFresh && draftLoaded ? saved.text : "";
+  const editorText = draft?.text ?? savedText;
+  const textGrade = savedTextGrade(grading.state?.rows, unit, saved);
+  const textGradeRef = useRef(textGrade);
+  useLayoutEffect(() => { textGradeRef.current = textGrade; }, [textGrade]);
+  const answerReady = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    if (loaded || answerReadFailed) {
+      answerReady.current?.();
+      answerReady.current = null;
+    }
+  }, [loaded, answerReadFailed]);
+  useLayoutEffect(() => () => answerReady.current?.(), []);
   const appendBase = hasText ? draft!.text : hasSavedText ? saved!.text : "";
   const requestDiscard = useCallback((after: () => void) => {
     if (lock.current || discard || pendingNavRef.current || inkAttempt.current?.phase === "saving") return;
@@ -725,7 +765,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       } finally { pending.settle(saved); }
     })();
   }, [drafts, address, handwriting, discard, cancelReading, requestDiscard, sessionVoice, onNavigateSaveFailed]);
-  const orbReady = () => loaded && draftLoaded && !lock.current && !inkAttempt.current && !discard && !pendingNavRef.current;
+  const orbReady = () => !textGrade && loaded && draftLoaded && !lock.current && !inkAttempt.current && !discard && !pendingNavRef.current;
   const orbResetAllowed = () => canResetOrb(orbReady(), saved?.inputBasis, !drafts || !!drafts.hasPendingFor(address) || !!drafts.hasErrorFor(address));
   const resetOrb = async (): Promise<OrbUndo | null> => {
     if (!drafts || !sessionVoice || !orbResetAllowed() ||
@@ -802,7 +842,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   const editText = (text: string) => {
     setRetry(undefined);
     const draft = draftRef.current;
-    if (!text && !draft?.address) setDraft(null);
+    if (!text && !draft?.address && !savedText) setDraft(null);
     else setDraft(draft ? resetDraftOverride(draft, { text }) :
       { address: null, text, formatId: null, proceeded: false, policyChanged: false });
     if (text.trim()) onVoiceFreshChange?.(address.unitId, false);
@@ -812,17 +852,22 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     if (pipelineBusy || voice?.sessionState === "warm") void drafts?.flush(address);
   };
   useImperativeHandle(ref, () => ({
+    reloadSaved: load,
     insertDraftText: (text, mode) => insertDraft(text, {
       choice: !!unit.choice, review: !!unit.structureReview,
       voice: !!sessionVoice?.isStreaming || capturePhase.current !== "idle" || pipelineBusy,
-      ready: live.current && loaded && draftLoaded && !draftReadFailed && !answerReadFailed && !drafts?.hasErrorFor(address) &&
+      ready: !textGrade && live.current && loaded && draftLoaded && !draftReadFailed && !answerReadFailed && !drafts?.hasErrorFor(address) &&
         !lock.current && !pendingNavRef.current && !discard && !inkAttempt.current && !operation,
-      current: draftRef.current?.text ?? "",
+      current: draftRef.current?.text ?? savedText,
       selection: mode === "insert" ? editorRef.current : null,
     }, editText),
     choose, canChoose,
     requestDiscard, requestNavigate, cancelReading,
     whenNavigationSettled: () => pendingNavRef.current?.settled,
+    whenAnswerLoaded: () => loaded || answerReadFailed ? undefined : new Promise<void>(resolve => {
+      answerReady.current?.();
+      answerReady.current = resolve;
+    }),
     savingInk: () => inkAttempt.current?.phase === "saving",
     draftWorkPending: () => capturePhase.current !== "idle" || lock.current || !!discard || !!pendingNavRef.current ||
       (!!inkAttempt.current && inkAttempt.current.phase !== "grading"),
@@ -832,13 +877,13 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     resetOrb,
   }));
   const startToggle = async () => {
-    if (!sessionVoice || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current) return;
+    if (!sessionVoice || (!active && textGradeRef.current) || !loaded || !draftLoaded || lock.current || inkAttempt.current || discard || pendingNavRef.current) return;
     if (active) {
       await sessionVoice.stopStreaming("commit", "release");
       return;
     }
     if (drafts && !await drafts.flush(address)) return;
-    if (!live.current || lock.current || pendingNavRef.current || sessionVoice.isStreaming) return;
+    if (!live.current || textGradeRef.current || lock.current || pendingNavRef.current || sessionVoice.isStreaming) return;
     setRetry(undefined);
     await sessionVoice.startStreaming(address, "toggle", voiceFresh);
   };
@@ -986,18 +1031,18 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
   useLayoutEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   useLayoutEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const actions = useMemo((): AnswerActions => ({ address, captureId: capture.captureId, draftId: draft?.address?.draftId,
-    retry, busy, invoke: action => {
-      if (busy || lock.current || pendingNavRef.current || !live.current) return;
+    retry, busy: busy || !!textGrade, invoke: action => {
+      if (textGrade || busy || lock.current || pendingNavRef.current || !live.current) return;
       if (action === "re-record") revealMic();
       else retry?.run();
-    } }), [address, capture.captureId, draft?.address?.draftId, retry, busy, revealMic]);
+    } }), [address, capture.captureId, draft?.address?.draftId, retry, busy, revealMic, textGrade]);
   useLayoutEffect(() => { publishActions(actions); return () => publishActions(null); }, [actions, publishActions]);
 
   const assessment = draft?.review?.value.assessment;
   const status = assessment?.basis === "spoken_final" ? assessment.status : undefined;
   const tone = warningTone(status);
   const loadStatus = answerReadFailed ? t.loadFailed : draftReadFailed ? DRAFT_STRINGS[currentAppLanguage()].loadFailed : t.loading;
-  const sendDisabled = !loaded || !draftLoaded || busy || pipelineBusy || !hasText || status === "wrong" && !draft?.proceeded;
+  const sendDisabled = !!textGrade || !loaded || !draftLoaded || busy || pipelineBusy || !hasText || status === "wrong" && !draft?.proceeded;
   const normalizeReason = !policyLanguage || assessment?.language === null ? t.normalizeNeedsSchema : !hasFormatter ? t.normalizeNeedsRole : visionBlocksNormalize ? t.normalizeWaitsForVision : undefined;
   const recording = capture.phase === "connecting" || capture.phase === "recording";
   const retryPipeline = async () => {
@@ -1016,8 +1061,8 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     const editor = editorRef.current;
     if (!editor) return;
     editor.style.height = "auto";
-    editor.style.height = `${draft?.text ? Math.min(120, Math.max(44, editor.scrollHeight)) : 44}px`;
-  }, [draft?.text, address.unitId]);
+    editor.style.height = `${editorText ? Math.min(120, Math.max(44, editor.scrollHeight)) : 44}px`;
+  }, [editorText, address.unitId, textGrade]);
   if (unit.choice) {
     const ms = currentAppLanguage() === "ms";
     const grade = savedChoiceGrade(grading.state?.rows, unit, saved, !!pendingChoice);
@@ -1069,10 +1114,16 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
       {grade && result && <small role="status" className="choice-feedback">{result.selected === result.correct ? ms ? "Betul" : "Correct" : ms ? "Salah" : "Incorrect"}{grade.finalMarks !== null && " · " + savedScore(grade)} · {ms ? "Skema" : "Key"} {result.correct}</small>}
     </section>;
   }
+  if (textGrade && saved && !active && !inkPhase && !discard && !operation) {
+    return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(unit.printedUnitId ?? address.unitId)}`}>
+      <GradedAnswer key={saved.revision} unit={unit} grade={textGrade} text={saved.text} close={close} />
+      {debugMode && <MarkingSchemeDebug unit={unit} />}
+    </section>;
+  }
   const allocation = unit.marks ? allocationLine(unit.marks, currentAppLanguage()) : null;
   const mobile = isMobile();
   const showInlineAllocation = !!allocation && !mobile;
-  const inlineAllocationVisible = showInlineAllocation && loaded && draftLoaded && !draft?.text;
+  const inlineAllocationVisible = showInlineAllocation && loaded && draftLoaded && !editorText;
   return <section className="answer-panel answer-island-panel" aria-label={`${t.panel} — ${t.unit(unit.printedUnitId ?? address.unitId)}`}>
     {allocation && mobile && <p className="field-note answer-allocation" data-testid="answer-allocation">{allocation}</p>}
     {reviewReason && <p className="field-note answer-allocation" role="status">
@@ -1092,13 +1143,20 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     </div>}
     <div className="answer-composer">
       <div className="composer-row">
-      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={draft?.text ?? ""} placeholder={loaded && draftLoaded ? (mobile ? compactAnswerPlaceholder(unit, address.unitId) : t.questionPlaceholder(unit.printedUnitId ?? address.unitId)) : loadStatus} rows={1} readOnly={busy || !draftLoaded}
+      <label className="answer-editor"><span className="composer-sr-only">{t.questionPlaceholder(unit.printedUnitId ?? address.unitId)}</span><textarea ref={editorRef} value={editorText} placeholder={loaded && draftLoaded ? (mobile ? compactAnswerPlaceholder(unit, address.unitId) : t.questionPlaceholder(unit.printedUnitId ?? address.unitId)) : loadStatus} rows={1} readOnly={busy || !loaded || !draftLoaded || !!textGrade}
         onChange={event => {
           const text = event.target.value;
-          if (!draftLoaded || lock.current || pendingNavRef.current || capture.phase !== "idle") return;
+          if (textGrade || !loaded || !draftLoaded || lock.current || pendingNavRef.current || capture.phase !== "idle") return;
           editText(text);
         }} onKeyDown={event => {
-          if (event.key !== "Enter" || event.altKey || event.shiftKey || event.nativeEvent.isComposing) return;
+          if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
+              paperOverlayOpen()) return;
+          if (event.key === "Escape" && !mobile) {
+            event.preventDefault();
+            event.currentTarget.blur();
+            return;
+          }
+          if (event.key !== "Enter" || event.altKey || event.shiftKey) return;
           const advance = !event.ctrlKey && !event.metaKey;
           if (advance && isMobile()) return;
           event.preventDefault();
@@ -1115,7 +1173,7 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
           {!isMobile() && <button type="button" className="composer-icon hold-to-talk" ref={holdButton}
             data-warm={voice?.sessionState === "warm" ? "true" : undefined}
             title={voice?.sessionState === "warm" ? t.warmReady + " · " + t.holdTooltip(shortcutLabel) : t.holdTooltip(shortcutLabel)} aria-label={recording ? t.stopMicLabel(shortcutLabel) : t.holdLabel(shortcutLabel)}
-            aria-pressed={recording} disabled={!sessionVoice || !loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || navigationPending}
+            aria-pressed={recording} disabled={!sessionVoice || (!recording && !!textGrade) || !loaded || !draftLoaded || operation !== null || discard !== null || inkPhase !== null || navigationPending}
             onClick={event => {
               if (!event.nativeEvent.isTrusted) return;
               void startToggle();

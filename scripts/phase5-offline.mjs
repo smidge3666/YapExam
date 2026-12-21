@@ -104,6 +104,7 @@ async function withProvider(run) {
       assert.equal(input.sectionPolicy, undefined);
       assert.equal(input.effectiveMaxMarks, unit.cap);
       const reply = { status: "graded", items: unit.criteria.map((c, i) => ({ id: c.id, scope: null, availableMarks: 1,
+        ...(unit.spans[i] && i < unit.cap ? { answerQuote: unit.spans[i] } : {}),
         awardedMarks: unit.spans[i] && i < unit.cap ? 1 : 0, reason: unit.spans[i] ? (i < unit.cap ? "Correct: " + unit.spans[i] : "Correct; cap reached") : "Missing: " + c.text.replace(/<[^>]+>/g, "") })), totalAward: unit.final, confidence: 0.8 };
       const finish = () => {
         if (res.destroyed) return;
@@ -209,7 +210,7 @@ async function main(userData, launch, stop, loop) {
   };
   const select = async (paper, index) => {
     await evaluate("document.querySelectorAll('.pdf-overlay-box')[" + index + "].click()");
-    await poll("document.querySelector('.answer-panel')?.getAttribute('aria-label').includes(" + JSON.stringify(paper.units[index].id) + ") && document.querySelector('.answer-editor textarea') && !document.querySelector('.answer-editor textarea').readOnly", "selected answer");
+    await poll("document.querySelector('.answer-panel')?.getAttribute('aria-label').includes(" + JSON.stringify(paper.units[index].id) + ") && document.querySelector('.graded-answer, .answer-editor textarea:not([readonly])')", "selected answer");
   };
   const savedControl = (selector = '.pdf-overlay-box[aria-pressed="true"]') => `${selector} ~ .pdf-overlay-saved-control:not([hidden])`;
   const saved = async (text, { selector, key, pointer = false, keepOpen = false } = {}) => {
@@ -548,6 +549,10 @@ async function main(userData, launch, stop, loop) {
     if (clearGradeGate) {
       await open(A); await answerAll(A); await button("Grade saved answers", "#session-panel-grading"); await verifyScores(A);
       await select(A, 0); await progress(3, 3);
+      await poll("document.querySelector('.graded-text mark[data-grade=full]')?.textContent === 'light energy' && !document.querySelector('.answer-send')", "inline quote on locked answer");
+      await evaluate("document.querySelector('.scheme-toggle').click()");
+      await poll("document.querySelector('.graded-answer .scheme-markdown')", "inline scheme");
+      await evaluate("document.querySelector('.scheme-toggle').click()");
       const addr = { ...address(A), unitId: A.units[0].id };
       const answer = await value("answer:get", addr), original = await state(A), before = loop.requests.length;
       const originalRow = original.rows.find(r => r.unitId === addr.unitId);
@@ -733,15 +738,19 @@ async function main(userData, launch, stop, loop) {
     await saved(B.units[1].text);
     await openFeedback(`.pdf-overlay-box[data-unit-id="${B.continuation}"][data-page="2"]`);
     await poll("document.querySelector('[data-testid=grade-review] [data-testid=grade-score]')?.textContent.trim() === '1/1'", "saved continuation feedback");
+    await poll("document.querySelector('.graded-text') && !document.querySelector('.answer-send')", "graded answer locked");
+    await evaluate("document.querySelector('.scheme-toggle').click()");
+    await poll("document.querySelector('.graded-answer .scheme-markdown')", "inline scheme");
+    await evaluate("document.querySelector('.scheme-toggle').click()");
+    await button("Clear grade", "#session-panel-grading");
+    await button("Clear grade", "[role=alertdialog]");
+    await poll("document.querySelector('.answer-editor textarea:not([readonly])')", "editable after clear");
     await evaluate("document.querySelector('.answer-editor textarea').select()");
     const revision = "Revised offline answer <b>literal markup</b>";
     await page.send("Input.insertText", { text: revision });
     await poll("document.querySelector('.answer-editor textarea').value === " + JSON.stringify(revision), "edited unsent draft");
-    await sameMark(true);
+    await sameMark(false);
     await saved(B.units[1].text, { selector: `.pdf-overlay-box[data-unit-id="${B.continuation}"][data-page="2"]` });
-    await openFeedback(`.pdf-overlay-box[data-unit-id="${B.continuation}"][data-page="2"]`);
-    await poll("document.querySelector('[data-testid=grade-review] [data-testid=grade-score]')?.textContent.trim() === '1/1'", "draft preserves saved feedback");
-    check("typing an unsent draft leaves the saved score and label on both pages", true);
     await button("Send");
     await saved(revision, { keepOpen: true });
     await poll("!document.querySelector('[data-testid=saved-answer-text] b')", "saved text is rendered literally without markup interpretation");

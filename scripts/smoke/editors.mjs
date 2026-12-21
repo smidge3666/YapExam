@@ -14,7 +14,7 @@ async function runSchemaEditor(userData, launch, stop, check) {
   const cancelLanguage = '[data-testid="schema-custom-language-cancel"]';
   const editor = ".schema-notebook .cm-content";
   const source = ".schema-file-editor textarea";
-  const primary = ".schema-actions .primary-button";
+  const primary = ".schema-save-header .primary-button";
   const cancel = ".schema-actions .secondary-button";
   const otherId = "smoke-other", other = '[data-schema-id="' + otherId + '"]';
   let electron, page;
@@ -65,7 +65,7 @@ async function runSchemaEditor(userData, launch, stop, check) {
     const expectedIds = ["general"];
     check("fresh profile lists the bundled general schema", await evaluate(`JSON.stringify([...document.querySelectorAll("[data-schema-id]")].map(e=>e.dataset.schemaId).sort())===${JSON.stringify(JSON.stringify(expectedIds))}`));
     await select(selector);
-    check("schema opens by filename with one language setting and read-only formatted body", await evaluate(`(() => {
+    check("schema opens by filename with one language setting and directly editable formatted body", await evaluate(`(() => {
       const notebook=document.querySelector(${JSON.stringify(editor)});
       return document.querySelector(${JSON.stringify(selector)}+" strong").textContent===${JSON.stringify(id+".md")} &&
         document.querySelector(".schema-detail-title h2").textContent===${JSON.stringify(id+".md")} &&
@@ -73,7 +73,7 @@ async function runSchemaEditor(userData, launch, stop, check) {
         document.querySelector(${JSON.stringify(language)}).value==="en" &&
         !document.querySelector(".schema-source-toggle") &&
         notebook.querySelector(".notebook-heading")?.textContent.includes("General marking guide") &&
-        notebook.getAttribute("contenteditable")==="false" && !document.querySelector(${JSON.stringify(source)}) &&
+        notebook.getAttribute("contenteditable")==="true" && !document.querySelector(".schema-pencil") && !document.querySelector(${JSON.stringify(source)}) &&
         !notebook.textContent.includes("language: en");
     })()`));
     check("settings has one title, vertical navigation and footer actions in normal flow", await evaluate(`(() => {
@@ -82,7 +82,8 @@ async function runSchemaEditor(userData, launch, stop, check) {
       return bar.querySelector("h1").textContent==="Settings" && settings.querySelectorAll(".page-bar h1").length===1 &&
         tabs.getAttribute("aria-orientation")==="vertical" && getComputedStyle(bar).borderBottomWidth==="1px" &&
         getComputedStyle(tabs).borderRightWidth==="1px" && getComputedStyle(actions).position==="static" &&
-        actions.getBoundingClientRect().top>=notebook.getBoundingClientRect().bottom;
+        actions.getBoundingClientRect().top>=notebook.getBoundingClientRect().bottom &&
+        document.querySelector(".schema-save-header .primary-button").getBoundingClientRect().bottom <= notebook.getBoundingClientRect().top;
     })()`));
     await choose(language,"ms");
     await dirty();
@@ -93,14 +94,12 @@ async function runSchemaEditor(userData, launch, stop, check) {
     await dirty();
     const expectedLanguage = original.replace("language: en",'language: "ms"');
     check("Edit Source is absent and bundled deletion is protected", await evaluate('!document.querySelector(".schema-source-toggle") && document.querySelector(".schema-actions .danger-link").disabled'));
-    await click(".schema-pencil");
-    check("Edit Schema enters editable notebook mode", await evaluate('document.querySelector(".schema-pencil").getAttribute("aria-label")==="Finish Editing" && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="true"'));
     await end();
     const suffix="\n\n## Underlining test\n\n- Underlined definitions need keywords and examples.";
     await paste(suffix);
     await poll(`document.querySelector(${JSON.stringify(editor)}).textContent.includes("Underlined definitions need keywords and examples.")`, "notebook paste");
-    await click(".schema-pencil");
-    check("Finish Editing restores read-only notebook mode", await evaluate('document.querySelector(".schema-pencil").getAttribute("aria-label")==="Edit Schema" && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"'));
+    await evaluate('document.activeElement.blur()');
+    await poll('[...document.querySelectorAll(".schema-notebook .cm-line")].some(n=>n.textContent.includes("Underlined definitions need keywords and examples.") && n.querySelector(".notebook-bullet"))', "formatted bullets on blur");
     check("heading and bullet display formatted after editing", await evaluate(`(() => {
       const notebook=document.querySelector(${JSON.stringify(editor)});
       return [...notebook.querySelectorAll(".notebook-heading")].some(n=>n.textContent.includes("Underlining test")) &&
@@ -127,7 +126,6 @@ async function runSchemaEditor(userData, launch, stop, check) {
     await click(cancel);
     await clean();
     check("Cancel restores saved language and disk bytes", await value(language)==="ms" && await readFile(copyPath,"utf8")===saved);
-    await click(".schema-pencil");
     await end();
     const pasted="\n\n## Clipboard check\n\n- A pasted line.\n- A second line.";
     await paste(pasted);

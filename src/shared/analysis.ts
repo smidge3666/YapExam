@@ -321,7 +321,7 @@ export interface AnalysisEstimate {
 
 
 /** Durable grading results projected for the current saved answer revision. */
-export type MarkItem = { id: string; scope: string | null; availableMarks: number; awardedMarks: number; reason: string };
+export type MarkItem = { id: string; scope: string | null; availableMarks: number; awardedMarks: number; reason: string; answerQuote?: string };
 export type GradeEvidence = {
   items: MarkItem[];
   /** Null for correctness-only local comparisons. */
@@ -337,7 +337,7 @@ export type GradeEvidence = {
 export type GradingRoute = { providerId: string | null; model: string | null; thinking: string | null };
 export type StoredGrade = GradeEvidence & { gradingInputDigest: string; route: GradingRoute; committedAt: number };
 export type GradeAttemptState = "admitted" | "dispatched" | "failed" | "uncertain" | "committed";
-export type GradeRow = { unitId: string; revision: number; state: "ungraded" | GradeAttemptState; grade: StoredGrade | null; code: import("./errors.js").GradeCode | null; reviewReason?: string | null };
+export type GradeRow = { unitId: string; revision: number; inputBasis?: import("./voice.js").StoredAnswer["inputBasis"]; state: "ungraded" | GradeAttemptState; grade: StoredGrade | null; code: import("./errors.js").GradeCode | null; reviewReason?: string | null };
 export type GradingState = { running: boolean; rows: GradeRow[] };
 
 /** The only data the agent-log panel may receive. Missing metadata is omitted, not guessed. */

@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { answerSheetFragment, boundaryPoint, exportInk, HandwritingController, insideBox, paintInk, pressureWidth, type InkFragment, type InkPoint } from "./handwriting.js";
 
-import { captureUnitStrokes } from "./paper-handwriting.js";
+import { emptyUnit } from "@shared/gradable-unit.js";
+import { captureUnitStrokes, detectPaperInkUnits, drawTarget } from "./paper-handwriting.js";
 import type { OverlayBox } from "../pdf/overlay-evidence.js";
 import { DEFAULT_PEN_PREFERENCES, resolvePenPreferences } from "./pen-preferences.js";
 import { TouchInkGuard } from "./touch-ink.js";
@@ -471,5 +472,74 @@ describe("paper handwriting", () => {
     expect(store.hasInk("1(a)")).toBe(true);
     expect(store.revision("1(a)")).toBe(revision);
     await expect(store.exportPng("1(a)")).rejects.toThrow("Question source unavailable");
+  });
+});
+
+describe("whole-paper ink", () => {
+  const page = { pageNumber: 1, width: 600, height: 800, rotation: 0 };
+  const line = (x: number, y: number, length = 12) => ({
+    fragment: fragment("paper"), points: [{ x, y }, { x: x + length / page.width, y }],
+  });
+  const box = (unitId: string, y: number, extra: Partial<OverlayBox> = {}): OverlayBox => ({
+    id: unitId, unitId, box: [.3, y, .4, .08], mark: null, questionMarks: null, schemeMaxMarks: null,
+    sectionTag: "", drift: [], ...extra,
+  });
+  const units = ["a", "b", "c", "d"].map(emptyUnit);
+  const spaces = [{ pageKey: "q:1", box: fragment().box }];
+  it("projects prompts, gaps and trimmed answer spaces, ignoring short marks and saved or blocked neighbors", () => {
+    const boxesByPage = new Map([[1, [box("a", .1), box("a", .3, { isAnswerSpace: true, sourceId: "line" }),
+      box("b", .5), box("c", .7, { isChoice: true }), box("d", .85)]]]);
+    const input = { units: [units[0]!, units[1]!, { ...units[2]!, choice: { options: [] } }, { ...units[3]!, structureReview: "blocked" }],
+      answeredUnitIds: new Set<string>(), boxesByPage };
+    const noise = [line(.4,.12,0), line(.2,.13,.6)];
+    expect(detectPaperInkUnits({ ...input, paperStrokes: noise }).size).toBe(0);
+    const paperStrokes = [line(.4,.11), line(.4,.27), line(.4,.35), line(.4,.72), line(.4,.88)];
+    const detected = detectPaperInkUnits({ ...input, paperStrokes });
+    expect([...detected.keys()]).toEqual(["a"]);
+    expect(detected.get("a")?.map(s => s.fragment.sourceId)).toEqual([undefined, "line", "line"]);
+    expect(detected.get("a")?.[1]?.fragment.trimTrailing).toBe(true);
+    expect(drawTarget({ boxes: boxesByPage, selectedUnitId: null }, page, { x: .4, y: .27 })).toBe("a");
+    expect(detectPaperInkUnits({ ...input, paperStrokes, answeredUnitIds: new Set(["a"]) }).size).toBe(0);
+    expect(detectPaperInkUnits({ ...input, paperStrokes: [line(.4,.11,4), line(.4,.12,4)] }).size).toBe(1);
+  });
+  it("resolves shared figures by same-page answer spaces, ties and committed order", () => {
+    const figure = box("", .1, { stimulusUnitIds: ["c", "b", "a"], sourceId: "figure" });
+    const boxes = new Map([[1, [figure, box("b", .4, { sourceOrder: 1 }), box("a", .6, { sourceOrder: 0 })]], [2, [box("c", .1)]]]);
+    const setup = (a: boolean | undefined, b: boolean | undefined, saved: string[] = []) => ({
+      boxes, boxesByPage: boxes, selectedUnitId: "b", answeredUnitIds: new Set(saved), paperStrokes: [line(.251,.12)],
+      units: units.map(u => {
+        const detached = u.unitId === "a" ? a : u.unitId === "b" && b;
+        return detached === undefined ? u : { ...u, answerSpaces: detached ? spaces : [] };
+      }),
+    });
+    const winners = (a: boolean | undefined, b: boolean | undefined, saved?: string[]) => [...detectPaperInkUnits(setup(a,b,saved)).keys()];
+    // The assembler omits answerSpaces entirely when no detached space exists.
+    expect(winners(true, undefined)).toEqual(["b"]);
+    expect(winners(undefined, false)).toEqual(["a", "b"]);
+    expect(winners(undefined, undefined)).toEqual(["a", "b"]);
+    expect(drawTarget(setup(undefined, true), page, { x: .4, y: .12 })).toBe("a");
+    expect(drawTarget(setup(false, undefined), page, { x: .4, y: .12 })).toBe("b");
+    expect(winners(false,true)).toEqual(["a"]);
+    expect(winners(false,true,["b"])).toEqual(["a"]);
+    expect(winners(false,false)).toEqual(["a","b"]);
+    expect(winners(true,true)).toEqual(["a"]);
+    expect(winners(true,true,["a"])).toEqual([]);
+    expect(winners(true,true,["a","b"])).toEqual([]);
+    expect(winners(true,undefined,["b"])).toEqual([]);
+    expect(winners(false,false,["a"])).toEqual(["b"]);
+    expect(winners(false,false,["a","b"])).toEqual([]);
+    expect(drawTarget(setup(false,true), page, { x: .251, y: .12 })).toBe("a");
+    expect(drawTarget(setup(false,false), page, { x: .4, y: .12 })).toBe("b");
+    expect(drawTarget(setup(false,true,["a"]), page, { x: .4, y: .12 })).toBe("b");
+  });
+  it("keeps a saved figure out of a sibling's direct answer while allowing manual capture", () => {
+    const figure = box("", .1, { stimulusUnitIds: ["a", "b"], sourceId: "figure" });
+    const boxesByPage = new Map([[1, [figure, box("a", .4), box("b", .6)]]]);
+    const paperStrokes = [line(.4,.12), line(.4,.42)];
+    const detected = detectPaperInkUnits({ boxesByPage, paperStrokes, answeredUnitIds: new Set(["b"]),
+      units: units.map(u => u.unitId === "a" ? { ...u, answerSpaces: spaces } : u) });
+    expect([...detected.keys()]).toEqual(["a"]);
+    expect(detected.get("a")?.map(s => s.points)).toEqual([paperStrokes[1]!.points]);
+    expect(captureUnitStrokes("a", paperStrokes, boxesByPage)).toHaveLength(2);
   });
 });

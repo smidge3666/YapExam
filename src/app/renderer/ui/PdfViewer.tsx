@@ -8,7 +8,7 @@ import type { AnswerAddress } from "@shared/voice.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import { PDF_VIEWER_CONFIG as C } from "../pdf-viewer-config.js";
 import { PdfViewerController, type PageGeometry, type ViewerMetrics, type ViewOverlayBox, type FeedbackTarget } from "../pdf/controller.js";
-import { admitsStoredInk, boxesByPage, overlayHiddenReason, primaryQuestionBoxes, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
+import { boxesByPage, overlayHiddenReason, primaryQuestionBoxes, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
 import type { RegionFraming } from "../pdf/region-framing.js";
 import { pdfSlotReaders } from "../pdf/slot-readers.js";
 import { captureCoverThumb, drainCoverThumb } from "../pdf/cover-thumb-queue.js";
@@ -23,13 +23,11 @@ import "./pdf-display-filter.css";
 import { usePdfPreloadPages } from "./pdf-preload-preference.js";
 import { pdfMetricsPreference } from "../storage.js";
 import { paintInk, exportInk, isAnswerSheetFragment, type HandwritingController } from "./handwriting.js";
-import { bindPaperHandwriting, captureUnitStrokes } from "./paper-handwriting.js";
+import { bindPaperHandwriting, captureUnitStrokes, type Selection } from "./paper-handwriting.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
 import { bindPdfPinch } from "./pdf-pinch.js";
 import { COVER_UNIT_ID, type CoverInkController } from "./cover-ink.js";
-import type { OverlayBox } from "../pdf/overlay-evidence.js";
-import { AnalysisRasteriser } from "../analysis-rasteriser.js";
-import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
+import { paperExporter, validateInk } from "./ink-export.js";
 
 import { createWheelZoom, MIN_WHEEL_ZOOM } from "./pdf-wheel-zoom.js";
 
@@ -116,7 +114,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const onSchemeRepairRef = useRef<ViewerOverlayInput["onSchemeRepair"]>(undefined);
   const onRemoveQuestionRef = useRef<ViewerOverlayInput["onRemoveQuestion"]>(undefined);
   const practiceBookmarkRef = useRef<ViewerOverlayInput["practiceBookmark"]>(undefined);
-  const inkSelection = useRef<{ selectedUnitId: string | null; boxes: ReadonlyMap<number, readonly OverlayBox[]> }>({ selectedUnitId: null, boxes: new Map() });
+  const inkSelection = useRef<Selection>({ selectedUnitId: null, boxes: new Map() });
   const previewRefresh = useRef<((page: number) => void) | null>(null);
   const inkRefresh = useRef<(() => void) | null>(null);
   const inkInversion = useRef<((value: boolean) => void) | null>(null);
@@ -341,10 +339,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     controllerRef.current?.setSelectedUnit(selectedUnitId ?? null);
   }, [documentKey, url, session.id, onError, runId, selectedUnitId]);
 
+  useLayoutEffect(() => slot === "question" ? coverInk?.registerPages(pages) : undefined, [coverInk, pages, slot]);
   useLayoutEffect(() => {
-    inkSelection.current = { selectedUnitId: selectedUnitId ?? null, boxes: boxesByPage(units ?? [], { runId: runId ?? null, structure, hidden: overlayHiddenReason({ slot, status: status ?? null, hasRun: !!runId }) }) };
+    inkSelection.current = { units, answeredUnitIds: new Set(gradeRows?.map(row => row.unitId)), selectedUnitId: selectedUnitId ?? null, boxes: boxesByPage(units ?? [], { runId: runId ?? null, structure, hidden: overlayHiddenReason({ slot, status: status ?? null, hasRun: !!runId }) }) };
     inkRefresh.current?.();
-  }, [units, runId, status, structure, selectedUnitId, slot]);
+  }, [units, gradeRows, runId, status, structure, selectedUnitId, slot]);
   useLayoutEffect(() => {
     if (slot !== "question" || !handwriting || !coverInk) return;
     const update = () => {
@@ -404,33 +403,23 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     if (slot !== "question" || !handwriting || !sourceHash) return;
     let alive = true;
     const unregister = handwriting.registerExporter(async (strokes, unitId) => {
-      const admitted = () => alive && inkSelection.current.selectedUnitId === unitId &&
-        [...inkSelection.current.boxes.values()].some(boxes => boxes.some(box => box.unitId === unitId && !box.isChoice && !box.reviewRegion)) &&
-        strokes.every(({ fragment }) =>
-          fragment.unitId === unitId && (isAnswerSheetFragment(fragment) || inkSelection.current.boxes.get(fragment.pageNumber)?.some(box =>
-            admitsStoredInk(box, fragment))));
-      if (!admitted()) throw new Error("Handwriting source is no longer current");
-      if (strokes.every(({fragment}) => isAnswerSheetFragment(fragment))) {
+      const current = () => alive && inkSelection.current.selectedUnitId === unitId ? inkSelection.current : null;
+      const entry = { unitId, strokes };
+      validateInk(current(), entry);
+      if (strokes.every(({ fragment }) => isAnswerSheetFragment(fragment))) {
         const bytes = await exportInk(strokes, unitId, async () => { throw new Error("Unexpected answer sheet raster"); });
-        if (!admitted()) throw new Error("Handwriting source is no longer current");
+        validateInk(current(), entry);
         return bytes;
       }
-      const raster = new AnalysisRasteriser({ maxImagePixels: RENDERER_ANALYSIS_CONFIG.pdfJsMaxImagePixels, canvasAreaBytes: RENDERER_ANALYSIS_CONFIG.pdfJsCanvasAreaBytes });
-      const close = pdfSlotReaders.register(documentKey, () => raster.dispose());
-      if (!close) throw new Error("Question source unavailable");
-      try {
-        const count = await raster.open(url);
-        const bytes = await exportInk(strokes, unitId, async (pageNumber, longEdge) => {
-          if (!admitted() || pageNumber < 1 || pageNumber > count) throw new Error("Handwriting source unavailable");
-          const page = await raster.renderPage(`q:${pageNumber}`, pageNumber, longEdge);
-          const image = await createImageBitmap(new Blob([new Uint8Array(page.bytes)], { type: page.mimeType }));
-          return { image, width: image.width, height: image.height, dispose: () => image.close() };
-        });
-        if (!admitted()) throw new Error("Handwriting source is no longer current");
-        return bytes;
-      } finally { await close(); }
+      const single = paperExporter(documentKey, url, current);
+      let result: ArrayBuffer | undefined;
+      await single([entry], async (_, bytes) => { result = bytes; }, new AbortController().signal);
+      validateInk(current(), entry);
+      if (!result) throw new Error("Handwriting source is no longer current");
+      return result;
     });
-    return () => { alive = false; unregister(); };
+    const unregisterBatch = handwriting.registerBatchExporter(paperExporter(documentKey, url, () => alive ? inkSelection.current : null));
+    return () => { alive = false; unregister(); unregisterBatch(); };
   }, [handwriting, sourceHash, slot, documentKey, url]);
 
   const changeZoom = (value: string) => {

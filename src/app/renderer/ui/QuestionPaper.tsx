@@ -19,7 +19,7 @@ import type { HandwritingController } from "./handwriting.js";
 import { COVER_UNIT_ID, type CoverInkController } from "./cover-ink.js";
 import { AnswerSheet } from "./AnswerSheet.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
-import { drawingAction, drawingShortcutBlocked } from "./drawing-shortcuts.js";
+import { drawingAction, drawingShortcutBlocked, paperOverlayOpen } from "./drawing-shortcuts.js";
 import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
 import { MobileWritingControls } from "./MobileWritingControls.js";
 import { boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
@@ -43,7 +43,7 @@ function storedSchemeWidth(): number {
 }
 
 export function focusAnswerOnEnter(event: KeyboardEvent, composer: HTMLElement | null): boolean {
-  if (event.key !== "Enter" || isMobile() || event.isComposing || event.repeat ||
+  if (event.key !== "Enter" || event.defaultPrevented || paperOverlayOpen() || isMobile() || event.isComposing || event.repeat ||
       event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
   if (event.target !== document.body && !(event.target instanceof Element && event.target.matches(".question-pane .pdf-scroll"))) return false;
   const editor = composer?.querySelector<HTMLTextAreaElement>(".answer-editor textarea:not([readonly])");
@@ -216,18 +216,34 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
       onPanelChange("scheme");
     } : undefined,
   };
+  const writingEnabled = !!(coverDrawing?.enabled ?? handwriting?.enabled) && hasQuestion && !practiceSelection && !questionRepair.active;
   // Leave scrollable room below the final page so the floating bottom bar and
   // composer cannot permanently cover a question at the bottom of the document.
   useLayoutEffect(() => {
     const pane = questionPaneRef.current;
     const dock = mobile ? bottomBarRef.current : composerRef.current ?? bottomBarRef.current;
-    if (!pane || !dock) return;
-    const update = () => pane.style.setProperty("--composer-clearance", `${Math.ceil(dock.getBoundingClientRect().height + 28)}px`);
+    if (!pane) return;
+    if (!dock) { pane.style.removeProperty("--composer-clearance"); return; }
+    const update = () => {
+      let clearance = Math.ceil(dock.getBoundingClientRect().height + 28);
+      // A shorter composer must not clamp the last page's scroll position under the pen.
+      const previous = parseFloat(pane.style.getPropertyValue("--composer-clearance")) || 0;
+      if (writingEnabled && clearance < previous) {
+        const scroll = pane.querySelector(".pdf-scroll");
+        if (scroll) {
+          const remaining = Math.max(0, scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop);
+          clearance = Math.max(clearance, previous - Math.floor(remaining));
+        }
+      }
+      pane.style.setProperty("--composer-clearance", `${clearance}px`);
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(dock);
-    return () => { observer.disconnect(); pane.style.removeProperty("--composer-clearance"); };
-  }, [hasComposer, overlay?.selectedUnitId, questionRepair.active, hasQuestion, mobile]);
+    // Keep the previous padding until the replacement dock has been measured.
+    // Even a single layout read with fallback padding can permanently clamp scrollTop.
+    return () => observer.disconnect();
+  }, [hasComposer, overlay?.selectedUnitId, questionRepair.active, hasQuestion, mobile, writingEnabled]);
 
   /** Drag the scheme panel's left edge; the width persists across sessions. */
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -251,7 +267,6 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     hidden: overlayHiddenReason({ slot: "question", status: overlay.status, hasRun: !!overlay.runId }),
   })) : [], [overlay?.units, overlay?.runId, overlay?.structure, overlay?.status]);
   const navigationEnabled = hasQuestion && !!overlay?.onSelect && !practiceSelection && !questionRepair.active && !repairTarget;
-  const writingEnabled = !!(coverDrawing?.enabled ?? handwriting?.enabled) && hasQuestion && !practiceSelection && !questionRepair.active;
   const sheetOpen = activePanel === "sheet" && writingEnabled && !!writingUnit;
   const targetDrawing = sheetOpen ? handwriting : coverDrawing;
   const targetUnit = sheetOpen ? writingUnit : COVER_UNIT_ID;
@@ -266,7 +281,16 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
   const questionPosition = targets.findIndex(target => target.unitId === selected?.unitId) + 1;
   const orbSelection = useRef(overlay?.selectedUnitId);
   useLayoutEffect(() => { orbSelection.current = overlay?.selectedUnitId; }, [overlay?.selectedUnitId, overlay?.runId]);
-  const selectTarget = (target: QuestionTarget | undefined, direction: "previous" | "next") => {
+  const focusAfterSend = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const target = focusAfterSend.current;
+    focusAfterSend.current = null;
+    if (target && target === selected?.unitId && !selected.choice && !selected.structureReview &&
+        document.activeElement === document.body && !paperOverlayOpen()) {
+      composerRef.current?.querySelector<HTMLTextAreaElement>(".answer-editor textarea")?.focus({ preventScroll: true });
+    }
+  }, [selected?.unitId, overlay?.runId]);
+  const selectTarget = (target: QuestionTarget | undefined, direction: "previous" | "next", focusEditor = false) => {
     if (!target) {
       boundaryFeedback(targets.length);
       return false;
@@ -274,6 +298,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
     let accepted = false;
     overlay?.onSelect?.(target.unitId, () => {
       accepted = true;
+      focusAfterSend.current = focusEditor ? target.unitId : null;
       playSound(direction === "next" ? "stepNext" : "stepPrev");
       orbSelection.current = target.unitId;
       pendingReveal.current = { runId: overlay.runId, sourceHash: session.questionPdf?.sha256, unitId: target.unitId };
@@ -546,7 +571,7 @@ export function QuestionPaper({ subjectId, session, activePanel, schemeSelected 
         </div>
         <div className="pdf-bottom-center">
           {!mobile && drawToggle}
-          {composer && <div className="pdf-composer-island" ref={composerRef}>{composer(() => { if (next) selectTarget(next, "next"); })}</div>}
+          {composer && <div className="pdf-composer-island" ref={composerRef}>{composer(() => { if (next) selectTarget(next, "next", true); })}</div>}
           {mobile && drawToggle}
         </div>
         <div className="pdf-bottom-right" aria-hidden="true" />
