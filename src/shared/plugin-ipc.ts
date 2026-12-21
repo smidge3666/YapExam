@@ -24,7 +24,7 @@ export type AgentRequest = PluginAgentRunInput & {
 };
 export type AgentReply = { result: PluginAgentRunResult } | { reason: PluginAgentErrorReason };
 export interface PluginsIpc {
-  "plugins:ankiCapture": Channel<import("./voice.js").AnswerAddress & { expectedGrade?: { revision: number; digest: string; committedAt: number } }, import("./anki.js").AnkiSource>;
+  "plugins:ankiCapture": Channel<{ practiceId: string; revision: number; assessmentRevision: number; digest: string } | import("./voice.js").AnswerAddress & { expectedGrade?: { revision: number; digest: string; committedAt: number } }, import("./anki.js").AnkiSource>;
   "plugins:ankiExport": Channel<Uint8Array, "saved" | "shared" | "canceled">;
   "plugins:runAgent": Channel<AgentRequest, AgentReply>;
   "plugins:cancelAgent": Channel<Pick<AgentRequest, "pluginId" | "requestId">, { ok: true }>;

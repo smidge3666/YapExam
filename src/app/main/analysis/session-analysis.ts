@@ -83,7 +83,7 @@ import type { PracticeSaveRequest, PracticeSnapshot } from "@shared/practice.js"
 import type { SessionSummary } from "@shared/types.js";
 import { SubjectStore } from "../subject-store.js";
 import { AnswerDoc, answerKey } from "../voice/answer-docs.js";
-import { assertPracticeStructure, captureEvidence, captureAssets, cropSourceImage, originalGradeSeed, practiceDigest, stableQuestionLocator } from "./practice-capture.js";
+import { ankiRegions, assertPracticeStructure, captureEvidence, captureAssets, cropSourceImage, originalGradeSeed, practiceDigest, stableQuestionLocator } from "./practice-capture.js";
 import { countPdfPages } from "./pdf-page-count.js";
 import { matchesBitmapHeader } from "./bitmap-header.js";
 
@@ -288,7 +288,7 @@ export class SessionAnalysisService {
   }
 
   /** Keep the exact current source alive and idle through the caller's durable commit. */
-  async withPracticeSnapshot<T>(request: PracticeSaveRequest, senderId: number, commit: (snapshot: PracticeSnapshot, answer: StoredAnswer | null, gradeRow?: import("@shared/analysis.js").GradeRow) => Promise<T> | T): Promise<T> {
+  async withPracticeSnapshot<T>(request: PracticeSaveRequest, senderId: number, commit: (snapshot: PracticeSnapshot, answer: StoredAnswer | null, gradeRow?: import("@shared/analysis.js").GradeRow) => Promise<T> | T, target: "practice" | "anki" = "practice"): Promise<T> {
     const initial = this.#repairVisit(request, senderId);
     return this.withLifecycle(request.subjectId, request.sessionId, async () => {
       const {subjectId,sessionId,runId,unitId} = request;
@@ -325,6 +325,7 @@ export class SessionAnalysisService {
           pinned.schemaId === loadedSchema.schemaId && pinned.digest === loadedSchema.digest && pinned.language === loadedSchema.language;
         const schemaVisionGrading = pinned?.visionGrading === true;
         const evidence = captureEvidence(unit,pages,questionKeys,manifest.extractionVersion === 4 || schemeComplete,request.regions,manualPageCount,manifest.pageRanges.question !== null,schemaVisionGrading);
+        if (target === "anki") evidence.assets = ankiRegions(unit, pages);
         ensureVisit();
         this.#practiceRaster.set(key,{runId,pages:new Set(evidence.assets.map(a => a.pageKey))});
         const images = await this.#gradeBitmaps(extras,subjectId,sessionId,runId,evidence.assets.map((a,i) => ({pageKey:a.pageKey,figureId:a.figureId ?? `practice-region-${i}`,box:a.box,evidenceKind:a.evidenceKind})),new AbortController().signal);

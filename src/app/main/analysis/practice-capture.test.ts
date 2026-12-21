@@ -5,7 +5,7 @@ import { hasVisualGradeSources } from "../grading/grader.js";
 import { visionPage } from "../test-support/vision-page.js";
 import { initialPage } from "./page-task.js";
 import { deriveAnalysis } from "./pairing.js";
-import { captureEvidence, cleanQuestionHeight, cropPixels, originalGradeSeed, stableQuestionLocator } from "./practice-capture.js";
+import { ankiRegions, captureEvidence, cleanQuestionHeight, cropPixels, originalGradeSeed, stableQuestionLocator } from "./practice-capture.js";
 import { bindPageObservation } from "./page-validation.js";
 
 const runId = "capture-test";
@@ -73,6 +73,11 @@ describe("practice capture evidence",()=>{
       schemeRegions:[ref(s1,0),ref(s2,0)]};
     const pages = [q1,q2,q3,s1,s2,s3];
     const got = captureEvidence(u,pages,[q1.pageKey,q2.pageKey,q3.pageKey],true);
+    const crops = ankiRegions(u, pages);
+    expect(crops.map(c => c.pageKey)).toEqual(["q:01", "q:01", "q:01", "q:01", "q:02", "q:03", "s:01", "s:02"]);
+    expect(crops[0]?.figureId).toBe("source-question-" + ref(q1,0).fragmentId);
+    expect(crops.every(c => c.box[2] < 1)).toBe(true);
+    expect(ankiRegions({ ...u, choice: { options: [] } }, pages)).toEqual(crops.slice(0, -2));
     expect(got.gradingBlock).toBeNull();
     const unknown = { status: "unknown" as const, maximum: null, source: "unknown" as const,
       questionMaximum: null, schemeMaximum: null, childrenMaximum: null };

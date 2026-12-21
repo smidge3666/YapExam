@@ -51,12 +51,15 @@ it("filters vision choices and saves global and subject models independently", a
   };
   try {
     await act(render);
-    expect(container.querySelector('[data-value="p:text"]')).toBeNull();
+    for (const name of ["Tools · Ask", "Science · Tools · Ask"]) {
+      const picker = container.querySelector('button[aria-label="' + name + ' model"]')!.parentElement!;
+      expect(picker.querySelector('[data-value="p:text"]')).toBeNull();
+    }
     expect(container.querySelector("button")?.textContent).toContain("Unassigned");
     expect(container.querySelectorAll('button[aria-label="Anki model"]')).toHaveLength(1);
-    await pick("Anki", "p:vision");
+    await pick("Anki", "p:text");
     await pick("Tools · Ask", "p:vision");
-    expect(routing["plugin:core-anki:cards"]?.model?.modelId).toBe("vision");
+    expect(routing["plugin:core-anki:cards"]?.model?.modelId).toBe("text");
     await select("Tools · Ask thinking level", "high");
     expect(routing[key]?.thinking).toEqual({ kind: "preset", level: "high" });
     expect(container.querySelector(".routing-role")?.textContent).toBe("Anki");
@@ -79,7 +82,7 @@ it("filters vision choices and saves global and subject models independently", a
     expect(subject.settings.pluginRoleOverrides?.[ankiKey]?.model?.modelId).toBe("limited");
     await pick("Science · Anki", "");
     expect(subject.settings.pluginRoleOverrides).toEqual({});
-    expect(routing[ankiKey]?.model?.modelId).toBe("vision");
+    expect(routing[ankiKey]?.model?.modelId).toBe("text");
     expect(routing[key]?.thinking).toMatchObject({ level: "high" });
   } finally {
     await act(async () => root.unmount());

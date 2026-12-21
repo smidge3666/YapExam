@@ -5,7 +5,7 @@ export const manifest: PluginManifest = {
   description: "Flag questions from papers or Practice. Draft flashcards locally or with a model, then export an Anki deck.",
   capabilities: ["ui", "storage", "paper.content", "agents"],
   agentRoles: [{
-    id: "cards", name: "Anki", prompt: "anki.md", requiresVision: true,
+    id: "cards", name: "Anki", prompt: "anki.md",
     description: "Turn a saved question, its marking scheme, answer and figures into short recall cards.",
   }],
 };

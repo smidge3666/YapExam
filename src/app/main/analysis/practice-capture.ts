@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Box, PageAnalysis, PageUnit, StoredGrade } from "@shared/analysis.js";
 import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { PracticeAsset, PracticeRegion, PracticeSnapshot } from "@shared/practice.js";
-import { practiceVisualEvidenceReady } from "@shared/practice.js";
+import { ankiSource } from "@shared/anki.js";
+import { isFullPageEvidence, type PracticeDetail, practiceVisualEvidenceReady } from "@shared/practice.js";
 import { assertGradeReview, hasVisualGradeSources, type DiagramLink, type LinkedDiagram } from "../grading/grader.js";
 import { linksFor, linksForVisual, questionVisualLinks } from "../grading/grade-task.js";
 import { ANALYSIS_CONFIG } from "./analysis-config.js";
@@ -357,6 +358,17 @@ export function captureEvidence(unit: GradableUnit, pages: readonly PageDoc[], q
   return {locator,assets,stimuli,gradingBlock,capture: manual ? "reviewed" as const : "automatic" as const};
 }
 
+/** Reuse the verified paper links before grading expands them to whole pages. */
+export function ankiRegions(unit: GradableUnit, pages: readonly PageDoc[]) {
+  const links = linksForVisual(unit, pages, "anki");
+  check(links.length && links.length <= MAX_REGIONS, "Check the number of question and scheme regions.");
+  return links.map(({ pageKey, box, figureId, evidenceKind }) => {
+    check(box && evidenceKind, incomplete);
+    cropPixels(box, 1600, 1600);
+    return { pageKey, box, figureId, evidenceKind };
+  });
+}
+
 /** The broker supplies original-theme full page pixels; crop before storage. */
 export async function captureAssets(regions: ReturnType<typeof captureEvidence>["assets"], images: readonly LinkedDiagram[]): Promise<PracticeAsset[]> {
   check(regions.length === images.length, incomplete);
@@ -385,4 +397,36 @@ export function originalGradeSeed(grade: StoredGrade | null | undefined): Practi
 
 export function practiceDigest(snapshot: Omit<PracticeSnapshot,"digest">): string {
   return practiceContentDigest(snapshot);
+}
+
+/** Practice can outlive its PDFs. Only crop regions from the stored snapshot. */
+export async function practiceAnkiSource(card: PracticeDetail) {
+  const source = ankiSource(card, card.latest?.answer ?? "");
+  const pages = card.images.filter(isFullPageEvidence);
+  if (!pages.length) return source;
+  const { unit } = card;
+  const manual = unit.manualQuestion;
+  const questionRegion = (r: { pageNumber: number; box: Box }) =>
+    ({ pageKey: pageKeyFor("question", r.pageNumber), box: r.box });
+  const regions = [
+    ...(manual?.stimulusRegions.length ? manual.stimulusRegions.map(questionRegion) : unit.stimulusSources ?? []),
+    ...(manual ? manual.regions.map(questionRegion) : unit.fragments),
+    ...(unit.answerSpaces ?? []).filter(r => r.requiresVisualGrading),
+    ...(unit.figureSources ?? []).filter(r => r.slot === "question" || (!unit.choice && !unit.manualScheme)),
+    ...(unit.choice ? [] : unit.schemeRegions ?? []).map(r => ({ pageKey: pageKeyFor("scheme", r.pageNumber), box: r.box })),
+  ];
+  const seen = new Set(card.images.filter(a => !isFullPageEvidence(a)).map(a => JSON.stringify([a.pageKey, a.box])));
+  let total = source.images.reduce((sum, i) => sum + i.bytes.length, 0);
+  for (const { pageKey, box } of regions) {
+    const page = pages.find(p => p.pageKey === pageKey);
+    const key = JSON.stringify([pageKey, box]);
+    if (!page || seen.has(key) || (unit.choice && page.evidenceKind === "scheme")) continue;
+    check(box && source.images.length < MAX_REGIONS, incomplete);
+    const { bytes } = await cropSourceImage(page.bytes, box, false);
+    total += bytes.length;
+    check(total <= MAX_BYTES, "Saved question images exceed the storage limit.");
+    source.images.push({ side: page.evidenceKind === "scheme" ? "back" : "front", bytes, mimeType: "image/png" });
+    seen.add(key);
+  }
+  return source;
 }

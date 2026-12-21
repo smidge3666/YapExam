@@ -22,7 +22,7 @@ export function ankiSource(card: PracticeSnapshot | PracticeDetail, answer: stri
     // A shared MCQ rubric can contain the keys to the entire paper.
     scheme: unit.choice ? unit.choice.key?.id ?? "" : unit.rubric?.schemeText ?? "",
     answer,
-    images: assets.filter(a => !isFullPageEvidence(a)).map(a => ({
+    images: assets.filter(a => !isFullPageEvidence(a) && !(unit.choice && a.evidenceKind === "scheme")).map(a => ({
       side: a.evidenceKind === "scheme" ? "back" : "front", bytes: a.bytes, mimeType: a.mimeType,
     })),
   };

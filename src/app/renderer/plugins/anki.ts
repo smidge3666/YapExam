@@ -1,4 +1,3 @@
-import { ankiSource } from "@shared/anki.js";
 import type { PracticeDetail } from "@shared/practice.js";
 import type { GradeRow } from "@shared/analysis.js";
 import type { AnswerAddress, AnswerRun } from "@shared/voice.js";
@@ -9,9 +8,9 @@ export async function flagForAnki(ctx: PluginContext, input: AnswerAddress | Pra
   let message: string;
   let tone: "success" | "error";
   try {
-    const source = "images" in input
-      ? ankiSource(input, input.latest?.answer ?? "")
-      : await unwrap(window.harness["plugins:ankiCapture"](input));
+    const source = await unwrap(window.harness["plugins:ankiCapture"]("images" in input ? {
+      practiceId: input.id, revision: input.revision, assessmentRevision: input.assessmentRevision, digest: input.digest,
+    } : input));
     const { flag } = await import("../../../plugins/core/anki/library.js");
     const added = await flag(source);
     message = added ? "Question saved to Anki." : "Already in Anki. Your edits are unchanged.";

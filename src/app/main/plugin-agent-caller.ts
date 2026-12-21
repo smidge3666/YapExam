@@ -1,3 +1,4 @@
+import { manifest as anki } from "../../plugins/core/anki/manifest.js";
 import type { AgentReply, AgentRequest } from "@shared/plugin-ipc.js";
 import { pluginRoleKey, PLUGIN_ID_PATTERN } from "@shared/plugin-paths.js";
 import type { PluginAgentContentPart } from "@shared/plugin-sdk.js";
@@ -73,8 +74,9 @@ export class PluginAgentCaller {
     const { signal } = controller;
     this.active.set(key, controller);
     try {
-      const requiresVision = enabled.role.requiresVision === true;
-      const message = validateContent(content, requiresVision);
+      const visionRole = enabled.role.requiresVision === true;
+      const message = validateContent(content, visionRole || enabled.manifest === anki);
+      const requiresVision = visionRole || (Array.isArray(message) && message.some(part => part.type === "image"));
       const preparedPrompt = await this.plugins.readAgentRolePrompt(pluginId, roleId, this.deps.resourcesDir)
         .catch(() => { throw new RoleChatFault("prompt"); });
       signal.throwIfAborted();

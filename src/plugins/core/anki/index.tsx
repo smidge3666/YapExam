@@ -21,7 +21,7 @@ const count = (n: number, noun: string) => n + " " + noun + (n === 1 ? "" : "s")
 function failure(error: unknown) {
   if (error instanceof Error && "reason" in error) {
     if (error.reason === "unassigned" || error.reason === "incompatible-model")
-      return "Choose a vision model in Individual models → Anki or Subject override.";
+      return "Choose a compatible model in Individual models → Anki or Subject override. For text-only models, uncheck all figures.";
     if (error.reason === "prompt")
       return "Could not load Anki instructions. Check anki.md in Settings → Agents or restore the default.";
     return "Anki generation failed (" + error.reason + "). Check your provider before trying again.";
@@ -130,7 +130,7 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
       {busy.startsWith("Generating") && <button className="secondary-button" onClick={() => active.current?.abort()}>Stop</button>}</div>}
     {!rows.length ? <div className="anki-empty"><h2>Save your first question</h2>
       <p>Open a question’s ⋯ menu or a Practice card and choose <strong>Flag for Anki</strong>.</p>
-      <p>Write cards here or choose a vision model in Settings → Models → Individual models → Anki.</p></div> :
+      <p>Write cards here or choose a model in Settings → Models → Individual models → Anki.</p></div> :
     <div className="anki-layout">
       <aside>
         <input type="search" aria-label="Search questions" placeholder="Search questions…" value={search}
@@ -168,8 +168,8 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
               {!entry.cards.length && <input type="checkbox" checked={!image.excluded} disabled={locked}
                 onChange={e => update({ ...entry, images: entry.images.map((item, n) =>
                   n === i ? { ...item, excluded: !e.target.checked } : item) })} />}
-              {!entry.cards.length && "Include in generation · "}Figure {i + 1} · {image.student ? "Your drawing" : image.side}
-              {image.blob.size > 3 * 1024 * 1024 && " · Over 3 MiB"}
+              {!entry.cards.length && "Send to vision model · "}Figure {i + 1} · {image.student ? "Your drawing" : image.side}
+              {image.blob.size > 3 * 1024 * 1024 && " · Compressed for generation"}
             </label></figcaption>
           </figure>)}
         </details>

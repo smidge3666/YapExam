@@ -151,6 +151,16 @@ it("rejects Custom Provider credential echoes and raw HTTP error bodies", async 
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
+it("accepts saved Anki text on a text-only model but blocks images before dispatch", async () => {
+  const { caller, plugins, settings, dispatchNative } = await setup();
+  await plugins.setConfig({ enabled: { "core-anki": true } });
+  await settings.updatePluginRoleRouting({ "plugin:core-anki:cards": route });
+  const job = { ...request, pluginId: "core-anki", roleId: "cards" };
+  expect(await caller.run({ ...job, content: [{ type: "text", text: "question and scheme" }] })).toHaveProperty("result");
+  expect(await caller.run({ ...job, content: [image] })).toEqual({ reason: "incompatible-model" });
+  expect(dispatchNative).toHaveBeenCalledOnce();
+});
+
 it("runs the bundled Anki role in Safe Mode only while explicitly enabled and assigned", async () => {
   const { caller, plugins, settings, dispatchNative, inputModalities, paths } = await setup();
   const job = { ...request, pluginId: "core-anki", roleId: "cards", content: [image] };
