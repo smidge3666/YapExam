@@ -930,7 +930,7 @@
   border-radius: 12px;
 }
 :root[data-mobile=true] [data-choice-visible] {
-  --arc-lift: clamp(68px, 25dvh - 80px, 170px);
+  --arc-lift: calc(56px + max(0px, var(--arc-screen, 100dvh) - 480px) * var(--arc-height));
   --choice-clearance: calc(var(--arc-lift) + 300px);
 }
 :root[data-mobile=true] [data-choice-visible] .choice-buttons {
@@ -940,7 +940,7 @@
   gap: 8px;
   height: 272px;
   position: absolute;
-  right: 8px;
+  right: min(var(--arc-inset), max(0px, 100% - 112px));
   bottom: var(--arc-lift);
   pointer-events: none;
 }
@@ -962,16 +962,51 @@
   border-color: var(--choice-color, var(--accent));
   text-shadow: 0 1px 2px var(--choice-color, var(--accent));
 }
-/* A shallow left bow around the right thumb, symmetric for four or five letters. */
-:root[data-mobile=true] .choice-buttons button:not(:first-child, :last-child) { right: 12px; }
-:root[data-mobile=true] .choice-buttons button:nth-child(3):nth-last-child(3) { right: 17px; }
+:root[data-mobile=true] [data-arc-left] .choice-buttons {
+  right: auto;
+  left: min(var(--arc-inset), max(0px, 100% - 112px));
+}
+:root[data-mobile=true] [data-arc-left] .pdf-swipe-toggle { position: absolute; left: 0; bottom: 0; }
+/* Mirror the bow without reversing letter order. */
+:root[data-mobile=true] .choice-buttons button:not(:first-child, :last-child) { right: calc(.72 * var(--arc-bend)); }
+:root[data-mobile=true] .choice-buttons button:nth-child(3):nth-last-child(3) { right: var(--arc-bend); }
 @media (max-height: 460px) {
-  :root[data-mobile=true] [data-choice-visible] { --choice-clearance: 132px; }
-  :root[data-mobile=true] [data-choice-visible] .choice-buttons {
+  :root[data-mobile=true] .question-pane[data-choice-visible] { --choice-clearance: 132px; }
+  :root[data-mobile=true] .question-pane[data-choice-visible] .choice-buttons {
     flex-direction: row;
     height: auto;
-    right: 0;
+    inset-inline: 0;
     bottom: 58px;
   }
-  :root[data-mobile=true] .choice-buttons button:nth-child(n) { position: static; width: 44px; height: 44px; }
+  :root[data-mobile=true] .question-pane .choice-buttons button:nth-child(n) { position: static; width: 44px; height: 44px; }
+}
+
+:root[data-mobile=true] .choice-layout-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+}
+:root[data-mobile=true] .choice-layout-preview {
+  --arc-screen: 800px;
+  position: relative;
+  width: 360px;
+  height: var(--arc-screen);
+  zoom: .3;
+  border-radius: 42px;
+  border: 4px solid var(--line);
+  background: color-mix(in srgb, var(--text) 82%, var(--panel));
+  pointer-events: none;
+}
+:root[data-mobile=true] .choice-layout-preview [data-choice-visible] { position: absolute; inset: 8px; }
+:root[data-mobile=true] .choice-layout-inputs { font-size: 13px; }
+:root[data-mobile=true] .choice-layout-inputs label { display: block; min-height: 44px; }
+:root[data-mobile=true] .choice-layout-inputs input[type=range] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  touch-action: none;
+  accent-color: var(--accent);
 }

@@ -371,6 +371,39 @@ try {
         const screenshot=await send("Page.captureScreenshot",{format:"png"});
         await writeFile(process.env.YAPEXAM_MCQ_PREVIEW,Buffer.from(screenshot.data,"base64"));
       }
+      const layoutSettings=async()=>{
+        await evaluate("document.querySelector('button[title=Settings]').click()");
+        await poll("document.querySelector('.choice-layout-settings')","MCQ layout settings");
+      };
+      const closeSettings=async()=>{
+        await evaluate("document.querySelector('.settings-close-button').click()");
+        await poll("!document.querySelector('.settings-window')","return to paper");
+      };
+      const positions=()=>evaluate("[...document.querySelectorAll('.question-pane .choice-buttons button')].map(b=>{const r=b.getBoundingClientRect();return [Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)]})");
+      const initial=await positions();
+      await layoutSettings();
+      await evaluate(`(()=>{
+        document.querySelector('.choice-layout-inputs input[type=checkbox]').click();
+        for(const [key,value] of Object.entries({x:35,y:35,curve:40})){
+          const slider=document.querySelector('[data-layout='+key+']');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,value);
+          slider.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+      })()`);
+      await poll("document.querySelector('.choice-layout-preview [data-arc-left]')","left preview");
+      if(process.env.YAPEXAM_LAYOUT_PREVIEW){
+        await new Promise(resolve=>setTimeout(resolve,350));
+        await writeFile(process.env.YAPEXAM_LAYOUT_PREVIEW,Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
+      }
+      await closeSettings();
+      const shifted=await positions();
+      assert.ok(shifted[0][0]<80 && shifted[1][0]>shifted[0][0]+25 && shifted[0][1]<initial[0][1]-40);
+      assert.ok(await evaluate("document.querySelector('.pdf-swipe-toggle').getBoundingClientRect().x<50"));
+      await layoutSettings();
+      await evaluate("document.querySelector('.choice-layout-settings button').click()");
+      await closeSettings();
+      assert.deepEqual(await positions(),initial);
+      console.log("PASS X, Y, curve, left-handed controls and reset");
       await swipe(80,true);
       assert.equal(await letters(),firstOptions());
       await swipe(80);

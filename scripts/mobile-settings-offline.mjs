@@ -66,7 +66,7 @@ function paperAndHome() {
     <div class="session-side-panel"><div class="analysis-slot"><div class="analysis-slot-actions">
       <button class="secondary-button">Edit</button><button class="danger-link">Remove</button>
     </div></div></div>
-    <div class="choice-row"><button class="composer-icon">×</button></div>
+    <div class="choice-row"><button class="composer-icon answer-close">×</button><button class="pdf-swipe-toggle"></button></div>
     <div class="paper-panel-header"><div class="paper-side-navigation">
       <button role="tab">Analysis</button><button role="tab">Grading</button><button role="tab">MarkingSchemeWithLongLabel</button>
     </div></div>
@@ -95,7 +95,7 @@ function paperAndHome() {
   }
   check(el(".paper-links button").offsetHeight >= 32, "paper breadcrumb");
   const icon = style(".composer-icon");
-  check(icon.width === "44px" && icon.height === "44px" && icon.paddingInline === "0px", "MCQ close icon");
+  check(icon.display === "none" && el(".pdf-swipe-toggle").offsetWidth >= 44 && el(".pdf-swipe-toggle").offsetHeight >= 44, "MCQ swipe toggle replaces close icon");
   const nav = el(".paper-side-navigation");
   check([...nav.children].every(b => b.scrollWidth <= b.clientWidth && b.offsetHeight >= 44), "wrapped tabs");
   nav.classList.add("with-plugins");

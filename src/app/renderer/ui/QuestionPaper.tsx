@@ -1,3 +1,4 @@
+import { choiceLayoutStyle } from "./choice-layout.js";
 import { playSound } from "./sound-effects.js";
 import { boundaryFeedback } from "./study-feedback.js";
 import { createRef, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -270,7 +271,7 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
   };
 
   const writingUnit = !sheetLocked && selected && !selected.choice && !selected.structureReview && structureAllowsUnits(questionOverlay?.structure) && selected.fragments.some(fragment => /^q:\d+$/.test(fragment.pageKey)) && questionOverlay?.status !== "stale" ? selected.unitId : null;
-  const { drawingShortcuts, questionShortcuts, penPreferences, updatePen } = useContext(AnswerPreferencesContext);
+  const { drawingShortcuts, questionShortcuts, penPreferences, updatePen, choiceLayout } = useContext(AnswerPreferencesContext);
   const targets = useMemo(() => overlay ? questionTargets(boxesByPage(overlay.units, {
     runId: overlay.runId, structure: overlay.structure,
     hidden: overlayHiddenReason({ slot: "question", status: overlay.status, hasRun: !!overlay.runId }),
@@ -570,6 +571,8 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
   // screen's own slot list states the file's presence; this pane states whether it can be opened.
   return <div className="question-paper" data-active-panel={activePanel ?? "none"} data-sheet-open={sheetOpen || undefined} data-sheet-peek={mobile && sheetPeek || undefined} data-resizing={resizingPanel || undefined} ref={hostRef} style={{ "--scheme-width": `${schemeWidth}px` } as React.CSSProperties}>
     <div className="pdf-pane question-pane" data-choice-mode={swipeActive ? "swipe" : mobileChoice ? "scroll" : undefined}
+      style={mobileChoice ? choiceLayoutStyle(choiceLayout) : undefined}
+      data-arc-left={mobileChoice && choiceLayout.left || undefined}
       data-choice-visible={mobileChoice && navigationEnabled && (autoSelect || manualUnit === selected?.unitId) || undefined} inert={narrowMobile && panelOpen} ref={questionPaneRef}>
       {hasQuestion ? <PdfViewer key={`question:${session.questionPdf?.sha256}`} ref={questionRef} focus={focus} onFocusChange={setFocus} documentKey={`${subjectId}/${session.id}/question`} url={questionPdfUrl(address)} label={S.questionPaper} session={session} onError={onError} backgroundPaused={backgroundPaused || !!repairTarget} mobileStartActions={mobile && (narrowMobile || !schemeOpen) ? mobileSidebarToggle : undefined} actions={toolbarActions} centerActions={centerActions} endActions={endActions} overlay={practiceSelection || questionRepair.active ? undefined : questionOverlay} handwriting={practiceSelection || questionRepair.active ? undefined : handwriting} coverInk={coverInk} drawingAllowed={!mobileChoice && !practiceSelection && !questionRepair.active} onCurrentPage={page => { setCurrentPage(page); onPluginPage?.("question", page); }} schemeSelection={practiceSelection ?? questionRepair.selection} onPageCount={count => { setQuestionPageCount({ hash: session.questionPdf?.sha256, count }); onPageCount?.("question", count); }} targetPage={navigation?.slot === "question" ? navigation.page : undefined} navigationRevision={navigation?.revision} />
         : <div className="pdf-toolbar" data-compact={mobile || undefined}>{mobile && (narrowMobile || !schemeOpen) && mobileSidebarToggle && <div className="pdf-mobile-sidebar">{mobileSidebarToggle}</div>}<div className="pdf-toolbar-start">{APP_STRINGS[currentAppLanguage()]["session.slot.empty"]}{toolbarActions}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>}
