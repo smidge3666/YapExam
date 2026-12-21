@@ -65,6 +65,7 @@ export interface ViewerOverlayInput {
   readonly onQuestionRepair?: (unitId: string) => void;
   readonly onReviewRepair?: (fragmentId: string) => void;
   readonly onQuestionRestore?: (unitId: string) => void;
+  readonly onAnki?: (unitId: string) => void;
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
   readonly practiceBookmark?: { unitId: string; saved: boolean; disabled: boolean; label: string; onClick: () => void };
@@ -111,6 +112,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const onQuestionRepairRef = useRef<ViewerOverlayInput["onQuestionRepair"]>(undefined);
   const onReviewRepairRef = useRef<ViewerOverlayInput["onReviewRepair"]>(undefined);
   const onQuestionRestoreRef = useRef<ViewerOverlayInput["onQuestionRestore"]>(undefined);
+  const onAnkiRef = useRef<ViewerOverlayInput["onAnki"]>(undefined);
   const onSchemeRepairRef = useRef<ViewerOverlayInput["onSchemeRepair"]>(undefined);
   const onRemoveQuestionRef = useRef<ViewerOverlayInput["onRemoveQuestion"]>(undefined);
   const practiceBookmarkRef = useRef<ViewerOverlayInput["practiceBookmark"]>(undefined);
@@ -189,6 +191,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       onQuestionRepair: unitId => onQuestionRepairRef.current?.(unitId),
       onReviewRepair: fragmentId => onReviewRepairRef.current?.(fragmentId),
       onQuestionRestore: unitId => onQuestionRestoreRef.current?.(unitId),
+      onAnki: unitId => onAnkiRef.current?.(unitId),
       onSchemeRepair: (unitId) => onSchemeRepairRef.current?.(unitId),
       onRemoveQuestion: (unitId) => onRemoveQuestionRef.current?.(unitId),
       onPracticeBookmark: (unitId) => { const bookmark = practiceBookmarkRef.current; if (bookmark?.unitId === unitId && !bookmark.disabled) bookmark.onClick(); },
@@ -252,7 +255,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   }, [documentKey, url, onFocusChange]);
 
   const strings = APP_STRINGS[currentAppLanguage()];
-  const { units, gradeRows, savedAnswer, runId, status, structure, onSelect, onDrawSelect, selectedUnitId, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark } = overlay ?? {};
+  const { units, gradeRows, savedAnswer, runId, status, structure, onSelect, onDrawSelect, selectedUnitId, onAnki, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark } = overlay ?? {};
   // The inline letter and save state already identify the current choice.
   const currentSaved = savedAnswer && savedAnswer.inputBasis !== "choice" && savedAnswer.address.subjectId === session.subjectId && savedAnswer.address.sessionId === session.id &&
     savedAnswer.address.runId === runId && savedAnswer.address.unitId === selectedUnitId ? savedAnswer : null;
@@ -263,10 +266,11 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     onQuestionRepairRef.current = onQuestionRepair;
     onReviewRepairRef.current = onReviewRepair;
     onQuestionRestoreRef.current = onQuestionRestore;
+    onAnkiRef.current = onAnki;
     onSchemeRepairRef.current = onSchemeRepair;
     onRemoveQuestionRef.current = onRemoveQuestion;
     practiceBookmarkRef.current = practiceBookmark;
-  }, [onSelect, onDrawSelect, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
+  }, [onSelect, onDrawSelect, onAnki, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
 
   /**
    * Push the overlay for every mounted page whenever the evidence, status or run changes.
@@ -323,7 +327,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
           savedRevision: currentSaved?.address.unitId === box.unitId ? currentSaved.revision : undefined,
           savedLabel: currentSaved?.address.unitId === box.unitId ? `${voice.unit(unitById.get(box.unitId)?.printedUnitId ?? box.unitId)}: ${voice.saved}` : undefined,
           savedButtonText: currentSaved?.address.unitId === box.unitId ? voice.savedShort : undefined,
-          schemeMenuLabel: isPrimary && (onSchemeRepair || onRemoveQuestion || onQuestionRepair) ? schemeStrings(currentAppLanguage()).menu(unitById.get(box.unitId)?.printedUnitId ?? box.unitId) : undefined,
+          ankiLabel: onAnki && box.unitId === selectedUnitId ? (currentAppLanguage() === "ms" ? "Simpan ke Anki" : "Flag for Anki") : undefined,
+          schemeMenuLabel: isPrimary && (onAnki || onSchemeRepair || onRemoveQuestion || onQuestionRepair) ? schemeStrings(currentAppLanguage()).menu(unitById.get(box.unitId)?.printedUnitId ?? box.unitId) : undefined,
           questionRepairLabel: onQuestionRepair ? (currentAppLanguage() === "ms" ? "Betulkan soalan" : "Fix question") : undefined,
           questionRestoreLabel: onQuestionRestore && unitById.get(box.unitId)?.manualQuestion ? (unitById.get(box.unitId)?.manualQuestion?.originalUnitId ? (currentAppLanguage() === "ms" ? "Pulihkan soalan automatik" : "Restore automatic question") : (currentAppLanguage() === "ms" ? "Buang soalan manual" : "Remove manual question")) : undefined,
           schemeRepairLabel: onSchemeRepair ? schemeStrings(currentAppLanguage()).open : undefined,
@@ -333,7 +338,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       });
       controller.setOverlay(page.pageNumber, viewBoxes);
     }
-  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, structure, pages, currentSaved, voice, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
+  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, structure, pages, currentSaved, voice, onAnki, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
 
   useLayoutEffect(() => {
     controllerRef.current?.setSelectedUnit(selectedUnitId ?? null);

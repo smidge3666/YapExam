@@ -61,7 +61,7 @@ Controls respond to presses, and dialogs, menus, feedback and notifications ease
 The paper's Agent log exports a redacted JSON snapshot of that paper only. Desktop saves to a user-selected destination outside the workspace; Android opens the system Share menu with a single JSON attachment. Opening the menu does not confirm delivery. Back returns to the paper without intentionally changing its selection or drafts.
 
 
-### Plugins and calculator
+### Plugins, calculator and Anki
 
 Open **Settings → Plugins** at any time, including while reading a paper. No plugins start enabled on a fresh install. Core plugins ship with YapExam, can be toggled individually and remain available in Safe Mode. A gear beside an enabled plugin opens its preferences. On desktop, commands can be rebound by focusing the shortcut field and pressing a key combination. You can also disable a shortcut or restore its default. YapExam’s own shortcuts take priority. If a key combination conflicts, Settings explains why and keeps the previous binding.
 
@@ -96,9 +96,19 @@ Import a local ZIP on either platform. On desktop you can also open the plugins 
 
 Plugin details list requested capabilities and declared agent roles, including which roles require vision. **paper.content** allows a plugin to read the selected question, marking scheme, saved answer, draft and grade. **agents** lets it send content to an assigned provider, which may incur charges.
 
-In **Settings → Models → Roles**, enabled plugins with agent roles have a **Plugin roles** section. Choose a model and thinking level for each role. Vision roles require verified image input. Roles start unassigned and the Shared model picker only changes the three built-in roles. Under **Subject overrides**, choose a subject and model, or choose **Use global** to clear the override. A subject model can inherit global thinking. If the selected model cannot use the inherited level, a warning appears. Choose a supported level for that subject or change the global level. Disabling a plugin, turning on Safe Mode or uninstalling it stops its agent calls and hides its assignments. Re-enabling the same plugin and role restores those assignments, including after reinstall.
+In **Settings → Models → Roles**, enabled plugins with agent roles have a **Plugin roles** section. Choose a model and thinking level for each role. Vision roles require verified image input. Roles start unassigned and the Shared model picker only changes the three built-in roles. Under **Subject overrides**, choose a subject and model, or choose **Use global** to clear the override. A subject model can inherit global thinking. If the selected model cannot use the inherited level, a warning appears. Choose a supported level for that subject or change the global level. Disabling or uninstalling a plugin stops its agent calls and hides its assignments. Safe Mode does the same for third-party plugins only. Re-enabling the same plugin and role restores those assignments, including after reinstall.
 
 Plugins can add sidebar views, paper tabs, settings and tools. **Tools** toggles a single tool or lists available tools. Drag and resize desktop tool windows. On a narrow mobile screen one tool opens as a half-height sheet that can expand, collapse or close. Opening either drawer closes the sheet. Android Back dismisses an open dialog or Tools menu before closing the tool.
+
+### Anki
+
+Turn on **Anki** in **Settings → Plugins → Core Plugins**. Once analysis finishes, select a question and choose **⋯ → Flag for Anki**, or use **Flag for Anki** on an open Practice card. The actions menu opens above or below the button to fit the visible page. Flagging saves a local copy without changing the paper or Practice. Flagging the same snapshot again keeps your original copy and edits.
+
+Open **Anki** in the sidebar. **Write manually** starts a card from the question and marking scheme. For an MCQ, the scheme contains only the selected question’s verified key. If the key is missing, the answer field starts blank.
+
+For AI drafts, assign a vision model to **Anki · Card writer** in **Settings → Models → Roles**. Review the source and image checkboxes, then choose **Generate cards** or **Generate all queued**. Only generation sends study material to the configured provider and may incur charges. A batch skips questions that already have cards. Stopping or leaving the page preserves saved drafts. If a local write fails, the batch stops. Keep the page open, check storage and choose **Retry save** to save the drafts without another provider request.
+
+Edit each front and back, choose an answer style and select figures while checking the preview. **Approve** includes a card in the next export. Editing it clears approval. Enter the deck name (use `::` for subdecks) and choose **Export approved (.apkg)**. Import the file in Anki. Desktop offers a save dialog and Android opens Share. The queue and its edits stay on this device, outside Android folder backups. Remove a saved question from the Anki page to delete its local drafts. Exported files and cards already imported into Anki remain separate.
 
 ### Mobile interface
 

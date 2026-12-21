@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
+import { open, realpath, rename, rm } from "node:fs/promises";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, session as electronSession, shell, type WebContents, type WebFrameMain, type WebContentsDidStartNavigationEventParams } from "electron";
 import type { DraftFlushStatus, IpcChannel, IpcRequest, IpcResponse } from "@shared/ipc.js";
 import type { AppNotification, Result, SubjectSettings } from "@shared/types.js";
@@ -111,6 +114,29 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
         filters: [{ name: "PDF documents", extensions: ["pdf"] }],
       });
       return result.canceled || result.filePaths.length !== 1 ? null : result.filePaths[0]!;
+    },
+    async saveAnkiPackage(bytes, peer, check) {
+      const result = await dialog.showSaveDialog(windowFor(peer), {
+        defaultPath: "YapExam.apkg", filters: [{ name: "Anki deck", extensions: ["apkg"] }],
+      });
+      if (result.canceled || !result.filePath) return "canceled";
+      check();
+      const path = result.filePath;
+      if (!isAbsolute(path) || extname(path).toLowerCase() !== ".apkg") throw Error("Invalid deck destination");
+      const dir = await realpath(dirname(path));
+      const rel = relative(await realpath(services.paths.userData), dir);
+      if (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel)) throw Error("Private destination");
+      const temp = join(dir, ".anki-" + randomUUID() + ".tmp");
+      const file = await open(temp, "wx", 0o600);
+      try {
+        try { await file.writeFile(bytes); } finally { await file.close(); }
+        check();
+        await rename(temp, join(dir, basename(path)));
+        return "saved";
+      } catch (error) {
+        await rm(temp, { force: true });
+        throw error;
+      }
     },
     async pickJsonFile(defaultName, peer) {
       const result = await dialog.showSaveDialog(windowFor(peer), { defaultPath: defaultName, filters: [{ name: "JSON", extensions: ["json"] }] });

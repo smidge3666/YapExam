@@ -1,3 +1,5 @@
+import { flagForAnki } from "../plugins/anki.js";
+import { manifest as ankiManifest } from "../../../plugins/core/anki/manifest.js";
 import { playSound } from "./sound-effects.js";
 import { analysisCompletedSuccessfully, feedback } from "./study-feedback.js";
 import { BackupFolderSettings } from "./BackupFolderSettings.js";
@@ -657,7 +659,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <main className="main-content">
             {activeView && <PluginMount item={activeView} />}
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={session => openSession(session, "welcome")} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
-            {view === "practice" && <Practice subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
+            {view === "practice" && <Practice anki={sidebarViews.find(item => item.ctx.manifest.id === ankiManifest.id)?.ctx} subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
             {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => leaveSession(returnFromPaper)}
               fromPractice={paperOrigin === "practice"} initialUnitId={initialPracticeUnitId} consumeInitialUnit={() => setInitialPracticeUnitId(null)}
               onOpenSubject={() => selectedSession && openSubject(selectedSession.subjectId)} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}
@@ -1224,8 +1226,9 @@ function PdfSlotButton({ label, value, onClick, disabled }: { label: string; val
 /* ------------------------------------------------------------------- settings */
 
 function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture, theme, setTheme, viewerMargin, setViewerMargin, overlayAppearance, providers, models, onModels, onSaved, onDeleted, subjects, onSubjects, roleRouting, onRoleRouting, onClose }: { closing: boolean; tab: SettingsTab; setTab: (tab: SettingsTab) => void; setTabAfterDeparture: (tab: SettingsTab) => void; schemaDeparture: SchemaDeparture; theme: Theme; setTheme: (theme: Theme) => void; viewerMargin: number; setViewerMargin: (value: number) => void; overlayAppearance: ReturnType<typeof useOverlayAppearance>; providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void>; subjects: readonly Subject[]; onSubjects: () => Promise<void>; roleRouting: import("@shared/types.js").RoleRoutingTable; onRoleRouting: (routing: import("@shared/types.js").RoleRoutingTable) => void; onClose: () => void }) {
-  const { config } = usePlugins();
-  const agentPlugins = config?.thirdPartyEnabled && !config.safeMode ? config.plugins.filter(plugin =>
+  const { config, host } = usePlugins();
+  const agentPlugins = config ? [...host.core.map(core => core.manifest),
+    ...(config.thirdPartyEnabled && !config.safeMode ? config.plugins : [])].filter(plugin =>
     config.enabled[plugin.id] === true && !Object.hasOwn(config.crashDisabled, plugin.id) && plugin.agentRoles?.length) : [];
   const update = (key: keyof Theme, value: string) => setTheme({ ...theme, name: "Custom", [key]: value });
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -2400,8 +2403,9 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
   }, [answerAddress, visionActive, selected, practiceT]);
   const practiceLoaded = !!answerAddress && practiceLookup?.address === answerAddress;
   const existingPractice = practiceLoaded ? practiceLookup.card : null;
-  const practiceReady = !!answerAddress && !!selected?.questionText.trim() && !selected.structureReview && !!selected.fragments.length && !selected.driftFlags.includes("family_uncertain") && !selected.childCollisions?.length && !visionActive &&
-    ["complete", "complete_with_failures", "stopped"].includes(status ?? "") && !leaving && practiceLoaded;
+  const captureReady = !!answerAddress && !!selected?.questionText.trim() && !selected.structureReview && !!selected.fragments.length && !selected.driftFlags.includes("family_uncertain") && !selected.childCollisions?.length && !visionActive &&
+    (status === "complete" || status === "complete_with_failures") && !leaving;
+  const practiceReady = captureReady && practiceLoaded;
   const savePractice = async (address: AnswerAddress, options: { expected?: {id:string;revision:number}; regions?: PracticeRegion[]; distinct?: boolean } = {}) => {
     if (practiceLock.current || currentAnswerAddress.current !== address || !practiceReady || structureBlocked || selected?.structureReview) return;
     practiceLock.current = true; setPracticeBusy(true); setPracticeError(null); setPracticeMenu(null);
@@ -2706,7 +2710,8 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     narrow.addEventListener("change", update);
     return () => narrow.removeEventListener("change", update);
   }, []);
-  const { host: plugins, paperTabs } = usePlugins();
+  const { host: plugins, paperTabs, sidebarViews } = usePlugins();
+  const anki = sidebarViews.find(item => item.ctx.manifest.id === ankiManifest.id)?.ctx;
   const [pages, setPages] = useState({ question: 1, scheme: 1 });
   const [paperPanel, setPaperPanel] = useState<"controls" | "scheme" | "sheet" | null>("controls");
   const wasAnalyzing = useRef(visionActive);
@@ -2880,6 +2885,12 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         label: !practiceReady ? practiceT.notReady : existingPractice ? practiceT.saved : practiceT.bookmark,
         onClick: togglePractice,
       } : undefined,
+      onAnki: anki && answerAddress && captureReady && !practiceBusy && !answerBusy && !gradingView.running ? unitId => {
+        if (unitId !== answerAddress.unitId || currentAnswerAddress.current !== answerAddress || practiceLock.current) return;
+        practiceLock.current = true;
+        setPracticeBusy(true);
+        void flagForAnki(anki, answerAddress).finally(() => { practiceLock.current = false; setPracticeBusy(false); });
+      } : undefined,
       onRemoveQuestion: canRemoveQuestion ? unitId => {
         if (analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) setRemoveTarget({ runId, unitId });
       } : undefined,
@@ -2917,7 +2928,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         return switched;
       },
     };
-  }, [hidden, answerBusy, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress, sessionVoice, session.subjectId, session.id, handwriting]);
+  }, [hidden, answerBusy, analysis.units, pendingStage, structure, structureBlocked, gradingAddress, grading.state?.rows, gradingView.running, selectedSavedAnswer, runId, status, selected, selectedUnit, leaving, removingSlot, visionBlocksNormalize, canRemoveQuestion, anki, captureReady, existingPractice, practiceReady, practiceBusy, practiceT, answerAddress, sessionVoice, session.subjectId, session.id, handwriting]);
 
   const [unitReveal, setUnitReveal] = useState<{ runId: string; unitId: string } | null>(null);
   const jumpToUnit = (unitId: string) => {

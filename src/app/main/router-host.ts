@@ -25,7 +25,7 @@ export type PickedPdfFile = string | { readonly path: string; readonly fileName:
 
 /** Host-owned, private log snapshot. The renderer never chooses a path. */
 export interface LogShareSink {
-  write(chunk: string): Promise<void>;
+  write(chunk: string | Uint8Array): Promise<void>;
   publish(): Promise<void>;
   /** Open the chooser, without waiting for delivery or dismissal. */
   finish(): Promise<"shared" | "canceled">;
@@ -43,6 +43,7 @@ export interface ShellHost {
   pickPluginZipFile?(peer: ClientPeer): Promise<{ path: string; release?: () => Promise<void> } | null>;
   openPluginsFolder?(): Promise<boolean>;
   pickPdfFile(slot: PdfSlot, peer: ClientPeer): Promise<PickedPdfFile | null>;
+  saveAnkiPackage?(bytes: Uint8Array, peer: ClientPeer, check: () => void): Promise<"saved" | "canceled">;
   /** The analysis service validates and writes the chosen export path itself. */
   pickJsonFile?(defaultName: string, peer: ClientPeer): Promise<string | null>;
   beginLogShare?(defaultName: string, peer: ClientPeer): Promise<LogShareSink>;

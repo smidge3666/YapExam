@@ -64,6 +64,20 @@ class DiagnosticLogShareStagingTest {
     }
 
     @Test
+    fun ankiPackageKeepsItsExtensionAndExpires() {
+        val id = staging.begin("YapExam.apkg")
+        val bytes = byteArrayOf(80, 75, 0, -1)
+        staging.write(id, bytes)
+        val target = staging.publish(id)
+        assertEquals("YapExam-$id.apkg", target.name)
+        assertEquals(target, staging.claim(id))
+        assertArrayEquals(bytes, target.readBytes())
+        clock += DiagnosticLogShareStaging.RETENTION_MS + 1
+        staging.expireCompleted()
+        assertFalse(target.exists())
+    }
+
+    @Test
     fun capRejectsBeforeWriteAndDeletesEntirePartialExport() {
         val id = staging.begin("agent-log.json")
         val chunk = ByteArray(DiagnosticLogShareStaging.MAX_CHUNK_BYTES)

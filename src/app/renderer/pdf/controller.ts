@@ -77,6 +77,7 @@ export interface ViewerCallbacks {
   readonly onQuestionRepair?: (unitId: string) => void;
   readonly onReviewRepair?: (fragmentId: string) => void;
   readonly onQuestionRestore?: (unitId: string) => void;
+  readonly onAnki?: (unitId: string) => void;
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
   readonly onPracticeBookmark?: (unitId: string) => void;
@@ -110,6 +111,7 @@ export interface ViewOverlayBox {
   readonly savedRevision?: number;
   readonly savedLabel?: string;
   readonly savedButtonText?: string;
+  readonly ankiLabel?: string;
   readonly schemeMenuLabel?: string;
   readonly schemeRepairLabel?: string;
   readonly questionRepairLabel?: string;
@@ -579,7 +581,7 @@ export class PdfViewerController {
         fragment.append(bookmark);
         if (focusedKind === "practice-bookmark" && item.id === focusedId && !bookmark.hidden && !bookmark.disabled) restoreFocus = bookmark;
       }
-      if (item.schemeMenuLabel && (item.schemeRepairLabel || item.removeQuestionLabel || item.questionRepairLabel || item.questionRestoreLabel)) {
+      if (item.schemeMenuLabel && (item.ankiLabel || item.schemeRepairLabel || item.removeQuestionLabel || item.questionRepairLabel || item.questionRestoreLabel)) {
         const menu = document.createElement("button");
         menu.type = "button";
         menu.className = "pdf-overlay-disclosure pdf-scheme-menu";
@@ -593,8 +595,6 @@ export class PdfViewerController {
         menu.dataset.boxId = item.id;
         const actions = document.createElement("div");
         actions.className = "pdf-scheme-menu-action";
-        actions.style.left = menu.style.left;
-        actions.style.top = menu.style.top;
         actions.hidden = true;
         const buttons: HTMLButtonElement[] = [];
         const close = (focus = false) => {
@@ -614,10 +614,26 @@ export class PdfViewerController {
         if (item.schemeRepairLabel) addAction(item.schemeRepairLabel, () => this.#callbacks.onSchemeRepair?.(item.unitId));
         if (item.questionRepairLabel) addAction(item.questionRepairLabel, () => this.#callbacks.onQuestionRepair?.(item.unitId));
         if (item.questionRestoreLabel) addAction(item.questionRestoreLabel, () => this.#callbacks.onQuestionRestore?.(item.unitId));
+        if (item.ankiLabel) addAction(item.ankiLabel, () => this.#callbacks.onAnki?.(item.unitId));
         if (item.removeQuestionLabel) addAction(item.removeQuestionLabel, () => this.#callbacks.onRemoveQuestion?.(item.unitId), true);
         menu.addEventListener("click", () => {
           if (!actions.hidden) { close(); return; }
           actions.hidden = false;
+          // Both the page and its scroll pane clip the menu. Measure only on open.
+          const page = layer.getBoundingClientRect();
+          const pane = this.#scroll.getBoundingClientRect();
+          const anchor = menu.getBoundingClientRect();
+          const left = Math.max(page.left, pane.left);
+          const right = Math.min(page.right, pane.right);
+          const above = anchor.top - Math.max(page.top, pane.top) - 4;
+          const below = Math.min(page.bottom, pane.bottom) - anchor.bottom - 4;
+          actions.style.maxWidth = `${Math.max(0, Math.min(180, right - left))}px`;
+          actions.style.maxHeight = `${Math.max(0, above, below)}px`;
+          const height = actions.offsetHeight;
+          const top = above >= below || above >= height ? anchor.top - 4 - height : anchor.bottom + 4;
+          actions.style.top = `${top - page.top}px`;
+          actions.style.left = `${Math.max(left, Math.min(anchor.right, right) - actions.offsetWidth) - page.left}px`;
+          actions.scrollTop = 0;
           menu.setAttribute("aria-expanded", "true");
           buttons[0]?.focus({ preventScroll: true });
         });

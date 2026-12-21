@@ -1,0 +1,96 @@
+/// <reference path="./sql.d.ts" />
+import init from "sql.js/dist/sql-wasm-browser.js";
+import wasm from "sql.js/dist/sql-wasm-browser.wasm?url&inline";
+import { zipSync, strToU8 } from "fflate";
+import { sha1 } from "@noble/hashes/legacy.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { complete, type Entry } from "./library.js";
+
+// Anki's legacy deck-package format uses a schema-11 SQLite collection,
+// numeric ZIP entries for media, and a JSON map from numbers to filenames.
+const schema = `
+CREATE TABLE col (id integer primary key, crt integer, mod integer, scm integer, ver integer,
+  dty integer, usn integer, ls integer, conf text, models text, decks text, dconf text, tags text);
+CREATE TABLE notes (id integer primary key, guid text, mid integer, mod integer, usn integer,
+  tags text, flds text, sfld integer, csum integer, flags integer, data text);
+CREATE TABLE cards (id integer primary key, nid integer, did integer, ord integer, mod integer,
+  usn integer, type integer, queue integer, due integer, ivl integer, factor integer, reps integer,
+  lapses integer, left integer, odue integer, odid integer, flags integer, data text);
+CREATE TABLE revlog (id integer primary key, cid integer, usn integer, ease integer, ivl integer,
+  lastIvl integer, factor integer, time integer, type integer);
+CREATE TABLE graves (usn integer, oid integer, type integer);
+CREATE INDEX ix_cards_nid ON cards(nid);
+CREATE INDEX ix_notes_csum ON notes(csum);
+CREATE INDEX ix_cards_sched ON cards(did, queue, due);
+`;
+
+const modelId = 1793002314451;
+const model = {
+  id: modelId, name: "YapExam • Recall", type: 0, mod: 0, usn: -1, sortf: 0, did: null,
+  tmpls: [{ name: "Recall", ord: 0, qfmt: "{{Front}}", afmt: "{{FrontSide}}<hr id=answer>{{Back}}",
+    bqfmt: "", bafmt: "", did: null }],
+  flds: ["Front", "Back"].map((name, ord) => ({ name, ord, sticky: false, rtl: false, font: "Arial", size: 20 })),
+  css: `.card{font:20px/1.5 Arial,sans-serif;text-align:center;overflow-wrap:anywhere}
+    img{display:block;max-width:100%;max-height:55vh;margin:1em auto}
+    hr{opacity:.35;margin:1em auto} .blue{color:#2058a4}.green{color:#15734a}
+    .nightMode .blue{color:rgb(98,160,234)}.nightMode .green{color:rgb(87,227,137)}`,
+  latexPre: "", latexPost: "", req: [[0, "any", [0]]],
+};
+function html(text: string) {
+  return text.trim().replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "")
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replace(/\[(?=sound:|\/?latex\]|\/?\$)/gi, "&#91;").replace(/\r?\n/g, "<br>");
+}
+
+export async function buildPackage(entries: Entry[], name: string) {
+  const selected = entries.flatMap(entry => entry.cards.filter(c => c.approved).map(card => ({ entry, card })));
+  if (!selected.length || selected.some(({ card }) => !complete(card))) throw Error("Approve complete cards before exporting.");
+  if (!name.trim() || name.length > 120 || /[\x00-\x1f"<>]/.test(name) || name.split("::").some(p => !p.trim()))
+    throw Error("Enter a valid Anki deck name.");
+  const SQL = await init({ wasmBinary: Uint8Array.from(atob(wasm.split(",")[1]!), ch => ch.charCodeAt(0)) });
+  const db = new SQL.Database();
+  const files: Record<string, Uint8Array> = {};
+  const media: string[] = [];
+  const now = Date.now();
+  const seconds = Math.floor(now / 1000);
+  const did = now;
+  const deck = { id: did, name: name.trim(), mod: seconds, usn: -1, desc: "", dyn: 0, collapsed: false,
+    conf: 1, extendNew: 0, extendRev: 0, newToday: [0,0], revToday: [0,0], lrnToday: [0,0], timeToday: [0,0] };
+  let size = 0;
+  try {
+    db.run(schema);
+    db.run("INSERT INTO col VALUES(1,?,?,?,11,0,0,0,?,?,?,'{}','{}')",
+      [seconds, now, now, JSON.stringify({ nextPos: selected.length + 1, curDeck: did, activeDecks: [did] }),
+        JSON.stringify({ [modelId]: model }), JSON.stringify({ [did]: deck })]);
+    for (const [i, { entry, card }] of selected.entries()) {
+      const fields = { front: html(card.front), back: html(card.back) };
+      if (card.accent === "blue" || card.accent === "green")
+        fields.back = `<b class="${card.accent}">${fields.back}</b>`;
+      for (const index of card.images) {
+        const image = entry.images[index]!;
+        const data = new Uint8Array(await image.blob.arrayBuffer());
+        const filename = "yapexam-" + bytesToHex(sha256(data)) + (image.blob.type === "image/jpeg" ? ".jpg" : ".png");
+        if (!media.includes(filename)) {
+          size += data.length;
+          if (size > 60 * 1024 * 1024) throw Error("Select fewer cards to keep the deck under 64 MiB.");
+          files[String(media.length)] = data;
+          media.push(filename);
+        }
+        fields[image.side] += `<img src="${filename}">`;
+      }
+      const id = now + i;
+      const modified = Math.floor(card.modified / 1000);
+      const sort = card.front.trim().replace(/\r?\n/g, " ");
+      // Legacy Anki checksum is the first four SHA-1 bytes of the first field.
+      const checksum = new DataView(sha1(strToU8(sort)).buffer).getUint32(0);
+      db.run("INSERT INTO notes VALUES(?,?,?,?,-1,' YapExam ',?,?,?,0,'')",
+        [id, card.id, modelId, modified, fields.front + "\x1f" + fields.back, sort, checksum]);
+      db.run("INSERT INTO cards VALUES(?,?,?,0,?,-1,0,0,?,0,0,0,0,0,0,0,0,'')",
+        [id, id, did, modified, i + 1]);
+    }
+    files["collection.anki2"] = db.export();
+    files.media = strToU8(JSON.stringify({ ...media }));
+    return zipSync(files, { level: 0 });
+  } finally { db.close(); }
+}

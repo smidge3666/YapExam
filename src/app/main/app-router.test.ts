@@ -1,6 +1,9 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import type { PracticeSnapshot } from "@shared/practice.js";
+import type { StoredAnswer } from "@shared/voice.js";
 import { INVOKABLE_CHANNELS, type IpcRequest, type IpcResponse } from "@shared/ipc.js";
 import type { Result } from "@shared/types.js";
 import { registerAppRouter, toAppError } from "./app-router.js";
@@ -90,7 +93,7 @@ describe("headless app router", () => {
       }
     };
     const createSubject = () => invoke("subject:create", { name: "Chemistry", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
-    return { root, invoke, handlers, peer, host, createSubject, subjects, paths };
+    return { root, invoke, handlers, peer, host, createSubject, subjects, paths, analysis: router.sessionService };
   }
 
   it("registers every non-window channel and bootstraps without Electron", async () => {
@@ -153,6 +156,44 @@ describe("headless app router", () => {
     await expect(stale).rejects.toThrow("no longer available");
     await expect(invoke("subject:create", {name: "Stale", settings: schemaSettings})).rejects.toThrow("no longer available");
     expect((await invoke("subject:list", undefined))[0]?.settings.schemaId).toBeNull();
+  });
+
+  it("only captures verified student drawings for the enabled Anki plugin", async () => {
+    const { invoke, analysis } = await fixture();
+    const address = { subjectId: "s", sessionId: "p", runId: "r", unitId: "q" };
+    const snapshot = { source: address, unit: { questionText: "Draw it" }, assets: [] } as unknown as PracticeSnapshot;
+    const image = (pngBase64: string) => ({ pngBase64, sha256: createHash("sha256").update(pngBase64, "base64").digest("hex") });
+    const answer: StoredAnswer = { ...address, revision: 1, answered: true, inputBasis: "handwriting", finalText: "",
+      submissionId: "ink", rawTranscript: "", segments: [], normalizedText: null, formatId: null, language: null,
+      committedAt: 1, handwritingImage: image("bm90IHBuZw==") };
+    const capture = vi.spyOn(analysis, "withPracticeSnapshot").mockImplementation(async (_, __, commit) => commit(snapshot, answer));
+    await expect(invoke("plugins:ankiCapture", address)).rejects.toThrow("Anki is unavailable");
+    expect(capture).not.toHaveBeenCalled();
+    await invoke("plugins:setConfig", { enabled: { "core-anki": true } });
+    await expect(invoke("plugins:ankiCapture", address)).rejects.toThrow("verify the saved drawing");
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC";
+    answer.handwritingImage = image(png);
+    const captured = await invoke("plugins:ankiCapture", address);
+    expect(captured.images).toEqual([{ side: "back", student: true, mimeType: "image/png", bytes: new Uint8Array(Buffer.from(png, "base64")) }]);
+    answer.unitId = "other";
+    expect((await invoke("plugins:ankiCapture", address)).images).toEqual([]);
+  });
+
+  it("discards a staged Anki export if the plugin is disabled before sharing", async () => {
+    const { invoke, host } = await fixture();
+    const sink = {
+      write: vi.fn(async () => {}),
+      publish: async () => { await invoke("plugins:setConfig", { enabled: { "core-anki": false } }); },
+      finish: vi.fn(async () => "shared" as const),
+      abort: vi.fn(async () => {}),
+    };
+    host.beginLogShare = vi.fn(async () => sink);
+    await invoke("plugins:setConfig", { enabled: { "core-anki": true } });
+    const bytes = new Uint8Array([80, 75, 3, 4]);
+    await expect(invoke("plugins:ankiExport", bytes)).rejects.toThrow("Anki is unavailable");
+    expect(sink.write).toHaveBeenCalledWith(bytes);
+    expect(sink.finish).not.toHaveBeenCalled();
+    expect(sink.abort).toHaveBeenCalledOnce();
   });
 
   it("imports opaque PDF selections and exports logs through desktop and native sinks", async () => {

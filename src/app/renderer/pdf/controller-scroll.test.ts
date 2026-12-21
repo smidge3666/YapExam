@@ -41,15 +41,15 @@ async function openViewer(reduced = false) {
     children: ElementStub[] = [];
     parentElement?: ElementStub;
     attributes = new Map<string, string>();
-    append(child: ElementStub) {
-      child.parentElement = this;
-      this.children.push(child);
+    append(...children: ElementStub[]) {
+      for (const child of children) child.parentElement = this;
+      this.children.push(...children);
     }
     replaceChildren() { this.children = []; }
     setAttribute(name: string, value: string) { this.attributes.set(name, value); }
     getAttribute(name: string) { return this.attributes.get(name); }
     querySelectorAll(selector: string): ElementStub[] {
-      return this.children.flatMap(child => child.className === selector.slice(1) ? [child] : child.querySelectorAll(selector));
+      return this.children.flatMap(child => child.className.split(" ").includes(selector.slice(1)) ? [child] : child.querySelectorAll(selector));
     }
   }
   vi.stubGlobal("document", Object.assign(new EventTarget(), {
@@ -133,6 +133,29 @@ describe("scrollToPage", () => {
     stale(100);
     expect([scroll.scrollLeft, scroll.scrollTop]).toEqual([350, action === "jump" ? 0 : 1900 * .875]);
   });
+});
+
+it("opens the question actions below a top-left trigger and above a low trigger inside a panned PDF", async () => {
+  const { scroll, page } = await openViewer();
+  viewer.setOverlay(2, [{ id: "q", unitId: "1", label: "Q1", section: "", warning: null, mark: null,
+    box: [.1, .1, .2, .1], schemeMenuLabel: "Actions", schemeRepairLabel: "Fix scheme", ankiLabel: "Flag for Anki" }]);
+  const menu = page.querySelectorAll<HTMLElement>(".pdf-scheme-menu")[0]!;
+  const actions = page.querySelectorAll<HTMLElement>(".pdf-scheme-menu-action")[0]!;
+  const layer = page.querySelectorAll<HTMLElement>(".pdf-overlay-layer")[0]!;
+  Object.assign(scroll, { getBoundingClientRect: () => ({ left: 10, top: 20, right: 310, bottom: 320 }) });
+  Object.assign(layer, { getBoundingClientRect: () => ({ left: -90, top: -80, right: 710, bottom: 1520 }) });
+  Object.assign(actions, { offsetWidth: 160, offsetHeight: 120 });
+  Object.assign(actions.children[0]!, { focus: vi.fn() });
+  Object.assign(menu, { getBoundingClientRect: () => ({ right: 50, top: 30, bottom: 50 }) });
+  menu.dispatchEvent(new Event("click"));
+  expect(actions.hidden).toBe(false);
+  expect(parseFloat(actions.style.left)).toBeGreaterThanOrEqual(100);
+  expect(parseFloat(actions.style.top)).toBeGreaterThanOrEqual(130);
+  menu.dispatchEvent(new Event("click"));
+  Object.assign(menu, { getBoundingClientRect: () => ({ right: 270, top: 280, bottom: 300 }) });
+  menu.dispatchEvent(new Event("click"));
+  expect(parseFloat(actions.style.top) + actions.offsetHeight).toBeLessThanOrEqual(360);
+  expect(parseFloat(actions.style.left) + actions.offsetWidth).toBeLessThanOrEqual(400);
 });
 
 it("pulses only on selection changes, never on same-unit redraws", async () => {

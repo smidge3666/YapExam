@@ -326,11 +326,11 @@ export function createCapacitorNativePlugin(bridge: CapacitorBridge): YapExamNat
       return { path, fileName: sanitizePdfDisplayName(displayName, slot + ".pdf"), release: () => bridge.fsRm({ path, recursive: false }) };
     },
     async beginLogShare(defaultName) {
-      const filename = sanitizeJsonFilename(defaultName);
+      const filename = defaultName === "YapExam.apkg" ? defaultName : sanitizeJsonFilename(defaultName);
       const { id } = await bridge.logShareBegin({ defaultName: filename });
       return {
         async write(chunk) {
-          const bytes = new TextEncoder().encode(chunk);
+          const bytes = typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk;
           for (let offset = 0; offset < bytes.length; offset += 256 * 1024) {
             await bridge.logShareWrite({ id, base64: encodeBase64(bytes.subarray(offset, offset + 256 * 1024)) });
           }
