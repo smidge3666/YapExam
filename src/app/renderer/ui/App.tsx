@@ -2983,6 +2983,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
           session={session}
           activePanel={paperPanel === "sheet" ? "sheet" : schemeOpen ? "scheme" : sidePanelHidden ? null : "controls"}
           schemeSelected={selectedTab === "scheme"}
+          sheetLocked={!!gradedText}
           onPanelChange={setPaperPanel}
           onPluginPage={(slot, page) => setPages(prev => prev[slot] === page ? prev : { ...prev, [slot]: page })}
           headerEnd={<ToolsButton narrow={narrowMobile} />}
@@ -3001,9 +3002,9 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
                 selectedSavedAnswer?.inputBasis === "choice" ? selectedSavedAnswer.text : null}
               ready={() => !!answerPanel.current?.canChoose()}
               choose={id => !!answerPanel.current?.choose(id)} navigate={navigate} />
-            : isMobile() && !gradedText && deepgramConfigured && sessionVoice ? navigate =>
+            : isMobile() && deepgramConfigured && sessionVoice ? navigate =>
             <FloatingAudioOrb key={`${runId}/${session.questionPdf?.sha256}`} controller={sessionVoice} disabled={!answerAddress || !!selected?.structureReview || leaving || !!removingSlot || settingsOpen || !!contextReview || !!coverLoss || !!checkingSlot}
-              start={startOrb} navigate={navigate}
+              locked={!!gradedText} start={startOrb} navigate={navigate}
               canReset={() => !!answerPanel.current?.canResetOrb()}
               reset={async () => {
                 if (answerPanel.current) return answerPanel.current.resetOrb();

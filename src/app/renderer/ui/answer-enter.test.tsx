@@ -2,6 +2,8 @@
 import type { StitchedRubric, StoredGrade } from "@shared/analysis.js";
 import { SessionVoiceController } from "../voice/session-voice.js";
 import { AnswerDrafts } from "./answer-drafts.js";
+import { FloatingAudioOrb } from "./FloatingAudioOrb.js";
+import { HandwritingController, answerSheetFragment } from "./handwriting.js";
 import { GradedAnswer } from "./GradedAnswer.js";
 import { WindowChrome } from "./WindowChrome.js";
 import { act, createRef } from "react";
@@ -111,8 +113,36 @@ it("leaves composition alone and consumes Escape before the full-screen handler"
   expect(send).not.toHaveBeenCalled();
 });
 
+it("blocks Answer sheet strokes until a failed saved-answer read succeeds on retry", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const handwriting = new HandwritingController();
+  handwriting.setEnabled(true);
+  const draw = () => handwriting.begin(answerSheetFragment(address.unitId), { x: .2, y: .3 });
+  let failRead!: () => void;
+  const pending = new Promise<void>(resolve => { failRead = resolve; });
+  vi.stubGlobal("harness", {
+    "answer:get": vi.fn().mockImplementationOnce(async () => {
+      await pending;
+      return { ok: false };
+    }).mockResolvedValue({ ok: true, value: { answer: { revision: 1, finalText: "saved" } } }),
+  });
+  root = createRoot(document.body.appendChild(host));
+  await act(async () => root.render(<AnswerPanel address={address} unit={unit} hasFormatter={false}
+    visionBlocksNormalize={false} policyLanguage={null} policyKey="" close={vi.fn()}
+    grading={grading} handwriting={handwriting} />));
+  expect(draw()).toBeNull();
+  await act(async () => failRead());
+  expect(draw()).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>(".answer-read-error button")!.click());
+  await act(async () => draw()!.finish());
+  expect(handwriting.draftStrokes(address.unitId)).toHaveLength(1);
+});
+
 it("shows saved wording without a draft, locks only the graded revision and restores edits on clear", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const handwriting = new HandwritingController();
+  handwriting.setEnabled(true);
+  const draw = () => handwriting.begin(answerSheetFragment(address.unitId), { x: .2, y: .3 });
   const text = "light energy and heat";
   vi.stubGlobal("harness", {
     "answer:get": async () => ({ ok: true, value: { answer: { revision: 2, finalText: text } } }),
@@ -124,12 +154,12 @@ it("shows saved wording without a draft, locks only the graded revision and rest
         gradingInputDigest: "test", committedAt: 1, route: { providerId: null, model: null, thinking: null },
         schemeMaxMarks: 2, awardedMarks: 1, finalMarks: 1, confidence: null,
         items: ["light energy", "heat", undefined].map((answerQuote, i) => ({
-          id: String(i), scope: null, availableMarks: 1, awardedMarks: i ? 0 : 1, reason: "reason", answerQuote,
+          id: String(i), scope: i === 0 ? "1(a)" : null, availableMarks: 1, awardedMarks: i ? 0 : 1, reason: "reason", answerQuote,
         })),
       },
     }] : [] } };
     root.render(<AnswerPanel address={address} unit={unit} hasFormatter={false} visionBlocksNormalize={false}
-      policyLanguage={null} policyKey="" close={vi.fn()} grading={view} />);
+      policyLanguage={null} policyKey="" close={vi.fn()} grading={view} handwriting={handwriting} />);
   });
   await render(1);
   const editor = host.querySelector("textarea")!;
@@ -146,6 +176,11 @@ it("shows saved wording without a draft, locks only the graded revision and rest
     editor.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await render(2);
+  expect(draw()).toBeNull();
+  expect([...host.querySelectorAll(".graded-reason strong")].map(node => node.textContent))
+    .toEqual(["0 · 1(a) · 1/1", "1 · 0/1", "2 · 0/1"]);
+  expect([...host.querySelectorAll("mark")].map(mark => mark.title))
+    .toEqual(["0 · 1(a) · 1/1 · reason", "1 · 0/1 · reason"]);
   expect(host.querySelector("textarea, .answer-send, .hold-to-talk")).toBeNull();
   expect(host.querySelector(".graded-text")?.textContent).toBe(text);
   expect(host.querySelector("mark[data-grade=full]")?.textContent).toBe("light energy");
@@ -154,6 +189,8 @@ it("shows saved wording without a draft, locks only the graded revision and rest
   expect(host.querySelector(".graded-answer")?.textContent).toContain("unavailable");
   await render();
   expect(host.querySelector("textarea")?.value).toBe("my new draft");
+  await act(async () => draw()!.finish());
+  expect(handwriting.draftStrokes(address.unitId)).toHaveLength(1);
 });
 
 const grade: StoredGrade = {
@@ -271,4 +308,45 @@ it("keeps full screen on handled Escape and open overlays, then exits on plain E
   menu.remove();
   await enter(host, { key: "Escape" });
   expect(toggle).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["hold", "connecting"], ["toggle", "connecting"],
+  ["hold", "streaming"], ["toggle", "streaming"],
+] as const)("locks idle orb starts but preserves %s release while %s when a grade arrives", async (mode, sessionState) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const voice = new SessionVoiceController(address, window.harness);
+  const stop = vi.spyOn(voice, "stopStreaming").mockResolvedValue(undefined);
+  const start = vi.fn(async (admit: () => boolean) => admit());
+  root = createRoot(document.body.appendChild(host));
+  const render = (locked: boolean) => act(async () => {
+    root.render(<FloatingAudioOrb controller={voice} disabled={false} locked={locked} start={start}
+      navigate={() => null} canReset={() => false} reset={async () => null} />);
+  });
+  await render(true);
+  const button = host.querySelector<HTMLButtonElement>(".audio-orb-button")!;
+  button.setPointerCapture = vi.fn();
+  const pointer = (type: string) => act(async () => {
+    button.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, isPrimary: true, button: 0 }));
+  });
+  expect(button.disabled).toBe(true);
+  await pointer("pointerdown");
+  expect(start).not.toHaveBeenCalled();
+  await render(false);
+  if (mode === "hold") {
+    await pointer("pointerdown");
+    expect(start).toHaveBeenCalledWith(expect.any(Function), "hold");
+  }
+  vi.spyOn(voice, "getSnapshot").mockReturnValue({
+    sessionState, pipelines: new Map(),
+    active: { unitId: unit.unitId, utteranceId: "take", mode, fresh: false, final: "", interim: "", waveform: [] },
+  });
+  await render(false);
+  await render(true);
+  expect(host.querySelector(".audio-orb-button")).toBe(button);
+  expect(button.disabled).toBe(false);
+  expect(stop).not.toHaveBeenCalled();
+  await pointer(mode === "hold" ? "pointerup" : "pointerdown");
+  await act(async () => root.render(null));
+  expect(stop.mock.calls).toEqual([["commit", "release"]]);
 });
