@@ -1,7 +1,72 @@
 /** Public API. Plugins ship browser ESM and need no framework or host imports. */
 export const PLUGIN_API_VERSION = 1 as const;
-export const PLUGIN_CAPABILITIES = ["ui", "storage", "paper.read", "paper.draft", "paper.navigate", "commands"] as const;
+export const PLUGIN_CAPABILITIES = [
+  "ui",
+  "storage",
+  "paper.read",
+  "paper.content",
+  "paper.draft",
+  "paper.navigate",
+  "commands",
+  "agents",
+] as const;
 export type PluginCapability = typeof PLUGIN_CAPABILITIES[number];
+
+export interface PluginAgentRoleManifest {
+  id: string;                 // /^[a-z0-9][a-z0-9-]{0,39}$/
+  name: string;               // 1..60 chars, trimmed, no control chars
+  description?: string;       // <= 160 chars, no control chars
+  prompt: string;             // relative .md path inside plugin bundle (e.g. "agents/tutor.md")
+  requiresVision?: boolean;   // default false
+}
+
+export type PaperContentSnapshot = Readonly<{
+  subjectId: string;
+  sessionId: string;
+  unitId: string;
+  label: string;
+  choice: boolean;
+  questionText: string | null;
+  schemeText: string | null;
+  answerText: string | null;
+  draftText: string | null;
+  grade: Readonly<{
+    awarded: number | null;
+    maximum: number | null;
+    feedback: string | null;
+    verdict: string | null;
+  }> | null;
+}>;
+
+export type PluginAgentContentPart =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: "image/png" | "image/jpeg" | "image/webp" };
+
+export interface PluginAgentRunInput {
+  content: string | readonly PluginAgentContentPart[];
+}
+
+export interface PluginAgentRunOptions {
+  subjectId?: string | null;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface PluginAgentRunResult {
+  readonly text: string;
+  readonly model: string;
+  readonly providerId: string;
+  readonly usage?: Readonly<{
+    inputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number | null;
+    cost: number | null;
+  }>;
+}
+
+export type PluginAgentErrorReason = "unassigned" | "provider-unavailable" | "incompatible-model" |
+  "image" | "prompt" | "interrupted" | "timeout" | "response" | "busy";
+export interface PluginAgentError extends Error { readonly reason: PluginAgentErrorReason }
 
 export interface PluginManifest {
   id: string;
@@ -13,6 +78,7 @@ export interface PluginManifest {
   author?: string;
   entry?: string;
   styles?: string;
+  agentRoles?: readonly PluginAgentRoleManifest[];
   capabilities: readonly PluginCapability[];
 }
 
@@ -57,7 +123,12 @@ export interface PluginContext {
     readonly activeView: AppViewSnapshot;
     subscribe: Subscribe;
   };
+  readonly agents: {
+    /** Rejects with PluginAgentError, or AbortError on local cancellation. */
+    run(roleId: string, input: PluginAgentRunInput, options?: PluginAgentRunOptions): Promise<PluginAgentRunResult>;
+  };
   readonly paper: {
+    getContent(): PaperContentSnapshot | null;
     getSnapshot(): PaperSnapshot | null;
     subscribe: Subscribe;
     insertDraftText(text: string, mode?: "insert" | "append"): InsertDraftResult;

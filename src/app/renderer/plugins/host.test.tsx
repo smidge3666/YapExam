@@ -221,3 +221,41 @@ it("unwinds dialogs before tools and tools before drawers", () => {
     closePracticeDetail: skip, leaveSession: skip, goHome: skip, minimize: skip });
   expect(calls).toEqual(["dialog", "tool"]);
 });
+
+it("requires separate content and agent permissions, declared roles and a live context", async () => {
+  let ctx!: PluginContext;
+  const { host, apply, state } = setup({ onload(value) { ctx = value; } });
+  await apply();
+  expect(() => ctx.paper.getContent()).toThrow();
+  await expect(ctx.agents.run("ask", { content: "hi" })).rejects.toMatchObject({ reason: "interrupted" });
+  state.plugins = [{ ...manifest, capabilities: ["paper.content", "agents"],
+    agentRoles: [{ id: "ask", name: "Ask", prompt: "ask.md" }] }];
+  await apply(true);
+  expect(() => ctx.paper.getSnapshot()).toThrow();
+  await expect(ctx.agents.run("other", { content: "hi" })).rejects.toMatchObject({ reason: "unassigned" });
+  const paper = { subjectId: "s", sessionId: "p", selectedUnit: { id: "u", choice: false, label: "1" }, page: 1, schemePage: null };
+  const content = { subjectId: "s", sessionId: "p", unitId: "u", label: "1", choice: false,
+    questionText: "q", schemeText: "s", answerText: "a", draftText: null,
+    grade: { awarded: 1, maximum: 2, feedback: "f", verdict: null } };
+  host.setPaper(paper, undefined, content);
+  expect(Object.isFrozen(ctx.paper.getContent()?.grade)).toBe(true);
+  host.setPaper(paper, undefined, { ...content, draftText: "new" });
+  expect(ctx.paper.getContent()?.draftText).toBe("new");
+  host.setPaper(null);
+  expect(ctx.paper.getContent()).toBeNull();
+  const cancel = vi.fn(async () => ({ ok: true }));
+  const run = vi.fn().mockResolvedValueOnce({ ok: true, value: { reason: "busy" } }).mockImplementation(() => new Promise(() => {}));
+  Object.assign(window.harness, { "plugins:runAgent": run, "plugins:cancelAgent": cancel });
+  await expect(ctx.agents.run("ask", { content: "hi" })).rejects.toMatchObject({ reason: "busy" });
+  const controller = new AbortController();
+  const first = ctx.agents.run("ask", { content: "hi" }, { signal: controller.signal });
+  controller.abort();
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+  const second = ctx.agents.run("ask", { content: "hi" });
+  const rejected = expect(second).rejects.toMatchObject({ name: "AbortError" });
+  await host.stop();
+  await rejected;
+  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(cancel.mock.calls).toEqual(run.mock.calls.slice(1).map(([{ pluginId, requestId }]) => [{ pluginId, requestId }]));
+  expect(() => ctx.paper.getContent()).toThrow();
+});

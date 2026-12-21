@@ -7,6 +7,7 @@ import type {
   SubjectSettings,
   ThinkingLevel,
 } from "@shared/types.js";
+import { PLUGIN_ROLE_KEY_PATTERN } from "@shared/plugin-paths.js";
 import { ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { normaliseOverrideInput } from "./analysis/role-resolution.js";
 import type { AppPaths } from "./paths.js";
@@ -70,7 +71,13 @@ function normalizeRoleOverrides(value: unknown): Partial<Record<Role, RoleOverri
 
 function normalizeSettings(settings: SubjectSettings | undefined): SubjectSettings {
   const base = settings ?? defaultSettings();
+  const pluginRoleOverrides: Record<string, RoleOverride> = {};
+  for (const [key, entry] of Object.entries(base.pluginRoleOverrides ?? {})) {
+    const value = normaliseOverrideInput(entry);
+    if (value && PLUGIN_ROLE_KEY_PATTERN.test(key)) pluginRoleOverrides[key] = value;
+  }
   return {
+    ...(Object.keys(pluginRoleOverrides).length && { pluginRoleOverrides }),
     schemaId: base.schemaId,
     customModels: normalizeCustomModels(base.customModels),
     roleOverrides: normalizeRoleOverrides(base.roleOverrides),

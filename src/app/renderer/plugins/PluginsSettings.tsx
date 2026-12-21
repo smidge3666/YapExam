@@ -36,6 +36,9 @@ export function PluginsSettings({ preview }: { preview: boolean }) {
     const details = <>
       <p>{plugin.description}</p>
       <div className="plugin-row">{plugin.capabilities.map(cap => <code key={cap}>{cap}</code>)}</div>
+      {plugin.agentRoles?.map(role => <div className="plugin-row" key={role.id}>
+        <span>{role.name}</span>{role.requiresVision && <code>vision</code>}
+      </div>)}
     </>;
     return <article className="plugin-card" key={id}>
       <div className="plugin-row">

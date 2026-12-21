@@ -19,11 +19,12 @@
  * This module is pure: no file access, no logging, no model selection.
  */
 
+import { DEFAULT_THINKING } from "@shared/types.js";
 import type {
   Role,
   RoleOverride,
   RoleRouting,
-  RoleRoutingTable,
+  RoleRoutingTable, PluginRoleRoutingTable,
   SubjectSettings,
   ThinkingSetting,
 } from "@shared/types.js";
@@ -56,8 +57,15 @@ export function resolveRole(
   global: RoleRoutingTable,
   overrides: SubjectSettings["roleOverrides"] | undefined,
 ): ResolvedRole {
-  const override = overrides?.[role];
-  const globalEntry = global[role];
+  return { role, ...resolveRoleEntry(global[role], overrides?.[role]) };
+}
+
+export function resolvePluginRole(role: string, global: PluginRoleRoutingTable | undefined,
+  overrides?: SubjectSettings["pluginRoleOverrides"]) {
+  return { role, ...resolveRoleEntry(global?.[role], overrides?.[role]) };
+}
+
+export function resolveRoleEntry(globalEntry: RoleRouting | undefined, override: RoleOverride | undefined) {
 
   // Contract §14's exact chain. `??` deliberately treats a null override model as
   // "fall through to global", which is what "Use global (default)" means.
@@ -70,7 +78,6 @@ export function resolveRole(
     override?.model != null ? "subject" : globalEntry?.model != null ? "global" : "unassigned";
 
   return {
-    role,
     model,
     thinking: overrideFields.thinking ?? globalFields.thinking ?? DEFAULT_THINKING,
     temperature: overrideFields.temperature ?? globalFields.temperature ?? null,
@@ -97,17 +104,6 @@ function toOverrideFields(entry: RoleRouting | RoleOverride | undefined): Overri
     maxOutputTokens: entry.maxOutputTokens ?? null,
   };
 }
-
-/**
- * The last resort for a thinking setting when neither source supplies one.
- *
- * This is **not** a model default — it is the "no reasoning requested" setting, and
- * it is only reachable when both the override and the global entry are silent.
- */
-const DEFAULT_THINKING: ThinkingSetting = Object.freeze({
-  kind: "preset",
-  level: "off",
-} as const);
 
 /**
  * Clear a subject override — the "Use global (default)" action.

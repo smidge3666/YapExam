@@ -29,7 +29,7 @@ import type {
   Result,
   SchemaRef,
   AgentPromptRef,
-  RoleRoutingTable,
+  RoleRoutingTable, PluginRoleRoutingTable,
   SessionSummary,
   Subject,
   SubjectSettings,
@@ -53,6 +53,8 @@ import { BACKUP_CHANNELS, type BackupIpc, type BackupStatus } from "./backup-ipc
 export interface IpcContract extends PluginsIpc, BackupIpc {
   // --- app ---------------------------------------------------------------
   "app:bootstrap": { request: void; response: Bootstrap };
+  "settings:getPluginRoleRouting": { request: undefined; response: PluginRoleRoutingTable };
+  "settings:updatePluginRoleRouting": { request: { routing: PluginRoleRoutingTable }; response: PluginRoleRoutingTable };
   "settings:updateRoleRouting": { request: { routing: RoleRoutingTable }; response: RoleRoutingTable };
   "settings:pageTimeout": { request: void; response: number };
   "settings:updatePageTimeout": { request: { seconds: number }; response: number };
@@ -101,7 +103,7 @@ export interface IpcContract extends PluginsIpc, BackupIpc {
     response: Subject;
   };
   "subject:updateSettings": {
-    request: { subjectId: string; settings: SubjectSettings };
+    request: { subjectId: string; settings: Partial<SubjectSettings> };
     response: Subject;
   };
   "subject:rename": {
@@ -476,6 +478,7 @@ export const INVOKABLE_CHANNELS = [
   ...PLUGIN_CHANNELS,
   ...BACKUP_CHANNELS,
   "app:bootstrap",
+  "settings:getPluginRoleRouting", "settings:updatePluginRoleRouting",
   "settings:updateRoleRouting",
   "settings:pageTimeout",
   "settings:updatePageTimeout",

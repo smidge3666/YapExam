@@ -140,3 +140,29 @@ it("bounds JSON by bytes, refuses unsafe IDs and linked data directories", async
   await symlink(paths.userData, pluginDir(paths, "another"));
   await expect(store.readData("another")).rejects.toThrow();
 });
+
+it("validates agent declarations and bounded UTF-8 prompts before publication and during scans", async () => {
+  const role = { id: "help", name: "Help", prompt: "agents/help.md" };
+  const archive = (agentRoles: unknown, bytes?: Uint8Array, capabilities = ["agents"]) => zipSync({
+    ...files, "manifest.json": strToU8(JSON.stringify({ ...manifest, agentRoles, capabilities })),
+    ...(bytes && { [role.prompt]: bytes }),
+  }, { level: 0 });
+  const text = strToU8("Prompt");
+  for (const roles of [null, {}, [role, role], Array.from({ length: 9 }, (_, i) => ({ ...role, id: String(i) })),
+    ...[{ id: "A" }, { id: "a:b" }, { name: " " }, { name: "a".repeat(61) }, { description: "\n" },
+      { requiresVision: 1 }, { prompt: "../help.md" }, { prompt: "main.js" }].map(patch => [{ ...role, ...patch }])]) {
+    expect(() => parsePluginZip(archive(roles, text), version)).toThrow();
+  }
+  expect(() => parsePluginZip(archive([role], text, ["ui"]), version)).toThrow();
+  for (const bytes of [undefined, new Uint8Array([255]), strToU8(" "), new Uint8Array(524289).fill(65)]) {
+    expect(() => parsePluginZip(archive([role], bytes), version)).toThrow();
+  }
+  const { store, path, paths } = await fixture();
+  await writeFile(path, archive([role], text));
+  await store.install(path);
+  await store.setConfig({ enabled: { [id]: true }, thirdPartyEnabled: true });
+  expect(await store.readAgentRolePrompt(id, role.id)).toMatchObject({ role: "plugin:math-tools:help", text: "Prompt" });
+  await writeFile(join(pluginDir(paths, id), role.prompt), new Uint8Array([255]));
+  await expect(store.readAgentRolePrompt(id, role.id)).rejects.toThrow();
+  expect((await store.state(true)).plugins).toEqual([]);
+});

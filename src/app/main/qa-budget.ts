@@ -1,10 +1,11 @@
+import { PLUGIN_ROLE_KEY_PATTERN } from "@shared/plugin-paths.js";
 import { createHash } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 
 // Opt-in campaign-only admission. The harness owns the immutable config and
 // pre-created receipt directory; ordinary application calls are unchanged.
-type Role = "vision" | "grader" | "formatter";
+type Role = "vision" | "grader" | "formatter" | `plugin:${string}:${string}`;
 type Route = { providerId: string; modelId: string; endpoint: string };
 type CreditRoute = Route & { maxCreditsPerSend: number; liabilityBasis: "provider-guaranteed-per-request" };
 type CommonConfig = { version: 1; cap: number; deadlineMs: number };
@@ -38,13 +39,13 @@ function config(path: string): ValidatedConfig {
     const mode = value.mode === undefined ? "credit-bound" : value.mode;
     if (value.version !== 1 || !Number.isSafeInteger(value.cap) || value.cap < 1 || value.cap > 999999 ||
       !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs < 1 || !value.routes ||
-      Object.keys(value.routes).length !== roles.length ||
+      roles.some(role => !Object.hasOwn(value.routes, role)) ||
       (mode !== "credit-bound" && mode !== "request-count-only")) return deny("config");
     if (mode === "credit-bound") {
       if (typeof value.creditCap !== "number" || !Number.isSafeInteger(value.creditCap) || value.creditCap < 1) return deny("config");
     } else if (value.creditCap !== undefined) return deny("config");
-    for (const role of roles) {
-      const route = value.routes[role];
+    for (const [role, route] of Object.entries(value.routes)) {
+      if (!roles.includes(role as Role) && !PLUGIN_ROLE_KEY_PATTERN.test(role)) return deny("config");
       if (!route || typeof route.providerId !== "string" || !route.providerId ||
         typeof route.modelId !== "string" || !route.modelId || typeof route.endpoint !== "string") return deny("config");
       if (mode === "credit-bound") {
@@ -110,17 +111,17 @@ function reserve(path: string, value: ValidatedConfig, role: Role, signal: Abort
       const receiptPath = join(directory, entry.name);
       if (lstatSync(receiptPath).size > 1024) return deny("ledger");
       const receipt = JSON.parse(readFileSync(receiptPath, "utf8")) as Receipt;
-      if (!receipt || !roles.includes(receipt.role) || receipt.ordinal !== index + 1 ||
+      if (!receipt || typeof receipt.role !== "string" || !Object.hasOwn(value.routes, receipt.role) || receipt.ordinal !== index + 1 ||
         !Number.isSafeInteger(receipt.timestampMs) || receipt.timestampMs < 1) return deny("ledger");
       if (value.mode === "credit-bound") {
-        if (receipt.liabilityCredits !== value.routes[receipt.role].maxCreditsPerSend ||
+        if (receipt.liabilityCredits !== value.routes[receipt.role]!.maxCreditsPerSend ||
           receipt.liabilityCredits > value.creditCap - liability) return deny("ledger");
         liability += receipt.liabilityCredits;
       } else if (receipt.liabilityCredits !== null) return deny("ledger");
     }
     if ((value.mode === "credit-bound" ? liability : null) !== state.liabilityCredits) return deny("ledger");
     if (entries.length >= value.cap) return deny("exhausted");
-    const liabilityCredits = value.mode === "credit-bound" ? value.routes[role].maxCreditsPerSend : null;
+    const liabilityCredits = value.mode === "credit-bound" ? value.routes[role]!.maxCreditsPerSend : null;
     if (value.mode === "credit-bound" && liabilityCredits !== null &&
       liabilityCredits > value.creditCap - liability) return deny("credit-exhausted");
     const ordinal = entries.length + 1;
@@ -159,7 +160,7 @@ export async function qaBudgetFetch(role: Role, providerId: string, modelId: str
   if (path === undefined) return fetcher(input, init);
   const value = config(path);
   const route = value.routes[role];
-  if (route.providerId !== providerId || route.modelId !== modelId) return deny("route");
+  if (!route || route.providerId !== providerId || route.modelId !== modelId) return deny("route");
   let request: Request;
   try { request = new Request(input, { ...init, redirect: "error" }); }
   catch { return deny("route"); }

@@ -1,5 +1,11 @@
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}$/;
 
+export const PLUGIN_ROLE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const PLUGIN_ROLE_KEY_PATTERN = /^plugin:[a-z0-9][a-z0-9-]{1,62}:[a-z0-9][a-z0-9-]{0,39}$/;
+export function pluginRoleKey(pluginId: string, roleId: string) {
+  return `plugin:${pluginId}:${roleId}` as const;
+}
+
 export function assertPluginId(id: string): string {
   if (typeof id !== "string" || !PLUGIN_ID_PATTERN.test(id)) throw Error("Invalid plugin ID.");
   return id;

@@ -1,4 +1,4 @@
-import type { AppViewSnapshot, Dispose, PaperSnapshot, PluginCapability, PluginContext, PluginManifest,
+import type { AppViewSnapshot, Dispose, PaperContentSnapshot, PluginAgentErrorReason, PaperSnapshot, PluginCapability, PluginContext, PluginManifest,
   PluginModule, ThemeSnapshot } from "@shared/plugin-sdk.js";
 import type { PluginsConfigPatch, PluginsHostSnapshot } from "@shared/plugin-ipc.js";
 import type { Result } from "@shared/types.js";
@@ -8,7 +8,7 @@ import { Registry, type Registration } from "./registry.js";
 
 type PaperActions = Pick<PluginContext["paper"], "insertDraftText" | "navigatePage" | "toggleTab">;
 type Loaded = { default?: PluginModule; plugin?: PluginModule; styles?: string };
-type Live = { cleanups: Set<Dispose>; module?: PluginModule; unloading?: boolean };
+type Live = { lifetime: AbortController; cleanups: Set<Dispose>; module?: PluginModule; unloading?: boolean };
 export async function unwrap<T>(response: Promise<Result<T>>): Promise<T> {
   const result = await response;
   if (!result.ok) throw Error(result.error.message);
@@ -40,6 +40,7 @@ export class PluginHost extends Registry {
   private theme: ThemeSnapshot = { name: "", dark: false };
   private narrow = false;
   private paper: PaperSnapshot | null = null;
+  private paperContent: PaperContentSnapshot | null = null;
   private actions?: PaperActions;
   constructor(readonly version: string, readonly mobile: boolean, readonly core: readonly CorePlugin[] = corePlugins,
     private readonly loadModule: (url: string) => Promise<Loaded> = url => import(/* @vite-ignore */ url)) { super(); }
@@ -53,9 +54,12 @@ export class PluginHost extends Registry {
     this.narrow = narrow;
     this.notify(this.appListeners);
   }
-  setPaper(paper: PaperSnapshot | null, actions?: PaperActions) {
+  setPaper(paper: PaperSnapshot | null, actions?: PaperActions, content: PaperContentSnapshot | null = null) {
     this.actions = actions;
-    if (JSON.stringify(paper) === JSON.stringify(this.paper)) return;
+    if (!paper?.selectedUnit) content = null;
+    if (JSON.stringify(paper) === JSON.stringify(this.paper) && JSON.stringify(content) === JSON.stringify(this.paperContent)) return;
+    if (content?.grade) Object.freeze(content.grade);
+    this.paperContent = content && Object.freeze(content);
     if (paper?.selectedUnit) Object.freeze(paper.selectedUnit);
     this.paper = paper && Object.freeze(paper);
     this.notify(this.paperListeners);
@@ -114,6 +118,7 @@ export class PluginHost extends Registry {
     const live = this.live.get(id);
     if (!live || live.unloading) return;
     live.unloading = true;
+    live.lifetime.abort();
     try {
       await bounded(Promise.resolve(live.module?.onunload?.()), 1500);
     } catch { this.warn(); }
@@ -128,7 +133,7 @@ export class PluginHost extends Registry {
 
   private async load(manifest: PluginManifest, core?: CorePlugin) {
     const { id } = manifest, rev = ++this.revision;
-    const live: Live = { cleanups: new Set() };
+    const live: Live = { lifetime: new AbortController(), cleanups: new Set() };
     this.live.set(id, live);
     this.status(id, "loading");
     const ctx = this.context(manifest, live, rev);
@@ -193,8 +198,11 @@ export class PluginHost extends Registry {
       requireActive("storage");
       await unwrap(window.harness["plugins:writeData"]({ id, data }));
     };
+    const agentError = (reason: PluginAgentErrorReason) => Object.assign(Error(reason), { reason });
     const ctx: PluginContext = {
-      manifest: Object.freeze({ ...manifest, capabilities: Object.freeze([...manifest.capabilities]) }),
+      manifest: Object.freeze({ ...manifest,
+        agentRoles: manifest.agentRoles && Object.freeze(manifest.agentRoles.map(role => Object.freeze({ ...role }))),
+        capabilities: Object.freeze([...manifest.capabilities]) }),
       app: {
         version: host.version, platform: host.mobile ? "mobile" : "desktop",
         get narrowMobile() { return host.narrow; },
@@ -202,7 +210,43 @@ export class PluginHost extends Registry {
         get activeView() { return host.view; },
         subscribe: fn => subscribe(host.appListeners, fn),
       },
+      agents: {
+        async run(roleId, input, options = {}) {
+          try { requireActive("agents"); } catch { throw agentError("interrupted"); }
+          if (!manifest.agentRoles?.some(role => role.id === roleId)) throw agentError("unassigned");
+          const { subjectId, timeoutMs, signal } = options;
+          const abort = new DOMException("Aborted", "AbortError");
+          if (signal?.aborted) throw abort;
+          const request = { pluginId: id, requestId: crypto.randomUUID() };
+          const lifetime = live.lifetime.signal;
+          let sentCancel = false;
+          let cancel!: () => void;
+          const cancelled = new Promise<never>((_, reject) => {
+            cancel = () => {
+              if (sentCancel) return;
+              sentCancel = true;
+              reject(abort);
+              void window.harness["plugins:cancelAgent"](request).catch(() => {});
+            };
+            signal?.addEventListener("abort", cancel, { once: true });
+            lifetime.addEventListener("abort", cancel, { once: true });
+          });
+          try {
+            const reply = await Promise.race([window.harness["plugins:runAgent"]({
+              ...request, roleId, content: input.content, subjectId, timeoutMs,
+            }).catch(() => { throw agentError("response"); }), cancelled]);
+            if (signal?.aborted || lifetime.aborted) throw abort;
+            if (!reply.ok) throw agentError("response");
+            if ("reason" in reply.value) throw agentError(reply.value.reason);
+            return reply.value.result;
+          } finally {
+            signal?.removeEventListener("abort", cancel);
+            lifetime.removeEventListener("abort", cancel);
+          }
+        },
+      },
       paper: {
+        getContent() { requireActive("paper.content"); return host.paperContent; },
         getSnapshot() { requireActive("paper.read"); return host.paper; },
         subscribe(fn) { requireActive("paper.read"); return subscribe(host.paperListeners, fn); },
         insertDraftText(text, mode) {
@@ -244,6 +288,7 @@ export class PluginHost extends Registry {
       },
       onCleanup: track,
     };
+    Object.freeze(ctx.agents);
     Object.freeze(ctx.app);
     Object.freeze(ctx.paper);
     Object.freeze(ctx.ui);
