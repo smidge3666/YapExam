@@ -288,7 +288,7 @@ export class SessionAnalysisService {
   }
 
   /** Keep the exact current source alive and idle through the caller's durable commit. */
-  async withPracticeSnapshot<T>(request: PracticeSaveRequest, senderId: number, commit: (snapshot: PracticeSnapshot, answer: StoredAnswer | null) => Promise<T> | T): Promise<T> {
+  async withPracticeSnapshot<T>(request: PracticeSaveRequest, senderId: number, commit: (snapshot: PracticeSnapshot, answer: StoredAnswer | null, gradeRow?: import("@shared/analysis.js").GradeRow) => Promise<T> | T): Promise<T> {
     const initial = this.#repairVisit(request, senderId);
     return this.withLifecycle(request.subjectId, request.sessionId, async () => {
       const {subjectId,sessionId,runId,unitId} = request;
@@ -355,7 +355,7 @@ export class SessionAnalysisService {
           source:{subjectId,sessionId,runId,unitId,questionSha256:manifest.questionSha256,schemeSha256:manifest.schemeSha256,sessionLabel:session.name,locator:evidence.locator},
           unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,schemaVisionGrading,gradingBlock:evidence.gradingBlock ?? (!matchingSchema ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
         };
-        return await commit({...snapshot,digest:practiceDigest(snapshot)}, answer?.current ?? null);
+        return await commit({...snapshot,digest:practiceDigest(snapshot)}, answer?.current ?? null, gradeRow);
       } finally {
         this.#practiceRaster.delete(key);
         this.#practiceGradeReads.delete(key);
