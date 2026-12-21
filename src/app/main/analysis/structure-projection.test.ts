@@ -78,9 +78,77 @@ describe("Objective answer tables", () => {
       ...manifest.structure!, inputDigest: projection.inputDigest, projection, state: "review" } };
     return { current, harness, pages, verified, projection, manual };
   }
+  function schemeCover() {
+    const {current, harness, pages, p, manual} = fixture();
+    pages[1] = page("scheme", [], [], [{ printedLabel:null, markdown:"Marking scheme", box:[.1,.1,.5,.1],
+      kind:"heading", marks:null, requiresVisualGrading:false, figureRefs:[] }]);
+    const snap = buildStructureSnapshot({manifest:current, pages, pageCounts:{question:1,scheme:1}, promptHash});
+    const proposal = {...p, inputDigest:snap.input.inputDigest, units:p.units.map(u => ({...u, scheme:[]}))};
+    const projection = assembleStructure(snap, verifyStructure(snap, JSON.stringify(proposal)).verified);
+    const settled: ManifestDoc = {...current, structure:{...current.structure!, state:"review", inputDigest:projection.inputDigest, projection}};
+    return {settled, pages, harness, manual, projection};
+  }
+  it("clears question-only pairing after manual schemes replace missing cover matches", async () => {
+    const {settled, pages, harness, manual} = schemeCover();
+    const result = await projectCommittedUnits(settled, pages, harness, ctx);
+    expect(result.units.map(u => u.schemeRegions)).toEqual([[],[]]);
+    expect(projectReviewRegions(settled, result.units)).toEqual([]);
+    expect(result.pairing).toMatchObject({status:"suspicious", reasons:["question_only"]});
+    for (const unit of result.units) {
+      manual.set(repairKey(runId, unit.unitId), {questionSha256:"qhash", schemeSha256:"shash",
+        correction:{revision:"manual", entry:"text", regions:[], requiresVisualGrading:false,
+          content:{schemeText:"Manual rubric", schemeMaxMarks:unit.marks!.questionMaximum}}});
+    }
+    const repaired = await projectCommittedUnits(settled, pages, harness, ctx);
+    expect(repaired.pairing).toMatchObject({status:"paired", reasons:[]});
+  });
+  it("returns unknown after removing every question from a suspicious projection", async () => {
+    const {settled, pages, harness, projection} = schemeCover();
+    expect(projection.pairing).toBe("suspicious");
+    projection.reviewRegions.push({fragmentId:"unassigned", slot:"scheme", pageKey:pageKeyFor("scheme",1),
+      box:[.1,.1,.5,.1], reason:"identity_conflict", candidateUnitIds:[]});
+    const removedUnitIds = projection.units.map(u => u.unitId);
+    const result = await projectCommittedUnits({...settled, removedUnitIds}, pages, harness, ctx);
+    expect(result.units).toEqual([]);
+    expect(result.pairing).toMatchObject({status:"unknown", reasons:[]});
+  });
+  it("clears group_unresolved when a manual scheme covers the review region", async () => {
+    const {current, pages, projection, harness, manual} = fixture();
+    const unit = projection.units[0]!;
+    const {box} = unit.schemeRegions![0]!;
+    projection.pairing = "suspicious";
+    projection.reviewRegions.push({fragmentId:"unassigned", slot:"scheme", pageKey:pageKeyFor("scheme",1), box,
+      reason:"identity_conflict", candidateUnitIds:[unit.unitId]});
+    const before = await projectCommittedUnits(current, pages, harness, ctx);
+    expect(before.pairing).toMatchObject({status:"suspicious", reasons:["group_unresolved"]});
+    manual.set(repairKey(runId, unit.unitId), {questionSha256:"qhash", schemeSha256:"shash",
+      correction:{revision:"manual", regions:[{pageNumber:1, box}], requiresVisualGrading:false,
+        content:{schemeText:"Manual rubric", schemeMaxMarks:1}}});
+    const repaired = await projectCommittedUnits(current, pages, harness, ctx);
+    expect(repaired.pairing).toMatchObject({status:"paired", reasons:[]});
+  });
+  it("distinguishes an incomplete linked rubric from an unmatched scheme", async () => {
+    const {current, pages, projection, harness} = fixture();
+    projection.units[0]!.rubric!.completeness = "incomplete";
+    projection.pairing = "suspicious";
+    const result = await projectCommittedUnits(current, pages, harness, ctx);
+    expect(result.units[0]!.schemeRegions).toHaveLength(1);
+    expect(result.pairing).toMatchObject({status:"suspicious", reasons:["scheme_incomplete"]});
+  });
+  it.each(["region", "unit"])("retains the unresolved reason for a real %s conflict", async kind => {
+    const {current, harness, pages, projection} = fixture();
+    projection.pairing = "suspicious";
+    const u = projection.units[0]!;
+    if (kind === "unit") u.structureReview = "identity_conflict";
+    else projection.reviewRegions.push({fragmentId:"unassigned", slot:"question", pageKey:"q:01",
+      box:[.1,.8,.5,.1], reason:"identity_conflict", candidateUnitIds:[u.unitId]});
+    const result = await projectCommittedUnits(current, pages, harness, ctx);
+    expect(result.pairing.reasons).toEqual(["group_unresolved"]);
+  });
   it("keeps explicit marks, isolates alternatives, and scores an explicit correction", async () => {
     const f = table();
     const result = await projectCommittedUnits(f.current, f.pages, f.harness, ctx);
+    expect(result.pairing).toMatchObject({status:"suspicious", reasons:["scheme_incomplete"]});
     expect(result.units.map(u => [u.choice?.key?.id, u.marks?.maximum, u.marks?.source])).toEqual([
       ["A",null,"unknown"], [undefined,null,"unknown"], ["B",null,"unknown"], ["C",2,"scheme"]]);
     expect(result.units[0]!.rubric?.marks.schemeMaximum).toBeNull();

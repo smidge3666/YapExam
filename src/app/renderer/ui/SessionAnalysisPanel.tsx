@@ -142,7 +142,17 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     : pushedStage === "extracting" ? pushedStage : analysis.structureAction;
   const presentedStructure = activeStage && structure?.state !== activeStage
     ? { state: activeStage, code: null, canRetry: false, reviewRegions: [] } : structure;
+  const noSchemeMatches = status === "complete" && !(analysis.state?.failedPages.length) &&
+    presentedStructure?.state === "review" && !presentedStructure.code &&
+    !presentedStructure.reviewRegions.length && analysis.units.length > 0 &&
+    analysis.units.length === presentedStructure.unitCount &&
+    analysis.units.every(u => !u.schemeRegions?.length && !u.manualScheme && !u.structureReview);
   const structurePresentation = presentedStructure ? structureMessage(presentedStructure, ms) : null;
+  if (structurePresentation && noSchemeMatches) {
+    structurePresentation.detail = ms
+      ? "Tiada entri skema pemarkahan yang sepadan dengan soalan. Semak julat halaman skema pemarkahan dan jalankan analisis semula."
+      : "No marking-scheme entries matched the questions. Check the marking-scheme page range and run analysis again.";
+  }
   const hasRun = !!analysis.state?.runId;
   const stopping = status === "stopping" || progress?.status === "stopping" || stoppingRetry;
   const presented = presentStatus({

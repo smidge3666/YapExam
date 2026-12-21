@@ -1,3 +1,10 @@
+import { readFile } from "node:fs/promises";
+import { appPaths } from "../paths.js";
+import { trackTempDir } from "../test-support/temp-dirs.js";
+import { loadPagePrompt } from "./analysis-prompt.js";
+import { buildStructureSnapshot } from "./paper-structure-snapshot.js";
+import { verifyStructure } from "./paper-structure-validation.js";
+import { assembleStructure } from "./paper-structure-assembler.js";
 import { openAnalysisHarness } from "../test-support/analysis.js";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -20,6 +27,81 @@ describe("two pages per Vision request", () => {
   };
   const bitmap: PageTaskDeps["requestBitmap"] = async r => ({
     pageKey:r.pageKey,bytes:PNG,mimeType:"image/png",pixelWidth:10,pixelHeight:10,longEdgePx:r.longEdgePx,
+  });
+
+  it("pairs Objective text, short and diagram choices without leaking page-local grids", async () => {
+    const f = await openRun();
+    const calls: PageCallInput[] = [];
+    try {
+      const paths = appPaths(await trackTempDir("objective-batch-"));
+      const resources = join(process.cwd(), "resources");
+      const base = v4InputFor(f.conversationId, "objective-pairs", [1,2], [2], 2);
+      const input = {...base, paperType:"objective" as const, visionPagesPerCall:2 as const,
+        fingerprint:{...base.fingerprint, pageRanges:{question:null, scheme:"2"}}};
+      const fragment = (markdown:string, y:number, kind="text") => ({
+        printedLabel:null, markdown, kind, box:[.1,y,.7,.15], marks:null,
+        requiresVisualGrading:false, figureRefs:kind === "figure" ? ["grid"] : [],
+      });
+      const caller = createFakeModelCaller(request => {
+        // The batch task releases its image array after dispatch.
+        calls.push({...request, batchPages:request.batchPages?.slice()});
+        return {text:JSON.stringify(request.slot === "scheme"
+          ? {version:4, figures:[], fragments:[fragment("1. B\n2. D\n3. C\n4. A",.1,"table")]}
+          : {version:4, pages:[1,2].map(pageNumber => ({
+            pageNumber, figures:[{id:"grid", caption:null, box:[.1,.7,.7,.15]}],
+            fragments:[
+              fragment((pageNumber*2-1) + ". Choose a colour.",.05),
+              fragment(pageNumber === 1 ? "A red B blue C green D yellow" : "A red B blue C green",.25),
+              fragment(pageNumber*2 + ". Which diagram?",.5),
+              fragment('A  B\n\nC  D\n\n<figure id="grid"/>',.7,"figure"),
+            ],
+          }))})};
+      });
+      const runner = new AnalysisRunner({harness:f.harness});
+      expect(await runner.start(input, {...f.deps, caller, requestBitmap:bitmap,
+        loadPrompt:(version, objective, batch) => loadPagePrompt(paths, resources, "vision", version, objective, batch),
+      })).toMatchObject({pagesDone:3, pagesFailed:0, modelCalls:2});
+      const question = calls.find(c => c.slot === "question")!;
+      const scheme = calls.find(c => c.slot === "scheme")!;
+      expect(question.batchPages?.map(p => p.pageNumber)).toEqual([1,2]);
+      expect(scheme.pageNumber).toBe(2);
+      expect(scheme.batchPages).toBeUndefined();
+      const vision = (await loadPagePrompt(paths, resources, "vision", 4)).text;
+      const extra = (name:string) => readFile(join(resources, "agents", name), "utf8");
+      expect(question.promptText).toBe(vision + "\n" + await extra("vision-batch.md"));
+      expect(scheme.promptText).toBe(vision + "\n" + await extra("vision-mcq.md"));
+
+      const manifest = (await f.harness.snapshot(AnalysisManifestDoc, ctx))!;
+      const pages = await Promise.all(manifest.pageKeys.map(async key =>
+        (await f.harness.snapshot(PageAnalysisDoc, pageDocKey(input.runId, key), ctx))!));
+      const snapshot = buildStructureSnapshot({manifest, pages, ...base.structure});
+      expect(snapshot.input.paperType).toBe("objective");
+      const units = [..."BDCA"].map((key,i) => {
+        const prefix = i < 2 ? "Q1." : "Q2.";
+        const question = (i%2 ? ["3","4"] : ["1","2"]).map(n => prefix+n);
+        return {label:String(i+1), question, scheme:["S2.1"], marks:1, choice:{
+          options:[...(i === 2 ? "ABC" : "ABCD")].map(id => ({id, sources:[question[1]]})),
+          key:{id:key, source:"S2.1"},
+        }};
+      });
+      const result = verifyStructure(snapshot, JSON.stringify({version:5, inputDigest:snapshot.input.inputDigest, units}));
+      expect(result.errors).toEqual([]);
+      const paper = assembleStructure(snapshot, result.verified);
+      expect(paper).toMatchObject({pairing:"paired", reviewRegions:[]});
+      expect(paper.units.map(u => u.choice?.key?.id)).toEqual([..."BDCA"]);
+      const grids = ["Q1.4","Q2.4"].map(alias => snapshot.sources.get(alias)!.observation.figureRefs[0]!);
+      expect(new Set(grids).size).toBe(2);
+      paper.units.forEach((u,i) => {
+        const page = i < 2 ? "q:01" : "q:02";
+        expect(u.fragments.map(f => f.pageKey)).toEqual([page,page]);
+        expect(u.figureSources).toEqual([]);
+        expect(u.choice?.options).toEqual(units[i]!.choice.options.map(({id}) => ({id, sources:[u.fragments[1]!.fragmentId]})));
+        expect(u.rubric?.completeness).toBe("complete");
+        expect(u.schemePages).toEqual([2]);
+        if (i%2) expect(u.questionText).toContain(grids[Math.floor(i/2)]);
+        expect(u.questionText).not.toContain(grids[i < 2 ? 1 : 0]);
+      });
+    } finally { await f.close(); }
   });
 
   it("shares two workers between pairs, reports all active keys and keeps odd tails single", async () => {

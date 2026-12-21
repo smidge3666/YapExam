@@ -32,6 +32,35 @@ const leaf = (label: string, question: SourceFragment[], scheme: SourceFragment[
 const verified = (p: StructureOutput): VerifiedStructure => ({ proposal: p, reviewRegions: [] });
 
 describe("MCQ grounding", () => {
+  it.each([
+    ["A  B\n\nC  D", true], ["", false], ["A–D", false],
+  ] as const)("checks grouped diagram labels %j and a three-option sibling against one key table", (labels, grounded) => {
+    const stem = source("question", 1, 0, "1. Which diagram?");
+    const grid = source("question", 1, 1, [labels, '<figure id="grid"/>'].filter(Boolean).join("\n"),
+      { kind: "figure", figureRefs: ["grid"] });
+    const three = source("question", 1, 2, "2. Choose one. A red B green C blue");
+    const table = source("scheme", 2, 0, Array.from({length:40}, (_, i) =>
+      "| " + (i+1) + " | " + (i === 0 ? "B" : "C") + " |").join("\n"), {kind:"table"});
+    const snap = snapshot([stem, grid, three, table]);
+    snap.input.paperType = "objective";
+    const units = [grid, three].map((options, i) => ({
+      label: String(i+1), question: i ? [three.alias] : [stem.alias, grid.alias], scheme: [table.alias], marks: 1,
+      choice: { options: [...(i ? "ABC" : "ABCD")].map(id => ({id, sources:[options.alias]})),
+        key: {id: i ? "C" : "B", source: table.alias} },
+    }));
+    const result = verifyStructure(snap, JSON.stringify({version:5, inputDigest:"digest", units}));
+    expect(result.errors).toEqual([]);
+    const paper = assembleStructure(snap, result.verified);
+    const evidence = (letters: string, fragment: SourceFragment, key: string) => ({
+      options: [...letters].map(letter => ({id:letter, sources:[id(fragment)]})), key:{id:key, source:id(table)},
+    });
+    expect(paper.units.map(u => u.choice)).toEqual([
+      grounded ? evidence("ABCD", grid, "B") : {options:[]}, evidence("ABC", three, "C"),
+    ]);
+    expect(paper.pairing).toBe(grounded ? "paired" : "suspicious");
+    if (grounded) expect(paper.units.map(u => u.rubric?.completeness)).toEqual(["complete","complete"]);
+  });
+
   function project(table: string, paperType: "auto" | "objective" | "subjective" = "auto", extra = "", firstLabel = "1", heading = "") {
     const a = source("question",1,0,heading + "1. Choose one: A 0 B 1 C 2 D 3");
     const b = source("question",1,1,"2. Choose one: A red B green C yellow D blue");

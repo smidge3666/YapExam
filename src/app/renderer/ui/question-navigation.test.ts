@@ -176,6 +176,17 @@ describe("question navigation", () => {
     expect(questionTargets(pages).map(t => t.unitId)).toEqual(["left", "negative", "nan", "right"]);
   });
 
+  it("reveals the grouped diagram once for four letters", () => {
+    const mcq = unit("diagram", [.1,.1,.6,.1], 0);
+    mcq.fragments.push(fragment("grid", [.125,.5,.75,.25], 1));
+    mcq.choice = {options: (["A","B","C","D"] as const).map(id => ({id, sources:["grid"]}))};
+    const pages = structured([mcq]);
+    expect(pages.get(2)?.filter(b => b.isChoiceOption)).toMatchObject([{id:"grid"}]);
+    expect(questionTargets(pages)).toMatchObject([{unitId:"diagram", optionRegion:{
+      page:2, left:.1, right:.875, top:.1, bottom:.75,
+    }}]);
+  });
+
   it("keeps canonical prompt order while revealing options on later pages", () => {
     const targets = questionTargets(new Map([
       [1, [box("one", .1), box("two", .4)]],
