@@ -260,7 +260,49 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
   return code && Object.hasOwn(t.faults, code) ? t.faults[code as keyof typeof t.faults] : t.unavailable;
 }
 
-function GradingNavigator({ detectedInkUnitIds, units, rows, selectedUnitId, onSelectUnit }: {
+type FlagGrades = (rows: GradeRow[], progress: (done: number) => void) => Promise<void>;
+
+function AnkiGradeActions({ groups, disabled, flag }: {
+  groups: Record<"zero" | "partial", GradeRow[]>;
+  disabled: boolean;
+  flag: FlagGrades;
+}) {
+  const ms = currentAppLanguage() === "ms";
+  const [open, setOpen] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const run = async (rows: GradeRow[]) => {
+    setOpen(false);
+    const update = (done: number) => setProgress(done + "/" + rows.length);
+    update(0);
+    try { await flag(rows, update); }
+    finally { setProgress(null); }
+  };
+  if (progress) return <span role="status">Anki · {progress}</span>;
+  return <div className="anki-grade-actions" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }} onKeyDown={event => {
+    if (open && event.key === "Escape") {
+      event.stopPropagation();
+      setOpen(false);
+      toggle.current?.focus();
+    }
+  }}>
+    <button type="button" className="secondary-button" disabled={disabled || !groups.zero.length}
+      onClick={() => void run(groups.zero)}>{ms ? "Anki · Semua salah" : "Anki · Flag all wrong"} ({groups.zero.length})</button>
+    <button type="button" ref={toggle} className="secondary-button" disabled={disabled}
+      aria-label={ms ? "Pilihan Anki lain" : "More Anki options"} aria-expanded={open}
+      onClick={() => setOpen(!open)}>▾</button>
+    {open && <button type="button" className="secondary-button" disabled={disabled || !groups.partial.length}
+      onClick={() => void run(groups.partial)}>
+      {ms ? "Semua markah separa" : "Flag all partial marks"} ({groups.partial.length})
+    </button>}
+  </div>;
+}
+
+function GradingNavigator({ onFlagAnki, disabled, detectedInkUnitIds, units, rows, selectedUnitId, onSelectUnit }: {
+  onFlagAnki?: FlagGrades;
+  disabled: boolean;
   detectedInkUnitIds?: ReadonlySet<string>;
   units: readonly GradableUnit[];
   rows: readonly GradeRow[];
@@ -271,12 +313,14 @@ function GradingNavigator({ detectedInkUnitIds, units, rows, selectedUnitId, onS
   const ms = language === "ms";
   const labels = APP_STRINGS[language]["overlay.mark"];
   const byUnit = new Map(rows.map(row => [row.unitId, row]));
+  const groups: Record<"zero" | "partial", GradeRow[]> = { zero: [], partial: [] };
   const counts = { full: 0, partial: 0, zero: 0, answered: 0, drawn: 0 };
   const questions = units.filter(unit => !unit.structureReview).map(unit => {
     const row = byUnit.get(unit.unitId);
     const mark = row && savedMark(row, labels);
     const status = structuredGradingNeedsReview(unit) || mark?.kind === "unknownMax" ? "review"
       : mark?.kind ?? (row ? "answered" : !unit.choice && detectedInkUnitIds?.has(unit.unitId) ? "drawn" : "unanswered");
+    if (row && (status === "zero" || status === "partial")) groups[status].push(row);
     if (status === "drawn") counts.drawn++;
     else if (row) counts[status === "review" || status === "unanswered" ? "answered" : status]++;
     const description = mark?.label ?? (status === "review" ? labels.review
@@ -294,13 +338,15 @@ function GradingNavigator({ detectedInkUnitIds, units, rows, selectedUnitId, onS
     <div className="grading-progress-bar" aria-hidden="true">
       {Object.entries(counts).map(([status, count]) => <span key={status} data-grade={status} style={{ width: count / questions.length * 100 + "%" }} />)}
     </div>
+    {onFlagAnki && counts.zero + counts.partial > 0 && <AnkiGradeActions groups={groups} disabled={disabled} flag={onFlagAnki} />}
     <div className="grading-question-grid">{questions}</div>
   </>;
 }
 
-export function GradingControls({ onSelectUnit, grading, busy = false, units = [], selectedUnitId = null, runId = null,
+export function GradingControls({ onFlagAnki, onSelectUnit, grading, busy = false, units = [], selectedUnitId = null, runId = null,
   analysisPending, detectedInkUnitIds, preparingInk, onGradeAll, onCancelPrepare, prepareError }: {
   onSelectUnit?: (unitId: string) => void;
+  onFlagAnki?: FlagGrades;
   analysisPending?: "notStarted" | "active";
   grading: GradingView;
   busy?: boolean;
@@ -365,7 +411,7 @@ export function GradingControls({ onSelectUnit, grading, busy = false, units = [
       {practiceScores.length > 0 && <> · {ms ? "Pemarkahan latihan" : "Practice score"} {practiceScores.reduce((sum, g) => sum + g.finalMarks!, 0)}/{practiceScores.length}</>}
       {numeric.length > 0 && <> · {numeric.reduce((sum, g) => sum + g.award, 0)}/{numeric.reduce((sum, g) => sum + g.maximum, 0)} {ms ? "markah dinilai" : "graded marks"}</>}
     </p>}
-    {grading.state && <GradingNavigator detectedInkUnitIds={detectedInkUnitIds} units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />}
+    {grading.state && <GradingNavigator onFlagAnki={onFlagAnki} disabled={busy || grading.running || !!preparingInk} detectedInkUnitIds={detectedInkUnitIds} units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />}
     {selected && <div className="grading-clear" data-testid="grade-clear-selected">
       <span><strong>{t.unit(displayId(selected.unitId))}</strong> · {savedScore(selected.grade!, currentAppLanguage())}</span>
       <button type="button" className="secondary-button" disabled={busy || grading.running} onClick={() => setConfirmation({ row: selected, runId })}>{t.clear}</button>

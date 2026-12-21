@@ -1,6 +1,7 @@
 import { ankiSource } from "@shared/anki.js";
 import type { PracticeDetail } from "@shared/practice.js";
-import type { AnswerAddress } from "@shared/voice.js";
+import type { GradeRow } from "@shared/analysis.js";
+import type { AnswerAddress, AnswerRun } from "@shared/voice.js";
 import type { PluginContext } from "@shared/plugin-sdk.js";
 import { unwrap } from "./host.js";
 
@@ -20,4 +21,25 @@ export async function flagForAnki(ctx: PluginContext, input: AnswerAddress | Pra
     tone = "error";
   }
   try { ctx.ui.showToast(message, tone); } catch { /* Disabled during capture. */ }
+}
+
+export async function flagGradesForAnki(ctx: PluginContext, run: AnswerRun, rows: GradeRow[],
+  progress: (done: number) => void, language: "en" | "ms") {
+  let added = 0, existing = 0, failed = 0;
+  for (const { unitId, revision, grade } of rows) {
+    if (!grade) continue;
+    try {
+      const source = await unwrap(window.harness["plugins:ankiCapture"]({
+        ...run, unitId, expectedGrade: { revision, digest: grade.gradingInputDigest, committedAt: grade.committedAt },
+      }));
+      const { flag } = await import("../../../plugins/core/anki/library.js");
+      if (await flag(source)) added++;
+      else existing++;
+    } catch { failed++; }
+    progress(added + existing + failed);
+  }
+  const message = language === "ms"
+    ? `Anki · ${added} disimpan · ${existing} sedia ada · ${failed} gagal`
+    : `Anki · ${added} saved · ${existing} already flagged · ${failed} failed`;
+  try { ctx.ui.showToast(message, failed ? "error" : "success"); } catch { /* Disabled during capture. */ }
 }

@@ -104,6 +104,8 @@ Plugins can add sidebar views, paper tabs, settings and tools. **Tools** toggles
 
 Turn on **Anki** in **Settings → Plugins → Core Plugins**. Once analysis finishes, select a question and choose **⋯ → Flag for Anki**, or use **Flag for Anki** on an open Practice card. The actions menu opens above or below the button to fit the visible page. Flagging saves a local copy without changing the paper or Practice. Flagging the same snapshot again keeps your original copy and edits.
 
+In a paper’s **Grading** tab, choose **Anki · Flag all wrong** to save every zero-mark or incorrect answer. Open the adjacent dropdown to flag all partial marks. Incorrect MCQs count as wrong even when no marks are assigned. Counts include previously flagged questions. The summary shows how many were saved, already flagged or failed. If a grade changes during capture, that question fails and the batch continues.
+
 Open **Anki** in the sidebar. **Write manually** starts a card from the question and marking scheme. For an MCQ, the scheme contains only the selected question’s verified key. If the key is missing, the answer field starts blank.
 
 For AI drafts, choose a vision model under **Settings → Models → Individual models → Anki**. You can assign it before enabling the plugin. Existing assignments still apply. To choose a different model for one subject, open **Anki → Subject override**. Choose **Use global** to clear it. Edit **Settings → Agents → anki.md** to change how the model formats cards. The default asks for one recall point per card in plain text. Keep the JSON fields and image numbering intact. Use **Restore default** to undo custom instructions.

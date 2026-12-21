@@ -175,6 +175,14 @@ describe("headless app router", () => {
     answer.handwritingImage = image(png);
     const captured = await invoke("plugins:ankiCapture", address);
     expect(captured.images).toEqual([{ side: "back", student: true, mimeType: "image/png", bytes: new Uint8Array(Buffer.from(png, "base64")) }]);
+    const expectedGrade = { revision: 1, digest: "digest", committedAt: 7 };
+    await expect(invoke("plugins:ankiCapture", { ...address, expectedGrade })).rejects.toThrow("grade changed");
+    capture.mockImplementation(async (_, __, commit) => commit(snapshot, answer, {
+      state: "committed", revision: 1, unitId: "q", code: null,
+      grade: { gradingInputDigest: "digest", committedAt: 7 } as import("@shared/analysis.js").StoredGrade,
+    }));
+    expect(await invoke("plugins:ankiCapture", { ...address, expectedGrade })).toEqual(captured);
+    await expect(invoke("plugins:ankiCapture", { ...address, expectedGrade: { ...expectedGrade, committedAt: 6 } })).rejects.toThrow("grade changed");
     answer.unitId = "other";
     expect((await invoke("plugins:ankiCapture", address)).images).toEqual([]);
   });

@@ -1,4 +1,4 @@
-import { flagForAnki } from "../plugins/anki.js";
+import { flagForAnki, flagGradesForAnki } from "../plugins/anki.js";
 import { manifest as ankiManifest } from "../../../plugins/core/anki/manifest.js";
 import { playSound } from "./sound-effects.js";
 import { analysisCompletedSuccessfully, feedback } from "./study-feedback.js";
@@ -3111,6 +3111,13 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
               <GradingControls onSelectUnit={jumpToUnit} grading={grading} busy={gradeBusy || !!preparingInk}
+                onFlagAnki={anki && gradingAddress && status !== "stopped" ? async (rows, progress) => {
+                  if (practiceLock.current) return;
+                  practiceLock.current = true;
+                  setPracticeBusy(true);
+                  try { await flagGradesForAnki(anki, gradingAddress, rows, progress, currentAppLanguage()); }
+                  finally { practiceLock.current = false; setPracticeBusy(false); }
+                } : undefined}
                 detectedInkUnitIds={detectedInkUnitIds} preparingInk={preparingInk} prepareError={prepareError}
                 onGradeAll={gradeWithDetectedInk} onCancelPrepare={() => preparing.current?.abort()} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} analysisPending={visionActive || pendingStage === "extracting" || pendingStage === "structuring" ||
                 structure?.state === "extracting" || structure?.state === "structuring" ? "active"

@@ -328,3 +328,11 @@
 .graded-reason { margin-block: 4px; }
 .graded-answer small { color: var(--muted); }
 .scheme-toggle[aria-pressed=true] { color: var(--accent); background: var(--raised); }
+
+.anki-grade-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 3px;
+}
+.anki-grade-actions button { min-height: 40px; white-space: normal; }
+.anki-grade-actions button:nth-child(n+3) { grid-column: 1 / -1; }

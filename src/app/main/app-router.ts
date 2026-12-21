@@ -315,12 +315,16 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   handle("plugins:ankiCapture", (address, peer) => {
     checkAnki(peer);
     const { subjectId, sessionId, runId, unitId } = address;
-    return analysis.withPracticeSnapshot({ subjectId, sessionId, runId, unitId }, peer!.id, (snapshot, answer) => {
+    return analysis.withPracticeSnapshot({ subjectId, sessionId, runId, unitId }, peer!.id, (snapshot, answer, row) => {
       checkAnki(peer);
       const { unit } = snapshot;
       const matches = answer?.answered && answer.runId === runId && answer.unitId === unitId &&
         (unit.choice ? answer.inputBasis === "choice" && answer.choiceRevision === choiceAnswerRevision(unit) &&
           isChoice(answer.finalText) && availableChoices(unit.choice).includes(answer.finalText) : answer.inputBasis !== "choice");
+      const expected = address.expectedGrade;
+      if (expected && (!matches || answer.revision !== expected.revision || row?.state !== "committed" ||
+        row.revision !== expected.revision || !row.grade || row.grade.gradingInputDigest !== expected.digest ||
+        row.grade.committedAt !== expected.committedAt)) throw appError(E.INVALID, "This grade changed. Refresh Grading and try again.");
       const source = ankiSource(snapshot, matches ? answer.finalText : "");
       if (matches && answer.inputBasis === "handwriting") {
         let bytes;
