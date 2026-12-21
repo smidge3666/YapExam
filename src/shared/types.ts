@@ -73,6 +73,9 @@ export type ThinkingSetting =
   | { readonly kind: "preset"; readonly level: ThinkingLevel }
   | { readonly kind: "custom"; readonly json: string };
 
+/** Used only when neither the subject nor the global role supplies thinking. */
+export const DEFAULT_THINKING = Object.freeze({ kind: "preset", level: "off" } as const);
+
 /** A concrete model on a configured provider. */
 export interface ModelRef {
   readonly providerId: string;

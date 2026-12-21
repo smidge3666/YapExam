@@ -17,16 +17,17 @@ it("filters vision choices and saves global and subject models independently", a
       routing = data.routing;
       return { ok: true, value: routing };
     },
-    "subject:updateSettings": async (data: Pick<Subject, "settings">) => {
-      subject = { ...subject, settings: data.settings };
+    "subject:updateSettings": async (data: { settings: Partial<Subject["settings"]> }) => {
+      expect(Object.keys(data.settings)).toEqual(["pluginRoleOverrides"]);
+      subject = { ...subject, settings: { ...subject.settings, ...data.settings } };
       return { ok: true, value: subject };
     },
   });
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
-  const models = ["text", "vision"].map(id => ({ id, inputModalities: id === "text" ? ["text"] : ["text", "image"],
+  const models = ["text", "vision", "limited"].map(id => ({ id, inputModalities: id === "text" ? ["text"] : ["text", "image"],
     contextLength: null, ownedBy: null, reportedThinkingLevelMap: null }));
-  const render = async () => root.render(<PluginRoles subjects={[subject]} onSubjects={render} levels={() => ["off", "high"]}
+  const render = async () => root.render(<PluginRoles subjects={[subject]} onSubjects={render} levels={(_, id) => id === "limited" ? ["off"] : ["off", "high"]}
     plugins={[{ id: "tools", name: "Tools", description: "", capabilities: ["agents"], apiVersion: 1, version: "1", minAppVersion: "1",
       agentRoles: [{ id: "ask", name: "Ask", prompt: "ask.md", requiresVision: true }] }]}
     providers={[{ kind: "api-compatible", id: "p", label: "P", models, hasKey: true, createdAt: "", updatedAt: "",
@@ -50,10 +51,18 @@ it("filters vision choices and saves global and subject models independently", a
     await select("Tools · Ask thinking level", "high");
     expect(routing[key]?.thinking).toEqual({ kind: "preset", level: "high" });
     await select("Plugin role subject", "s");
-    await pick(1, "p:vision");
-    expect(subject.settings.pluginRoleOverrides?.[key]).toMatchObject({ model: { modelId: "vision" }, thinking: null });
+    await pick(1, "p:limited");
+    expect(subject.settings.pluginRoleOverrides?.[key]).toMatchObject({ model: { modelId: "limited" }, thinking: null });
+    const warning = () => container.querySelector('[role="alert"]')?.textContent;
+    expect(warning()).toContain("global thinking level (high)");
+    await select("Tools · Ask thinking level", "off");
+    expect(warning()).toBeUndefined();
+    await select("Tools · Ask thinking level", "high");
+    expect(warning()).toContain("Choose a supported level");
+    expect(subject.settings.pluginRoleOverrides?.[key]).toMatchObject({ thinking: null });
     await select("Science · Tools · Ask thinking level", "off");
     expect(subject.settings.pluginRoleOverrides?.[key]).toMatchObject({ thinking: { level: "off" } });
+    expect(warning()).toBeUndefined();
     await pick(1, "");
     expect(subject.settings.pluginRoleOverrides).toEqual({});
     expect(routing[key]?.thinking).toMatchObject({ level: "high" });

@@ -1083,7 +1083,7 @@ function SubjectConfiguration({ subject, onSaved }: { subject: Subject; onSaved:
     pending.current = true;
     setBusy(true); setStatus("");
     try {
-      const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, schemaId: nextSchema || null } });
+      const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { schemaId: nextSchema || null } });
       if (!result.ok) { setStatus("Could not save subject settings."); return; }
       setSchemaId(result.value.settings.schemaId ?? "");
       await onSaved();
@@ -1996,12 +1996,12 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
     const customModels = existing.some((m) => m.providerId === providerId && m.modelId === modelId)
       ? existing.map((m) => m.providerId === providerId && m.modelId === modelId ? customModel : m)
       : [...existing, customModel];
-    const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, customModels } });
+    const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { customModels } });
     if (result.ok) { await onSubjects(); setAdding(null); setCustomModelValue(""); setCustomThinking("off"); }
   };
   const removeCustom = async (subject: Subject, index: number) => {
     const customModels = (subject.settings.customModels ?? []).filter((_, i) => i !== index);
-    const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { ...subject.settings, customModels } });
+    const result = await window.harness["subject:updateSettings"]({ subjectId: subject.id, settings: { customModels } });
     if (result.ok) await onSubjects();
   };
 

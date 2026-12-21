@@ -90,7 +90,7 @@ describe("headless app router", () => {
       }
     };
     const createSubject = () => invoke("subject:create", { name: "Chemistry", settings: { schemaId: null, customModels: [], roleOverrides: {} } });
-    return { root, invoke, handlers, peer, host, createSubject };
+    return { root, invoke, handlers, peer, host, createSubject, subjects, paths };
   }
 
   it("registers every non-window channel and bootstraps without Electron", async () => {
@@ -103,6 +103,34 @@ describe("headless app router", () => {
     expect(initial.durableVersion).toBeTruthy();
     expect(await invoke("practice:list", undefined)).toEqual([]);
     expect(await handlers.get("practice:list")!(undefined as never, null)).toMatchObject({ ok: false, error: { code: "E_INVALID" } });
+  });
+
+  it.each(["custom", "plugin"])("retains overlapping subject edits after reload with %s delayed", async first => {
+    const { invoke, createSubject, subjects, paths } = await fixture();
+    const { id: subjectId } = await createSubject();
+    const model = { providerId: "p", modelId: "m" };
+    const customModels = [{ ...model, thinkingLevel: "off" as const }];
+    const pluginRoleOverrides = { "plugin:tools:ask": { model, thinking: null, temperature: null, maxOutputTokens: null } };
+    const update = subjects.update.bind(subjects);
+    let signalStarted!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { signalStarted = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(subjects, "update").mockImplementationOnce(async (...args) => {
+      signalStarted();
+      await gate;
+      return update(...args);
+    });
+    const custom = () => invoke("subject:updateSettings", { subjectId, settings: { customModels } });
+    const plugin = () => invoke("subject:updateSettings", { subjectId, settings: { pluginRoleOverrides } });
+    const pending = first === "custom" ? custom() : plugin();
+    await started;
+    const overlapping = first === "custom" ? plugin() : custom();
+    release();
+    await Promise.all([pending, overlapping]);
+    expect((await new SubjectStore(paths).get(subjectId))?.settings).toEqual({
+      schemaId: null, roleOverrides: {}, customModels, pluginRoleOverrides,
+    });
   });
 
   it("serializes schema assignment and deletion in admission order", async () => {

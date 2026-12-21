@@ -103,7 +103,7 @@ export interface IpcContract extends PluginsIpc, BackupIpc {
     response: Subject;
   };
   "subject:updateSettings": {
-    request: { subjectId: string; settings: SubjectSettings };
+    request: { subjectId: string; settings: Partial<SubjectSettings> };
     response: Subject;
   };
   "subject:rename": {

@@ -561,9 +561,14 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   handle("subject:updateSettings", async ({ subjectId, settings }) => {
     return mutateSchema(async () => {
       const id = assertId(subjectId, "subjectId");
-      const validated = validateSubjectSettings(settings);
+      if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+        throw appError(E.INVALID, "Invalid subject settings patch.");
+      }
+      // Read inside the mutation queue so independent controls can save concurrently.
       const previous = await subjects.get(id);
-      if (validated.schemaId !== previous?.settings.schemaId) await validateSchemaAssignment(validated.schemaId);
+      if (!previous) throw appError(E.NOT_FOUND, "Subject no longer exists.");
+      const validated = validateSubjectSettings({ ...previous.settings, ...settings });
+      if (validated.schemaId !== previous.settings.schemaId) await validateSchemaAssignment(validated.schemaId);
       return subjects.update(id, { settings: validated });
     });
   });

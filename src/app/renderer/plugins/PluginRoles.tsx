@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { pluginRoleKey } from "@shared/plugin-paths.js";
 import type { PluginManifest } from "@shared/plugin-sdk.js";
+import { DEFAULT_THINKING } from "@shared/types.js";
 import type { ModelRef, PluginRoleRoutingTable, ProviderSummary, Subject, ThinkingLevel } from "@shared/types.js";
 import { ModelPicker } from "../ui/ModelPicker.js";
 import { SettingsSelect } from "../ui/SettingsSelect.js";
@@ -42,6 +43,9 @@ export function PluginRoles({ plugins, providers, options, levels, subjects, onS
     const available = choices.some(option => option.value === current);
     const supported = selected ? levels(selected.providerId, selected.modelId) : [];
     const thinking = entry?.model && entry.thinking?.kind === "preset" ? entry.thinking.level : "";
+    const inherited = target && entry?.model && !entry.thinking && routes ? routes[key]?.thinking ?? DEFAULT_THINKING : undefined;
+    const incompatible = inherited?.kind === "preset" ? !supported.includes(inherited.level)
+      : inherited?.kind === "custom" && providers.some(p => p.id === selected?.providerId && p.kind === "pi-native");
     const update = async (value: string, level?: string) => {
       if (lock.current || !routes) return;
       lock.current = true;
@@ -57,7 +61,7 @@ export function PluginRoles({ plugins, providers, options, levels, subjects, onS
           const pluginRoleOverrides = { ...target.settings.pluginRoleOverrides };
           if (model) pluginRoleOverrides[key] = { model, ...fields, thinking: preset ? { kind: "preset", level: preset } : null };
           else delete pluginRoleOverrides[key];
-          await unwrap(window.harness["subject:updateSettings"]({ subjectId: target.id, settings: { ...target.settings, pluginRoleOverrides } }));
+          await unwrap(window.harness["subject:updateSettings"]({ subjectId: target.id, settings: { pluginRoleOverrides } }));
           await onSubjects();
         } else {
           const routing = { ...routes };
@@ -78,11 +82,15 @@ export function PluginRoles({ plugins, providers, options, levels, subjects, onS
         ]} />
       <SettingsSelect aria-label={label + " thinking level"} label={label + " thinking level"} value={thinking} disabled={saving || !available || !routes}
         onValueChange={level => void update(current, level)}>
-        {target && <option value="">Use global</option>}
+        {target && <option value="">Use global{inherited?.kind === "preset" && " (" + inherited.level + ")"}</option>}
         {!target && !thinking && <option value="" disabled>{selected ? "Custom" : "—"}</option>}
         {thinking && !supported.includes(thinking) && <option value={thinking} disabled>{thinking} (unsupported)</option>}
         {supported.map(level => <option key={level} value={level}>{level}</option>)}
       </SettingsSelect>
+      {incompatible && <span role="alert" style={{ gridColumn: "1 / -1" }}>
+        This model does not support the global thinking level ({inherited?.kind === "preset" ? inherited.level : "custom"}).
+        Choose a supported level for this subject.
+      </span>}
     </div>;
   }));
   return <section className="panel"><div className="panel-body">

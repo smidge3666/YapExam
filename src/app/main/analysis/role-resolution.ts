@@ -19,6 +19,7 @@
  * This module is pure: no file access, no logging, no model selection.
  */
 
+import { DEFAULT_THINKING } from "@shared/types.js";
 import type {
   Role,
   RoleOverride,
@@ -103,17 +104,6 @@ function toOverrideFields(entry: RoleRouting | RoleOverride | undefined): Overri
     maxOutputTokens: entry.maxOutputTokens ?? null,
   };
 }
-
-/**
- * The last resort for a thinking setting when neither source supplies one.
- *
- * This is **not** a model default — it is the "no reasoning requested" setting, and
- * it is only reachable when both the override and the global entry are silent.
- */
-const DEFAULT_THINKING: ThinkingSetting = Object.freeze({
-  kind: "preset",
-  level: "off",
-} as const);
 
 /**
  * Clear a subject override — the "Use global (default)" action.
