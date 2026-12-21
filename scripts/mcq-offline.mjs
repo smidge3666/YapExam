@@ -162,6 +162,16 @@ try {
       pageRanges:{question:"1-2",scheme:"1"},
     }], schemaId);
     const port=await freePort(), entry=await loopbackMainEntry(profile);
+    // Delay only the response, after the real choice handler has persisted B.
+    await writeFile(entry, `
+      import { ipcMain } from "electron";
+      const register = ipcMain.handle.bind(ipcMain);
+      ipcMain.handle = (channel, handler) => register(channel, channel !== "answer:choice" ? handler : async (event, request) => {
+        const result = await handler(event, request);
+        if (request.choice === "B") await new Promise(resolve => setTimeout(resolve, 150));
+        return result;
+      });
+    ` + await readFile(entry, "utf8"));
     const page=await connectTestPage(port,launch(port,"ignore",entry,["--password-store=basic"]));
     try {
       const {evaluate,send,openPaper,dispatchKey}=pageHelpers(page);
@@ -266,9 +276,13 @@ try {
       assert.equal((await answer(shared)).revision,3);
       for(const type of ["keyDown","keyUp"])await dispatchKey(type,"4","Digit4",52);
       await eventually(async()=> (await answer(shared))?.finalText==="D","save after conflict");
+      for(const type of ["keyDown","keyUp"]) await dispatchKey(type,"5","Digit5",53);
+      if (schemaId) await eventually(async()=> (await answer(shared))?.finalText==="E","desktop 5 saves E");
+      else assert.equal((await answer(shared)).finalText,"D");
       await select(other);
       assert.deepEqual(await evaluate("[...document.querySelectorAll('.choice-buttons button')].map(b=>b.getAttribute('aria-keyshortcuts'))"),["1","2","3"]);
       for(const type of ["keyDown","keyUp"])await dispatchKey(type,"4","Digit4",52);
+      for(const type of ["keyDown","keyUp"]) await dispatchKey(type,"5","Digit5",53);
       const absent={...addr(other),structureRevision:other.structureRevision,submissionId:randomUUID(),choice:"D",expectedRevision:0};
       assert.equal(await evaluate("window.harness['answer:choice']("+JSON.stringify(absent)+").then(r=>r.ok)"),false);
       assert.ok(!(await answer(other))?.answered);
@@ -364,7 +378,45 @@ try {
       await tapLetter("C");
       await eventually(async()=> !(await answer(shared))?.finalText,"tap again clears");
       await tapLetter("B");
+      const option = await evaluate(`(() => {
+        const box = document.querySelectorAll('.pdf-overlay-box[aria-pressed=true]')[1];
+        box.scrollIntoView({block:"center",behavior:"instant"});
+        const r = box.getBoundingClientRect();
+        const x = r.left+r.width*.35, y = r.top+r.height*.3;
+        document.addEventListener("touchstart", e => {
+          window.optionTarget = e.target;
+          window.startedOnOptionWhileSaving = e.target.closest(".pdf-overlay-box") ===
+            document.querySelectorAll('.pdf-overlay-box[aria-pressed=true]')[1] &&
+            document.querySelector('.choice-row [role=status]').innerText.includes('Saving');
+        }, {once:true,capture:true});
+        return {x,y};
+      })()`);
+      await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[option]});
+      assert.ok(await evaluate("window.startedOnOptionWhileSaving"));
+      await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...option,y:option.y+30}]});
+      await poll("!window.optionTarget.isConnected && document.querySelector('.choice-composer[data-result=correct]')","grade replaces touched option");
+      await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...option,y:option.y+85}]});
+      await send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      await eventually(async()=>await letters()==="ABC","swipe survives delayed grade");
+      await swipe(-80);
       await poll("document.querySelector('.choice-composer[data-result=correct] button[data-choice=B][aria-pressed=true]')","correct B");
+      const checkLayout = async (width,height,feedback) => {
+        await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:true});
+        await poll(`(() => {
+          const panel=document.querySelector('.choice-details'), status=panel?.querySelector('[role=status]');
+          const note=panel?.querySelector("${feedback}");
+          if(!status?.innerText.includes("Saved") && !status?.innerText.includes("Unanswered")) return false;
+          if(!note?.innerText || !note.getClientRects().length || panel.scrollHeight>panel.clientHeight+1) return false;
+          return [...document.querySelectorAll('.choice-buttons button')].every(b=>{
+            const r=b.getBoundingClientRect();
+            return r.bottom<=panel.getBoundingClientRect().top && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;
+          });
+        })()`,"visible feedback and hittable choices at "+width+"x"+height);
+      };
+      await checkLayout(320,568,".choice-feedback");
+      await checkLayout(320,420,".choice-feedback");
+      await checkLayout(360,800,".choice-feedback");
+      console.log("PASS delayed option swipe, save status and unobstructed grade feedback");
       if(process.env.YAPEXAM_MCQ_PREVIEW){
         await poll("document.querySelector('.choice-buttons button[data-choice=B][aria-pressed=true]')","selected B");
         await new Promise(resolve=>setTimeout(resolve,350));
@@ -481,6 +533,31 @@ try {
           await poll("document.querySelector('.answer-editor textarea') && document.querySelector('.pdf-draw-toggle')","mixed boundary");
           assert.equal(await evaluate("document.querySelector('.question-pane').hasAttribute('data-choice-mode')"),false);
           assert.equal(await evaluate("document.querySelectorAll('.audio-orb-button').length"),0);
+          await evaluate("document.querySelector('.pdf-draw-toggle').click()");
+          await poll("document.querySelector('.mobile-writing-toolbar')","mixed drawing enabled");
+          const selector=JSON.stringify('.pdf-overlay-box[data-unit-id="'+current[0].unitId+'"]');
+          const origin=await evaluate(`(() => {
+            const box=document.querySelectorAll(${selector})[1];
+            box.scrollIntoView({block:"center",behavior:"instant"});
+            const r=box.getBoundingClientRect(), page=box.closest(".pdf-page").getBoundingClientRect();
+            return {x:r.left+r.width*.3,y:r.top+r.height*.4,width:page.width,height:page.height};
+          })()`);
+          const ink=async()=>JSON.parse(await readFile(join(profile,"subjects",address.subjectId,"sessions",address.sessionId,"cover-ink.json"),"utf8")).strokes;
+          const before=(await ink()).length;
+          const pen=(type,dx,dy)=>send("Input.dispatchMouseEvent",{type,pointerType:"pen",button:"left",
+            buttons:type==="mouseReleased"?0:1,clickCount:1,x:origin.x+dx,y:origin.y+dy});
+          await pen("mousePressed",0,0);
+          await poll(`document.querySelector(${selector}).getAttribute("aria-pressed")==="true" && document.querySelector('.pdf-draw-toggle[aria-pressed=true]')`,"pen selects MCQ without exiting Draw Mode");
+          await pen("mouseMoved",24,35);
+          await pen("mouseMoved",50,15);
+          await pen("mouseReleased",72,5);
+          const stroke=await eventually(async()=>{const strokes=await ink();return strokes.length===before+1 && strokes.at(-1);},"saved mixed paper stroke");
+          const points=stroke.points;
+          assert.ok(points.some(p=>(p.y-points[0].y)*origin.height>32) && Math.abs((points.at(-1).x-points[0].x)*origin.width-72)<2,JSON.stringify(points));
+          assert.equal((await value("answer:get",{...address,runId:state.runId,unitId:current[0].unitId})).answer,null);
+          await evaluate("document.querySelector('.pdf-draw-toggle').click()");
+          await eventually(async()=>await letters()==="AB","arc returns after drawing");
+          console.log("PASS mixed pen selection saves full movement without answering");
           if (schemaId) {
             const mixedRun={...address,runId:state.runId};
             const [choice, written]=current;
@@ -523,6 +600,10 @@ try {
           assert.equal(current[0].choice.key.id,"A");
           const target={...address,runId:state.runId,unitId:current[1].unitId};
           assert.deepEqual(current[1].choice,{options:[]});
+          await select(current[1]);
+          await checkLayout(320,420,".choice-review");
+          await checkLayout(360,800,".choice-review");
+          await select(current[0]);
           const save={...target,structureRevision:current[1].structureRevision,submissionId:randomUUID(),choice:"C",expectedRevision:0};
           await value("answer:choice",save);
           assert.equal((await value("answer:choice",save)).revision,1);

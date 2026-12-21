@@ -896,8 +896,7 @@
 :root[data-mobile="true"] .subject-hero .breadcrumb-link { min-height: 44px; display: inline-flex; align-items: center; }
 :root[data-mobile="true"] .paper-links .breadcrumb-link { min-height: 32px; display: inline-flex; align-items: center; }
 
-/* Keep the answer editor mounted for saves and conflicts. Only the letters
-   and the mode switch float over a healthy MCQ. */
+/* Mobile MCQ arc and mode switch */
 :root[data-mobile=true] .pdf-swipe-toggle {
   pointer-events: auto;
   display: grid;
@@ -918,17 +917,35 @@
 }
 :root[data-mobile=true] [data-choice-mode=swipe] .pdf-scroll { touch-action: pan-x; }
 :root[data-mobile=true] .pdf-composer-island:has(.choice-composer),
-:root[data-mobile=true] .choice-composer,
 :root[data-mobile=true] .choice-row { display: contents; }
-:root[data-mobile=true] .choice-composer > small,
-:root[data-mobile=true] .choice-row > :is(span, .answer-close, .choice-clear[data-prior=false]),
+:root[data-mobile=true] .choice-details > small:not([role]),
+:root[data-mobile=true] .choice-row > :is(.answer-close, .choice-clear[data-prior=false]),
 :root[data-mobile=true] .choice-buttons { display: none; }
-:root[data-mobile=true] .choice-composer :is([role=alert], .choice-inline-action, .choice-clear) {
+/* Keep the arc positioned against the bar, outside the scrolling status area. */
+:root[data-mobile=true] .choice-composer { display: contents; }
+:root[data-mobile=true] .choice-details {
+  line-height: 1.1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  width: fit-content;
+  max-width: calc(100% - 58px);
+  max-height: 50px;
+  box-sizing: border-box;
+  overflow: auto;
+  overflow-wrap: anywhere;
   pointer-events: auto;
   background: var(--panel);
-  padding: 8px;
+  padding: 4px 8px;
   border-radius: 12px;
+  font-size: 12px;
 }
+:root[data-mobile=true] .choice-row > span { padding: 0; min-width: fit-content; }
+:root[data-mobile=true] .choice-row small { display: inline; margin-inline-start: 4px; }
+:root[data-mobile=true] .choice-details > small { font-size: 12px; }
+:root[data-mobile=true] .choice-details .choice-feedback { padding: 1px 5px; }
+:root[data-mobile=true] .question-pane:not([data-choice-visible]) .choice-composer:not(:has(.choice-alert, .choice-inline-action, .choice-clear[data-prior=true])) { display: none; }
 :root[data-mobile=true] [data-choice-visible] {
   --arc-lift: calc(56px + max(0px, var(--arc-screen, 100dvh) - 480px) * var(--arc-height));
   --choice-clearance: calc(var(--arc-lift) + 300px);

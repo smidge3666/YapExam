@@ -1067,50 +1067,55 @@ export function AnswerPanel({ address, unit, hasFormatter, visionBlocksNormalize
     const grade = savedChoiceGrade(grading.state?.rows, unit, saved, !!pendingChoice);
     const result = grade?.choiceResult;
     const changed = saved?.text && saved.choiceRevision !== choiceAnswerRevision(unit);
+    const mobile = isMobile();
+    const buttons = <div className="choice-buttons">{choices.map(id => {
+      const key = String(CHOICES.indexOf(id) + 1);
+      const hint = !mobile && !reserved(key);
+      return <button key={id} type="button" aria-keyshortcuts={hint ? key : undefined}
+        data-choice={id} aria-pressed={letter === id} disabled={!canChoose()} onClick={() => mobile && letter === id && !changed ? choose(null) : chooseInline(id)}>
+        {id}{hint && <kbd>{key}</kbd>}</button>;
+    })}</div>;
     return <section ref={choiceHost} className="answer-panel answer-island-panel choice-composer" data-result={choiceFeedback(grade)} aria-label={t.panel}>
-      <div className="choice-row">
-        <span role="status">{compactAnswerPlaceholder(unit, address.unitId)} {letter && <strong>· {letter}</strong>}
-          <small>{!loaded || !draftLoaded ? loadStatus : pendingChoice?.error ? DRAFT_STRINGS[currentAppLanguage()].saveFailed :
-            pendingChoice ? h.saving : priorWritten ? (ms ? "Jawapan terdahulu disimpan" : "Previous answer saved") : letter ? (ms ? "✓ Disimpan" : "✓ Saved") : ms ? "Belum dijawab" : "Unanswered"}</small>
-        </span>
-        <div className="choice-buttons">{choices.map(id => {
-          const key = String(CHOICES.indexOf(id) + 1);
-          const hint = !isMobile() && !reserved(key);
-          return <button key={id} type="button" aria-keyshortcuts={hint ? key : undefined}
-            data-choice={id} aria-pressed={letter === id} disabled={!canChoose()} onClick={() => isMobile() && letter === id && !changed ? choose(null) : chooseInline(id)}>
-            {id}{hint && <kbd>{key}</kbd>}</button>;
-        })}</div>
-        <button type="button" className="secondary-button choice-clear" data-prior={priorWritten} disabled={!canSaveChoice() || (priorWritten ? !!pendingChoice : !letter)} onClick={() => choose(null)}>
-          {priorWritten ? (ms ? "Kosongkan jawapan lama" : "Clear previous answer") : (ms ? "Kosongkan" : "Clear")}
-        </button>
-        <button type="button" className="composer-icon answer-close" aria-label={t.close} onClick={close}>
-          <CloseIcon />
-        </button>
+      {mobile && buttons}
+      <div className="choice-details">
+        <div className="choice-row">
+          <span role="status">{compactAnswerPlaceholder(unit, address.unitId)} {letter && <strong>· {letter}</strong>}
+            <small>{!loaded || !draftLoaded ? loadStatus : pendingChoice?.error ? DRAFT_STRINGS[currentAppLanguage()].saveFailed :
+              pendingChoice ? h.saving : priorWritten ? (ms ? "Jawapan terdahulu disimpan" : "Previous answer saved") : letter ? (ms ? "✓ Disimpan" : "✓ Saved") : ms ? "Belum dijawab" : "Unanswered"}</small>
+          </span>
+          {!mobile && buttons}
+          <button type="button" className="secondary-button choice-clear" data-prior={priorWritten} disabled={!canSaveChoice() || (priorWritten ? !!pendingChoice : !letter)} onClick={() => choose(null)}>
+            {priorWritten ? (ms ? "Kosongkan jawapan lama" : "Clear previous answer") : (ms ? "Kosongkan" : "Clear")}
+          </button>
+          <button type="button" className="composer-icon answer-close" aria-label={t.close} onClick={close}>
+            <CloseIcon />
+          </button>
+        </div>
+        {pendingChoice?.error === "reload" && <div className="choice-alert" role="alert">
+          <span>{ms ? "Soalan atau jawapan telah berubah." : "The question or saved answer changed."}</span>
+          <button type="button" className="secondary-button" disabled={!loaded} onClick={async () => {
+            const visit = ++readRevision.current;
+            setLoaded(false);
+            try { await onReloadChoice?.(); }
+            catch {
+              if (live.current && visit === readRevision.current) setLoaded(true);
+              return;
+            }
+            if (drafts && drafts.pendingChoice(address) === pendingChoice) drafts.discardFailedChoices(address);
+            if (!live.current || visit !== readRevision.current) return;
+            setSaved(null);
+            load();
+            grading.refresh();
+          }}>{ms ? "Buang pilihan dan muat semula" : "Discard selection and reload"}</button>
+        </div>}
+        {pendingChoice?.error === "retry" && <button type="button" className="secondary-button choice-inline-action" onClick={() => void drafts?.flush(address)}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
+        {(answerReadFailed || draftReadFailed) && <button type="button" className="secondary-button choice-inline-action" onClick={() => { load(); hydrateDraft(); }}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
+        {priorWritten ? <span role="alert">{ms ? "Kosongkan jawapan terdahulu sebelum memilih jawapan." : "Clear the previous answer before selecting a choice."}{saved?.text && ` ${saved.text}`}</span>
+          : changed && <span role="alert">{ms ? "Soalan berubah. Semak jawapan." : "Question changed. Check the saved answer."} {saved?.text}</span>}
+        {(unit.marks?.source === "practice" || unit.marks?.source === "schema") && <small>{allocationLine(unit.marks, currentAppLanguage())}</small>}
+        {(!unit.choice.key || reviewReason) && <small className="choice-review" role="alert">{GRADING_STRINGS[currentAppLanguage()].needsReview} · {ms ? "Semak skema dan markah" : "Check the key and marks"}</small>}
+        {grade && result && <small role="status" className="choice-feedback">{result.selected === result.correct ? ms ? "Betul" : "Correct" : ms ? "Salah" : "Incorrect"}{grade.finalMarks !== null && " · " + savedScore(grade)} · {ms ? "Skema" : "Key"} {result.correct}</small>}
       </div>
-      {pendingChoice?.error === "reload" && <div className="choice-alert" role="alert">
-        <span>{ms ? "Soalan atau jawapan telah berubah." : "The question or saved answer changed."}</span>
-        <button type="button" className="secondary-button" disabled={!loaded} onClick={async () => {
-          const visit = ++readRevision.current;
-          setLoaded(false);
-          try { await onReloadChoice?.(); }
-          catch {
-            if (live.current && visit === readRevision.current) setLoaded(true);
-            return;
-          }
-          if (drafts && drafts.pendingChoice(address) === pendingChoice) drafts.discardFailedChoices(address);
-          if (!live.current || visit !== readRevision.current) return;
-          setSaved(null);
-          load();
-          grading.refresh();
-        }}>{ms ? "Buang pilihan dan muat semula" : "Discard selection and reload"}</button>
-      </div>}
-      {pendingChoice?.error === "retry" && <button type="button" className="secondary-button choice-inline-action" onClick={() => void drafts?.flush(address)}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
-      {(answerReadFailed || draftReadFailed) && <button type="button" className="secondary-button choice-inline-action" onClick={() => { load(); hydrateDraft(); }}>{DRAFT_STRINGS[currentAppLanguage()].retry}</button>}
-      {priorWritten ? <span role="alert">{ms ? "Kosongkan jawapan terdahulu sebelum memilih jawapan." : "Clear the previous answer before selecting a choice."}{saved?.text && ` ${saved.text}`}</span>
-        : changed && <span role="alert">{ms ? "Soalan berubah. Semak jawapan." : "Question changed. Check the saved answer."} {saved?.text}</span>}
-      {(unit.marks?.source === "practice" || unit.marks?.source === "schema") && <small>{allocationLine(unit.marks, currentAppLanguage())}</small>}
-      {(!unit.choice.key || reviewReason) && <small>{GRADING_STRINGS[currentAppLanguage()].needsReview} · {ms ? "Semak skema dan markah" : "Check the key and marks"}</small>}
-      {grade && result && <small role="status" className="choice-feedback">{result.selected === result.correct ? ms ? "Betul" : "Correct" : ms ? "Salah" : "Incorrect"}{grade.finalMarks !== null && " · " + savedScore(grade)} · {ms ? "Skema" : "Key"} {result.correct}</small>}
     </section>;
   }
   if (textGrade && saved && !active && !inkPhase && !discard && !operation) {

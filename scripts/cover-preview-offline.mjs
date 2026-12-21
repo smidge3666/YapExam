@@ -241,5 +241,32 @@ await withTestElectron("yapexam-cover-", async (userData, launch) => {
       await poll(`document.querySelector('.question-pane .pdf-page').clientWidth>${fill.width+2}`, "pinch at Fill "+width);
       console.log("PASS cover controls visible " + width + "×" + height, JSON.stringify(geometry));
     }
+    // Compare against the same filtered, inked page with drawing available.
+    await evaluate('localStorage.setItem("yapexam-pdf-display-filter", JSON.stringify({invert:true}))');
+    const reopen = async () => {
+      await send("Page.reload");
+      await openPaper(name);
+      await evaluate('document.querySelector(".paper-panel-close")?.click()');
+      await poll('document.querySelector(".question-pane [data-pdf-inverted] .pdf-handwriting-ink path")', "inverted mobile ink");
+    };
+    const pageTwo = async () => {
+      await evaluate(`document.querySelector('.question-pane .pdf-page[data-page="2"]').scrollIntoView()`);
+      await poll('document.querySelector(".question-pane .pdf-page-indicator").textContent.startsWith("2/")', "mobile page two");
+    };
+    const original = await preview();
+    await reopen();
+    await eventually(async () => !(await preview()).equals(original), "mobile inverted Page 1");
+    const inked = await preview();
+    await pageTwo();
+    await eventually(async () => !(await preview()).equals(inked), "mobile inverted Page 2");
+    const second = await preview();
+    const manifest = join(dir, "session.json");
+    await writeFile(manifest, JSON.stringify({...JSON.parse(await readFile(manifest, "utf8")), paperType:"objective"}));
+    await reopen();
+    assert.equal(await evaluate('!!document.querySelector(".pdf-draw-toggle")'), false);
+    await eventually(async () => (await preview()).equals(inked), "Objective Page 1 restores filter and ink");
+    await pageTwo();
+    await eventually(async () => (await preview()).equals(second), "Objective Page 2 excludes Page 1 ink");
+    console.log("PASS Objective navigation persists filtered page previews with existing ink");
   } finally { page.close(); }
 });

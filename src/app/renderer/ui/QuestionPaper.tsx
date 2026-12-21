@@ -225,9 +225,12 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
     } : undefined,
   };
   const selected = questionOverlay?.units.find(u => u.runId === questionOverlay.runId && u.unitId === questionOverlay.selectedUnitId);
-  const mobileChoice = mobile && !selected?.structureReview && (selected ? !!selected.choice :
+  // A pen-down selection on a mixed paper must keep the paper binding alive.
+  const drawing = !!(coverDrawing?.enabled ?? handwriting?.enabled);
+  const drawingMixed = drawing && overlay?.units.some(unit => !unit.choice);
+  const mobileChoice = mobile && !drawingMixed && !selected?.structureReview && (selected ? !!selected.choice :
     session.paperType === "objective" || !!overlay?.units.length && overlay.units.every(unit => unit.choice));
-  const writingEnabled = !mobileChoice && !!(coverDrawing?.enabled ?? handwriting?.enabled) && hasQuestion && !practiceSelection && !questionRepair.active;
+  const writingEnabled = !mobileChoice && drawing && hasQuestion && !practiceSelection && !questionRepair.active;
   // Leave scrollable room below the final page so the floating bottom bar and
   // composer cannot permanently cover a question at the bottom of the document.
   useLayoutEffect(() => {
@@ -448,6 +451,7 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
     if (!swipeActive) return;
     return bindInteractiveSwipe(scroll, {
       axis: "y",
+      followDetachedTarget: true,
       enabled: () => isMobileAppActive() && !paperOverlayOpen() && !scroll.closest("[inert]"),
       allow: target => !target.closest("button:not(.pdf-overlay-box), [data-gesture-exclude], input, textarea"),
       start: () => true,
@@ -615,7 +619,7 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
         </div>
         <div className="pdf-bottom-right" aria-hidden="true" />
       </div>}
-      {mobile && !mobileChoice && audioOrb?.(navigateOrb)}
+      {mobile && !mobileChoice && !selected?.choice && audioOrb?.(navigateOrb)}
     </div>
     {narrowMobile && panelOpen && <div className="paper-panel-backdrop" aria-hidden="true" onClick={() => onPanelChange(null)} />}
     <aside id="paper-controls" className="paper-overlay controls-pane" data-open={panelOpen} inert={!panelOpen} aria-hidden={!panelOpen}>

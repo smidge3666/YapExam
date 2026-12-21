@@ -1,3 +1,4 @@
+.choice-details { display: contents; }
 .choice-row, .choice-buttons { display: flex; gap: 6px; align-items: center; }
 .choice-row { flex-wrap: wrap; padding: 1px 2px; }
 .choice-row > span { flex: 1; padding-inline-start: 8px; font-size: 13px; min-width: 96px; }
