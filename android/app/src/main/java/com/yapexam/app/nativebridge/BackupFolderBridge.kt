@@ -18,6 +18,28 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Executors
 
+// Only operate on a private snapshot. On restore the live file is selected by the
+// validated subject path, never by a name or an ID supplied inside the payload.
+internal fun projectSubject(path: String, snapshot: File, local: File? = null) {
+    val id = requireNotNull(BackupPathPolicy.subject.matchEntire(path)).groupValues[1]
+    val limit = BackupPathPolicy.limit(path)
+    fun read(file: File): JSONObject {
+        require(file.canonicalFile == file.absoluteFile && file.isFile && file.length() <= limit)
+        return strictObject(file.readText()).also { require(it.getString("id") == id) }
+    }
+    val subject = read(snapshot)
+    val key = "pluginRoleOverrides"
+    val settings = subject.optJSONObject("settings")
+    val removed = settings?.remove(key)
+    val overrides = local?.takeIf { it.exists() }?.let { read(it).optJSONObject("settings")?.optJSONObject(key) }
+    if (overrides != null) {
+        (settings ?: JSONObject().also { subject.put("settings", it) }).put(key, overrides)
+    } else if (removed == null) return
+    val bytes = subject.toString().toByteArray()
+    require(bytes.size.toLong() <= limit)
+    snapshot.writeBytes(bytes)
+}
+
 internal class BackupFolderBridge(private val context: Context, private val sqlite: SqliteBridge,
                                   private val emit: (String, JSObject) -> Unit) {
     private val prefs = context.getSharedPreferences("yapexam_backup_prefs", Context.MODE_PRIVATE)
@@ -228,7 +250,7 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
                 if (!file.exists()) throw LocalBackupChanged()
                 throw IllegalArgumentException()
             }
-            val size = file.length()
+            var size = file.length()
             require(size <= limit)
             val pdf = path.endsWith(".pdf")
             val local = file.startsWith(live)
@@ -236,7 +258,7 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
             val prev = old?.files?.get(path)
             val cached = cache.optJSONObject(path)
             val source = if (local && !pdf) File(snapshots, path) else file
-            val sha = if (pdf && cached?.optString("fingerprint") == stamp &&
+            var sha = if (pdf && cached?.optString("fingerprint") == stamp &&
                 prev != null && prev.sha256 == cached.optString("sha")) prev.sha256
             else try {
                 file.inputStream().use { input ->
@@ -249,6 +271,13 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
                 }
             } catch (_: java.io.FileNotFoundException) { throw LocalBackupChanged() }
             if (fingerprint(file) != stamp || size != source.length()) throw LocalBackupChanged()
+            if (BackupPathPolicy.subject.matches(path)) {
+                check(source != file)
+                projectSubject(path, source)
+                val projected = source.inputStream().use { transfer(it, null, limit) }
+                size = projected.first
+                sha = projected.second
+            }
             if (path == "deepgram-settings.json") validateFile(path, source)
             if (pdf) nextCache.put(path, JSONObject().put("fingerprint", stamp).put("sha", sha))
             files[path] = if (prev != null && prev.size == size && prev.sha256 == sha && tree.present(prev) &&
@@ -348,6 +377,10 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
 
     private fun prepare(s: Stage) {
         require(!journal.exists() && !previous.exists())
+        // Download and identity checks have passed and the workspace is quiescent.
+        for (path in s.manifest.files.keys.filter(BackupPathPolicy.subject::matches)) {
+            projectSubject(path, File(restore, path), File(live, path))
+        }
         val settings = File(live, "settings.json")
         val merged = if (settings.exists()) strictObject(settings.readText()) else JSONObject().put("version", 1).put("roleRouting", JSONObject())
         val incoming = strictObject(File(restore, "settings-preferences.json").readText())
