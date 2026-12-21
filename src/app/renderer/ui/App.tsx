@@ -849,7 +849,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
 
     <SessionHeatmap sessions={rows.map(row => row.session)} />
 
-    {showSession && defaultSubjectId && <SessionDialog subjectId={defaultSubjectId} subjects={subjects} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
+    {showSession && defaultSubjectId && <SessionDialog subjectId={defaultSubjectId} subjects={subjects} onSubjects={onSubjects} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
     {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (mobile) onOpenSubject(created.id); }} />}
   </div>;
 }
@@ -1138,8 +1138,10 @@ function discardPdfPick(selectionId?: string) {
   if (selectionId) void window.harness["session:discardPdfPick"]({ selectionId }).catch(() => undefined);
 }
 
-function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: string; subjects?: readonly Subject[]; close: () => void; onCreated: () => Promise<void> }) {
+function SessionDialog({ subjectId, subjects, onSubjects, close, onCreated }: { subjectId: string; subjects?: readonly Subject[]; onSubjects?: () => Promise<void>; close: () => void; onCreated: () => Promise<void> }) {
   const [chosenSubjectId, setChosenSubjectId] = useState(subjectId);
+  const [addingSubject, setAddingSubject] = useState(false);
+  const [newSubject, setNewSubject] = useState<Subject | null>(null);
   const [name, setName] = useState("");
   const [paperType, setPaperType] = useState<import("@shared/types.js").PaperType>("auto");
   const customName = useRef(false);
@@ -1179,21 +1181,38 @@ function SessionDialog({ subjectId, subjects, close, onCreated }: { subjectId: s
       else setError(result.error.message);
     } finally { setBusy(false); }
   };
-  return <PaperOperationDialog busy={busy} initialFocus=".pdf-slot" onClose={close}>{titleId =>
-    <form className="paper-operation-form" onSubmit={event => { event.preventDefault(); void create(); }}>
-      <div className="modal-header"><div><div className="section-label">NEW SESSION</div><h2 id={titleId} tabIndex={-1}>Import paper pair</h2></div><button type="button" className="close-button" disabled={busy} onClick={close} aria-label="Close">×</button></div>
-      {subjects && subjects.length > 0 && <label className="field">Subject<select value={chosenSubjectId} disabled={busy} onChange={event => setChosenSubjectId(event.target.value)}>{subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
-      <label className="field">Session name<input value={name} disabled={busy} onChange={event => { customName.current = Boolean(event.target.value.trim()); setName(event.target.value); }} placeholder="Question paper filename" /></label>
-      <div className="pdf-slots">
-        <PdfSlotButton label="Question paper" value={question?.fileName} onClick={() => void choose("question")} disabled={busy} />
-        <PdfSlotButton label="Answer scheme" value={scheme?.fileName} onClick={() => void choose("scheme")} disabled={busy} />
-      </div>
-      <PaperTypePicker value={paperType} onChange={setPaperType} disabled={busy} />
-      <p className="hint">Choose each PDF explicitly. Files are copied into this session folder; originals are unchanged.</p>
-      {error && <div className="inline-error" role="alert">{error}</div>}
-      <div className="modal-actions"><button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button><button type="submit" className="primary-button" disabled={busy || !name.trim() || !question || !scheme}>{busy ? "Importing…" : "Create session"}</button></div>
-    </form>}
-  </PaperOperationDialog>;
+  return <>
+    <PaperOperationDialog busy={busy} initialFocus=".pdf-slot" onClose={close}>{titleId =>
+      <form className="paper-operation-form" onSubmit={event => { event.preventDefault(); void create(); }}>
+        <div className="modal-header"><div><div className="section-label">NEW SESSION</div><h2 id={titleId} tabIndex={-1}>Import paper pair</h2></div><button type="button" className="close-button" disabled={busy} onClick={close} aria-label="Close">×</button></div>
+        {subjects && <div className="field">
+          <div className="section-head">
+            <label htmlFor={titleId + "-subject"}>Subject</label>
+            <button type="button" className="link-button" disabled={busy} onClick={() => setAddingSubject(true)}>+ New subject</button>
+          </div>
+          <select id={titleId + "-subject"} value={chosenSubjectId} disabled={busy} onChange={event => setChosenSubjectId(event.target.value)}>
+            {subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
+            {newSubject && !subjects.some(subject => subject.id === newSubject.id) && <option value={newSubject.id}>{newSubject.name}</option>}
+          </select>
+        </div>}
+        <label className="field">Session name<input value={name} disabled={busy} onChange={event => { customName.current = Boolean(event.target.value.trim()); setName(event.target.value); }} placeholder="Question paper filename" /></label>
+        <div className="pdf-slots">
+          <PdfSlotButton label="Question paper" value={question?.fileName} onClick={() => void choose("question")} disabled={busy} />
+          <PdfSlotButton label="Answer scheme" value={scheme?.fileName} onClick={() => void choose("scheme")} disabled={busy} />
+        </div>
+        <PaperTypePicker value={paperType} onChange={setPaperType} disabled={busy} />
+        <p className="hint">Choose each PDF explicitly. Files are copied into this session folder; originals are unchanged.</p>
+        {error && <div className="inline-error" role="alert">{error}</div>}
+        <div className="modal-actions"><button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button><button type="submit" className="primary-button" disabled={busy || !name.trim() || !question || !scheme}>{busy ? "Importing…" : "Create session"}</button></div>
+      </form>}
+    </PaperOperationDialog>
+    {addingSubject && <SubjectDialog close={() => setAddingSubject(false)} onCreated={async created => {
+      setNewSubject(created);
+      setChosenSubjectId(created.id);
+      setAddingSubject(false);
+      await onSubjects?.();
+    }} />}
+  </>;
 }
 
 function RenameSessionDialog({ session, close, onSaved }: { session: SessionSummary; close: () => void; onSaved: (updated: SessionSummary) => Promise<void> }) {
