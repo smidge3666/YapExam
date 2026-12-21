@@ -498,9 +498,6 @@
   :root[data-mobile="true"] .settings-content .row-avatar { flex: none; }
   :root[data-mobile="true"] .settings-content .row-text small { max-width: 100%; white-space: normal; }
   :root[data-mobile="true"] .settings-content .row-meta { flex-shrink: 0; }
-  :root[data-mobile="true"] .settings-content .model-picker-trigger,
-  :root[data-mobile="true"] .settings-content .model-picker-menu button { min-height: 44px; }
-  :root[data-mobile="true"] .settings-content .individual-models > summary { min-height: 44px; }
   :root[data-mobile="true"] .modal-backdrop:not(.settings-backdrop) {
     align-items: end;
     justify-items: stretch;
@@ -803,6 +800,9 @@
 :root[data-mobile="true"] .mobile-settings-select .model-picker-menu { position: static; margin-top: 4px; }
 :root[data-mobile="true"] .model-row summary { flex-wrap: wrap; }
 :root[data-mobile="true"] .model-row summary .mobile-settings-select { flex-basis: 100%; }
+:root[data-mobile="true"] .settings-content .individual-models > summary,
+:root[data-mobile="true"] .settings-content .model-picker-trigger,
+:root[data-mobile="true"] .settings-content .model-picker-menu button,
 :root[data-mobile="true"] .mobile-settings-select .model-picker-trigger,
 :root[data-mobile="true"] .mobile-settings-select .model-picker-menu button { min-height: 44px; }
 :root[data-mobile="true"] .settings-content .schema-layout[data-inline-schema="true"] { grid-template-columns: minmax(0, 1fr); }
@@ -833,7 +833,10 @@
 :root[data-mobile="true"] .mobile-pdf-menu button:focus-visible { outline: 2px solid var(--accent); }
 :root[data-mobile="true"] .mobile-pdf-menu .pdf-review-actions { display: block; }
 
-:root[data-mobile="true"] .paper-operation-modal .modal-actions button { min-width: 44px; min-height: 44px; }
+:root[data-mobile="true"] .paper-operation-modal :is(.modal-actions button, .section-head .link-button) {
+  min-width: 44px;
+  min-height: 44px;
+}
 
 :root[data-mobile="true"] .plugin-card details > summary {
   min-height: 44px;

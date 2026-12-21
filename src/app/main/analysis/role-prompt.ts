@@ -60,6 +60,7 @@ export function selectVisionPrompt(prompt: RolePrompt, version: 3 | 4): RoleProm
 /**
  * Load a role prompt, preferring the user copy.
  *
+ * A reader returns null only for a missing file. Invalid overrides must not fall back.
  * Returns the text, its hash and which file won. Throws
  * `MissingRolePromptError` when neither file exists.
  */
@@ -67,16 +68,17 @@ export async function loadRolePrompt(
   paths: AppPaths,
   resourcesDir: string,
   role: string,
+  read = tryRead,
 ): Promise<RolePrompt> {
   const userPath = join(paths.userData, "agents", `${role}.md`);
   const bundledPath = join(resourcesDir, "agents", `${role}.md`);
 
-  const fromUser = await tryRead(userPath);
+  const fromUser = await read(userPath);
   if (fromUser !== null) {
     return { role, text: fromUser, promptHash: sha256(fromUser), source: "user", path: userPath };
   }
 
-  const fromBundled = await tryRead(bundledPath);
+  const fromBundled = await read(bundledPath);
   if (fromBundled !== null) {
     return {
       role,
@@ -101,7 +103,7 @@ async function tryRead(path: string): Promise<string | null> {
 
 export const MAX_PROMPT_BYTES = 512 * 1024;
 
-const PROMPT_IDS: readonly AgentPromptRef["id"][] = ROLES;
+const PROMPT_IDS: readonly AgentPromptRef["id"][] = [...ROLES, "anki"];
 
 function assertRole(id: string): AgentPromptRef["id"] {
   if (!PROMPT_IDS.includes(id as AgentPromptRef["id"])) throw appError(E.INVALID, "Unknown agent prompt.");

@@ -1,6 +1,8 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import type { PluginContext, PluginModule } from "@shared/plugin-sdk.js";
+import { SubjectOverride } from "../../../app/renderer/plugins/PluginRoles.js";
+import { manifest } from "./manifest.js";
 import { complete, draft, generate, list, remove, save, watchFlags, type Card, type Entry } from "./library.js";
 export { default as styles } from "./styles.css?inline";
 
@@ -19,8 +21,10 @@ const count = (n: number, noun: string) => n + " " + noun + (n === 1 ? "" : "s")
 function failure(error: unknown) {
   if (error instanceof Error && "reason" in error) {
     if (error.reason === "unassigned" || error.reason === "incompatible-model")
-      return "Choose a vision model for Anki · Card writer in Settings → Models → Roles. Check the subject override too.";
-    return "Card writer failed (" + error.reason + "). Check your provider before trying again.";
+      return "Choose a vision model in Individual models → Anki or Subject override.";
+    if (error.reason === "prompt")
+      return "Could not load Anki instructions. Check anki.md in Settings → Agents or restore the default.";
+    return "Anki generation failed (" + error.reason + "). Check your provider before trying again.";
   }
   return error instanceof Error ? error.message : "Could not finish this action.";
 }
@@ -105,14 +109,17 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
   return <section className="anki-page">
     <header>
       <div><h1>Anki</h1><small>{count(rows.length, "question")} · {count(cards.length, "card")} · {approved} approved</small></div>
-      {!!rows.length && <div className="anki-actions">
-        <label>Deck <input type="text" value={name} maxLength={120} disabled={locked} onChange={e => {
-          setName(e.target.value);
-          try { localStorage.setItem("core-anki-deck", e.target.value); } catch { setError("Deck name could not be saved."); }
-        }} /></label>
-        <button className="primary-button" disabled={locked || !!writing || !name.trim() || !approved}
-          onClick={download}>Export approved (.apkg)</button>
-      </div>}
+      <div className="anki-actions">
+        <SubjectOverride plugin={manifest} initialSubjectId={entry?.subjectId} disabled={locked} />
+        {!!rows.length && <>
+          <label>Deck <input type="text" value={name} maxLength={120} disabled={locked} onChange={e => {
+            setName(e.target.value);
+            try { localStorage.setItem("core-anki-deck", e.target.value); } catch { setError("Deck name could not be saved."); }
+          }} /></label>
+          <button className="primary-button" disabled={locked || !!writing || !name.trim() || !approved}
+            onClick={download}>Export approved (.apkg)</button>
+        </>}
+      </div>
     </header>
     {error && <p role="alert">{error}</p>}
     {writeError && <p role="alert">Some edits could not be saved. Keep this page open and check storage.
@@ -123,7 +130,7 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
       {busy.startsWith("Generating") && <button className="secondary-button" onClick={() => active.current?.abort()}>Stop</button>}</div>}
     {!rows.length ? <div className="anki-empty"><h2>Save your first question</h2>
       <p>Open a question’s ⋯ menu or a Practice card and choose <strong>Flag for Anki</strong>.</p>
-      <p>Write cards here or choose a vision model in Settings → Models → Roles → Anki · Card writer.</p></div> :
+      <p>Write cards here or choose a vision model in Settings → Models → Individual models → Anki.</p></div> :
     <div className="anki-layout">
       <aside>
         <input type="search" aria-label="Search questions" placeholder="Search questions…" value={search}
@@ -139,7 +146,7 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
         </div>
         {pending.length > 1 && !search && <button className="secondary-button" disabled={locked || !!writing || writeError}
           onClick={() => void compile(pending)}>Generate all queued ({pending.length})</button>}
-        <small>Generate sends the question, saved answer, scheme and selected figures to Card writer. Provider charges may apply.</small>
+        <small>Generate sends the question, saved answer, scheme and selected figures to your model provider. Charges may apply.</small>
       </aside>
       {entry && <article key={entry.key}>
         <div className="anki-actions"><strong>{entry.title}</strong>
@@ -161,7 +168,7 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
               {!entry.cards.length && <input type="checkbox" checked={!image.excluded} disabled={locked}
                 onChange={e => update({ ...entry, images: entry.images.map((item, n) =>
                   n === i ? { ...item, excluded: !e.target.checked } : item) })} />}
-              {!entry.cards.length && "Send to Card writer · "}Figure {i + 1} · {image.student ? "Your drawing" : image.side}
+              {!entry.cards.length && "Include in generation · "}Figure {i + 1} · {image.student ? "Your drawing" : image.side}
               {image.blob.size > 3 * 1024 * 1024 && " · Over 3 MiB"}
             </label></figcaption>
           </figure>)}

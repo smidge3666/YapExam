@@ -13,7 +13,7 @@ internal object BackupPathPolicy {
     val subject = Regex("subjects/($ID)/subject\\.json")
     val session = Regex("subjects/($ID)/sessions/($ID)/(session\\.json|question\\.pdf|scheme\\.pdf|cover-ink\\.json|analysis-idb\\.json)")
     private val schema = Regex("schemas/[a-z0-9][a-z0-9_-]{0,63}\\.md")
-    private val agent = Regex("agents/(vision|grader|formatter)\\.md")
+    private val agent = Regex("agents/(vision|grader|formatter|anki)\\.md")
     val digest = Regex("[0-9a-f]{64}")
     private val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 

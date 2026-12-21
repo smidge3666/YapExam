@@ -9,6 +9,7 @@ import * as path from "./shims/node-path.js";
 import { MemoryMobileFsBackend, MOBILE_DATA_ROOT as data, MOBILE_RESOURCES_ROOT as resources } from "./fs-backend.js";
 import { appPaths, keyFile, pdfRenderCacheFile, piNativeAuthFile, sessionPdfFile } from "../../app/main/paths.js";
 import { SubjectStore } from "../../app/main/subject-store.js";
+import { PluginStore } from "../../app/main/plugin-store.js";
 import { SessionStore } from "../../app/main/session-store.js";
 import { ProviderStore } from "../../app/main/provider-store.js";
 import { listSchemas, readSchema, writeSchema, deleteSchema } from "../../app/main/schema-service.js";
@@ -232,6 +233,20 @@ describe("mobile filesystem parity", () => {
     expect(await loadRolePrompt(paths, resources, "vision")).toMatchObject({ text: "User override", source: "user" });
     await restoreAgentPrompt(paths, resources, "vision");
     expect(await loadRolePrompt(paths, resources, "vision")).toEqual(original);
+  });
+
+  it("loads the packed Anki prompt and rejects a damaged override until restored", async () => {
+    const plugins = new PluginStore(paths, "0.1.0");
+    await plugins.setConfig({ enabled: { "core-anki": true } });
+    const read = () => plugins.readAgentRolePrompt("core-anki", "cards", resources);
+    const original = await read();
+    expect(original).toMatchObject({ source: "bundled", text: mobileResources[resources + "/agents/anki.md"] });
+    await writeAgentPrompt(paths, "anki", "Use short questions.");
+    expect(await read()).toMatchObject({ source: "user", text: "Use short questions." });
+    await fs.writeFile(data + "/agents/anki.md", new Uint8Array([0xff]));
+    await expect(read()).rejects.toThrow();
+    await restoreAgentPrompt(paths, resources, "anki");
+    expect(await read()).toEqual(original);
   });
 
   it("appends session logs and authenticates continuation cursors", async () => {

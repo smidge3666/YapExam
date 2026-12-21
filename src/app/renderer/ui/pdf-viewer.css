@@ -153,8 +153,12 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
 .pdf-overlay-box:focus-visible{outline:2px solid var(--accent,#9a9a9a);outline-offset:1px}
 /* Drift is a warning, not a grade. The badge shares the box's tooltip and click target. */
 .pdf-overlay-warning{position:absolute;top:1px;right:1px;display:grid;place-items:center;min-width:14px;height:14px;border-radius:50%;background:#facc15;color:#302408;font:bold 11px/1 system-ui;pointer-events:none}
-/* Selection and focus do not override the customized colors or opacity. */
-.pdf-overlay-box[aria-pressed="true"]{border-style:dashed;box-shadow:inset 0 0 0 1px #262626}
+/* Keep the status border intact. The softer outer ring survives the arrival pulse. */
+.pdf-overlay-box[aria-pressed="true"]{
+  --selection-color:color-mix(in srgb,#2563eb 75%,var(--accent,#2563eb));
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--selection-color) 48%,transparent);
+}
+.pdf-overlay-box[data-mark][aria-pressed="true"]{--selection-color:var(--box-border)}
 .pdf-overlay-box[data-answer-space="true"]{border:1px dashed #888;background:transparent;box-shadow:none}
 .pdf-overlay-box[data-answer-space="true"][aria-pressed="true"]{border:2px solid var(--box-border);box-shadow:none}
 .pdf-overlay-box[data-stimulus="true"]{border:1px dashed #808080;background:transparent;box-shadow:none;pointer-events:none}
@@ -272,7 +276,7 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
   .pdf-overlay-disclosure:active:not(:disabled) { opacity: .82; }
   .pdf-overlay-disclosure:hover:not(:disabled), .pdf-select-question:hover:not(:disabled) { scale: 1.025; }
   .pdf-select-question:active:not(:disabled), .pdf-draw-toggle:active:not(:disabled) { scale: .94; }
-  /* Fade a painted shadow independently of the selected inset and page coordinates. */
+  /* Fade a painted shadow independently of the persistent ring and page coordinates. */
   .pdf-overlay-box[data-just-selected=true]::after {
     content: "";
     position: absolute;

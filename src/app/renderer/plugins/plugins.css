@@ -27,3 +27,8 @@
 .plugin-tool header strong { flex: 1; }
 .plugin-tool .plugin-mount { flex: 1; padding: 10px; overflow: auto; }
 .plugin-resize { position: absolute; right: 0; bottom: 0; cursor: nwse-resize; touch-action: none; padding: 4px; }
+.plugin-override .routing-grid { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.plugin-override .model-picker-menu { position: static; margin-top: 4px; }
+:root[data-mobile="true"] :is(.subject-override, .plugin-override button, .modal:has(.plugin-override) .close-button) {
+  min-width: 44px; min-height: 44px;
+}

@@ -1,20 +1,22 @@
 import { useEffect, useRef, useState } from "react";
+import { manifest as anki } from "../../../plugins/core/anki/manifest.js";
 import { pluginRoleKey } from "@shared/plugin-paths.js";
 import type { PluginManifest } from "@shared/plugin-sdk.js";
 import { DEFAULT_THINKING } from "@shared/types.js";
 import type { ModelRef, PluginRoleRoutingTable, ProviderSummary, Subject, ThinkingLevel } from "@shared/types.js";
+import { PaperOperationDialog } from "../ui/PaperOperationDialog.js";
+import { useModelOptions } from "../ui/PiNativeSettings.js";
 import { ModelPicker } from "../ui/ModelPicker.js";
 import { SettingsSelect } from "../ui/SettingsSelect.js";
 import { unwrap } from "./host.js";
 
 type Option = ModelRef & { value: string; label: string };
-export function PluginRoles({ plugins, providers, options, levels, subjects, onSubjects }: {
-  plugins: readonly PluginManifest[]; providers: readonly ProviderSummary[]; options: readonly Option[];
+export function usePluginRoles({ providers, options, levels, onSaved }: {
+  providers: readonly ProviderSummary[]; options: readonly Option[];
   levels(providerId: string, modelId: string): readonly ThinkingLevel[];
-  subjects: readonly Subject[]; onSubjects(): Promise<void>;
+  onSaved?(subject: Subject): void;
 }) {
   const [routes, setRoutes] = useState<PluginRoleRoutingTable>();
-  const [subjectId, setSubjectId] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const lock = useRef(false);
@@ -22,13 +24,12 @@ export function PluginRoles({ plugins, providers, options, levels, subjects, onS
     let active = true;
     void unwrap(window.harness["settings:getPluginRoleRouting"](undefined))
       .then(value => { if (active) setRoutes(value); })
-      .catch(() => { if (active) setError("Could not load plugin roles."); });
+      .catch(() => { if (active) setError("Could not load models."); });
     return () => { active = false; };
   }, []);
-  const subject = subjects.find(s => s.id === subjectId);
-  const rows = (target?: Subject) => plugins.flatMap(plugin => (plugin.agentRoles ?? []).map(role => {
+  const rows = (manifests: readonly PluginManifest[], target?: Subject) => manifests.flatMap(plugin => (plugin.agentRoles ?? []).map(role => {
     const key = pluginRoleKey(plugin.id, role.id);
-    const title = plugin.name + " · " + role.name;
+    const title = plugin.id === anki.id ? role.name : plugin.name + " · " + role.name;
     const label = target ? target.name + " · " + title : title;
     const entry = target ? target.settings.pluginRoleOverrides?.[key] : routes?.[key];
     const selected = entry?.model;
@@ -61,25 +62,26 @@ export function PluginRoles({ plugins, providers, options, levels, subjects, onS
           const pluginRoleOverrides = { ...target.settings.pluginRoleOverrides };
           if (model) pluginRoleOverrides[key] = { model, ...fields, thinking: preset ? { kind: "preset", level: preset } : null };
           else delete pluginRoleOverrides[key];
-          await unwrap(window.harness["subject:updateSettings"]({ subjectId: target.id, settings: { pluginRoleOverrides } }));
-          await onSubjects();
+          const updated = await unwrap(window.harness["subject:updateSettings"]({ subjectId: target.id, settings: { pluginRoleOverrides } }));
+          onSaved?.(updated);
         } else {
           const routing = { ...routes };
           if (model) routing[key] = { model, ...fields, thinking: { kind: "preset", level: preset ?? allowed[0]! } };
           else delete routing[key];
           setRoutes(await unwrap(window.harness["settings:updatePluginRoleRouting"]({ routing })));
         }
-      } catch { setError("Could not save plugin roles."); }
+      } catch { setError("Could not save the model."); }
       finally { lock.current = false; setSaving(false); }
     };
     return <div className="routing-grid" key={key}>
-      <span className="routing-role" title={role.description}>{title}{role.requiresVision && " (vision)"}</span>
+      <span className="routing-role" title={role.description}>{title}{plugin.id !== anki.id && role.requiresVision && " (vision)"}</span>
       <ModelPicker label={label + " model"} value={current} disabled={saving || !routes} onChange={value => void update(value)}
         options={[
           { key: "clear", value: "", label: target ? "Use global" : "Unassigned" },
           ...(selected && !available ? [{ key: "missing", value: current, label: current + " (unavailable)", disabled: true }] : []),
           ...choices.map(o => ({ key: o.value, value: o.value, label: o.label })),
         ]} />
+      {target && <span>Thinking</span>}
       <SettingsSelect aria-label={label + " thinking level"} label={label + " thinking level"} value={thinking} disabled={saving || !available || !routes}
         onValueChange={level => void update(current, level)}>
         {target && <option value="">Use global{inherited?.kind === "preset" && " (" + inherited.level + ")"}</option>}
@@ -93,17 +95,56 @@ export function PluginRoles({ plugins, providers, options, levels, subjects, onS
       </span>}
     </div>;
   }));
-  return <section className="panel"><div className="panel-body">
-    <h2>Plugin roles</h2>
-    {error && <p role="alert">{error}</p>}
-    {rows()}
-    {!!subjects.length && <>
-      <h3>Subject overrides</h3>
-      <SettingsSelect aria-label="Plugin role subject" label="Plugin role subject" value={subject?.id ?? ""} disabled={saving} onValueChange={setSubjectId}>
-        <option value="">Choose subject…</option>
-        {subjects.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-      </SettingsSelect>
-      {subject && rows(subject)}
-    </>}
-  </div></section>;
+  return { rows, saving, error };
+}
+
+export function SubjectOverride({ plugin, initialSubjectId, disabled }: {
+  plugin: PluginManifest; initialSubjectId?: string | null; disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className="secondary-button subject-override" disabled={disabled}
+      onClick={() => setOpen(true)}>Subject override</button>
+    {open && <OverrideDialog plugin={plugin} initialSubjectId={initialSubjectId} close={() => setOpen(false)} />}
+  </>;
+}
+
+function OverrideDialog({ plugin, initialSubjectId, close }: {
+  plugin: PluginManifest; initialSubjectId?: string | null; close(): void;
+}) {
+  const [subjects, setSubjects] = useState<readonly Subject[]>();
+  const [providers, setProviders] = useState<readonly ProviderSummary[]>([]);
+  const [subjectId, setSubjectId] = useState(initialSubjectId);
+  const [failed, setFailed] = useState(false);
+  const { providerOptions, allowedThinking } = useModelOptions(providers);
+  const { rows, saving, error } = usePluginRoles({
+    providers, options: providerOptions, levels: allowedThinking,
+    onSaved: updated => setSubjects(current => current?.map(s => s.id === updated.id ? updated : s)),
+  });
+  useEffect(() => {
+    let active = true;
+    void Promise.all([unwrap(window.harness["subject:list"](undefined)), unwrap(window.harness["provider:list"](undefined))])
+      .then(([list, available]) => {
+        if (active) { setSubjects(list); setProviders(available); }
+      }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, []);
+  const subject = subjectId ? subjects?.find(s => s.id === subjectId) : subjects?.length === 1 ? subjects[0] : undefined;
+  return <PaperOperationDialog busy={saving} onClose={close}>{titleId => <>
+    <div className="modal-header">
+      <h2 id={titleId} tabIndex={-1}>Subject override</h2>
+      <button type="button" className="close-button" data-mobile-back aria-label="Close" disabled={saving} onClick={close}>×</button>
+    </div>
+    <div className="field plugin-override">
+      {failed ? <p role="alert">Could not load settings.</p> : !subjects ? <p>Loading…</p> : !subjects.length ? <p>No subjects yet.</p> : <>
+        <label htmlFor={titleId + "-subject"}>Subject</label>
+        <SettingsSelect id={titleId + "-subject"} aria-label="Subject" label="Subject" value={subject?.id ?? ""} disabled={saving} onValueChange={setSubjectId}>
+          {!subject && <option value="" disabled>Choose subject…</option>}
+          {subjects.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </SettingsSelect>
+        {subject && rows([plugin], subject)}
+      </>}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  </>}</PaperOperationDialog>;
 }

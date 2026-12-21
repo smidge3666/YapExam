@@ -43,7 +43,7 @@ export function PaperOperationDialog({ busy = false, small = false, alert = fals
     onKeyDown={event => {
       // Some native close-watcher requests aren't cancellable (e.g. repeated Escape
       // without a new pointer activation), so consume the key before requesting close.
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault();
         event.stopPropagation();
         if (!busy) onClose();

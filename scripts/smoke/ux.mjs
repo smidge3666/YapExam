@@ -22,6 +22,11 @@ async function runComposer(userData, launch, stop, check) {
     await poll(`Boolean(document.querySelector('.pdf-overlay-box'))`, 'composer overlay');
     await page.evaluate(`document.querySelector('.pdf-overlay-box').click()`);
     await poll(`document.querySelector('.hold-to-talk')?.disabled === false`, 'composer ready');
+    await poll(`Boolean(document.querySelector('.pdf-overlay-box[aria-pressed=true]:not([data-just-selected])'))`, 'selection pulse settled');
+    check('Selected question stays outlined after its pulse', await page.evaluate(`(() => {
+      const style = getComputedStyle(document.querySelector('.pdf-overlay-box[aria-pressed=true]'));
+      return style.borderTopStyle === 'solid' && style.boxShadow !== 'none';
+    })()`));
     const layout = () => page.evaluate(`(() => { const panel = document.querySelector('.answer-panel'); const rect = s => panel.querySelector(s).getBoundingClientRect(); return !panel.querySelector('.answer-more') && rect('.hold-to-talk').width > 0 && rect('.answer-send').width > 0 && rect('.hold-to-talk').right <= rect('.answer-send').left; })()`);
     const visible = () => page.evaluate(`document.querySelector('.answer-normalize').getBoundingClientRect().width > 0`);
     const edit = async text => {

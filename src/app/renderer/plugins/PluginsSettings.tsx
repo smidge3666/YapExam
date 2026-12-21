@@ -4,6 +4,7 @@ import type { CorePlugin } from "./core-plugins.js";
 import { useContext, useState } from "react";
 import type { PluginManifest } from "@shared/plugin-sdk.js";
 import { PluginMount, usePlugins } from "./PluginMount.js";
+import { SubjectOverride } from "./PluginRoles.js";
 import { unwrap } from "./host.js";
 import { chord, reserved } from "./shortcuts.js";
 
@@ -37,7 +38,7 @@ export function PluginsSettings({ preview }: { preview: boolean }) {
       <p>{plugin.description}</p>
       <div className="plugin-row">{plugin.capabilities.map(cap => <code key={cap}>{cap}</code>)}</div>
       {plugin.agentRoles?.map(role => <div className="plugin-row" key={role.id}>
-        <span>{role.name}</span>{role.requiresVision && <code>vision</code>}
+        {role.name !== plugin.name && <span>{role.name}</span>}{role.requiresVision && <code>vision</code>}
       </div>)}
     </>;
     return <article className="plugin-card" key={id}>
@@ -50,6 +51,7 @@ export function PluginsSettings({ preview }: { preview: boolean }) {
       </div>
       {!core && <small>{id}{plugin.author && " · " + plugin.author}{blocked && enabled && " · Paused"}</small>}
       {host.mobile ? <details><summary>Plugin details</summary>{details}</details> : details}
+      {!core && enabled && !blocked && !error && !preview && !!plugin.agentRoles?.length && <SubjectOverride plugin={plugin} />}
       {error && <p role="alert">{error}</p>}
       {!host.mobile && commands.filter(c => c.ctx.manifest.id === id).map(({ key, def }) => {
         const binding = Object.hasOwn(config.shortcutOverrides, key) ? config.shortcutOverrides[key] : def.defaultShortcut;
