@@ -14,6 +14,26 @@ describe.skipIf(process.platform === "win32")("Antigravity ACP v1, fake stdio ex
     await expect(provider.dispatch({ model:"second", instructions:"",content:[{type:"text",text:"synthetic"}],signal,maxOutputBytes:50 })).rejects.toMatchObject({ kind: "route" });
     expect(verify).not.toHaveBeenCalled();
   });
+  it("won't restore a removed catalog when discovery completes late", async () => {
+    let done!: () => void;
+    const verify = vi.fn(async () => {
+      await new Promise<void>(resolve => { done = resolve; });
+      throw Error("synthetic discovery failure");
+    });
+    const p = new AntigravityProvider("disconnected", verify);
+    const discovering = p.discover(new AbortController().signal);
+    p.reset(); done();
+    expect(await discovering).toMatchObject({ connectionState: "disconnected", models: [], lastDiscovery: null });
+  });
+  it("removal interrupts a pending turn and does not allow it to replay", async () => {
+    const f = await fixture("hang"), signal = AbortSignal.timeout(4000);
+    await f.provider.discover(signal);
+    const input = { model:"second",instructions:"synthetic",content:[{type:"text" as const,text:"hello"}],signal,maxOutputBytes:80 };
+    await expect(f.provider.dispatch(input, async () => { setTimeout(() => f.provider.reset(), 50); })).rejects.toMatchObject({kind:"interrupted"});
+    await expect(f.provider.dispatch(input)).rejects.toMatchObject({kind:"route"});
+    expect((await f.rows()).filter(row=>row.method==="session/prompt")).toHaveLength(1);
+    expect(await f.cleanup()).toEqual([]);
+  });
   it("checks the build, retained model and image proof again before admitted work", async () => {
     const f = await fixture(), signal = new AbortController().signal;
     expect((await f.provider.discover(signal)).models).toMatchObject([{ id: "second", inputModalities: ["text"] }]);

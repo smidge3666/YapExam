@@ -32,6 +32,8 @@ export type AppLanguage = "en" | "ms";
 export const ANTIGRAVITY_STRINGS = {
   en: {
     unverified: "Not yet verified", disconnected: "Not connected", authentication: "CLI sign-in required", unavailable: "CLI unavailable", connected: "Connected",
+    remove: "Remove provider", removeHint: "Removing Antigravity from YapExam keeps your CLI sign-in and saved model assignments.",
+    changeFailed: "Could not update the provider list. Reopen Providers and try again.",
     gate: "This build has not verified isolated access to Antigravity. Model discovery and requests are disabled.",
     setup: "Sign in with the Google Antigravity CLI outside YapExam, then discover the models available to your account. YapExam does not need your password or an API key.",
     missing: "The supported Antigravity CLI is unavailable. Check the desktop CLI installation before trying again.",
@@ -44,6 +46,8 @@ export const ANTIGRAVITY_STRINGS = {
   },
   ms: {
     unverified: "Belum disahkan", disconnected: "Tidak disambungkan", authentication: "Log masuk CLI diperlukan", unavailable: "CLI tidak tersedia", connected: "Disambungkan",
+    remove: "Alih keluar penyedia", removeHint: "Mengalih keluar Antigravity daripada YapExam tidak menjejaskan log masuk CLI atau pemilihan model yang disimpan.",
+    changeFailed: "Senarai penyedia tidak dapat dikemas kini. Buka semula Penyedia dan cuba lagi.",
     gate: "Versi ini belum mengesahkan akses terasing kepada Antigravity. Carian model dan permintaan dinyahdayakan.",
     setup: "Log masuk melalui CLI Google Antigravity di luar YapExam, kemudian cari model yang tersedia untuk akaun anda. YapExam tidak memerlukan kata laluan atau kunci API anda.",
     missing: "CLI Antigravity yang disokong tidak tersedia. Semak pemasangan CLI desktop sebelum mencuba lagi.",

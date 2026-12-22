@@ -105,19 +105,28 @@ async function exercise(userData, launch, stop, check) {
         probe.remove(); return matches;
       })()`));
 
-      const acp = await evaluate(`(() => {
-        const row = [...document.querySelectorAll(".provider-list details")].find(e => e.querySelector("summary")?.textContent.includes("Google Antigravity"));
-        if (!row) return false;
-        row.querySelector("summary").click();
-        return row.open && !row.querySelector("input, textarea");
+      const optIn = await evaluate(`(async () => {
+        const wait = async fn => { for(let i=0;i<120;i++){const v=fn();if(v)return v;await new Promise(r=>setTimeout(r,25));}throw Error("ACP control unavailable");};
+        const row = () => [...document.querySelectorAll(".provider-list details")].find(el=>el.querySelector("summary")?.textContent.includes("Google Antigravity"));
+        const add = () => document.querySelector('button[aria-label="Add provider"]').click();
+        const choice = () => [...document.querySelectorAll(".provider-add-options button")].find(el=>el.textContent==="Google Antigravity");
+        if (row()) return false;
+        add(); (await wait(choice)).click();
+        const added = await wait(row);
+        if (!added.open) added.querySelector("summary").click();
+        if (added.querySelector("input, textarea")) return false;
+        (await wait(()=>[...added.querySelectorAll("button")].find(b=>b.textContent==="Remove provider"))).click();
+        await wait(()=>!row());
+        add(); await wait(choice); add();
+        return true;
       })()`);
-      check('Desktop Settings opens the Google Antigravity row without credentials or discovery', acp);
+      check('Desktop Settings: ACP absent → ＋ Add provider → added → remove → choice available again', optIn);
       const stt=await evaluate(`window.harness['deepgram:status']()`);
       check('Deepgram status contains presence, no saved credential or default profile', stt.ok && stt.value.configured && stt.value.sttProfile===null && Object.keys(stt.value).sort().join(',')==='configured,storageAvailable,sttProfile,weakStorage');
       check('bootstrap no longer exposes local directory paths', !('schemasDir' in bootstrap.value) && !('userDataPath' in bootstrap.value));
       const fs=await import('node:fs/promises');
       check('Deepgram secret absent from logs, metadata and encrypted blob', (await Promise.all(['logs/main.log','providers.json','keys/deepgram-stt.bin'].map(p=>fs.readFile(join(userData,p))))).every(bytes=>!bytes.includes(canary)));
-      check('Deepgram removal leaves model providers alone',(await evaluate(`window.harness['deepgram:deleteCredential']()`)).ok && (await evaluate(`window.harness['provider:list']()`)).value.filter(p=>p.kind!=="antigravity-acp").length===1);
+      check('Deepgram removal leaves model providers alone',(await evaluate(`window.harness['deepgram:deleteCredential']()`)).ok && (await evaluate(`window.harness['provider:list']()`)).value.length===1);
     }, { entry: await loopbackMainEntry(userData) });
   } finally {
     await fake.close();

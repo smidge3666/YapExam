@@ -36,6 +36,7 @@ export class AntigravityProvider {
   private checked?: CheckedCli;
   private readonly created = new Date().toISOString();
   private discovering = false;
+  private scope = new AbortController();
   constructor(private readonly initial: State, private readonly verify: () => Promise<CheckedCli>) { this.state = initial; }
   summary(): AntigravityProviderSummary {
     return { kind: "antigravity-acp", id: ANTIGRAVITY_PROVIDER_ID, label: "Google Antigravity", connectionState: this.state,
@@ -43,8 +44,18 @@ export class AntigravityProvider {
       updatedAt: this.last?.at ?? this.created, lastDiscovery: this.last };
   }
   private clear(state: State) { this.state = state; this.checked = undefined; this.models = []; this.revision++; }
+  /** Remove the local connection, not the CLI login. Outstanding operations may not restore it. */
+  reset() {
+    this.scope.abort();
+    this.scope = new AbortController();
+    this.discovering = false;
+    this.last = null;
+    this.clear(this.initial);
+  }
   async discover(signal: AbortSignal) {
     if (qaBudgetEnabled() || this.discovering || this.initial === "unverified" || this.initial === "unavailable") return this.summary();
+    const scope = this.scope;
+    signal = AbortSignal.any([signal, scope.signal]);
     this.discovering = true;
     this.clear("disconnected");
     try {
@@ -58,11 +69,14 @@ export class AntigravityProvider {
       this.checked = checked;
       this.state = "connected";
     } catch (error) {
+      if (scope !== this.scope) return this.summary();
       this.clear(error instanceof AcpFault && error.kind === "authentication" ? "authentication" :
         error instanceof AcpFault && error.kind === "unsupported" ? "unverified" : "unavailable");
     } finally {
-      this.last = { at: new Date().toISOString(), ok: this.state === "connected", modelCount: this.models.length };
-      this.discovering = false;
+      if (scope === this.scope) {
+        this.last = { at: new Date().toISOString(), ok: this.state === "connected", modelCount: this.models.length };
+        this.discovering = false;
+      }
     }
     return this.summary();
   }
@@ -74,7 +88,7 @@ export class AntigravityProvider {
     if (!model) throw new NativeTransportFault("model");
     if (input.content.some(part => part.type === "image") && !model.inputModalities.includes("image")) throw new NativeTransportFault("unsupported");
     try {
-      const { text } = await runAcp(checked.launch(input.instructions), input.signal, {
+      const { text } = await runAcp(checked.launch(input.instructions), AbortSignal.any([input.signal, this.scope.signal]), {
         model: input.model, content: [...input.content], maxOutputBytes: input.maxOutputBytes, beforeSend: async () => {
           if (this.revision !== rev || this.checked !== checked || qaBudgetEnabled()) throw new NativeTransportFault("route");
           await beforeSend?.();
