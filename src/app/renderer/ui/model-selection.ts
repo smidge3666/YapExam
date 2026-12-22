@@ -1,4 +1,4 @@
-import { ROLES, type ModelRef, type Role, type RoleRouting, type RoleRoutingTable, type ThinkingLevel } from "@shared/types.js";
+import { ANTIGRAVITY_PROVIDER_ID, ROLES, type ModelRef, type Role, type RoleRouting, type RoleRoutingTable, type ThinkingLevel } from "@shared/types.js";
 
 export type CommonAssignment = { kind: "empty" } | { kind: "mixed" } | { kind: "common"; model: ModelRef };
 
@@ -22,6 +22,7 @@ export function assignModel(
 ): RoleRoutingTable | null {
   if (!roles.every(available) || !levels.length) return null;
   const next = { ...routing };
+  const defaultsOnly = model.providerId === ANTIGRAVITY_PROVIDER_ID;
   for (const role of roles) {
     const previous = routing[role];
     const previousThinking = previous?.thinking;
@@ -32,9 +33,9 @@ export function assignModel(
       : levels.includes("off") ? "off" : levels[0]!;
     const entry: RoleRouting = {
       model,
-      thinking: keepCustom ? previousThinking : { kind: "preset", level },
-      temperature: previous?.temperature ?? null,
-      maxOutputTokens: previous?.maxOutputTokens ?? null,
+      thinking: keepCustom && !defaultsOnly ? previousThinking : { kind: "preset", level },
+      temperature: defaultsOnly ? null : previous?.temperature ?? null,
+      maxOutputTokens: defaultsOnly ? null : previous?.maxOutputTokens ?? null,
     };
     next[role] = entry;
   }

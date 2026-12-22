@@ -1,4 +1,4 @@
-import { createRoleChatCaller, prepareRoleChatRoute, customThinking, RoleChatFault, type RoleChatDeps, type FormatterLog } from "../voice/formatter-caller.js";
+import { createRoleChatCaller, prepareRoleChatRoute, acpRoleSupported, customThinking, RoleChatFault, type RoleChatDeps, type FormatterLog } from "../voice/formatter-caller.js";
 import { loadRolePrompt, sha256 } from "./role-prompt.js";
 import { qaBudgetEnabled } from "../qa-budget.js";
 import { STRUCTURE_CONFIG } from "./analysis-config.js";
@@ -31,7 +31,9 @@ export async function preparePaperStructureCaller(deps: RoleChatDeps, subjectId:
   const outputLimit = positiveLimit(model?.maxOutputTokens);
   if (role.maxOutputTokens !== null && (!Number.isSafeInteger(role.maxOutputTokens) || role.maxOutputTokens <= 0) ||
       role.temperature !== null && (!Number.isFinite(role.temperature) || role.temperature < 0 || role.temperature > 2)) throw new StructureCallFault("route");
-  if (provider.kind === "pi-native") {
+  if (provider.kind === "antigravity-acp") {
+    if (qaBudgetEnabled() || provider.connectionState !== "connected" || !deps.dispatchAcp || !acpRoleSupported(role, model)) throw new StructureCallFault("route");
+  } else if (provider.kind === "pi-native") {
     if (qaBudgetEnabled() || role.thinking.kind !== "preset" || provider.connectionState !== "connected" || !deps.dispatchNative || model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") || !model.thinkingLevels?.includes(role.thinking.level)) throw new StructureCallFault("route");
   } else {
     if (role.thinking.kind === "preset" && provider.thinkingLevelMap[role.thinking.level] === null) throw new StructureCallFault("route");

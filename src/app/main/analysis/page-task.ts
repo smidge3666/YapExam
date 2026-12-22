@@ -16,6 +16,7 @@ import {
   type ClassifiedFailure,
 } from "./page-errors.js";
 import { boundedValidationFeedback, canonicalClosedUnitId, type PageCallInput, type PageCallResult, type PageModelCaller, type PageModelTarget } from "./page-model-caller.js";
+import { ANTIGRAVITY_PROVIDER_ID } from "@shared/types.js";
 import { NativeTransportFault } from "../pi-native-transport.js";
 import { bindPageObservation, parsePageObservation, parseVisionPage, type PageNeighbours } from "./page-validation.js";
 import type { RolePrompt } from "./role-prompt.js";
@@ -119,6 +120,7 @@ export async function writeAttempt(tx: Tx, page: PageDoc, modelCalled: boolean, 
     status: state === "interrupted" ? "interrupted" : page.status,
     producer: page.producer,
     modelCalled,
+    ...(page.providerId === ANTIGRAVITY_PROVIDER_ID ? { providerId: page.providerId } : {}),
     errorCode: page.error?.code ?? null,
     ...(page.error?.validation ? { validation: page.error.validation } : {}),
     modelId: page.modelId,
@@ -214,7 +216,15 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           ? boundedValidationFeedback(previousAttempt.validation) : undefined;
         const priorCalls = task.state.checkpoint.modelCalls ?? (task.input.priorModelCalls ?? prior?.modelCalls ?? priorAttempts) + (attempt - priorAttempts - 1);
         let page = { ...initialPage(task.input, attempt), modelCalls: priorCalls } as PageDoc;
-        let modelCalled = false;
+        const reserved = await runtime.snapshot(PageAttemptDocFamily, attemptDocKey(pageDocKey(runId, pageKey), attempt), context);
+        let modelCalled = reserved?.providerId === ANTIGRAVITY_PROVIDER_ID && reserved.modelCalled === true;
+        let noTransportRetry = modelCalled;
+        if (modelCalled && reserved) {
+          if (reserved.runId !== runId || reserved.pageKey !== pageKey || reserved.slot !== slot ||
+              reserved.pageNumber !== pageNumber || reserved.attempt !== attempt || reserved.status !== "interrupted")
+            throw new Error("Conflicting ACP page attempt.");
+          page = { ...page, modelCalls: priorCalls + 1, modelId: reserved.modelId, providerId: ANTIGRAVITY_PROVIDER_ID, usage: null };
+        }
         let settled = false;
         // A task cancelled before its phase starts has no attempt to account for.
         const abortOutcome = { status: "terminal", outcome: { status: "aborted" } } as const;
@@ -243,6 +253,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
           let validationCheck: string | undefined;
           let forcePng = task.input.failedPageRepair === true || (attempt > 1 && task.state.checkpoint.forcePng !== false);
           const extract = async (): Promise<ClassifiedFailure | null> => {
+            if (modelCalled) return classify("plan_interrupted");
             let bitmap: Awaited<ReturnType<PageTaskDeps["requestBitmap"]>>;
             const rasterAt = performance.now();
             try {
@@ -364,10 +375,21 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             let reply: PageCallResult;
             const callAt = performance.now();
             try {
-              modelCalled = true;
-              page = { ...page, modelCalls: priorCalls + 1 };
+              noTransportRetry = resolved.target.kind === "antigravity-acp";
+              const reserveAcp = async () => {
+                signal.throwIfAborted();
+                if (modelCalled) throw new Error("Page turn already reserved.");
+                const next = { ...page, modelCalls: priorCalls + 1, usage: null };
+                await runtime.commit(async tx => {
+                  await writeAttempt(tx, { ...next, committedAt: (deps.now ?? Date.now)() }, true, "interrupted");
+                  return undefined;
+                }, context);
+                modelCalled = true;
+                page = next;
+              };
+              if (!noTransportRetry) { modelCalled = true; page = { ...page, modelCalls: priorCalls + 1 }; }
               reply = await deps.caller.call(resolved.target, {
-                promptText: prompt.text,
+                promptText: prompt.text, ...(noTransportRetry ? { beforeAcpPrompt: reserveAcp } : {}),
                 ...(physical ? { extractionVersion: 4 as const } : { schemaBody: pinnedSchema?.body ?? null }),
                 slot,
                 pageNumber,
@@ -478,7 +500,7 @@ export function createAnalyzePageTask(host: (conversationId: string) => PageTask
             committedAt: (deps.now ?? Date.now)(),
             error: failure && { code: failure.code, message: failure.message, ...(validation ? { validation } : {}) },
           };
-          if (failure?.retryable && attempt - priorAttempts <= config.retryCap) {
+          if (!noTransportRetry && failure?.retryable && attempt - priorAttempts <= config.retryCap) {
             const baseBackoff = Math.min(config.backoffMaxMs, retryAfterMs ?? config.backoffBaseMs * 2 ** (attempt - priorAttempts - 1));
             // Add positive-only jitter on live runs (including Retry-After) so concurrent
             // workers recovering from a shared 429/5xx do not retry in lockstep, while never

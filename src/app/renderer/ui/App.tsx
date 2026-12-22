@@ -40,6 +40,7 @@ import type {
 } from "@shared/types.js";
 import { ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { DeepgramSettings } from "./DeepgramSettings.js";
+import { AntigravitySettings } from "./AntigravitySettings.js";
 import { PiNativeSettings, useModelOptions } from "./PiNativeSettings.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { assignModel, commonAssignment } from "./model-selection.js";
@@ -59,7 +60,7 @@ import { DebugSettings } from "./DebugSettings.js";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import type { DraftFlushStatus, IpcRequest } from "@shared/ipc.js";
-import { APP_STRINGS, COVER_PREVIEW_STRINGS, GRADING_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
+import { ANTIGRAVITY_STRINGS, APP_STRINGS, COVER_PREVIEW_STRINGS, GRADING_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { advanceSidebarProgress, isLiveAnalysis, presentSidebarStatus, presentStatus, type SidebarAnalysisRow, type SidebarProgress } from "./session-status.js";
 import { detectPaperInkUnits } from "./paper-handwriting.js";
 import { gradePaperInk } from "./grade-paper-ink.js";
@@ -1759,7 +1760,7 @@ function SchemaLanguageSetting({ value, onChange }: { value: string; onChange: (
   </div>;
 }
 
-function Providers({ providers, models, onModels, onSaved, onDeleted }: { providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
+export function Providers({ providers, models, onModels, onSaved, onDeleted }: { providers: readonly ProviderSummary[]; models: Record<string, readonly DiscoveredModel[]>; onModels: (id: string, values: readonly DiscoveredModel[]) => void; onSaved: () => Promise<void>; onDeleted: () => Promise<void> }) {
   const [editing, setEditing] = useState<{ id: string | null } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [native, setNative] = useState<{ id: string | null } | null>(null);
@@ -1783,6 +1784,8 @@ function Providers({ providers, models, onModels, onSaved, onDeleted }: { provid
         {menuOpen && <div className="provider-add-options"><button type="button" onClick={() => { setNative({ id: null }); setMenuOpen(false); }}>{PI_NATIVE_STRINGS[currentAppLanguage()].title}</button><button type="button" onClick={() => { setEditing({ id: null }); setMenuOpen(false); setNotice(""); }}>Custom Provider</button></div>}
       </div></div>
       <div className="panel-body tight">
+        {!isMobile() && providers.filter(provider => provider.kind === "antigravity-acp").map(provider =>
+          <AntigravitySettings key={provider.id} provider={provider} onChanged={onSaved} />)}
         {providers.filter(provider => provider.kind === "pi-native").map(provider => <button type="button" className="row native-provider-row" key={provider.id} onClick={() => setNative({ id: provider.upstreamId })}>
           <span className="row-avatar">{provider.label.slice(0, 1).toUpperCase()}</span>
           <span className="row-text"><strong>{provider.label}</strong><small>{PROVIDER_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>
@@ -1901,6 +1904,8 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
 
   const strings = PROVIDER_STRINGS[currentAppLanguage()];
   const nativeStrings = PI_NATIVE_STRINGS[currentAppLanguage()];
+  const acpStrings = ANTIGRAVITY_STRINGS[currentAppLanguage()];
+  const isAcp = (id?: string) => providers.some(p => p.id === id && p.kind === "antigravity-acp");
   const { providerOptions, allowedThinking, roleAllowed } = useModelOptions(providers, nativeFactories);
   const customOptions: readonly (CustomModel & { label: string })[] = subjects.flatMap((subject) => (subject.settings.customModels ?? []).map((model) => ({
     ...model,
@@ -1908,7 +1913,7 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
   })));
   const isAvailable = (providerId: string, modelId: string, role?: import("@shared/types.js").Role) =>
     roleAllowed(providerId, role) &&
-    (role !== "vision" || providers.find(p => p.id === providerId)?.kind !== "pi-native" ||
+    (role !== "vision" || providers.find(p => p.id === providerId)?.kind === "api-compatible" ||
       !!providers.find(p => p.id === providerId)?.models.find(m => m.id === modelId)?.inputModalities.includes("image")) &&
     providerOptions.some(option => option.providerId === providerId && option.modelId === modelId);
   const pluginRoles = usePluginRoles({ providers, options: providerOptions, levels: allowedThinking });
@@ -1918,12 +1923,13 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
   })();
   const unavailableReason = (providerId: string, role?: import("@shared/types.js").Role) => {
     const provider = providers.find(p => p.id === providerId);
+    if (provider?.kind === "antigravity-acp") return provider.connectionState !== "connected" ? acpStrings[provider.connectionState] : strings.unavailableCatalog;
     if (provider?.kind === "pi-native") return provider.connectionState !== "connected" ? nativeStrings.unavailableConnection : !roleAllowed(providerId, role) ? nativeStrings.unavailableRole : strings.unavailableCatalog;
     return strings.unavailable;
   };
   const capability = (providerId: string, modelId: string) => {
     const provider = providers.find(p => p.id === providerId);
-    if (provider?.kind !== "pi-native") return null;
+    if (!provider || provider.kind === "api-compatible") return null;
     const modalities = provider.models.find(m => m.id === modelId)?.inputModalities;
     if (!modalities?.length) return "unknown";
     return modalities.includes("image") ? "supported" : "unsupported";
@@ -1931,6 +1937,7 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
   const roleCapability = (role: import("@shared/types.js").Role, model: { providerId: string; modelId: string }, short = false) => {
     const image = capability(model.providerId, model.modelId);
     if (image === null || image === "supported") return null;
+    if (role === "vision" && isAcp(model.providerId)) return short ? acpStrings.noImage : acpStrings.vision;
     if (role === "vision") return image === "unknown"
       ? (short ? strings.imageUnknownShort : strings.visionUnknown)
       : (short ? strings.imageUnsupportedShort : strings.visionUnsupported);
@@ -1943,7 +1950,7 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
   const modelLabel = (model: { providerId: string; modelId: string }, role?: import("@shared/types.js").Role) => {
     const provider = providers.find(p => p.id === model.providerId);
     const name = provider?.models.find(m => m.id === model.modelId)?.displayName ?? model.modelId;
-    return `${providerLabel(model.providerId)} / ${name}${isAvailable(model.providerId, model.modelId, role) ? "" : ` (${(provider?.kind === "pi-native" && provider.connectionState === "connected" && provider.models.some(m => m.id === model.modelId) && role && roleCapability(role, model, true)) || unavailableReason(model.providerId, role)})`}`;
+    return `${providerLabel(model.providerId)} / ${name}${isAvailable(model.providerId, model.modelId, role) ? "" : ` (${(provider && provider.kind !== "api-compatible" && provider.connectionState === "connected" && provider.models.some(m => m.id === model.modelId) && role && roleCapability(role, model, true)) || unavailableReason(model.providerId, role)})`}`;
   };
 
   const sharedAvailable = (model: { providerId: string; modelId: string }) => {
@@ -2026,6 +2033,7 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
         </div> : null}
         <div className="field"><SettingsHelpLabel label="Model" help="Sets Vision, Grading and Formatting." /><ModelPicker label="Shared model" value={commonValue} triggerLabel={commonLabel} disabled={saving || sharedOptions.length === 0} onChange={value => void setSharedModel(value)} options={sharedOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))} /></div>
         {providerOptions.length > 0 && sharedOptions.length === 0 && <p className="panel-note">No model with verified image support is available for all three shared roles. Individual models can still be assigned below.</p>}
+        {providerOptions.some(option => isAcp(option.providerId)) && <p className="field-note">{acpStrings.tuning}</p>}
         {routingError && <p className="panel-note" role="alert">{routingError}</p>}
         <details className="individual-models"><summary>Individual models</summary>
         <div className="routing-grid header"><span>Role</span><span>Model ID</span><span>Thinking</span></div>
@@ -2045,7 +2053,7 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
               ...providerOptions.filter(option => roleAllowed(option.providerId, role) && (option.value !== current || isAvailable(option.providerId, option.modelId, role))).map(option => ({ key: `p:${option.value}`, value: option.value, label: optionLabel(option.label, role, option), disabled: !isAvailable(option.providerId, option.modelId, role) })),
               ...customOptions.filter(option => isAvailable(option.providerId, option.modelId, role)).map(option => ({ key: `c:${option.label}`, value: `${option.providerId}:${option.modelId}`, label: optionLabel(option.label, role, option), group: "Subject selections" })),
             ]} />
-            <SettingsSelect label={`${role} thinking level`} value={thinking} disabled={saving || !selected || !isAvailable(selected.providerId, selected.modelId, role)} onValueChange={nextValue => void setRoleThinking(role, nextValue as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level}</option>)}</SettingsSelect>
+            <SettingsSelect aria-label={`${role} thinking level`} label={`${role} thinking level`} value={thinking} disabled={saving || !selected || !isAvailable(selected.providerId, selected.modelId, role)} onValueChange={nextValue => void setRoleThinking(role, nextValue as import("@shared/types.js").ThinkingLevel)}>{(isAcp(selected?.providerId) ? supportedLevels : THINKING_LEVELS).map((level) => <option key={level} value={level} disabled={!supportedLevels.includes(level)}>{level === "off" && isAcp(selected?.providerId) ? acpStrings.defaults : level}</option>)}</SettingsSelect>
             {providerOptions.length > 0 && !hasRoleOptions && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }}>No available models for this role. {onConfigureProviders && <button type="button" className="secondary-button" onClick={onConfigureProviders}>Configure providers</button>}</p>}
             {warning && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{warning}</p>}
             {!supportedLevels.includes(thinking) && <p className="panel-note" style={{ gridColumn: "2 / -1", margin: 0 }} role="status">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
@@ -2065,10 +2073,10 @@ export function ModelSelection({ agentPlugins, subjects, providers, roleRouting,
           : subjects.map((subject) => <div className="subject-selection" key={subject.id}>
             <div className="section-head"><h3>{subject.name}</h3><button type="button" className="secondary-button" disabled={providerOptions.length === 0} title={providerOptions.length === 0 ? "Configure a provider with models first" : "Add model selection"} aria-label={`Add model selection for ${subject.name}`} aria-expanded={adding === subject.id} onClick={() => { setAdding(adding === subject.id ? null : subject.id); setCustomModelValue(""); setCustomThinking("off"); }}>＋ Add model</button></div>
             {(subject.settings.customModels ?? []).length === 0 && adding !== subject.id && <div className="muted">{providerOptions.length === 0 ? "Configure a provider with selectable models to add a subject selection." : "No model selections added."}</div>}
-            {(subject.settings.customModels ?? []).map((model, index) => <div className="line-row" key={`${model.providerId}:${model.modelId}:${index}`}><div><strong>{modelLabel(model)}</strong><small>{model.thinkingLevel}</small></div><button type="button" className="danger-link" onClick={() => void removeCustom(subject, index)}>Remove</button></div>)}
+            {(subject.settings.customModels ?? []).map((model, index) => <div className="line-row" key={`${model.providerId}:${model.modelId}:${index}`}><div><strong>{modelLabel(model)}</strong><small>{model.thinkingLevel === "off" && isAcp(model.providerId) ? acpStrings.defaults : model.thinkingLevel}</small></div><button type="button" className="danger-link" onClick={() => void removeCustom(subject, index)}>Remove</button></div>)}
             {adding === subject.id && <div className="custom-form">
-              <div className="field"><span>Model ID</span><ModelPicker label="Model ID" value={customModelValue} onChange={setCustomModelValue} options={[{ key: "empty", value: "", label: "Select model…" }, ...providerOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))]} /></div>
-              <div className="field custom-thinking-field"><label htmlFor="custom-thinking-level">Thinking level</label><SettingsSelect id="custom-thinking-level" label="Thinking level" value={customThinking} onValueChange={nextValue => setCustomThinking(nextValue as import("@shared/types.js").ThinkingLevel)}>{THINKING_LEVELS.map((level) => <option key={level} value={level} disabled={!allowedThinking(customModelValue.split(":")[0] ?? "", customModelValue.split(":").slice(1).join(":")).includes(level)}>{level}</option>)}</SettingsSelect></div>
+              <div className="field"><span>Model ID</span><ModelPicker label="Model ID" value={customModelValue} onChange={value => { setCustomModelValue(value); if (isAcp(value.split(":")[0])) setCustomThinking("off"); }} options={[{ key: "empty", value: "", label: "Select model…" }, ...providerOptions.map(option => ({ key: option.value, value: option.value, label: option.label }))]} /></div>
+              <div className="field custom-thinking-field"><label htmlFor="custom-thinking-level">Thinking level</label><SettingsSelect id="custom-thinking-level" label="Thinking level" value={customThinking} onValueChange={nextValue => setCustomThinking(nextValue as import("@shared/types.js").ThinkingLevel)}>{(isAcp(customModelValue.split(":")[0]) ? ["off"] as const : THINKING_LEVELS).map((level) => <option key={level} value={level} disabled={!allowedThinking(customModelValue.split(":")[0] ?? "", customModelValue.split(":").slice(1).join(":")).includes(level)}>{level === "off" && isAcp(customModelValue.split(":")[0]) ? acpStrings.defaults : level}</option>)}</SettingsSelect></div>
               {!customThinkingAllowed && <p role="status" className="panel-note">{PI_CATALOG_STRINGS[currentAppLanguage()].incompatible}</p>}
               <div className="inline-row end"><button type="button" className="secondary-button" onClick={() => setAdding(null)}>Cancel</button><button type="button" className="primary-button" disabled={!customModelValue || !customThinkingAllowed} onClick={() => void addCustom(subject)}>Add model</button></div>
             </div>}

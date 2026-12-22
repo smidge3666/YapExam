@@ -5,7 +5,7 @@ import type { Model, TextContent, ImageContent } from "@earendil-works/pi-ai";
 import type { ExtractionVersion, UsageRecord } from "@shared/analysis.js";
 import { NativeTransportFault } from "../pi-native-transport.js";
 import type { ThinkingLevel } from "@shared/types.js";
-import { nativeContent, type DispatchNative } from "../voice/formatter-caller.js";
+import { nativeContent, type DispatchAcp, type DispatchNative } from "../voice/formatter-caller.js";
 import { qaBudgetEnabled, qaBudgetFetch } from "../qa-budget.js";
 
 /** What one page call is given. No cross-slot material exists in this type (contract §16h). */
@@ -14,6 +14,8 @@ export interface PageCallInput {
   readonly extractionVersion?: ExtractionVersion;
   /** The vision prompt bytes read for this invocation (contract §16e). */
   readonly promptText: string;
+  /** Reserve an ACP turn after negotiation, immediately before the model send. */
+  readonly beforeAcpPrompt?: () => Promise<void>;
   readonly schemaBody?: string | null;
   /** The page image, PNG bytes plus its pixel size. */
   readonly image: {
@@ -94,6 +96,7 @@ interface PageTargetBase {
 }
 export type PageModelTarget = PageTargetBase & (
   | { readonly kind?: "api-compatible"; readonly baseUrl: string }
+  | { readonly kind: "antigravity-acp"; readonly baseUrl?: never; readonly thinking: "off" }
   | { readonly kind: "pi-native"; readonly upstreamId: string; readonly baseUrl?: never; readonly thinking: ThinkingLevel }
 );
 
@@ -247,17 +250,17 @@ function pageContent(input: PageCallInput): (TextContent | ImageContent)[] {
  * at construction, so a role change takes effect on the next page with no restart
  * (contract §14, spec §22 rule 12).
  */
-export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchNative?: DispatchNative): PageModelCaller {
+export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchNative?: DispatchNative, dispatchAcp?: DispatchAcp): PageModelCaller {
   return {
     async call(target: PageModelTarget, input: PageCallInput): Promise<PageCallResult> {
       const started = performance.now();
 
-      if (target.kind === "pi-native") {
+      if (target.kind === "pi-native" || target.kind === "antigravity-acp") {
         if (qaBudgetEnabled()) return {
           text: "", stopReason: "error", errorMessage: null, usage: null, nativeFailure: "route",
           latencyMs: Math.round(performance.now() - started), status: null, retryAfterMs: null, timedOut: false,
         };
-        return callNativePage(target, input, dispatchNative, started);
+        return callLocalPage(target, input, dispatchNative, dispatchAcp, started);
       }
 
       const model: Model<"openai-completions"> = {
@@ -401,9 +404,9 @@ export function createPageModelCaller(resolveKey: ApiKeyResolver, dispatchNative
 
 // Keep the same caller deadlines for page extraction and explicit repair. The
 // main-owned gateway additionally binds the request to the connection generation.
-async function callNativePage(
-  target: Extract<PageModelTarget, { kind: "pi-native" }>, input: PageCallInput,
-  dispatch: DispatchNative | undefined, started: number,
+async function callLocalPage(
+  target: Extract<PageModelTarget, { kind: "pi-native" | "antigravity-acp" }>, input: PageCallInput,
+  dispatch: DispatchNative | undefined, dispatchAcp: DispatchAcp | undefined, started: number,
 ): Promise<PageCallResult> {
   const deadline = AbortSignal.timeout(input.timeoutMs);
   const signal = AbortSignal.any([input.signal, deadline]);
@@ -411,13 +414,22 @@ async function callNativePage(
   const elapsed = () => Math.round(performance.now() - started);
   try {
     if (signal.aborted) throw new NativeTransportFault(deadline.aborted ? "timeout" : "interrupted");
-    if (!dispatch) throw new NativeTransportFault("permission");
     if (!target.inputModalities.includes("image")) throw new NativeTransportFault("unsupported");
-    const result = await dispatch(target.providerId, {
-      model: target.modelId, instructions: input.promptText, ...nativeContent(pageContent(input)),
-      thinking: target.thinking, maxOutputTokens: target.maxOutputTokens, temperature: target.temperature, signal,
-      maxOutputBytes: input.manualScheme || input.manualQuestion ? 512_000 : 2 * 1024 * 1024,
-    });
+    const common = { model: target.modelId, instructions: input.promptText, signal,
+      maxOutputBytes: input.manualScheme || input.manualQuestion ? 512_000 : 2 * 1024 * 1024 };
+    let result: { text: string; usage: UsageRecord | null };
+    if (target.kind === "antigravity-acp") {
+      if (!dispatchAcp) throw new NativeTransportFault("permission");
+      if (target.thinking !== "off" || target.maxOutputTokens !== null || target.temperature !== null)
+        throw new NativeTransportFault("unsupported");
+      const text = await dispatchAcp({ ...common, content: pageContent(input) }, input.beforeAcpPrompt);
+      if (!text.trim() || Buffer.byteLength(text) > common.maxOutputBytes) throw new NativeTransportFault("response");
+      result = { text, usage: null };
+    } else {
+      if (!dispatch) throw new NativeTransportFault("permission");
+      result = await dispatch(target.providerId, { ...common, ...nativeContent(pageContent(input)),
+        thinking: target.thinking, maxOutputTokens: target.maxOutputTokens, temperature: target.temperature });
+    }
     if (signal.aborted) throw new NativeTransportFault(deadline.aborted ? "timeout" : "interrupted");
     return { text: result.text, stopReason: "stop", errorMessage: null, usage: result.usage,
       latencyMs: elapsed(), status: null, retryAfterMs: null, timedOut: false };

@@ -8,7 +8,7 @@ import { resolvePluginRole } from "./analysis/role-resolution.js";
 import type { PluginStore } from "./plugin-store.js";
 import type { SettingsStore } from "./settings-store.js";
 import type { SubjectStore } from "./subject-store.js";
-import { dispatchRoleChat, RoleChatFault, type FormatterLog, type RoleChatDeps } from "./voice/formatter-caller.js";
+import { acpRoleSupported, dispatchRoleChat, RoleChatFault, type FormatterLog, type RoleChatDeps } from "./voice/formatter-caller.js";
 
 function validateContent(input: AgentRequest["content"], vision: boolean) {
   const limit = 256 * 1024;
@@ -90,7 +90,7 @@ export class PluginAgentCaller {
       if (!role.model) return { reason: "unassigned" };
       const { providerId, modelId } = role.model;
       const provider = this.deps.provider(providerId);
-      if (!provider || provider.kind === "pi-native" && provider.connectionState !== "connected")
+      if (!provider || (provider.kind === "pi-native" || provider.kind === "antigravity-acp") && provider.connectionState !== "connected")
         return { reason: "provider-unavailable" };
       const model = provider.models?.find(m => m.id === modelId);
       if (role.thinking.kind !== "preset" && role.thinking.kind !== "custom" ||
@@ -98,7 +98,8 @@ export class PluginAgentCaller {
           role.thinking.kind === "preset" && !THINKING_LEVELS.includes(role.thinking.level) ||
           provider.kind === "pi-native" && (model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") ||
             role.thinking.kind !== "preset" || !model.thinkingLevels?.includes(role.thinking.level)) ||
-          provider.kind !== "pi-native" && role.thinking.kind === "preset" && provider.thinkingLevelMap[role.thinking.level] === null)
+          provider.kind === "antigravity-acp" && !acpRoleSupported(role, model) ||
+          provider.kind !== "pi-native" && provider.kind !== "antigravity-acp" && role.thinking.kind === "preset" && provider.thinkingLevelMap[role.thinking.level] === null)
         return { reason: "incompatible-model" };
       let usage: FormatterLog["usage"];
       const text = await dispatchRoleChat(this.deps, {

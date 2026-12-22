@@ -2,7 +2,9 @@ import { visionPage, visionReply } from "../test-support/vision-page.js";
 import { describe, expect, it } from "vitest";
 import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptDocFamily, RunStateDocToken } from "./analysis-docs.js";
 import { attemptDocKey, pageDocKey } from "./run-manifest.js";
-import { type PageCallInput } from "./page-model-caller.js";
+import { pageTaskDeps } from "./analysis-host.js";
+import { ANTIGRAVITY_PROVIDER_ID } from "@shared/types.js";
+import { createPageModelCaller, type PageCallInput } from "./page-model-caller.js";
 import { ctx, PROMPT, schemeReply, questionReply, openFixture, runPage, selectPages } from "../test-support/page-task-fixture.js";
 
 describe("one Durable Task per page commits an immutable PageAnalysis", () => {
@@ -233,4 +235,44 @@ describe("benchmark P0 durable evidence", () => {
       expect(JSON.stringify(f.logEvents)).not.toContain("fieldPath");
     } finally { await f.close(); }
   });
+});
+
+it("reserves an ACP page turn durably immediately before send, and never automatically replays invalid output", async () => {
+  const f = await openFixture({ configOverrides: { retryCap: 2 } });
+  try {
+    const deps = pageTaskDeps(String((await f.harness.root(ctx)).id));
+    const page = { runId: "acp-once", pageKey: "q:01", slot: "question", pageNumber: 1 } as const;
+    const address = pageDocKey(page.runId, page.pageKey), key = attemptDocKey(address, 1);
+    const target = { providerId: ANTIGRAVITY_PROVIDER_ID, modelId: "synthetic", thinking: "off", maxOutputTokens: null,
+      temperature: null, kind: "antigravity-acp", contextLength: null, inputModalities: ["text", "image"] } as const;
+    deps.resolveTarget = async () => ({ ...target, target });
+    const evidence: unknown[] = [];
+    deps.caller = createPageModelCaller(async () => { throw Error("must not access credentials"); }, undefined, async (_input, admit) => {
+      evidence.push(await f.harness.snapshot(PageAttemptDocFamily, key, ctx));
+      await admit!();
+      evidence.push(await f.harness.snapshot(PageAttemptDocFamily, key, ctx));
+      return "invalid";
+    });
+    await runPage(f, page);
+    expect(evidence).toEqual([undefined, expect.objectContaining({ providerId: ANTIGRAVITY_PROVIDER_ID, modelCalled: true,
+      status: "interrupted", inputTokens: null, outputTokens: null })]);
+    expect(await f.harness.snapshot(PageAnalysisDoc, address, ctx)).toMatchObject({ status: "failed", attempts: 1, modelCalls: 1, usage: null });
+  } finally { await f.close(); }
+});
+
+it("settles a recovered ACP reservation without sending even if the current route changed", async () => {
+  const f = await openFixture({ configOverrides: { retryCap: 2 }, beforeTarget: () => { throw Error("must not resolve another route"); } });
+  try {
+    const page = { runId: "acp-recovery", pageKey: "s:01", slot: "scheme", pageNumber: 1 } as const;
+    const address = pageDocKey(page.runId, page.pageKey), key = attemptDocKey(address, 1);
+    const root = await f.harness.root(ctx);
+    await root.commit(async tx => {
+      Object.assign(await tx.doc(PageAttemptDocFamily, key, page.pageKey), { ...page, attempt: 1, modelId: "synthetic",
+        providerId: ANTIGRAVITY_PROVIDER_ID, status: "interrupted", modelCalled: true });
+    }, ctx);
+    await runPage(f, page);
+    expect(await f.harness.snapshot(PageAnalysisDoc, address, ctx)).toMatchObject({ status: "failed", attempts: 1, modelCalls: 1,
+      usage: null, error: { code: "plan_interrupted" }, modelId: "synthetic", providerId: ANTIGRAVITY_PROVIDER_ID });
+    expect(f.bitmapRequests).toHaveLength(0);
+  } finally { await f.close(); }
 });

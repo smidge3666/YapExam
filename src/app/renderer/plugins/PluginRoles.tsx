@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { manifest as anki } from "../../../plugins/core/anki/manifest.js";
 import { pluginRoleKey } from "@shared/plugin-paths.js";
 import type { PluginManifest } from "@shared/plugin-sdk.js";
-import { DEFAULT_THINKING } from "@shared/types.js";
+import { ANTIGRAVITY_PROVIDER_ID, DEFAULT_THINKING } from "@shared/types.js";
 import type { ModelRef, PluginRoleRoutingTable, ProviderSummary, Subject, ThinkingLevel } from "@shared/types.js";
 import { PaperOperationDialog } from "../ui/PaperOperationDialog.js";
 import { useModelOptions } from "../ui/PiNativeSettings.js";
+import { ANTIGRAVITY_STRINGS, currentAppLanguage } from "../i18n.js";
 import { ModelPicker } from "../ui/ModelPicker.js";
 import { SettingsSelect } from "../ui/SettingsSelect.js";
 import { unwrap } from "./host.js";
@@ -41,12 +42,15 @@ export function usePluginRoles({ providers, options, levels, onSaved }: {
         (provider?.kind !== "pi-native" || model?.metadataSource === "pi" && model.inputModalities.includes("text")) &&
         levels(option.providerId, option.modelId).length > 0;
     });
+    const acp = selected?.providerId === ANTIGRAVITY_PROVIDER_ID;
+    const acpStrings = ANTIGRAVITY_STRINGS[currentAppLanguage()];
+    const incompatibleLimits = acp && target && (routes?.[key]?.temperature != null || routes?.[key]?.maxOutputTokens != null);
     const available = choices.some(option => option.value === current);
     const supported = selected ? levels(selected.providerId, selected.modelId) : [];
     const thinking = entry?.model && entry.thinking?.kind === "preset" ? entry.thinking.level : "";
     const inherited = target && entry?.model && !entry.thinking && routes ? routes[key]?.thinking ?? DEFAULT_THINKING : undefined;
     const incompatible = inherited?.kind === "preset" ? !supported.includes(inherited.level)
-      : inherited?.kind === "custom" && providers.some(p => p.id === selected?.providerId && p.kind === "pi-native");
+      : inherited?.kind === "custom" && providers.some(p => p.id === selected?.providerId && p.kind !== "api-compatible");
     const update = async (value: string, level?: string) => {
       if (lock.current || !routes) return;
       lock.current = true;
@@ -57,7 +61,8 @@ export function usePluginRoles({ providers, options, levels, onSaved }: {
         const model = option && { providerId: option.providerId, modelId: option.modelId };
         const allowed = model ? levels(model.providerId, model.modelId) : [];
         const preset = allowed.find(l => l === (level ?? thinking));
-        const fields = { temperature: entry?.model ? entry.temperature : null, maxOutputTokens: entry?.model ? entry.maxOutputTokens : null };
+        const retainTuning = model?.providerId !== ANTIGRAVITY_PROVIDER_ID && entry?.model;
+        const fields = { temperature: retainTuning ? entry.temperature : null, maxOutputTokens: retainTuning ? entry.maxOutputTokens : null };
         if (target) {
           const pluginRoleOverrides = { ...target.settings.pluginRoleOverrides };
           if (model) pluginRoleOverrides[key] = { model, ...fields, thinking: preset ? { kind: "preset", level: preset } : null };
@@ -87,8 +92,9 @@ export function usePluginRoles({ providers, options, levels, onSaved }: {
         {target && <option value="">Use global{inherited?.kind === "preset" && " (" + inherited.level + ")"}</option>}
         {!target && !thinking && <option value="" disabled>{selected ? "Custom" : "—"}</option>}
         {thinking && !supported.includes(thinking) && <option value={thinking} disabled>{thinking} (unsupported)</option>}
-        {supported.map(level => <option key={level} value={level}>{level}</option>)}
+        {supported.map(level => <option key={level} value={level}>{acp && level === "off" ? acpStrings.defaults : level}</option>)}
       </SettingsSelect>
+      {incompatibleLimits && <span role="alert" style={{ gridColumn: "1 / -1" }}>{acpStrings.inheritedLimits}</span>}
       {incompatible && <span role="alert" style={{ gridColumn: "1 / -1" }}>
         This model does not support the global thinking level ({inherited?.kind === "preset" ? inherited.level : "custom"}).
         Choose a supported level for this subject.

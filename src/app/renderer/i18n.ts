@@ -29,6 +29,33 @@ import { readStored, STORAGE_KEYS, writeStored } from "./storage.js";
 
 export type AppLanguage = "en" | "ms";
 
+export const ANTIGRAVITY_STRINGS = {
+  en: {
+    unverified: "Not yet verified", disconnected: "Not connected", authentication: "CLI sign-in required", unavailable: "CLI unavailable", connected: "Connected",
+    gate: "This build has not verified isolated access to Antigravity. Model discovery and requests are disabled.",
+    setup: "Sign in with the Google Antigravity CLI outside YapExam, then discover the models available to your account. YapExam does not need your password or an API key.",
+    missing: "The supported Antigravity CLI is unavailable. Check the desktop CLI installation before trying again.",
+    about: "Discovery lists models without sending a prompt or any exam content.",
+    discover: "Discover models", discovering: "Discovering models…", failed: "Could not discover models. Check the CLI and its sign-in, then try again.",
+    empty: "No verified models are available for assignment.", choose: "Assign a model in Settings → Models.",
+    defaults: "CLI default", tuning: "Antigravity uses the CLI defaults. Selecting a model clears custom thinking, temperature and token overrides for that assignment.",
+    noImage: "Image input not verified", vision: "This Antigravity model has not been verified for image input. Choose a verified image model for Vision.",
+    inheritedLimits: "This subject inherits temperature or token overrides that Antigravity cannot apply. Use another model or clear those global overrides.",
+  },
+  ms: {
+    unverified: "Belum disahkan", disconnected: "Tidak disambungkan", authentication: "Log masuk CLI diperlukan", unavailable: "CLI tidak tersedia", connected: "Disambungkan",
+    gate: "Versi ini belum mengesahkan akses terasing kepada Antigravity. Carian model dan permintaan dinyahdayakan.",
+    setup: "Log masuk melalui CLI Google Antigravity di luar YapExam, kemudian cari model yang tersedia untuk akaun anda. YapExam tidak memerlukan kata laluan atau kunci API anda.",
+    missing: "CLI Antigravity yang disokong tidak tersedia. Semak pemasangan CLI desktop sebelum mencuba lagi.",
+    about: "Carian menyenaraikan model tanpa menghantar arahan atau kandungan peperiksaan.",
+    discover: "Cari model", discovering: "Sedang mencari model…", failed: "Model tidak dapat ditemui. Semak CLI dan status log masuk, kemudian cuba lagi.",
+    empty: "Tiada model yang disahkan tersedia untuk dipilih.", choose: "Pilih model di Tetapan → Model.",
+    defaults: "Lalai CLI", tuning: "Antigravity menggunakan tetapan lalai CLI. Pemilihan model memadamkan tetapan pemikiran, suhu dan had token tersuai untuk tugasan itu.",
+    noImage: "Input imej belum disahkan", vision: "Input imej belum disahkan untuk model Antigravity ini. Pilih model yang disahkan menyokong imej bagi peranan Vision.",
+    inheritedLimits: "Subjek ini mewarisi tetapan suhu atau token yang tidak disokong oleh Antigravity. Pilih model lain atau kosongkan tetapan global tersebut.",
+  },
+} as const;
+
 export const COVER_PREVIEW_STRINGS = {
   en: { preview: "Paper preview", loading: "Loading preview…", unavailable: "No preview", saveFailed: "Paper drawings could not be saved.",
     checkFailed: "Could not check for paper drawings. Try again before changing the question paper.",

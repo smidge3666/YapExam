@@ -11,6 +11,7 @@ import type { ClientPeer, RouterRegistrar, ShellHost } from "./router-host.js";
 import type { SessionAnalysisService } from "./analysis/session-analysis.js";
 import { allowCaptureMedia } from "./voice/voice-ipc.js";
 import { describeSafeStorage, encryptKey, decryptKey } from "./safe-storage.js";
+import { createDesktopAntigravity } from "./antigravity/provider.js";
 import { openNodeSqlDatabase } from "./sql-database-node.js";
 
 interface Services extends CoreServices {
@@ -96,6 +97,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
   });
 
   const host: ShellHost = {
+    antigravity: createDesktopAntigravity(),
     appVersion: services.appVersion,
     resourcesDir: services.resourcesDir,
     credentials: { describe: describeSafeStorage, encrypt: encryptKey, decrypt: decryptKey },

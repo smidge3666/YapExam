@@ -14,6 +14,8 @@ import { SubjectStore } from "./subject-store.js";
 import { SessionStore } from "./session-store.js";
 import { SettingsStore } from "./settings-store.js";
 import { openNodeSqlDatabase } from "./sql-database-node.js";
+import { acpFixture } from "./test-support/acp-fixture.js";
+import { ANTIGRAVITY_PROVIDER_ID } from "@shared/types.js";
 import { ensureWorkspaceVersion } from "./workspace-version.js";
 import { trackTempDir } from "./test-support/temp-dirs.js";
 
@@ -28,7 +30,7 @@ describe("headless app router", () => {
     await close?.();
   });
 
-  async function fixture() {
+  async function fixture(antigravity?: ShellHost["antigravity"]) {
     const root = await trackTempDir("yapexam-router-");
     const paths = appPaths(join(root, "profile"));
     ensureWorkspaceVersion(paths.userData);
@@ -61,6 +63,7 @@ describe("headless app router", () => {
     };
     const fetcher = vi.fn<typeof fetch>(async () => { throw new Error("Unexpected provider call"); });
     const host: ShellHost = {
+      antigravity,
       appVersion: "headless-test",
       resourcesDir: resolve("resources"),
       credentials,
@@ -106,6 +109,29 @@ describe("headless app router", () => {
     expect(initial.durableVersion).toBeTruthy();
     expect(await invoke("practice:list", undefined)).toEqual([]);
     expect(await handlers.get("practice:list")!(undefined as never, null)).toMatchObject({ ok: false, error: { code: "E_INVALID" } });
+  });
+
+  it.skipIf(process.platform === "win32")("discovers then assigns an ACP model through the Settings IPC and runs the selected plugin role", async () => {
+    const cli = await acpFixture("ok", "one synthetic answer");
+    const { invoke } = await fixture(cli.provider);
+    const id = ANTIGRAVITY_PROVIDER_ID;
+    expect((await invoke("app:bootstrap", undefined)).providers).toContainEqual(expect.objectContaining({id,connectionState:"disconnected"}));
+    await expect(invoke("provider:acp-discover", undefined, null)).rejects.toThrow("denied");
+    expect(await invoke("provider:acp-discover", undefined)).toMatchObject({ id, connectionState:"connected" });
+    expect((await invoke("provider:models", {providerId:id})).map(x => x.id)).toEqual(["second"]);
+    expect((await cli.rows()).some(r => r.method === "session/prompt")).toBe(false);
+    const route = { model: { providerId:id, modelId:"second" }, thinking:{ kind:"preset",level:"off" }, maxOutputTokens:null,temperature:null } as const;
+    await invoke("settings:updateRoleRouting", {routing: {formatter:route,grader:route}});
+    await invoke("settings:updatePluginRoleRouting", {routing: {"plugin:core-anki:cards":route}});
+    await invoke("plugins:setConfig", { enabled: { "core-anki": true } });
+    const synthetic = "synthetic card source only";
+    expect(await invoke("plugins:runAgent", {pluginId:"core-anki",roleId:"cards",requestId:"fixture",content:synthetic}))
+      .toMatchObject({result:{text:"one synthetic answer",providerId:id,model:"second"}});
+    const rows = await cli.rows();
+    expect(rows.filter(row => row.method === "session/prompt").map(row=>row.params.prompt)).toEqual([[{type:"text",text:synthetic}]]);
+    expect(rows.filter(row => row.spawn)).toHaveLength(2);
+    expect(rows.filter(row=>row.spawn)[1].prompt).not.toContain(synthetic);
+    expect(await cli.cleanup()).toEqual([]);
   });
 
   it.each(["custom", "plugin"])("retains overlapping subject edits after reload with %s delayed", async first => {

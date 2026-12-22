@@ -9,6 +9,7 @@ import { PROVIDER_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage, type AppLangua
 
 /** Static audited inventory; never infer permission from a catalog or a connection alone. */
 export function nativeRoleAllowed(provider: ProviderSummary, factories: readonly PiNativeFactory[], role?: Role): boolean {
+  if (provider.kind === "antigravity-acp") return !isMobile() && provider.connectionState === "connected";
   if (provider.kind !== "pi-native") return true;
   if (provider.connectionState !== "connected") return false;
   const factory = factories.find(row => row.id === provider.upstreamId);
@@ -41,7 +42,7 @@ export function useModelOptions(providers: readonly ProviderSummary[], nativeFac
   };
   const providerOptions = providers.flatMap((provider) => {
     if (!roleAllowed(provider.id)) return [];
-    const discovered = provider.models.map((model) => ({ providerId: provider.id, modelId: model.id, value: `${provider.id}:${model.id}`, label: `${provider.label} / ${model.displayName ?? model.id}` }));
+    const discovered = provider.models.filter(model => provider.kind !== "antigravity-acp" || model.inputModalities.includes("text")).map((model) => ({ providerId: provider.id, modelId: model.id, value: `${provider.id}:${model.id}`, label: `${provider.label} / ${model.displayName ?? model.id}` }));
     const manual = (provider.manualModelIds ?? [])
       .filter((id) => !provider.models.some((model) => model.id === id))
       .map((id) => ({ providerId: provider.id, modelId: id, value: `${provider.id}:${id}`, label: `${provider.label} / ${id} (manual)` }));
@@ -50,6 +51,7 @@ export function useModelOptions(providers: readonly ProviderSummary[], nativeFac
   const allowedThinking = (providerId: string, modelId: string): readonly ThinkingLevel[] => {
     const provider = providers.find(p => p.id === providerId);
     const model = provider?.models.find(m => m.id === modelId);
+    if (provider?.kind === "antigravity-acp") return provider.connectionState === "connected" && model?.inputModalities.includes("text") ? ["off"] : [];
     if (provider?.kind === "pi-native") return model?.thinkingLevels ?? ["off"];
     return THINKING_LEVELS.filter(level => provider?.kind !== "api-compatible" || provider.thinkingLevelMap?.[level] !== null);
   };

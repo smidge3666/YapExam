@@ -33,6 +33,12 @@ export interface LogShareSink {
 }
 
 export interface ShellHost {
+  /** Electron alone supplies this. No process/SDK module enters the shared router. */
+  readonly antigravity?: {
+    summary(): import("@shared/types.js").AntigravityProviderSummary;
+    discover(signal: AbortSignal): Promise<import("@shared/types.js").AntigravityProviderSummary>;
+    dispatch: import("./voice/formatter-caller.js").DispatchAcp;
+  };
   backup?: import("@shared/backup-ipc.js").BackupHost;
   readonly appVersion: string;
   readonly resourcesDir: string;

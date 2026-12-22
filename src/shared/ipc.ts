@@ -77,6 +77,7 @@ export interface IpcContract extends PluginsIpc, BackupIpc {
   "deepgram:test": {request:void; response:{authenticated:true}};
   "provider:list": { request: void; response: readonly ProviderSummary[] };
   "provider:piCatalog": { request: void; response: readonly import("./types.js").PiCatalogModel[] };
+  "provider:acp-discover": { request: void; response: import("./types.js").AntigravityProviderSummary };
   "provider:native-inventory": { request: void; response: readonly import("./types.js").PiNativeFactory[] };
   "provider:native-status": { request: { upstreamId: string }; response: import("./types.js").PiNativeStatus };
   "provider:native-connect": { request: { upstreamId: string }; response: void };
@@ -488,6 +489,7 @@ export const INVOKABLE_CHANNELS = [
   "deepgram:status", "deepgram:setCredential", "deepgram:deleteCredential", "deepgram:setProfile", "deepgram:test",
   "provider:list",
   "provider:piCatalog",
+  "provider:acp-discover",
   "provider:native-inventory", "provider:native-status", "provider:native-connect", "provider:native-save-key", "provider:native-cancel",
   "provider:native-disconnect", "provider:native-respond", "provider:native-open", "provider:native-copy",
   "provider:save",

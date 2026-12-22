@@ -59,7 +59,7 @@ export function createAnalyzePageBatchTask(host: (conversationId: string) => Pag
           prompt: null, usage: null, modelId: null, providerId: null, latencyMs: null,
           requestSettings: null, renderSettings: null, confidence: null,
         }));
-        let modelCalled = false;
+        let modelCalled = false, noTransportRetry = false;
         for (const page of records) {
           const address = pageDocKey(runId, page.pageKey);
           if (await runtime.snapshot(PageAnalysisDoc, address, context)) throw new Error("Vision pair already settled.");
@@ -153,13 +153,21 @@ export function createAnalyzePageBatchTask(host: (conversationId: string) => Pag
           if (signal.aborted) return null;
           // Reserve both attempt addresses before I/O. Normal settlement replaces these
           // provisional receipts atomically. A resumed phase sees an uncertain dispatch.
-          modelCalled = true;
-          reserveCall();
-          await runtime.commit(async tx => { await attempts(tx, "interrupted"); return undefined; }, context);
-          if (signal.aborted) {
-            modelCalled = false;
-            Object.assign(lead, { modelCalls: lead.modelCalls! - 1 });
-            return null;
+          const reserve = async () => {
+            signal.throwIfAborted();
+            if (modelCalled) throw new Error("Vision pair already reserved.");
+            modelCalled = true;
+            reserveCall();
+            await runtime.commit(async tx => { await attempts(tx, "interrupted"); return undefined; }, context);
+          };
+          noTransportRetry = resolved.target.kind === "antigravity-acp";
+          if (!noTransportRetry) {
+            await reserve();
+            if (signal.aborted) {
+              modelCalled = false;
+              Object.assign(lead, { modelCalls: lead.modelCalls! - 1 });
+              return null;
+            }
           }
           const imageBytes = images.reduce((sum, p) => sum + p.image.bytes.byteLength, 0);
           for (const page of records) event(page, "analysis.task.start", { model: modelId, thinking, imageCount: 2, imageBytes });
@@ -169,7 +177,7 @@ export function createAnalyzePageBatchTask(host: (conversationId: string) => Pag
             ? { ...failure, retryable: true } : failure;
           try {
             reply = await deps.caller.call(resolved.target, {
-              promptText: prompt.text, extractionVersion: 4, slot, pageNumber: lead.pageNumber,
+              promptText: prompt.text, ...(noTransportRetry ? { beforeAcpPrompt: reserve } : {}), extractionVersion: 4, slot, pageNumber: lead.pageNumber,
               image: images[0]!.image, batchPages: images, ...(feedback ? { validationFeedback: feedback } : {}),
               signal, timeoutMs: config.timeoutMs, slowWarnMs: config.slowEndpointWarnMs,
               onSlow: ms => records.forEach(page => event(page, "analysis.model.slow", { ms })),
@@ -200,7 +208,7 @@ export function createAnalyzePageBatchTask(host: (conversationId: string) => Pag
           const failure = await extract();
           if (!signal.aborted && failure) for (const page of records) Object.assign(page, { status: "failed",
             error: { code: failure.code, message: failure.message, ...(validation ? { validation } : {}) } });
-          if (!signal.aborted && failure?.retryable && round <= config.retryCap) {
+          if (!signal.aborted && !noTransportRetry && failure?.retryable && round <= config.retryCap) {
             const base = Math.min(config.backoffMaxMs, retryAfterMs ?? config.backoffBaseMs * 2 ** (round - 1));
             const backoffMs = Math.min(config.backoffMaxMs, base + (deps.sleep ? 0 : Math.round(base * Math.random() * .25)));
             for (const page of records) event(page, "analysis.task.retry", { code: failure.code, validationCheck, backoffMs, rasterMs });

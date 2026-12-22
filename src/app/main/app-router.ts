@@ -2,6 +2,7 @@ import { AnkiQueue } from "./anki-queue.js";
 import { UNSUPPORTED_BACKUP } from "@shared/backup-ipc.js";
 import type { IpcChannel, IpcRequest, IpcResponse } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
+import { ANTIGRAVITY_PROVIDER_ID } from "@shared/types.js";
 import type { AppNotification, AppError, Bootstrap, ProviderInput, ProviderProbe, SubjectSettings, CreateSessionInput, PdfSlot } from "@shared/types.js";
 import { E, appError } from "@shared/errors.js";
 import { log } from "./logger.js";
@@ -123,8 +124,10 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   const nativeInteractions = new PiNativeInteractionBroker();
   try { await native.initialize(); }
   catch { log.warn("provider.native", "Native connections could not be loaded"); }
-  const allProviders = () => [...providers.list(), ...native.list()];
-  const roleProvider = (id: string) => providers.get(id) ?? native.get(id);
+  const acp = host.antigravity;
+  const acpFor = (id: string) => id === ANTIGRAVITY_PROVIDER_ID ? acp?.summary() : undefined;
+  const allProviders = () => [...providers.list(), ...native.list(), ...(acp ? [acp.summary()] : [])];
+  const roleProvider = (id: string) => acpFor(id) ?? providers.get(id) ?? native.get(id);
   const dispatchNative: DispatchNative = async (providerId, input, beforeSend) => {
     try { return await native.dispatch(providerId, input, beforeSend); }
     catch (error) {
@@ -190,10 +193,9 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     },
   });
   const roleChatDeps: import("./voice/formatter-caller.js").RoleChatDeps = { paths, resourcesDir, global: () => settings.roleRouting,
-    subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchNative };
+    subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchNative, dispatchAcp: acp?.dispatch };
   const formatter = createFormatterCaller(roleChatDeps);
-  const grader = createGrader({ paths, resourcesDir, global: () => settings.roleRouting,
-    subject: async id => (await subjects.get(id))?.settings, provider: roleProvider, credential: id => providers.readKey(id), dispatchNative });
+  const grader = createGrader(roleChatDeps);
   const resolveVisionTarget = async (subjectId?: string, requireKnownImage = false) => {
       // Subject override, else global (decisions §7, contract §14). The subject is now
       // threaded through: the first version passed `{}` and silently used global-only
@@ -202,6 +204,16 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       const overrides = subject?.settings.roleOverrides ?? {};
       const resolved = resolveRole("vision", settings.roleRouting, overrides);
       if (!resolved.model) throw new Error("no vision model is assigned");
+      if (resolved.model.providerId === ANTIGRAVITY_PROVIDER_ID) {
+        const row = acp?.summary();
+        const model = row?.models.find(m => m.id === resolved.model!.modelId);
+        if (row?.connectionState !== "connected" || !model?.inputModalities.includes("image"))
+          throw appError(E.INVALID, "Check Google Antigravity in Providers and choose a model with verified image input.");
+        if (resolved.thinking.kind !== "preset" || resolved.thinking.level !== "off" || resolved.maxOutputTokens !== null || resolved.temperature !== null)
+          throw appError(E.INVALID, "Antigravity supports only CLI defaults for this route.");
+        const common = { providerId: row.id, modelId: model.id, thinking: "off" as const, maxOutputTokens: null, temperature: null };
+        return { ...common, target: { ...common, kind: "antigravity-acp" as const, inputModalities: model.inputModalities, contextLength: model.contextLength } };
+      }
       const nativeProvider = native.get(resolved.model.providerId);
       if (nativeProvider) {
         const model = nativeProvider.models.find(m => m.id === resolved.model!.modelId);
@@ -276,7 +288,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       try {
         const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || (channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:")) || channel === "analysis:removeUnit" || channel === "analysis:retryStructure" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
-        const nativeSender = channel.startsWith("provider:native-");
+        const nativeSender = channel.startsWith("provider:native-") || channel === "provider:acp-discover";
         const cacheSender = channel.startsWith("pdfCache:") || channel.startsWith("backup:");
         const coverSender = channel === "session:getCoverPreview" || channel === "session:saveCoverInk" || channel === "session:saveCoverThumb";
         const practiceSender = channel.startsWith("practice:") || channel === "subject:delete";
@@ -503,6 +515,12 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   handle("deepgram:test", () => deepgram.test());
 
   handle("provider:list", async () => allProviders());
+  handle("provider:acp-discover", async (request, peer) => {
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity discovery requires desktop Settings.");
+    const controller = new AbortController();
+    const release = peer.onReset(() => controller.abort());
+    try { return await acp.discover(controller.signal); } finally { release(); }
+  });
   handle("provider:piCatalog", async () => loadPiCatalog());
   const nativeOwner = (peer: ClientPeer | null) => {
     if (!peer?.isLive()) throw appError(E.INVALID, "Request denied.");
@@ -593,12 +611,14 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   });
 
   handle("provider:delete", async ({ providerId }) => {
+    if (providerId === ANTIGRAVITY_PROVIDER_ID) throw appError(E.INVALID, "Antigravity uses the CLI's own sign-in.");
     if (native.get(providerId)) throw appError(E.INVALID, "Use Disconnect for native providers.");
     await providers.delete(providerId);
     log.info("provider.delete", "Provider deleted", { providerId });
   });
 
   handle("provider:test", async (probe: ProviderProbe) => {
+    if (probe.kind === "saved" && probe.providerId === ANTIGRAVITY_PROVIDER_ID) throw appError(E.INVALID, "Use Antigravity discovery in Providers.");
     if (probe.kind === "saved" && native.get(probe.providerId)) throw appError(E.INVALID, "Use native provider settings.");
     const result = await testProvider(providers, probe, host.fetcher ?? fetch);
     if (result.ok) log.info("provider.test", "Discovery succeeded", { models: result.models.length, latencyMs: result.latencyMs });
@@ -609,7 +629,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     return result;
   });
 
-  handle("provider:models", async ({ providerId }) => native.get(providerId)?.models ?? providers.modelsPath(providerId));
+  handle("provider:models", async ({ providerId }) => providerId === ANTIGRAVITY_PROVIDER_ID ? acp?.summary().models ?? [] : native.get(providerId)?.models ?? providers.modelsPath(providerId));
 
   handle("subject:list", async () => subjects.list());
 
@@ -999,14 +1019,14 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     paths,
     resourcesDir,
     prepareStructure: subjectId => preparePaperStructureCaller({
-      ...roleChatDeps, provider: id => providers.get(id) ?? native.structureRoute(id),
+      ...roleChatDeps, provider: id => acpFor(id) ?? providers.get(id) ?? native.structureRoute(id),
     }, subjectId),
     pageTimeoutSeconds: () => settings.pageTimeoutSeconds,
     visionPagesPerCall: () => settings.visionPagesPerCall,
     visionConcurrency: () => settings.visionConcurrency,
     clerk: { notify: (title, message, severity) => notify(title, message, severity) },
-    hasProvider: () => providers.count() > 0 || native.list().some(provider => provider.connectionState === "connected"),
-    dispatchNative,
+    hasProvider: () => providers.count() > 0 || native.list().some(provider => provider.connectionState === "connected") || acp?.summary().connectionState === "connected",
+    dispatchNative, dispatchAcp: acp?.dispatch,
     // The effective vision model: subject override, else global (decisions §7). Main
     // resolves it at call time so a Settings change applies to the next page.
     resolveVisionTarget,
@@ -1017,6 +1037,9 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       const subject = subjectId ? await subjects.get(subjectId) : undefined;
       const resolved = resolveRole("vision", settings.roleRouting, subject?.settings.roleOverrides ?? {});
       if (resolved.model) {
+        if (resolved.model.providerId === ANTIGRAVITY_PROVIDER_ID) {
+          try { return (await resolveVisionTarget(subjectId, true)).modelId; } catch { return null; }
+        }
         const nativeProvider = native.get(resolved.model.providerId);
         if (nativeProvider) return nativeProvider.connectionState === "connected" && nativeProvider.models.some(m => m.id === resolved.model!.modelId && m.inputModalities.includes("image")) ? resolved.model.modelId : null;
         if (!providers.get(resolved.model.providerId)) return null;

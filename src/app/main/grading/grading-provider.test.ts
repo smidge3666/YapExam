@@ -259,3 +259,25 @@ describe("Single call on a loopback provider", () => {
     expect(f.requests).toHaveLength(3);
   });
 });
+
+it("validates a synthetic ACP grade, preserves prompt separation and rejects malformed replies without replay", async () => {
+  const paths = appPaths(await trackTempDir("acp-grader-"));
+  const route = { model: { providerId: "antigravity-acp", modelId: "synthetic" }, thinking: { kind: "preset", level: "off" },
+    temperature: null, maxOutputTokens: null } as const;
+  let raw = JSON.stringify(reply(prepareGrade(unit(), answer(), schema), ["LIGHT ENERGY", "chlorophyll"]));
+  const send = vi.fn<import("../voice/formatter-caller.js").DispatchAcp>(async (input, before) => {
+    expect(input.instructions).not.toContain(schema.body);
+    expect(JSON.stringify(input.content)).toContain("<exam_schema_context>");
+    await before?.();
+    return raw;
+  });
+  const key = vi.fn(async () => { throw Error("must not read credentials"); });
+  const call = createGrader({ paths, resourcesDir: join(process.cwd(), "resources"), global: () => ({ grader: route }),
+    subject: async () => ({ roleOverrides: {} }), provider: id => ({ kind: "antigravity-acp", id, connectionState: "connected",
+      models: [{ id: "synthetic", contextLength: null, inputModalities: ["text"] }] }), credential: key, dispatchAcp: send });
+  const args: GradeInput = { subjectId: "subject", unit: unit(), answer: answer(), schemaId: "general" };
+  expect((await call(args, new AbortController().signal, vi.fn())).finalMarks).toBe(1);
+  raw = "malformed";
+  await expect(call(args, new AbortController().signal, vi.fn())).rejects.toMatchObject({ code: E.GRADE_RESPONSE });
+  expect(send).toHaveBeenCalledTimes(2); expect(key).not.toHaveBeenCalled();
+});

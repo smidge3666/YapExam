@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const root = fileURLToPath(new URL("../dist-mobile/", import.meta.url));
-const forbidden = /^(?:node:|electron(?:\/|$)|@aws-sdk\/|http-proxy-agent(?:\/|$)|pdfjs-dist(?:\/|$))/;
-const forbiddenText = /\belectron\b|@aws-sdk|http-proxy-agent|__vite-browser-external/i;
+const forbidden = /^(?:node:|electron(?:\/|$)|@aws-sdk\/|http-proxy-agent(?:\/|$)|@agentclientprotocol\/|pdfjs-dist(?:\/|$))/;
+const forbiddenText = /\belectron\b|@aws-sdk|http-proxy-agent|@agentclientprotocol|yapexam-role\.md|__vite-browser-external/i;
 const violations = [];
 let scanned = 0;
 let imports = 0;
