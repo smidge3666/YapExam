@@ -155,6 +155,10 @@ it("shows only nonzero capture counts and keeps pending work out of generation a
     expect(counts.textContent).not.toContain("Retry");
     await click("Dismiss");
     expect(wake).toHaveBeenCalledWith("dismiss");
+    await act(() => capture.update({ pending: 1, failed: 0, retryable: 0, storageError: true }));
+    expect(el.querySelector(".anki-captures")!.textContent).toContain("Check storage");
+    await click("Retry");
+    expect(wake).toHaveBeenLastCalledWith();
     await act(() => capture.update({ pending: 0, failed: 0, retryable: 0 }));
     expect(el.querySelector(".anki-captures")).toBeNull();
   } finally { capture.wake = undefined; await cleanup(); }

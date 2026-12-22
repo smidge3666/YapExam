@@ -1,4 +1,4 @@
-import { startAnki, submitAnki, flagGradesForAnki } from "../plugins/anki.js";
+import { refreshAnkiCaptures, startAnki, submitAnki, flagGradesForAnki } from "../plugins/anki.js";
 import { manifest as ankiManifest } from "../../../plugins/core/anki/manifest.js";
 import { playSound } from "./sound-effects.js";
 import { analysisCompletedSuccessfully, feedback } from "./study-feedback.js";
@@ -324,6 +324,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     invalidatePdfRenderCache();
     const result = await window.harness["session:delete"](ids);
     if (result.ok) {
+      refreshAnkiCaptures();
       forgetAnalysis(ids.subjectId, ids.sessionId);
       forgetCoverInk(ids.subjectId, ids.sessionId);
       forgetCoverThumb(ids.subjectId, ids.sessionId);
@@ -484,6 +485,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           const result = await window.harness["subject:delete"](request);
           if (!result.ok) throw new Error(result.error.message);
           deleted = true;
+          refreshAnkiCaptures();
           forgetAnalysis(subjectId);
           forgetCoverInk(subjectId);
           forgetCoverThumb(subjectId);

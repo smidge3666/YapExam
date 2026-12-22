@@ -1,4 +1,4 @@
-import type { AnkiSelection, CaptureOutcome } from "@shared/anki.js";
+import type { AnkiSelection, CaptureAction, CaptureOutcome } from "@shared/anki.js";
 import type { AnalysisBridge } from "../analysis-bridge.js";
 import { capture } from "../../../plugins/core/anki/capture.js";
 import { currentAppLanguage } from "../i18n.js";
@@ -37,7 +37,7 @@ export async function submitAnki(ctx: PluginContext, input: AnkiSelection) {
   try {
     const count = await unwrap(window.harness["plugins:ankiSubmit"](input));
     toast(ctx, (ms ? "Anki · Dalam giliran " : "Anki · Queued ") + count, "success");
-    capture.wake?.();
+    refreshAnkiCaptures();
   } catch {
     toast(ctx, ms ? "Anki · Permintaan gagal disimpan." : "Anki · Could not queue questions.", "error");
   }
@@ -50,11 +50,14 @@ export function flagGradesForAnki(ctx: PluginContext, run: AnswerRun, rows: Grad
 }
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+export function refreshAnkiCaptures() { capture.wake?.(); }
+
 export function startAnki(ctx: PluginContext, bridge: AnalysisBridge, navigating: () => boolean) {
   const controller = new AbortController();
   const { signal } = controller;
   let running = false, requested = false;
-  let action: "retry" | "dismiss" | undefined;
+  let action: CaptureAction | undefined;
+  let failedIds: string[] = [];
   async function drain() {
     const { receipts, retire, flag } = await import("../../../plugins/core/anki/library.js");
     async function ack(id: string, outcome: CaptureOutcome) {
@@ -75,6 +78,7 @@ export function startAnki(ctx: PluginContext, bridge: AnalysisBridge, navigating
       action = undefined;
       const status = await unwrap(window.harness["plugins:ankiStatus"](command));
       signal.throwIfAborted();
+      failedIds = status.failedIds;
       capture.update(status);
       if (!status.next) return;
       if (navigating()) { await pause(100); continue; }
@@ -95,13 +99,13 @@ export function startAnki(ctx: PluginContext, bridge: AnalysisBridge, navigating
   }
   function wake(command?: "retry" | "dismiss") {
     if (signal.aborted) return;
-    if (command) action = command;
+    if (command) action = { kind: command, ids: failedIds };
     if (running) { requested = true; return; }
     running = true;
     void drain().catch(() => {
       if (signal.aborted) return;
       toast(ctx, currentAppLanguage() === "ms" ? "Anki · Semak storan dan cuba lagi." : "Anki · Check storage and retry.", "error");
-      capture.update({ pending: 0, failed: 1, retryable: 1 });
+      capture.update({ ...capture.snapshot(), storageError: true });
     }).finally(() => {
       running = false;
       if (requested) wake();

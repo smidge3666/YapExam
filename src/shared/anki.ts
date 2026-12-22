@@ -34,8 +34,9 @@ export type ExpectedGrade = { revision: number; digest: string; committedAt: num
 export type AnkiSelection = import("./voice.js").AnswerRun & (
   { unitId: string } | { rows: { unitId: string; expectedGrade: ExpectedGrade }[] }
 );
+export type CaptureAction = { kind: "retry" | "dismiss"; ids: string[] };
 export type CaptureStatus = {
-  pending: number; failed: number; retryable: number;
+  pending: number; failed: number; retryable: number; failedIds: string[];
   next?: { id: string; subjectId: string; sessionId: string };
 };
 export type CaptureOutcome = "saved" | "existing" | "failed" | "changed";

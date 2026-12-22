@@ -21,9 +21,13 @@ function failure(error: unknown) {
 }
 
 function CaptureCounts() {
-  const { pending, failed, retryable } = useSyncExternalStore(capture.subscribe, capture.snapshot);
+  const { pending, failed, retryable, storageError } = useSyncExternalStore(capture.subscribe, capture.snapshot);
   const [open, setOpen] = useState(false);
   const ms = currentAppLanguage() === "ms";
+  if (storageError) return <div className="anki-captures" role="alert">
+    {ms ? "Semak storan dan cuba lagi." : "Anki capture paused. Check storage and retry."}
+    <button onClick={() => capture.wake?.()}>{ms ? "Cuba lagi" : "Retry"}</button>
+  </div>;
   if (!pending && !failed) return null;
   return <div className="anki-captures" role="status">
     {!!pending && <span>{pending} {ms ? "menunggu" : "pending"}</span>}

@@ -1,4 +1,4 @@
-import type { AnkiSelection, CaptureOutcome, CaptureStatus, CaptureSummary, ExpectedGrade } from "@shared/anki.js";
+import type { AnkiSelection, CaptureAction, CaptureOutcome, CaptureStatus, CaptureSummary, ExpectedGrade } from "@shared/anki.js";
 import { isUnitKey } from "@shared/gradable-unit.js";
 import type { AnswerAddress } from "@shared/voice.js";
 import { newId, readJson, writeJsonAtomic } from "./fs.js";
@@ -89,23 +89,30 @@ export class AnkiQueue {
       return pins.length;
     });
   }
-  status(action?: "retry" | "dismiss"): Promise<CaptureStatus> {
+  status(action?: CaptureAction): Promise<CaptureStatus> {
     return this.access(action !== undefined, file => {
       // Keep outcomes intact until the last acknowledgement reports batch totals.
       const active = new Set(file.items.filter(pending).map(i => i.batch));
       const settledFailure = (i: CaptureItem) => failed(i) && !active.has(i.batch);
-      if (action === "dismiss") file.items = file.items.filter(i => !settledFailure(i));
-      else if (action === "retry") {
+      // The worker may have finished another batch since the user clicked.
+      if (action !== undefined) {
+        check(Array.isArray(action.ids) && action.ids.length <= 5000);
+        for (const id of action.ids) check(typeof id === "string" && assertId(id));
+      }
+      const selected = new Set(action?.ids);
+      if (action?.kind === "dismiss") file.items = file.items.filter(i => !selected.has(i.id) || !settledFailure(i));
+      else if (action?.kind === "retry") {
         const retries = new Map<string, string>();
-        for (const i of file.items) if (settledFailure(i) && i.outcome === "failed") {
+        for (const i of file.items) if (selected.has(i.id) && settledFailure(i) && i.outcome === "failed") {
           if (!retries.has(i.batch)) retries.set(i.batch, newId());
           i.batch = retries.get(i.batch)!;
           delete i.outcome;
         }
       } else check(action === undefined);
       const next = file.items.find(pending);
-      return { pending: file.items.filter(pending).length, failed: file.items.filter(settledFailure).length,
-        retryable: file.items.filter(i => settledFailure(i) && i.outcome === "failed").length,
+      const failures = file.items.filter(settledFailure);
+      return { pending: file.items.filter(pending).length, failed: failures.length, failedIds: failures.map(i => i.id),
+        retryable: failures.filter(i => i.outcome === "failed").length,
         ...(next && { next: { id: next.id, subjectId: next.subjectId, sessionId: next.sessionId } }) };
     });
   }

@@ -184,9 +184,9 @@ it("coalesces identical pending selections without weakening a bulk check and is
   expect(direct.expectedGrade).toBeUndefined();
   expect(await f.queue.finish(direct.id,"existing")).toMatchObject({ existing: 1 });
   expect(await f.queue.status()).toMatchObject({ pending: 0, failed: 2, retryable: 1 });
-  expect(await f.queue.status("retry")).toMatchObject({ pending: 1, next: { id: first.id } });
+  expect(await f.queue.status({ kind: "retry", ids: [first.id, second.id] })).toMatchObject({ pending: 1, next: { id: first.id } });
   expect(await f.queue.finish(first.id,"saved")).toMatchObject({ saved: 1 });
-  expect(await f.queue.status("dismiss")).toEqual({ pending: 0, failed: 0, retryable: 0 });
+  expect(await f.queue.status({ kind: "dismiss", ids: [second.id] })).toEqual({ pending: 0, failed: 0, retryable: 0, failedIds: [] });
 });
 
 it.each(["disable", "shutdown", "delete"])("interrupts a blocked capture on %s without dispatching", async action => {
@@ -273,4 +273,23 @@ it("yields a blocked crop to instant grading and resumes the same flag", async (
     expect(await f.service.consumeAnki(item, allow, project)).toMatchObject({ scheme: "B" });
     expect(f.requests).toHaveLength(0);
   } finally { f.service.interruptCapture(); await work; }
+});
+
+it("only retries and dismisses failures in the displayed selection", async () => {
+  const f = await setup();
+  const [, other] = await f.service.readUnits(ids.subjectId, ids.sessionId);
+  await f.enqueue(f.address);
+  const first = await f.next();
+  await f.queue.finish(first.id, "failed");
+  const { failedIds } = await f.queue.status();
+  await f.enqueue({ ...ids, unitId: other!.unitId });
+  const second = await f.next();
+  await f.queue.finish(second.id, "failed");
+  expect(await f.queue.status({ kind: "retry", ids: failedIds })).toMatchObject({
+    pending: 1, next: { id: first.id }, failedIds: [second.id],
+  });
+  await f.queue.finish(first.id, "failed");
+  expect(await f.queue.status({ kind: "dismiss", ids: failedIds })).toMatchObject({
+    pending: 0, failed: 1, retryable: 1, failedIds: [second.id],
+  });
 });

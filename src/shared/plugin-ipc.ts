@@ -27,7 +27,7 @@ export type AgentReply = { result: PluginAgentRunResult } | { reason: PluginAgen
 export interface PluginsIpc {
   "plugins:ankiCapture": Channel<{ practiceId: string; revision: number; assessmentRevision: number; digest: string }, Anki.AnkiSource>;
   "plugins:ankiSubmit": Channel<Anki.AnkiSelection, number>;
-  "plugins:ankiStatus": Channel<"retry" | "dismiss" | undefined, Anki.CaptureStatus>;
+  "plugins:ankiStatus": Channel<Anki.CaptureAction | undefined, Anki.CaptureStatus>;
   "plugins:ankiConsume": Channel<string, Anki.AnkiSource | "busy" | "changed" | "failed" | "gone">;
   "plugins:ankiAck": Channel<{ id: string; outcome: Anki.CaptureOutcome }, Anki.CaptureSummary | null>;
   "plugins:ankiExport": Channel<Uint8Array, "saved" | "shared" | "canceled">;
