@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { complete, deletion, fieldsFor, html, ordinals } from "./format.js";
+import { complete, deletion, fieldsFor, html, ordinals, palette } from "./format.js";
 import type { Card, Entry } from "./library.js";
 
 export function Figure({ image, index }: { image: Entry["images"][number]; index: number }) {
@@ -22,8 +22,9 @@ export function Preview({ card, entry }: { card: Card; entry: Entry }) {
     const render = (hidden: boolean) => card.type !== "Cloze" ? front : front.replace(deletion, (_, id, value) =>
       Number(id) === ord + 1 ? `<span class="cloze">${hidden ? "[…]" : value}</span>` : value);
     return <div key={ord} className="anki-preview">
+      <small className="anki-side-label">Front{card.type === "Cloze" ? " · " + (ord + 1) : ""}</small>
       <div dangerouslySetInnerHTML={{ __html: render(true) }} />{figures("front")}
-      <hr />
+      <hr /><small className="anki-side-label">Back</small>
       {card.type === "Cloze" && <div dangerouslySetInnerHTML={{ __html: render(false) }} />}
       <div dangerouslySetInnerHTML={{ __html: back }} />{figures("back")}
     </div>;
@@ -39,7 +40,7 @@ function Field({ label, value, change, cloze }: {
     if (ref.current && document.activeElement !== ref.current) ref.current.innerHTML = html(value, true);
   }, [source, value]);
   const capture = () => change(ref.current!.innerHTML.replace(/<div>/gi, "<br>").replace(/<\/div>/gi, ""));
-  const command = (cmd: string) => {
+  const command = (cmd: string, arg?: string) => {
     const field = ref.current!;
     const selection = window.getSelection();
     if (!selection || !field.contains(selection.anchorNode) || !field.contains(selection.focusNode)) return;
@@ -50,7 +51,7 @@ function Field({ label, value, change, cloze }: {
       document.execCommand("insertText", false, `{{c${Math.max(0, ...ids) + 1}::${text}}}`);
       cloze?.(field.innerHTML);
     } else {
-      document.execCommand(cmd);
+      document.execCommand(cmd, false, arg);
       capture();
     }
   };
@@ -59,6 +60,9 @@ function Field({ label, value, change, cloze }: {
       {!source && [["bold","B"],["italic","I"],["underline","U"],["subscript","x₂"],["superscript","x²"],
         ...(cloze ? [["Cloze","Cloze"]] : [])].map(([cmd, text]) =>
         <button key={cmd} type="button" title={cmd} onMouseDown={e => e.preventDefault()} onClick={() => command(cmd!)}>{text}</button>)}
+      {!source && Object.entries(palette).map(([name, hex]) => <button key={name} type="button" className="anki-color"
+        aria-label={label + ": " + name + " text"} title={name + " text"} style={{ backgroundColor: hex }}
+        onMouseDown={e => e.preventDefault()} onClick={() => command("foreColor", hex)} />)}
       <button type="button" aria-pressed={source} onClick={() => toggle(!source)}>HTML</button>
     </div>
     {source ? <textarea aria-label={label + " HTML"} value={value} onChange={e => change(e.target.value)} /> :

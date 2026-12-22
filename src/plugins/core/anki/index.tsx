@@ -3,8 +3,8 @@ import { capture } from "./capture.js";
 import { currentAppLanguage } from "../../../app/renderer/i18n.js";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PluginContext, PluginModule } from "@shared/plugin-sdk.js";
-import { Editor, Figure, Preview } from "./editor.js";
-import { batches, commit, draft, generate, list, resolveLanguages, subjectFolders, watchFlags, type Card, type Entry } from "./library.js";
+import { CardBrowser } from "./browser.js";
+import { batches, commit, generate, list, resolveLanguages, subjectFolders, watchFlags, type Card, type Entry } from "./library.js";
 export { default as styles } from "./styles.css?inline";
 
 const count = (n: number, noun: string) => n + " " + noun + (n === 1 ? "" : "s");
@@ -50,7 +50,6 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
   const [error, setError] = useState("");
   const [writeError, setWriteError] = useState(false);
 
-  const [confirm, setConfirm] = useState("");
   const active = useRef<AbortController | null>(null);
   useEffect(() => {
     let live = true;
@@ -76,16 +75,16 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
-    setError(""); setNotice(""); setConfirm("");
+    setError(""); setNotice("");
     try { await job(controller.signal); }
     catch (e) {
       if (!controller.signal.aborted) setError(failure(e));
       else setNotice("Stopped. Completed cards are saved.");
     } finally { active.current = null; setBusy(""); }
   }
-  const save = (entry: Entry) => run(async () => {
+  const saveEntries = (entries: Entry[]) => run(async () => {
     setBusy("Saving…");
-    await update([entry]);
+    await update(entries);
   });
   async function clear(items: Entry[]) {
     const keys = new Set(items.map(e => e.key));
@@ -119,7 +118,7 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
       if (!await update(result)) return;
       skipped += queued(result).length;
     }
-    setNotice(skipped ? count(skipped, "question") + " returned no cards and stayed queued." : "Cards saved. Click a preview to edit.");
+    setNotice(skipped ? count(skipped, "question") + " returned no cards and stayed queued." : "Cards saved. Select a note to review or edit.");
   });
   const download = (items: Entry[]) => run(async signal => {
     setBusy("Building deck…");
@@ -136,12 +135,6 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
     } else if (result.value === "shared") setShared(items);
     else setNotice("Export cancelled.");
   });
-  function removeButton(id: string, label: string, action: () => void) {
-    return confirm === id ? <span className="anki-actions">
-      <button className="danger-link" disabled={locked} onClick={action}>Confirm {label.toLowerCase()}</button>
-      <button className="secondary-button" onClick={() => setConfirm("")}>Cancel</button>
-    </span> : <button className="danger-link" disabled={locked} onClick={() => setConfirm(id)}>{label}</button>;
-  }
   return <section className="anki-page">
     <header>
       <div><h1>Anki</h1><small>{count(queued(rows).length, "question")} queued · {count(rows.flatMap(e => e.cards).length, "note")}</small></div>
@@ -184,43 +177,9 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
         {selected && <div className="anki-actions"><strong>YapExam::{selected.name}</strong>
           <button className="secondary-button" disabled={locked || !visible.some(e => e.cards.length)}
             onClick={() => download(visible.filter(e => e.cards.length))}>Export subject</button></div>}
-        {visible.map(entry => {
-          const editing = editor?.key === entry.key ? editor.card : undefined;
-          const open = (card: Card) => { setConfirm(""); edit({ key: entry.key, card }); };
-          const editorView = editing && <Editor entry={entry} initial={editing} close={card => {
-            edit(undefined);
-            if (card) void save({ ...entry, cards: entry.cards.includes(editing)
-              ? entry.cards.map(c => c === editing ? card : c) : [...entry.cards, card] });
-          }} />;
-          return <section key={entry.key} className="anki-group">
-            <div className="anki-actions"><strong>{entry.title}</strong>
-              <button className="secondary-button" disabled={locked} onClick={() => open(draft(entry.question, entry.scheme, []))}>Add card</button>
-              {removeButton(entry.key, "Remove question", () => run(async () => { setBusy("Removing…"); await clear([entry]); }))}
-            </div>
-            <details open={!entry.cards.length}>
-              <summary>Source question</summary><p>{entry.question}</p>
-              <small>Marking scheme</small><p>{entry.scheme || "No scheme saved"}</p>
-              {!!entry.cards.length && <button className="secondary-button" disabled={locked}
-                onClick={() => download([entry])}>Export question</button>}
-              {entry.images.map((image, i) => !image.student && <figure key={i}>
-                <Figure image={image} index={i} />
-                {!entry.cards.length && <label><input type="checkbox" checked={!image.excluded} disabled={locked}
-                  onChange={() => save({ ...entry, images: entry.images.map(item => item === image ? { ...item, excluded: !item.excluded } : item) })} />
-                  Send figure {i + 1} · {image.side}</label>}
-              </figure>)}
-            </details>
-            {entry.cards.map(card => <div key={card.id}>
-              {editing === card ? editorView : <>
-                <div className="anki-actions"><strong>{card.type ?? "Basic"}</strong>
-                  {removeButton(card.id, "Delete card", () => save({ ...entry, cards: entry.cards.filter(c => c !== card) }))}</div>
-                <button className="anki-open" disabled={locked} onClick={() => open(card)}>
-                  <Preview entry={entry} card={card} />
-                </button>
-              </>}
-            </div>)}
-            {editing && !entry.cards.includes(editing) && editorView}
-          </section>;
-        })}
+        <CardBrowser key={folder} entries={visible} locked={locked} editor={editor} edit={edit}
+          saveEntries={saveEntries} exportEntry={entry => download([entry])}
+          remove={entry => run(async () => { setBusy("Removing…"); await clear([entry]); })} />
       </article>
     </div>}
   </section>;
