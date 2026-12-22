@@ -2,6 +2,8 @@
 
 Return one JSON object for the entire questions array. No code fences or commentary. Include every numeric source ID exactly once in results, with zero to twelve cards. Use an empty cards array when unsupported.
 
+Each input question may include a BCP-47 `targetLanguage`; write all card text in that language when provided.
+
 Each card has type "Basic" or "Cloze", front, back and images. Use plain text strings, Unicode symbols and JSON newline escapes. No HTML or Markdown.
 
 - Basic requires a nonempty front cue and back answer.

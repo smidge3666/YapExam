@@ -3,6 +3,7 @@ import { visionImages } from "./vision.js";
 import type { AnkiSource } from "@shared/anki.js";
 import { encodeBase64 } from "@shared/base64.js";
 import type { PluginAgentContentPart, PluginContext } from "@shared/plugin-sdk.js";
+import type { SchemaRef, Subject } from "@shared/types.js";
 
 export type Card = {
   id: string; front: string; back: string; images: number[]; type?: "Basic" | "Cloze"; rich?: boolean;
@@ -147,25 +148,51 @@ function selected(entry: Entry) {
   return entry.images.flatMap((image, i) => image.excluded || image.student ? [] : [i]);
 }
 
-function request(entries: Entry[]) {
+export function resolveLanguages(
+  entries: readonly Entry[],
+  subjects: readonly { id: string; name: string; settings: Pick<Subject["settings"], "schemaId"> }[],
+  schemas: readonly Pick<SchemaRef, "id" | "language">[],
+): Map<string, string> {
+  const bySubject = new Map(subjects.map(s => [s.id, s]));
+  const bySchema = new Map(schemas.map(s => [s.id, s]));
+  const languages = new Map<string, string>();
+  for (const entry of entries) {
+    const subject = entry.subjectId ? bySubject.get(entry.subjectId) : undefined;
+    if (subject) {
+      const schemaId = subject.settings.schemaId;
+      if (!schemaId) continue;
+      const language = bySchema.get(schemaId)?.language?.trim();
+      if (!language) {
+        throw Error(`Could not read the schema for ${subject.name}. Check Settings → Schemas or choose a valid schema for that subject.`);
+      }
+      languages.set(entry.key, language);
+    } else if (entry.schemaLanguage?.trim()) {
+      languages.set(entry.key, entry.schemaLanguage.trim());
+    }
+  }
+  return languages;
+}
+
+function request(entries: Entry[], languages?: ReadonlyMap<string, string>) {
   const blobs: Blob[] = [];
   const questions = entries.map((entry, i) => {
     const images = selected(entry).map(index => {
       const { blob, side } = entry.images[index]!;
       return { number: blobs.push(blob), source: side === "front" ? "question" : "marking scheme", index };
     });
-    return { id: i + 1, question: entry.question, markingScheme: entry.scheme, images };
+    const targetLanguage = languages ? languages.get(entry.key) : entry.schemaLanguage?.trim() || undefined;
+    return { id: i + 1, ...(targetLanguage ? { targetLanguage } : {}), question: entry.question, markingScheme: entry.scheme, images };
   });
   return { questions, blobs, text: JSON.stringify({ questions }, (key, value) => key === "index" ? undefined : value) };
 }
 
 // Reserve space for the instructions, vision tokens and typical multi-card
 // responses. Providers may omit token limits. Never replay a dispatched batch.
-export function batches(entries: Entry[], context: number | null, output: number) {
+export function batches(entries: Entry[], context: number | null, output: number, languages?: ReadonlyMap<string, string>) {
   const groups: Entry[][] = [];
   let group: Entry[] = [];
   function fits(items: Entry[]) {
-    const { text, blobs } = request(items);
+    const { text, blobs } = request(items, languages);
     const bytes = new TextEncoder().encode(text).length;
     const response = items.length * 256;
     return bytes <= 256 * 1024 && (items.length === 1 || blobs.length <= 24 && response <= output)
@@ -180,8 +207,8 @@ export function batches(entries: Entry[], context: number | null, output: number
   return groups;
 }
 
-export async function generate(ctx: PluginContext, entries: Entry[], signal: AbortSignal) {
-  const { questions, blobs, text } = request(entries);
+export async function generate(ctx: PluginContext, entries: Entry[], signal: AbortSignal, languages?: ReadonlyMap<string, string>) {
+  const { questions, blobs, text } = request(entries, languages);
   if (questions.some(q => !q.question.trim() && !q.images.some(image => image.source === "question")))
     throw Error("No question text saved. Select a question figure or remove the empty question.");
   const content: PluginAgentContentPart[] = [{ type: "text", text }];

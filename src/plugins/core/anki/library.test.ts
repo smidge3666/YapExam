@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { ankiSource, type AnkiSource } from "@shared/anki.js";
 import type { PracticeDetail } from "@shared/practice.js";
 import type { PluginContext } from "@shared/plugin-sdk.js";
-import { draft, flag, generate, list, batches, remove, commit, subjectFolders } from "./library.js";
+import { draft, flag, generate, list, batches, remove, commit, resolveLanguages, subjectFolders } from "./library.js";
 
 const source: AnkiSource = {
   key: "one", title: "Q1", subjectId: "subject", question: "What?", scheme: "Solution", answer: "Guess",
@@ -11,13 +11,13 @@ const source: AnkiSource = {
 };
 
 it("projects visible Practice content only, keeping scheme figures on the back", () => {
-  const input = { source: { sessionLabel: "Session", locator: "q1" }, unit: { questionText: 'What? <figure id="f1"/>', rubric: { schemeText: "A" } },
+  const input = { source: { sessionLabel: "Session", locator: "q1" }, schemaLanguage: "en", unit: { questionText: 'What? <figure id="f1"/>', rubric: { schemeText: "A" } },
     draft: "private", settings: { unrelated: true }, images: [
       { pageKey: "q:01", figureId: "f1" }, { pageKey: "s:01", figureId: "solution", evidenceKind: "scheme" },
       { pageKey: "q:01", figureId: "source-page-q:01", evidenceKind: "question" },
     ] } as unknown as PracticeDetail;
   const result = ankiSource(input, "B");
-  expect(result).toMatchObject({ question: "What?", scheme: "A", answer: "B" });
+  expect(result).toMatchObject({ question: "What?", scheme: "A", answer: "B", schemaLanguage: "en" });
   expect(result.images.map(i => i.side)).toEqual(["front", "back"]);
   expect(JSON.stringify(result)).not.toMatch(/unrelated|private/);
 });
@@ -66,6 +66,38 @@ it("maps reordered sources and selected images without student answers or ink", 
   expect(JSON.parse(content[0].text).questions[1]).toEqual({ id: 2, question: "What?", markingScheme: "Solution",
     images: [{ number: 2, source: "question" }] });
   expect(rows.map(r => [r.key, r.cards[0]?.images])).toEqual([["two", [2]], ["one", [0]]]);
+});
+
+it("resolves live subject schema languages, falls back only for archived subjects, and fails closed on unreadable schemas", async () => {
+  const bio = { ...entry, key: "bio", subjectId: "sub-bio", schemaLanguage: "ms" };
+  const plain = { ...entry, key: "plain", subjectId: "sub-plain", schemaLanguage: "ms" };
+  const archived = { ...entry, key: "archived", subjectId: null, schemaLanguage: "en-GB" };
+  const legacyArchived = { ...entry, key: "legacy", subjectId: "deleted-sub" };
+  const subjects = [
+    { id: "sub-bio", name: "Biology", settings: { schemaId: "general" } },
+    { id: "sub-plain", name: "Math", settings: { schemaId: null } },
+    { id: "sub-broken", name: "Chemistry", settings: { schemaId: "broken" } },
+  ];
+  const schemas = [
+    { id: "general", language: "en" },
+    { id: "broken", language: null },
+  ];
+  const languages = resolveLanguages([bio, plain, archived, legacyArchived], subjects, schemas);
+  expect([...languages.entries()]).toEqual([["bio", "en"], ["archived", "en-GB"]]);
+
+  const card = { ...basic, images: [] };
+  const { ctx, run } = mock([
+    { id: 1, cards: [card] }, { id: 2, cards: [card] }, { id: 3, cards: [card] }, { id: 4, cards: [card] },
+  ]);
+  await generate(ctx, [bio, plain, archived, legacyArchived], new AbortController().signal, languages);
+  const sent = JSON.parse(run.mock.calls[0]![1].content[0].text).questions;
+  expect(sent.map((q: { targetLanguage?: string }) => q.targetLanguage)).toEqual(["en", undefined, "en-GB", undefined]);
+
+  expect(() => resolveLanguages([{ ...entry, key: "chem", subjectId: "sub-broken" }], subjects, schemas))
+    .toThrow(/Chemistry/);
+  expect(() => resolveLanguages([{ ...entry, key: "missing", subjectId: "sub-missing" }],
+    [{ id: "sub-missing", name: "Physics", settings: { schemaId: "absent" } }], schemas))
+    .toThrow(/Physics/);
 });
 
 it("rejects invalid cards, incomplete source sets and cross-source image references", async () => {
