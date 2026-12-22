@@ -13,10 +13,10 @@
   & textarea { resize: vertical; line-height: 1.45; }
   & input[type=checkbox] { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; }
   & .anki-empty { text-align: center; padding: 10vh 12px; display: grid; gap: 12px; line-height: 1.6; }
-  & .anki-layout { display: grid; grid-template-columns: minmax(210px, 28%) minmax(0, 1fr); gap: 24px; align-items: start; }
+  & .anki-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
   & aside, & article, & .anki-card, & .anki-fields label { display: grid; gap: 14px; min-width: 0; }
-  & aside { position: sticky; top: 0; }
-  & .anki-list { display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; }
+  & aside { gap: 6px; }
+  & .anki-list { display: flex; align-items: stretch; gap: 6px; overflow-x: auto; }
   & .anki-list button {
     display: grid; gap: 6px; color: var(--text); background: transparent; padding: 12px;
     border: 1px solid transparent; border-radius: 9px; text-align: left; cursor: pointer; font: inherit;
@@ -29,13 +29,23 @@
   & summary { cursor: pointer; font-weight: 600; }
   & details p, & figure { white-space: pre-wrap; margin: 10px 0; line-height: 1.55; }
   & img { display: block; max-width: 100%; max-height: 44vh; margin: 12px auto; }
-  & .anki-folder { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+  & .anki-folder { display: flex; flex: none; align-items: center; }
   & .anki-folder button:last-child { color: var(--accent); font-size: 12px; padding: 6px; }
-  & .anki-group { display: grid; gap: 12px; min-width: 0; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
-  & .anki-open { border: none; padding: 0; background: none; cursor: pointer; width: 100%; }
+  & .anki-browser { display: grid; grid-template-columns: minmax(200px, 2fr) minmax(0, 3fr); gap: 16px; align-items: start; }
+  & .anki-index { min-width: 0; position: sticky; top: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; }
+  & .anki-selection { padding: 9px; border-bottom: 1px solid var(--line); }
+  & .anki-rows { max-height: 65vh; overflow: auto; }
+  & .anki-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; padding: 0 8px; }
+  & .anki-row:nth-child(even) { background: var(--raised); }
+  & .anki-row[data-active=true] { box-shadow: inset 3px 0 var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+  & .anki-row-open { min-width: 0; width: 100%; display: flex; gap: 8px; align-items: center; justify-content: space-between;
+    border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: start; padding: 7px 0; }
+  & .anki-row-open span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  & .anki-row-open small { flex-shrink: 0; }
+  & .anki-preview .anki-side-label { display: block; font: 600 12px/1.6 var(--font, sans-serif); color: var(--muted); margin-bottom: 6px; }
+  & .anki-field .anki-color { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line); }
   & .anki-preview { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
-    padding: 26px 20px; margin-top: 8px; font: 20px/1.5 Arial,sans-serif; text-align: center; overflow-wrap: anywhere; }
-  & .anki-open:hover .anki-preview { border-color: var(--accent); }
+    padding: 26px 20px; margin-top: 8px; font: 20px/1.5 Arial,sans-serif; text-align: start; overflow-wrap: anywhere; }
   & .anki-preview hr { opacity: .35; margin: 1em auto; }
   & .anki-preview img { max-height: 55vh; margin: 1em auto; }
   & .anki-card label img { max-height: 100px; }
@@ -50,7 +60,9 @@
 .main-content > .plugin-core-anki { container-type: inline-size; overflow: visible; padding: 0; }
 @container (max-width: 680px) {
   .plugin-core-anki .anki-page {
-    & .anki-layout { grid-template-columns: minmax(0,1fr); }
+    & .anki-browser { grid-template-columns: minmax(0,1fr); }
+    & .anki-index { position: static; }
+    & .anki-rows { max-height: 30vh; }
     & aside { position: static; }
     & .anki-list { max-height: 24vh; }
     & button { min-height: 40px; }

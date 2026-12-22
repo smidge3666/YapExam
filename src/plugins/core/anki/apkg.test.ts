@@ -35,7 +35,7 @@ it("exports Basic and Cloze cards with stable IDs, safe text and shared media", 
   const dir = await trackTempDir("anki-export-");
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
   const first = { ...draft("A < B?", "Yes & <script>\n[sound:x]", [0]) };
-  const second = { ...draft("H₂O?", "Water", [0]) };
+  const second = { ...draft("H₂O?", '<font color="#aabbcc"><b>Water</b></font>', [0]) };
   const row: Entry = { key: "1", title: "Exam", created: 1, subjectId: null, question: "", scheme: "", answer: "",
     subjectLabel: "Science", cards: [first, second], images: [{ side: "front", blob: new Blob([png], { type: "image/png" }) }] };
   const third = { ...draft("{{c1::One}} {{c2::Two}} {{c1::One}}", "", []), type: "Cloze" as const };
@@ -52,6 +52,7 @@ it("exports Basic and Cloze cards with stable IDs, safe text and shared media", 
     expect(notes.map(n => n.guid)).toEqual([first.id, second.id, third.id]);
     expect(notes[0]!.flds).toContain('A &lt; B?<img src="' + media[0] + '">\x1f');
     expect(notes[0]!.flds).toContain("Yes &amp; &lt;script&gt;<br>&#91;sound:x]");
+    expect(notes[1]!.flds).toContain('<span style="color:#aabbcc"><b>Water</b></span>');
     const col = db.prepare("SELECT * FROM col").get()!;
     const decks = JSON.parse(String(col.decks));
     const models = JSON.parse(String(col.models));

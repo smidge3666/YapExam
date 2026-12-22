@@ -54,6 +54,7 @@ with `node scripts/<name>.mjs`.
 | Populated overlays, Stop and teardown | `gate-3b-i-kill-driver --offline-lifecycle` and `gate-3b-i-kill-driver --two-lane-departure` |
 | Removal and measurement | `gate-5-remove-order question`, `gate-5-remove-order scheme`, `measure-viewer --passes 1 --scheme-fixture fixtures/40-text.pdf` |
 | Handwriting and batch grading | `handwriting-offline`, [`drawn-batch-offline`](../scripts/drawn-batch-offline.mjs) |
+| Anki browser | [`anki-browser-offline`](../scripts/anki-browser-offline.mjs): 60 fixture notes, selected rich text and attached figure, edit/save color, confirmed multi-delete and narrow layout. No live deck or provider needed. |
 | Mobile UI and actions | `mobile-settings-offline`, `backup-folder-offline`, `custom-provider-layout-offline`, `mobile-orb-offline`, `subject-session-cards-offline` |
 | Synthetic raster limits and teardown | `rasterizer-offline --cap-only` and `rasterizer-offline --close-only`. The full comparison additionally needs local scan PDFs. |
 
