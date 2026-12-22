@@ -39,6 +39,9 @@ describe("native provider inventory and connection controls", () => {
     expect(render("codex")).toContain("OpenAI Codex");
     expect(render("chatgpt")).toContain('data-provider-id="openai"');
     expect(render("no-such-provider")).toContain("No matching providers.");
+    const withAcp = renderToStaticMarkup(createElement(NativeInventoryRows, { inventory, providers: [], language: "en", onSelect: vi.fn(), query: "antigravity", includeAntigravity: true }));
+    expect(withAcp).toContain('data-provider-id="antigravity-acp"');
+    expect(withAcp).toContain("Google Antigravity");
   });
 
   it("offers both Pi auth labels, reports active auth type and never offers blocked methods or catalog refresh", () => {

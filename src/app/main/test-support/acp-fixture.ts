@@ -1,8 +1,8 @@
 import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { trackTempDir } from "./temp-dirs.js";
-import { AntigravityProvider, type ReviewedBuild } from "../antigravity/provider.js";
-import { executableDigest, launchAntigravity } from "../antigravity/process.js";
+import { AntigravityProvider, type AntigravityRuntime } from "../antigravity/provider.js";
+import { executableDigest, launchAntigravity, launchAntigravityLogin } from "../antigravity/process.js";
 import { runAcp, type AcpTurn } from "../antigravity/acp.js";
 
 /** All commands go to a tiny local JS executable, even when agy is installed. */
@@ -11,13 +11,23 @@ export async function acpFixture(behavior = "ok", answer = '{"mark":1}') {
   await mkdir(dir);
   await writeFile(join(base, "fixture.json"), JSON.stringify({ behavior, journal, answer }));
   const fixture = await readFile(join(process.cwd(), "src/app/main/test-support/antigravity-cli-fixture.cjs"), "utf8");
-  // The launcher copies this verified executable into a different private directory per call.
   await writeFile(exe, "#!" + process.execPath + "\n" + fixture.replace("__dirname", JSON.stringify(base))); await chmod(exe, 0o700);
-  const proof: ReviewedBuild = { platform: process.platform, arch: process.arch, version: "fixture", sha256: await executableDigest(exe),
-    textModels: ["second"], imageModels: [] };
-  const launch = (instructions: string) => () => launchAntigravity(exe, instructions, dir, proof.sha256);
-  const provider = new AntigravityProvider("disconnected", async () => ({ proof, launch }));
-  return { exe, provider, proof,
+  const digest = await executableDigest(exe);
+  const launch = (instructions: string) => () => launchAntigravity(exe, instructions, dir, digest);
+  const runtime: AntigravityRuntime = {
+    exe,
+    digest,
+    launch,
+    launchLogin: () => launchAntigravityLogin(exe, dir),
+  };
+  const provider = new AntigravityProvider("disconnected", async () => runtime);
+  return {
+    exe,
+    provider,
+    runtime,
+    setBehavior: (next: string) => writeFile(join(base, "fixture.json"), JSON.stringify({ behavior: next, journal, answer })),
     run: (turn?: AcpTurn, signal = AbortSignal.timeout(4000)) => runAcp(launch("Synthetic rubric only."), signal, turn),
-    rows: async () => (await readFile(journal, "utf8")).trim().split("\n").map(s => JSON.parse(s)), cleanup: () => readdir(dir) };
+    rows: async () => (await readFile(journal, "utf8")).trim().split("\n").map(s => JSON.parse(s)),
+    cleanup: () => readdir(dir),
+  };
 }

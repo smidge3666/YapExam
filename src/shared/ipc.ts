@@ -78,7 +78,11 @@ export interface IpcContract extends PluginsIpc, BackupIpc {
   "provider:list": { request: void; response: readonly ProviderSummary[] };
   "provider:piCatalog": { request: void; response: readonly import("./types.js").PiCatalogModel[] };
   "provider:acp-set-added": { request: boolean; response: void };
+  "provider:acp-status": { request: void; response: import("./types.js").AntigravityLoginStatus };
   "provider:acp-discover": { request: void; response: import("./types.js").AntigravityProviderSummary };
+  "provider:acp-login": { request: void; response: void };
+  "provider:acp-open-login": { request: void; response: void };
+  "provider:acp-cancel-login": { request: void; response: void };
   "provider:native-inventory": { request: void; response: readonly import("./types.js").PiNativeFactory[] };
   "provider:native-status": { request: { upstreamId: string }; response: import("./types.js").PiNativeStatus };
   "provider:native-connect": { request: { upstreamId: string }; response: void };
@@ -490,7 +494,8 @@ export const INVOKABLE_CHANNELS = [
   "deepgram:status", "deepgram:setCredential", "deepgram:deleteCredential", "deepgram:setProfile", "deepgram:test",
   "provider:list",
   "provider:piCatalog",
-  "provider:acp-set-added", "provider:acp-discover",
+  "provider:acp-set-added", "provider:acp-status", "provider:acp-discover",
+  "provider:acp-login", "provider:acp-open-login", "provider:acp-cancel-login",
   "provider:native-inventory", "provider:native-status", "provider:native-connect", "provider:native-save-key", "provider:native-cancel",
   "provider:native-disconnect", "provider:native-respond", "provider:native-open", "provider:native-copy",
   "provider:save",

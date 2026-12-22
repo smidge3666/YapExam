@@ -40,7 +40,6 @@ import type {
 } from "@shared/types.js";
 import { ROLES, THINKING_LEVELS } from "@shared/types.js";
 import { DeepgramSettings } from "./DeepgramSettings.js";
-import { AntigravitySettings } from "./AntigravitySettings.js";
 import { PiNativeSettings, useModelOptions } from "./PiNativeSettings.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { assignModel, commonAssignment } from "./model-selection.js";
@@ -1767,19 +1766,6 @@ export function Providers({ providers, models, onModels, onSaved, onDeleted }: {
   const [notice, setNotice] = useState("");
   const menu = useRef<HTMLDivElement>(null);
   const acp = providers.find(provider => provider.kind === "antigravity-acp");
-  const [acpPending, setAcpPending] = useState(false), [openAddedAcp, setOpenAddedAcp] = useState(false);
-  const acpLock = useRef(false);
-  const setAcpAdded = async (added: boolean) => {
-    if (isMobile() || acpLock.current || added === !!acp) return;
-    acpLock.current = true; setAcpPending(true); setMenuOpen(false); setNotice("");
-    try {
-      const result = await window.harness["provider:acp-set-added"](added);
-      if (!result.ok) throw new Error();
-      setOpenAddedAcp(added);
-      if (added) await onSaved(); else { await onDeleted(); menu.current?.querySelector("button")?.focus(); }
-    } catch { setNotice(ANTIGRAVITY_STRINGS[currentAppLanguage()].changeFailed); }
-    finally { acpLock.current = false; setAcpPending(false); }
-  };
   const custom = providers.filter(provider => provider.kind === "api-compatible");
   const selected = custom.find(provider => provider.id === editing?.id);
   useEffect(() => {
@@ -1796,12 +1782,14 @@ export function Providers({ providers, models, onModels, onSaved, onDeleted }: {
     <section className="panel provider-list">
       <div className="panel-head"><h2>Providers</h2><div ref={menu} className="provider-add-menu"><button type="button" className="icon-button" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)} title="Add provider" aria-label="Add provider">＋</button>
         {menuOpen && <div className="provider-add-options"><button type="button" onClick={() => { setNative({ id: null }); setMenuOpen(false); }}>{PI_NATIVE_STRINGS[currentAppLanguage()].title}</button>
-          {!isMobile() && !acp && <button type="button" disabled={acpPending} onClick={() => void setAcpAdded(true)}>Google Antigravity</button>}
           <button type="button" onClick={() => { setEditing({ id: null }); setMenuOpen(false); setNotice(""); }}>Custom Provider</button></div>}
       </div></div>
       <div className="panel-body tight">
-        {!isMobile() && acp && <AntigravitySettings provider={acp} initiallyOpen={openAddedAcp} removing={acpPending}
-          onChanged={onSaved} onRemove={() => void setAcpAdded(false)} />}
+        {!isMobile() && acp && <button type="button" className="row native-provider-row" key={acp.id} onClick={() => setNative({ id: acp.id })}>
+          <span className="row-avatar">G</span>
+          <span className="row-text"><strong>{acp.label}</strong><small>{ANTIGRAVITY_STRINGS[currentAppLanguage()][acp.connectionState]}</small></span>
+          <span className="row-meta">{acp.models.length} models</span>
+        </button>}
         {providers.filter(provider => provider.kind === "pi-native").map(provider => <button type="button" className="row native-provider-row" key={provider.id} onClick={() => setNative({ id: provider.upstreamId })}>
           <span className="row-avatar">{provider.label.slice(0, 1).toUpperCase()}</span>
           <span className="row-text"><strong>{provider.label}</strong><small>{PROVIDER_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>

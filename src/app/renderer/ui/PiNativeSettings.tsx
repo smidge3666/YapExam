@@ -1,11 +1,11 @@
 import { useProviderSheetGesture } from "./useProviderSheetGesture.js";
 import { SettingsSelect } from "./SettingsSelect.js";
+import { AntigravitySettings } from "./AntigravitySettings.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { PiNativeFactory, PiNativePrompt, PiNativeStatus, ProviderSummary, Role, ThinkingLevel } from "@shared/types.js";
-import { THINKING_LEVELS } from "@shared/types.js";
+import { ANTIGRAVITY_PROVIDER_ID, THINKING_LEVELS, type PiNativeFactory, type PiNativePrompt, type PiNativeStatus, type ProviderSummary, type Role, type ThinkingLevel } from "@shared/types.js";
 import { isMobile } from "../mobile-lifecycle.js";
 import { E } from "@shared/errors.js";
-import { PROVIDER_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage, type AppLanguage } from "../i18n.js";
+import { ANTIGRAVITY_STRINGS, PROVIDER_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage, type AppLanguage } from "../i18n.js";
 
 /** Static audited inventory; never infer permission from a catalog or a connection alone. */
 export function nativeRoleAllowed(provider: ProviderSummary, factories: readonly PiNativeFactory[], role?: Role): boolean {
@@ -85,37 +85,60 @@ export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
     if (isMobile()) element.querySelector("button.close-button")?.setAttribute("autofocus", "");
     element.showModal();
   }, []);
-  const factory = inventory?.find(row => row.id === selected);
+  const isAntigravity = !isMobile() && selected === ANTIGRAVITY_PROVIDER_ID;
+  const acpProvider = providers.find(provider => provider.kind === "antigravity-acp");
+  const factory = isAntigravity ? undefined : inventory?.find(row => row.id === selected);
   const search = query.trim().toLowerCase();
-  const browsing = !factory && !selected;
+  const browsing = !isAntigravity && !factory && !selected;
   return <dialog ref={dialog} className="modal provider-modal pi-native-modal" aria-labelledby="native-title" onCancel={event => { event.preventDefault(); if (!locked) onClose(); }}>
-    <div className="modal-header"><h2 id="native-title">{factory?.label ?? s.title}</h2><div className="provider-header-actions">{(browsing || !factory && !!inventory) && <input className="provider-search" type="search" aria-label={s.filter} placeholder={s.filter} value={query} onChange={event => setQuery(event.target.value)} />}<button type="button" className="close-button" disabled={locked} aria-label={s.close} onClick={onClose}>×</button></div></div>
+    <div className="modal-header"><h2 id="native-title">{isAntigravity ? "Google Antigravity" : factory?.label ?? s.title}</h2><div className="provider-header-actions">{(browsing || !isAntigravity && !factory && !!inventory) && <input className="provider-search" type="search" aria-label={s.filter} placeholder={s.filter} value={query} onChange={event => setQuery(event.target.value)} />}<button type="button" className="close-button" disabled={locked} aria-label={s.close} onClick={onClose}>×</button></div></div>
     <div className="panel-body">
-      {selected && factory ? <>
+      {isAntigravity ? <>
+        <button type="button" className="secondary-button" disabled={locked} onClick={() => setSelected(null)}>{s.back}</button>
+        <AntigravitySettings provider={acpProvider} onChanged={onChanged} onLocked={setLocked} />
+      </> : selected && factory ? <>
         <button type="button" className="secondary-button" disabled={locked} onClick={() => setSelected(null)}>{s.back}</button>
         <NativeConnection key={factory.id} factory={factory} providers={providers} language={language} onChanged={onChanged} onLocked={setLocked} dismissConnection={dismissConnection} />
       </> : <>
         {failed ? <p className="banner" role="alert">{s.inventoryError}</p> : !inventory ? <p role="status">{s.loading}</p> : selected && <p className="banner" role="alert">{s.missing}</p>}
-        <NativeInventoryRows inventory={inventory ?? []} providers={providers} language={language} onSelect={setSelected} query={search} />
+        <NativeInventoryRows inventory={inventory ?? []} providers={providers} language={language} onSelect={setSelected} query={search} includeAntigravity={!isMobile()} />
       </>}
     </div>
   </dialog>;
 }
 
-export function NativeInventoryRows({ inventory, providers, language, onSelect, query = "" }: {
-  inventory: readonly PiNativeFactory[]; providers: readonly ProviderSummary[]; language: AppLanguage; onSelect: (id: string) => void; query?: string;
+export function NativeInventoryRows({ inventory, providers, language, onSelect, query = "", includeAntigravity = false }: {
+  inventory: readonly PiNativeFactory[]; providers: readonly ProviderSummary[]; language: AppLanguage; onSelect: (id: string) => void; query?: string; includeAntigravity?: boolean;
 }) {
   const s = PI_NATIVE_STRINGS[language];
   const states = PROVIDER_STRINGS[language];
+  const acpStrings = ANTIGRAVITY_STRINGS[language];
   const search = query.trim().toLowerCase();
-  const rows = inventory.filter(factory => `${factory.id} ${factory.label} ${factory.oauthLabel ?? ""} ${factory.apiKeyLabel ?? ""}`.toLowerCase().includes(search));
-  return <div className="panel-section">{rows.map(factory => {
-    const saved = providers.find(provider => provider.kind === "pi-native" && provider.upstreamId === factory.id);
-    return <button type="button" className="row native-factory-row" data-provider-id={factory.id} key={factory.id} onClick={() => onSelect(factory.id)}>
-      <span className="row-text"><strong>{factory.label}</strong></span>
-      <span className="row-meta">{saved?.kind === "pi-native" ? states[saved.connectionState] : factory.available ? states.disconnected : s.blocked}</span>
-    </button>;
-  })}{!rows.length && <p className="panel-note">{s.noMatches}</p>}</div>;
+  const acpSaved = providers.find(provider => provider.kind === "antigravity-acp");
+  const acpEntry = includeAntigravity ? {
+    id: ANTIGRAVITY_PROVIDER_ID,
+    label: "Google Antigravity",
+    searchText: `${ANTIGRAVITY_PROVIDER_ID} google antigravity acp cli sign in with google`,
+    status: acpSaved ? acpStrings[acpSaved.connectionState] : states.disconnected,
+  } : null;
+  const rows = [
+    ...inventory.map(factory => {
+      const saved = providers.find(provider => provider.kind === "pi-native" && provider.upstreamId === factory.id);
+      return {
+        id: factory.id,
+        label: factory.label,
+        searchText: `${factory.id} ${factory.label} ${factory.oauthLabel ?? ""} ${factory.apiKeyLabel ?? ""}`.toLowerCase(),
+        status: saved?.kind === "pi-native" ? states[saved.connectionState] : factory.available ? states.disconnected : s.blocked,
+      };
+    }),
+    ...(acpEntry ? [acpEntry] : []),
+  ]
+    .sort((a, b) => a.label.localeCompare(b.label))
+    .filter(row => row.searchText.includes(search));
+  return <div className="panel-section">{rows.map(row => <button type="button" className="row native-factory-row" data-provider-id={row.id} key={row.id} onClick={() => onSelect(row.id)}>
+    <span className="row-text"><strong>{row.label}</strong></span>
+    <span className="row-meta">{row.status}</span>
+  </button>)}{!rows.length && <p className="panel-note">{s.noMatches}</p>}</div>;
 }
 
 type Action = "connect" | "cancel" | "disconnect" | "open" | "copy" | "respond" | "save-key";

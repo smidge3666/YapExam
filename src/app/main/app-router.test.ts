@@ -117,42 +117,42 @@ describe("headless app router", () => {
     const { invoke, paths } = await fixture(cli.provider);
     const id = ANTIGRAVITY_PROVIDER_ID;
     expect((await invoke("app:bootstrap", undefined)).providers).toEqual([]);
-    await expect(invoke("provider:acp-discover", undefined)).rejects.toThrow("desktop Settings");
     await expect(invoke("provider:acp-set-added", true, null)).rejects.toThrow("denied");
-    await invoke("provider:acp-set-added", true);
-    expect(await invoke("provider:list", undefined)).toContainEqual(expect.objectContaining({id,connectionState:"disconnected"}));
     await expect(invoke("provider:acp-discover", undefined, null)).rejects.toThrow("denied");
-    expect(await invoke("provider:acp-discover", undefined)).toMatchObject({ id, connectionState:"connected" });
-    expect((await invoke("provider:models", {providerId:id})).map(x => x.id)).toEqual(["second"]);
+    await expect(invoke("provider:acp-status", undefined, null)).rejects.toThrow("denied");
+    expect(await invoke("provider:acp-status", undefined)).toMatchObject({ summary: { id, connectionState: "disconnected" }, canOpenBrowser: false, error: null });
+    expect(await invoke("provider:acp-discover", undefined)).toMatchObject({ id, connectionState: "connected" });
+    expect(await invoke("provider:list", undefined)).toContainEqual(expect.objectContaining({ id, connectionState: "connected" }));
+    expect((await invoke("provider:models", { providerId: id })).map(x => x.id)).toEqual(["first", "second"]);
     expect((await cli.rows()).some(r => r.method === "session/prompt")).toBe(false);
-    const route = { model: { providerId:id, modelId:"second" }, thinking:{ kind:"preset",level:"off" }, maxOutputTokens:null,temperature:null } as const;
-    await invoke("settings:updateRoleRouting", {routing: {formatter:route,grader:route}});
-    await invoke("settings:updatePluginRoleRouting", {routing: {"plugin:core-anki:cards":route}});
+    const route = { model: { providerId: id, modelId: "second" }, thinking: { kind: "preset", level: "off" }, maxOutputTokens: null, temperature: null } as const;
+    await invoke("settings:updateRoleRouting", { routing: { formatter: route, grader: route } });
+    await invoke("settings:updatePluginRoleRouting", { routing: { "plugin:core-anki:cards": route } });
     await invoke("plugins:setConfig", { enabled: { "core-anki": true } });
     const synthetic = "synthetic card source only";
-    expect(await invoke("plugins:runAgent", {pluginId:"core-anki",roleId:"cards",requestId:"fixture",content:synthetic}))
-      .toMatchObject({result:{text:"one synthetic answer",providerId:id,model:"second"}});
+    expect(await invoke("plugins:runAgent", { pluginId: "core-anki", roleId: "cards", requestId: "fixture", content: synthetic }))
+      .toMatchObject({ result: { text: "one synthetic answer", providerId: id, model: "second" } });
     const rows = await cli.rows();
-    expect(rows.filter(row => row.method === "session/prompt").map(row=>row.params.prompt)).toEqual([[{type:"text",text:synthetic}]]);
+    expect(rows.filter(row => row.method === "session/prompt").map(row => row.params.prompt)).toEqual([[{ type: "text", text: synthetic }]]);
     expect(rows.filter(row => row.spawn)).toHaveLength(2);
-    expect(rows.filter(row=>row.spawn)[1].prompt).not.toContain(synthetic);
+    expect(rows.filter(row => row.spawn)[1].prompt).not.toContain(synthetic);
     expect(await cli.cleanup()).toEqual([]);
     const reloaded = new SettingsStore(paths);
     await reloaded.load();
     expect(reloaded.antigravityAdded).toBe(true);
     await invoke("provider:acp-set-added", false);
     expect(await invoke("provider:list", undefined)).toEqual([]);
-    expect(await invoke("provider:models", {providerId:id})).toEqual([]);
-    expect(await invoke("plugins:runAgent", {pluginId:"core-anki",roleId:"cards",requestId:"removed",content:synthetic}))
-      .toMatchObject({reason:"provider-unavailable"});
+    expect(await invoke("provider:models", { providerId: id })).toEqual([]);
+    expect(await invoke("plugins:runAgent", { pluginId: "core-anki", roleId: "cards", requestId: "removed", content: synthetic }))
+      .toMatchObject({ reason: "provider-unavailable" });
     expect((await invoke("app:bootstrap", undefined)).providers).toEqual([]);
     await reloaded.load();
     reloaded.restoreLegacyAntigravity([]);
     expect(reloaded.antigravityAdded).toBe(false);
     expect(reloaded.roleRouting.grader).toEqual(route);
     await invoke("provider:acp-set-added", true);
-    expect(await invoke("provider:list", undefined)).toContainEqual(expect.objectContaining({id,connectionState:"disconnected",models:[],lastDiscovery:null}));
-    expect((await cli.rows()).filter(row=>row.spawn)).toHaveLength(2);
+    expect(await invoke("provider:list", undefined)).toContainEqual(expect.objectContaining({ id, connectionState: "disconnected", models: [], lastDiscovery: null }));
+    expect((await cli.rows()).filter(row => row.spawn)).toHaveLength(2);
   });
 
   it.each(["custom", "plugin"])("retains overlapping subject edits after reload with %s delayed", async first => {

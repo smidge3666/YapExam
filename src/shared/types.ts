@@ -233,12 +233,18 @@ export const ANTIGRAVITY_PROVIDER_ID = "antigravity-acp" as const;
 export interface AntigravityProviderSummary extends ProviderSummaryBase {
   readonly id: typeof ANTIGRAVITY_PROVIDER_ID;
   readonly kind: "antigravity-acp";
-  readonly connectionState: "unverified" | "disconnected" | "connected" | "authentication" | "unavailable";
+  readonly connectionState: "unverified" | "disconnected" | "connecting" | "connected" | "authentication" | "unavailable";
   readonly catalogRevision: number;
   readonly baseUrl?: never;
   readonly hasKey?: never;
   readonly manualModelIds?: never;
   readonly thinkingLevelMap?: never;
+}
+/** Safe login/discovery snapshot; browser OAuth URLs stay in main. */
+export interface AntigravityLoginStatus {
+  readonly summary: AntigravityProviderSummary;
+  readonly canOpenBrowser: boolean;
+  readonly error: "keyring" | "login" | "unavailable" | null;
 }
 export type ProviderSummary = ApiCompatibleProviderSummary | PiNativeProviderSummary | AntigravityProviderSummary;
 

@@ -13,7 +13,7 @@ type RoleModelMetadata = { id: string; contextLength: number | null; maxOutputTo
 type ProviderBase = { id: string; thinkingLevelMap: ThinkingLevelMap; models: readonly RoleModelMetadata[] };
 type Provider = (ProviderBase & { kind?: "api-compatible"; baseUrl: string })
   | { kind: "pi-native"; id: string; upstreamId: string; connectionState: "connected" | "connecting" | "disconnected" | "reconnect-required"; models?: readonly RoleModelMetadata[] }
-  | { kind: "antigravity-acp"; id: string; connectionState: "unverified" | "connected" | "disconnected" | "authentication" | "unavailable"; models: readonly RoleModelMetadata[] };
+  | { kind: "antigravity-acp"; id: string; connectionState: "unverified" | "disconnected" | "connecting" | "connected" | "authentication" | "unavailable"; models: readonly RoleModelMetadata[] };
 export type DispatchAcp = (input: {
   model: string; instructions: string; content: readonly (TextContent | ImageContent)[];
   signal: AbortSignal; maxOutputBytes: number;

@@ -107,20 +107,22 @@ async function exercise(userData, launch, stop, check) {
 
       const optIn = await evaluate(`(async () => {
         const wait = async fn => { for(let i=0;i<120;i++){const v=fn();if(v)return v;await new Promise(r=>setTimeout(r,25));}throw Error("ACP control unavailable");};
-        const row = () => [...document.querySelectorAll(".provider-list details")].find(el=>el.querySelector("summary")?.textContent.includes("Google Antigravity"));
         const add = () => document.querySelector('button[aria-label="Add provider"]').click();
-        const choice = () => [...document.querySelectorAll(".provider-add-options button")].find(el=>el.textContent==="Google Antigravity");
-        if (row()) return false;
-        add(); (await wait(choice)).click();
-        const added = await wait(row);
-        await wait(()=>added.open && document.activeElement === added.querySelector("summary"));
-        if (added.querySelector("input, textarea")) return false;
-        (await wait(()=>[...added.querySelectorAll("button")].find(b=>!b.disabled && b.textContent==="Remove provider"))).click();
-        await wait(()=>!row() && document.activeElement === document.querySelector('button[aria-label="Add provider"]'));
-        add(); await wait(choice); add();
+        const nativeBtn = () => [...document.querySelectorAll(".provider-add-options button")].find(el=>el.textContent==="Native Providers");
+        if (document.querySelector('.provider-list .native-provider-row')) return false;
+        add(); (await wait(nativeBtn)).click();
+        const row = await wait(() => document.querySelector('button[data-provider-id="antigravity-acp"]'));
+        row.click();
+        await wait(() => document.querySelector('h2#native-title')?.textContent === "Google Antigravity");
+        if (document.querySelector('dialog input, dialog textarea')) return false;
+        const signIn = await wait(() => [...document.querySelectorAll('dialog button')].find(b => b.textContent === "Sign in with Google"));
+        const discover = await wait(() => [...document.querySelectorAll('dialog button')].find(b => b.textContent === "Discover models"));
+        if (!signIn || !discover) return false;
+        document.querySelector('dialog button.close-button').click();
+        await wait(() => !document.querySelector('dialog.pi-native-modal'));
         return true;
       })()`);
-      check('Desktop Settings: ACP absent → ＋ Add provider → added → remove → choice available again', optIn);
+      check('Desktop Settings: ＋ Add provider → Native Providers → Google Antigravity offers Sign in & Discover', optIn);
       const stt=await evaluate(`window.harness['deepgram:status']()`);
       check('Deepgram status contains presence, no saved credential or default profile', stt.ok && stt.value.configured && stt.value.sttProfile===null && Object.keys(stt.value).sort().join(',')==='configured,storageAvailable,sttProfile,weakStorage');
       check('bootstrap no longer exposes local directory paths', !('schemasDir' in bootstrap.value) && !('userDataPath' in bootstrap.value));

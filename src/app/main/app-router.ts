@@ -517,16 +517,50 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   handle("deepgram:test", () => deepgram.test());
 
   handle("provider:list", async () => allProviders());
+  let acpLoginDetach: (() => void) | undefined;
   handle("provider:acp-set-added", async (added) => {
     if (!acp || typeof added !== "boolean") throw appError(E.INVALID, "Antigravity setup requires desktop Settings.");
     await settings.setAntigravityAdded(added);
-    if (!added) acp.reset();
+    if (!added) {
+      acpLoginDetach?.();
+      acpLoginDetach = undefined;
+      acp.reset();
+    }
+  });
+  handle("provider:acp-status", async (request, peer) => {
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity setup requires desktop Settings.");
+    return acp.loginStatus();
   });
   handle("provider:acp-discover", async (request, peer) => {
-    if (request != null || !acp || !settings.antigravityAdded || !peer?.isLive()) throw appError(E.INVALID, "Antigravity discovery requires desktop Settings.");
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity discovery requires desktop Settings.");
     const controller = new AbortController();
     const release = peer.onReset(() => controller.abort());
-    try { return await acp.discover(controller.signal); } finally { release(); }
+    try {
+      const summary = await acp.discover(controller.signal);
+      if (summary.connectionState === "connected") await settings.setAntigravityAdded(true);
+      return summary;
+    } finally { release(); }
+  });
+  handle("provider:acp-login", async (request, peer) => {
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity sign-in requires desktop Settings.");
+    acpLoginDetach?.();
+    acpLoginDetach = peer.onReset(() => { void acp.cancelLogin(); });
+    await acp.startLogin(
+      url => host.openExternalUrl(url),
+      async () => { await settings.setAntigravityAdded(true); },
+    );
+  });
+  handle("provider:acp-open-login", async (request, peer) => {
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity sign-in requires desktop Settings.");
+    const url = acp.loginUrl();
+    if (!url) throw appError(E.INVALID, "No Antigravity sign-in link is currently active.");
+    await host.openExternalUrl(url);
+  });
+  handle("provider:acp-cancel-login", async (request, peer) => {
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity sign-in requires desktop Settings.");
+    acpLoginDetach?.();
+    acpLoginDetach = undefined;
+    await acp.cancelLogin();
   });
   handle("provider:piCatalog", async () => loadPiCatalog());
   const nativeOwner = (peer: ClientPeer | null) => {
@@ -1075,6 +1109,9 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     practiceVoice.cancel();
     nativeInteractions.dispose();
     native.dispose();
+    acpLoginDetach?.();
+    acpLoginDetach = undefined;
+    acp?.reset();
     await practice?.close().catch(() => log.warn("practice.store", "Practice storage could not be closed"));
   })() };
 }
@@ -1128,6 +1165,10 @@ export function toAppError(channel: IpcChannel, error: unknown): AppError {
     log.warn("provider.native", "Native provider request failed", { operation: channel });
     if (error instanceof PiNativeFault && error.kind === "storage") return appError(E.KEY_STORE_UNAVAILABLE, "Enable or unlock the OS keyring before connecting this native provider.", { retryable: true });
     return appError(E.PROVIDER_ERROR, error instanceof PiNativeFault ? error.message : "Native provider request could not be completed. Check the connection and OS key storage.", { retryable: true });
+  }
+  if (channel.startsWith("provider:acp-")) {
+    log.warn("provider.acp", "Antigravity provider request failed", { operation: channel });
+    return isAppError(error) ? error : appError(E.PROVIDER_ERROR, "Could not complete the Antigravity CLI request. Check that agy is installed and try again.", { retryable: true });
   }
   if (channel.startsWith("agent:")) {
     log.warn("agent.ipc", "Agent prompt request failed", { operation: channel, code: isAppError(error) ? error.code : E.INTERNAL });
