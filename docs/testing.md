@@ -92,6 +92,14 @@ On Cinnamon, search for YapExam in the menu and check the running window in the 
 
 The focused Escape, touch-ink and pinch suites use a browser-style event target for teardown tests. It normalizes the capture option on Node 22/24 without changing which listeners are removed. Real browser interaction checks still use native events.
 
+## Offline Anki background capture
+
+After a desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/mcq-offline.mjs --anki`. The [Electron fixture](../scripts/mcq-offline.mjs) uses a disposable profile and a guarded loopback provider to prepare two wrong MCQs. It clicks **Flag all wrong** and a different paper in the same renderer turn. It holds the first grading bitmap until the other paper is visible, checks that both items remain pending, releases the bitmap and verifies two saved questions, their answers, separate verified keys and nonempty front crops. It returns to the first paper and flags one question again.
+
+A standalone Linux headless run measured 6 ms from bulk click to durable queue confirmation and 877 ms from click to final acknowledgement, including the artificial hold. The single repeat flag took 11 ms to queue and 373 ms to confirm the existing copy. Flagging made zero provider calls. These are fixture measurements, not latency guarantees.
+
+The focused run passed 77 tests across 11 files. Coverage includes delayed capture, departure and re-entry, cold background reopen, clear and regrade, changed answers, repaired keys, replaced PDFs, interruption, image reuse, Practice, receipt recovery, quota rollback and upgrade from IndexedDB v1. The full suite passed 2,397 tests across 209 files. Typecheck and both builds passed. Vite warned about large mobile chunks. The UI check used automation. Physical Android, OS suspension and live providers were not tested.
+
 ## Offline session usability
 
 After generating fixtures and building, run the [session usability smoke](../scripts/session-usability-offline.mjs):
