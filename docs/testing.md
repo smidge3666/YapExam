@@ -76,7 +76,7 @@ measure with generated fixtures only. To run just the three archival checks, use
 `tmp/p0-p1-evidence` and `tmp/schema-qa/v3-campaign/continuation/ground-truth/`
 present. Missing archives fail an explicit historical run.
 
-### Linux launcher icons
+### Linux package runtime and launcher icons
 
 Run these commands on Linux with one freshly built package of each type in `dist/`.
 
@@ -85,7 +85,7 @@ npm run dist:linux
 node scripts/check-linux-icons.mjs dist/*.deb dist/*.AppImage
 ```
 
-The [package check](../scripts/check-linux-icons.mjs) extracts both archives into a disposable directory. It checks `yapexam.desktop`, the window class, eight PNG sizes from 16 to 512 pixels and the AppImage’s two top-level icon links. The [builder configuration](../electron-builder.yml) points to the directory containing `icon.png` so the packager generates those sizes. Passing the PNG directly installs only a 1024×1024 icon, which Mint’s `hicolor` theme does not index.
+The [package check](../scripts/check-linux-icons.mjs) extracts both archives into a disposable directory. It uses each packaged executable to import the ACP SDK from its own `app.asar`, without a display, provider or access to user profiles. The SDK requires Zod at runtime, so keep it as an explicit production dependency; a peer-only entry can be absent from packaged artifacts even if the source preview works. It also checks `yapexam.desktop`, the window class, eight PNG sizes from 16 to 512 pixels and the AppImage’s two top-level icon links. The [builder configuration](../electron-builder.yml) points to the directory containing `icon.png` so the packager generates those sizes. Passing the PNG directly installs only a 1024×1024 icon, which Mint’s `hicolor` theme does not index.
 
 On Cinnamon, search for YapExam in the menu and check the running window in the panel. Also run the AppImage in a session without the DEB launcher to check the 64-pixel Linux window icon independently.
 

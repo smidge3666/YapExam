@@ -15,6 +15,17 @@ try {
   execFileSync(resolve(appImage), ["--appimage-extract"], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 
   for (const dir of [installed, portable]) {
+    // The main process imports ACP before creating a window. Exercise its actual
+    // packaged module graph, not the dev checkout (which also has npm peers).
+    const app = dir === installed ? join(dir, "opt/YapExam") : dir;
+    execFileSync(join(app, "yapexam"), ["--input-type=module", "-e", `
+      import { createRequire } from "node:module";
+      import { pathToFileURL } from "node:url";
+      const require = createRequire(process.argv[1]);
+      await import(pathToFileURL(require.resolve("@agentclientprotocol/sdk")));
+    `, join(app, "resources/app.asar/package.json")], {
+      cwd: root, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: "inherit",
+    });
     const launcher = dir === installed ? join(dir, "usr/share/applications") : dir;
     const entry = readFileSync(join(launcher, "yapexam.desktop"), "utf8");
     assert.match(entry, /^Icon=yapexam$/m);
@@ -34,7 +45,7 @@ try {
   for (const name of [".DirIcon", "yapexam.png"]) {
     assert.ok(readFileSync(join(portable, name)).equals(largest), name);
   }
-  console.log("Verified the DEB and AppImage launchers, hicolor icons and AppImage thumbnail.");
+  console.log("Verified both packaged ACP runtimes, launchers, hicolor icons and AppImage thumbnail.");
 } finally {
   await cleanupTempDirs();
 }

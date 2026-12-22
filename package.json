@@ -51,7 +51,8 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "sql.js": "1.15.2",
-    "yaml": "2.8.1"
+    "yaml": "2.8.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@capacitor/cli": "7.6.11",
