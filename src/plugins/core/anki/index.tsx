@@ -4,7 +4,7 @@ import { currentAppLanguage } from "../../../app/renderer/i18n.js";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PluginContext, PluginModule } from "@shared/plugin-sdk.js";
 import { Editor, Figure, Preview } from "./editor.js";
-import { batches, commit, draft, generate, list, subjectFolders, watchFlags, type Card, type Entry } from "./library.js";
+import { batches, commit, draft, generate, list, resolveLanguages, subjectFolders, watchFlags, type Card, type Entry } from "./library.js";
 export { default as styles } from "./styles.css?inline";
 
 const count = (n: number, noun: string) => n + " " + noun + (n === 1 ? "" : "s");
@@ -95,19 +95,26 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
   }
   const compile = (items: Entry[]) => run(async signal => {
     setBusy("Generating…");
-    const [routing, providers] = await Promise.all([
-      window.harness["settings:getPluginRoleRouting"](undefined), window.harness["provider:list"](undefined),
+    const [routing, providers, subjects, schemas] = await Promise.all([
+      window.harness["settings:getPluginRoleRouting"](undefined),
+      window.harness["provider:list"](undefined),
+      window.harness["subject:list"](undefined),
+      window.harness["schema:list"](undefined),
     ]);
+    signal.throwIfAborted();
     if (!routing.ok || !providers.ok) throw Error("Could not load Anki model settings.");
+    if (!subjects.ok || !schemas.ok) throw Error("Could not load subject schema settings.");
+    const pending = queued(items);
+    const languages = resolveLanguages(pending, subjects.value, schemas.value);
     const route = routing.value["plugin:core-anki:cards"];
     const model = providers.value.find(p => p.id === route?.model?.providerId)?.models.find(m => m.id === route?.model?.modelId);
-    const groups = batches(queued(items), model?.contextLength ?? null,
-      Math.min(route?.maxOutputTokens ?? Infinity, model?.maxOutputTokens ?? Infinity, 8192));
+    const groups = batches(pending, model?.contextLength ?? null,
+      Math.min(route?.maxOutputTokens ?? Infinity, model?.maxOutputTokens ?? Infinity, 8192), languages);
     let skipped = 0;
     for (const [i, group] of groups.entries()) {
       signal.throwIfAborted();
       setBusy(`Generating batch ${i + 1} of ${groups.length}…`);
-      const result = await generate(ctx, group, signal);
+      const result = await generate(ctx, group, signal, languages);
       signal.throwIfAborted();
       if (!await update(result)) return;
       skipped += queued(result).length;

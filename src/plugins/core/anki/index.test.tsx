@@ -10,15 +10,31 @@ import { commit, flag, list } from "./library.js";
 
 vi.mock("./apkg.js", () => ({ buildPackage: async () => new Uint8Array([1]) }));
 
-async function setup(subjects = ["Biology", "Physics"]) {
+async function setup(
+  subjects = ["Biology", "Physics"],
+  options?: {
+    subjectSchemas?: Record<string, string | null>;
+    schemas?: { id: string; language: string | null }[];
+  },
+) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("indexedDB", new IDBFactory());
   vi.stubGlobal("File", File);
   const download = vi.fn().mockResolvedValue({ ok: true, value: "saved" });
+  const subjectList = subjects.map((name, index) => {
+    const id = String(index + 1);
+    const schemaId = options?.subjectSchemas && id in options.subjectSchemas ? options.subjectSchemas[id]! : "general";
+    return { id, name, createdAt: "2026-01-01T00:00:00.000Z", settings: { schemaId, roleOverrides: {}, customModels: [] }, sessionCount: 1 };
+  });
+  const schemaList = (options?.schemas ?? [{ id: "general", language: "en" }]).map(s => ({
+    id: s.id, fileName: s.id + ".md", language: s.language, digest: s.language ? "a".repeat(64) : null, source: "bundled" as const,
+  }));
   vi.stubGlobal("harness", {
     "plugins:ankiExport": download,
     "provider:list": async () => ({ ok: true, value: [] }),
     "settings:getPluginRoleRouting": async () => ({ ok: true, value: {} }),
+    "subject:list": async () => ({ ok: true, value: subjectList }),
+    "schema:list": async () => ({ ok: true, value: schemaList }),
   });
   const el = document.createElement("div");
   const root = createRoot(el);
@@ -51,12 +67,28 @@ it("generates and exports only the chosen subject when names coincide", async ()
   try {
     await click("Generate Physics");
     const sent = JSON.parse(run.mock.calls[0]![1].content[0].text);
-    expect(sent.questions.map((q: { question: string }) => q.question)).toEqual(["Question 1"]);
+    expect(sent.questions.map((q: { question: string; targetLanguage?: string }) => [q.question, q.targetLanguage])).toEqual([["Question 1", "en"]]);
     expect(el.querySelectorAll(".anki-folder")).toHaveLength(2);
     await click("Generate all");
     await click("Physics");
     await click("Export subject");
     expect((await list()).map(e => e.key)).toEqual(["2"]);
+  } finally { await cleanup(); }
+});
+
+it("sends each subject's schema language and blocks generation when an assigned schema is unreadable", async () => {
+  const { el, run, click, cleanup } = await setup(["Biology", "Sejarah", "Chemistry"], {
+    subjectSchemas: { "1": "general", "2": "sejarah", "3": "broken" },
+    schemas: [{ id: "general", language: "en" }, { id: "sejarah", language: "ms" }, { id: "broken", language: null }],
+  });
+  try {
+    await click("Generate Biology");
+    expect(JSON.parse(run.mock.calls[0]![1].content[0].text).questions).toMatchObject([{ id: 1, targetLanguage: "en" }]);
+    await click("Generate Sejarah");
+    expect(JSON.parse(run.mock.calls[1]![1].content[0].text).questions).toMatchObject([{ id: 1, targetLanguage: "ms" }]);
+    await click("Generate Chemistry");
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(el.querySelector("[role=alert]")?.textContent).toContain("Chemistry");
   } finally { await cleanup(); }
 });
 
