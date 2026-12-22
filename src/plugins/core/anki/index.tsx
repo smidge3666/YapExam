@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import type { PluginContext, PluginModule } from "@shared/plugin-sdk.js";
 import { Editor, Figure, Preview } from "./editor.js";
-import { batches, commit, draft, generate, list, subject, watchFlags, type Card, type Entry } from "./library.js";
+import { batches, commit, draft, generate, list, subjectFolders, watchFlags, type Card, type Entry } from "./library.js";
 export { default as styles } from "./styles.css?inline";
 
 const count = (n: number, noun: string) => n + " " + noun + (n === 1 ? "" : "s");
@@ -38,13 +38,9 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
   }, []);
 
   if (!rows) return <p role={error ? "alert" : "status"}>{error || "Loading saved questions…"}</p>;
-  const folders = new Map<string, Entry[]>();
-  for (const entry of rows) {
-    const name = subject(entry);
-    if (!folders.has(name)) folders.set(name, []);
-    folders.get(name)!.push(entry);
-  }
-  const visible = folders.get(folder) ?? rows;
+  const folders = subjectFolders(rows);
+  const selected = folders.get(folder);
+  const visible = selected?.items ?? rows;
   const locked = !!busy || !!editor || writeError;
   const ready = rows.filter(e => e.cards.length);
   const queued = (items: Entry[]) => items.filter(e => !e.cards.length);
@@ -99,9 +95,10 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
   const download = (items: Entry[]) => run(async signal => {
     setBusy("Building deck…");
     const { buildPackage } = await import("./apkg.js");
-    const bytes = await buildPackage(items);
+    const bytes = await buildPackage(items, folders);
     signal.throwIfAborted();
     const result = await window.harness["plugins:ankiExport"](bytes);
+    signal.throwIfAborted();
     if (!result.ok) throw Error(result.error.message);
     if (result.value === "saved") {
       try { await clear(items); }
@@ -143,18 +140,18 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
       <aside>
         <div className="anki-list">
           <button disabled={locked} aria-pressed={visible === rows} onClick={() => select("")}>All subjects</button>
-          {[...folders].map(([name, items]) => <div key={name} className="anki-folder">
-            <button disabled={locked} aria-pressed={folder === name} onClick={() => select(name)}>
-              <strong>▱ {name}</strong><small>{queued(items).length} queued · {items.flatMap(e => e.cards).length} notes</small>
+          {[...folders].map(([key, { name, items }]) => <div key={key} className="anki-folder">
+            <button disabled={locked} aria-label={name} aria-pressed={folder === key} onClick={() => select(key)}>
+              <strong>▱ {name}</strong><small>{queued(items).length} queued · {count(items.flatMap(e => e.cards).length, "note")}</small>
             </button>
             <button disabled={locked || !queued(items).length} aria-label={"Generate " + name}
-              onClick={() => { select(name); void compile(items); }}>Generate</button>
+              onClick={() => { select(key); void compile(items); }}>Generate</button>
           </div>)}
         </div>
         <small>Generate sends questions, schemes and selected figures to your Anki model. Charges may apply.</small>
       </aside>
       <article>
-        {visible !== rows && <div className="anki-actions"><strong>YapExam::{folder}</strong>
+        {selected && <div className="anki-actions"><strong>YapExam::{selected.name}</strong>
           <button className="secondary-button" disabled={locked || !visible.some(e => e.cards.length)}
             onClick={() => download(visible.filter(e => e.cards.length))}>Export subject</button></div>}
         {visible.map(entry => {
@@ -173,6 +170,8 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
             <details open={!entry.cards.length}>
               <summary>Source question</summary><p>{entry.question}</p>
               <small>Marking scheme</small><p>{entry.scheme || "No scheme saved"}</p>
+              {!!entry.cards.length && <button className="secondary-button" disabled={locked}
+                onClick={() => download([entry])}>Export question</button>}
               {entry.images.map((image, i) => !image.student && <figure key={i}>
                 <Figure image={image} index={i} />
                 {!entry.cards.length && <label><input type="checkbox" checked={!image.excluded} disabled={locked}

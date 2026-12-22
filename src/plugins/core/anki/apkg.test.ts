@@ -5,11 +5,31 @@ import { join } from "node:path";
 import { unzipSync, strFromU8 } from "fflate";
 import { trackTempDir } from "../../../app/main/test-support/temp-dirs.js";
 import { buildPackage } from "./apkg.js";
-import { draft, type Entry } from "./library.js";
+import { draft, subjectFolders, type Entry } from "./library.js";
 
 vi.mock("sql.js/dist/sql-wasm-browser.wasm?url&inline", () => ({
   default: "data:application/wasm;base64," + readFileSync("node_modules/sql.js/dist/sql-wasm-browser.wasm").toString("base64"),
 }));
+
+it("uses the same subdeck for a single question as for its renamed, same-name subject", async () => {
+  const dir = await trackTempDir("anki-deck-");
+  const row: Entry = { key: "1", title: "Exam", created: 1, subjectId: "first", question: "", scheme: "", answer: "",
+    subjectLabel: "Science", cards: [draft("Q", "A", [])], images: [] };
+  const old = { ...row, key: "2", subjectId: "second", subjectLabel: "Old name", cards: [draft("Q2", "A2", [])] };
+  const fresh = { ...old, key: "3", subjectLabel: "Science", created: 2, cards: [draft("Q3", "A3", [])] };
+  const folders = subjectFolders([row, old, fresh]);
+  for (const entries of [[row, old, fresh], [old]]) {
+    const files = unzipSync(await buildPackage(entries, folders));
+    const path = join(dir, entries.length + ".anki2");
+    writeFileSync(path, files["collection.anki2"]!);
+    const db = new DatabaseSync(path);
+    try {
+      const decks = JSON.parse(String(db.prepare("SELECT decks FROM col").get()!.decks));
+      const names = db.prepare("SELECT did FROM cards ORDER BY id").all().map(c => decks[String(c.did)].name);
+      expect(names).toEqual(entries.map(e => e === row ? "YapExam::Science" : "YapExam::Science (2)"));
+    } finally { db.close(); }
+  }
+});
 
 it("exports Basic and Cloze cards with stable IDs, safe text and shared media", async () => {
   const dir = await trackTempDir("anki-export-");

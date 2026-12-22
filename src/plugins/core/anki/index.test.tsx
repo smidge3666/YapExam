@@ -6,11 +6,11 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { PluginContext } from "@shared/plugin-sdk.js";
 import { AnkiPage } from "./index.js";
-import { flag, list } from "./library.js";
+import { commit, flag, list } from "./library.js";
 
 vi.mock("./apkg.js", () => ({ buildPackage: async () => new Uint8Array([1]) }));
 
-async function setup() {
+async function setup(subjects = ["Biology", "Physics"]) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("indexedDB", new IDBFactory());
   vi.stubGlobal("File", File);
@@ -27,7 +27,10 @@ async function setup() {
       id, cards: [{ type: "Cloze", front: "Recall {{c1::Answer}}", back: "", images: [] }],
     })),
   }) }));
-  for (const key of ["Biology", "Physics"]) await flag({ key, subjectId: key, title: key, question: key, scheme: "A", answer: "", images: [] });
+  for (const [index, title] of subjects.entries()) {
+    const key = String(index + 1);
+    await flag({ key, subjectId: key, title, question: "Question " + key, scheme: "A", answer: "", images: [] });
+  }
   await act(async () => root.render(<AnkiPage ctx={{ agents: { run } } as unknown as PluginContext} />));
   await act(async () => { await list(); });
   async function click(label: string) {
@@ -35,12 +38,63 @@ async function setup() {
     await act(async () => { button.click(); });
     await act(async () => { await list(); });
   }
-  return { el, run, click, download, cleanup: async () => {
-    await act(async () => root.unmount());
+  const leave = () => act(async () => root.unmount());
+  return { el, run, click, download, leave, cleanup: async () => {
+    if (el.hasChildNodes()) await leave();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   } };
 }
+
+it("generates and exports only the chosen subject when names coincide", async () => {
+  const { el, run, click, cleanup } = await setup(["Physics", "Physics"]);
+  try {
+    await click("Generate Physics");
+    const sent = JSON.parse(run.mock.calls[0]![1].content[0].text);
+    expect(sent.questions.map((q: { question: string }) => q.question)).toEqual(["Question 1"]);
+    expect(el.querySelectorAll(".anki-folder")).toHaveLength(2);
+    await click("Generate all");
+    await click("Physics");
+    await click("Export subject");
+    expect((await list()).map(e => e.key)).toEqual(["2"]);
+  } finally { await cleanup(); }
+});
+
+it("keeps local edits when a desktop save finishes after leaving Anki", async () => {
+  const { click, download, leave, cleanup } = await setup();
+  try {
+    let finish!: () => void;
+    const save = new Promise<void>(resolve => { finish = resolve; });
+    download.mockReturnValueOnce(save.then(() => ({ ok: true, value: "saved" })));
+    await click("Generate all");
+    await click("Export all (.apkg)");
+    expect(download).toHaveBeenCalledOnce();
+    await leave();
+    const [entry] = await list();
+    await commit([{ ...entry!, cards: entry!.cards.map(card => ({ ...card, back: "Edited later" })) }]);
+    finish();
+    await download.mock.results[0]!.value;
+    expect((await list())[0]?.cards[0]?.back).toBe("Edited later");
+  } finally { await cleanup(); }
+});
+
+it("can share one question from a large subject and clears it only after confirmation", async () => {
+  const { click, download, cleanup } = await setup(["Physics"]);
+  try {
+    await act(async () => {
+      await flag({ key: "2", subjectId: "1", title: "Physics", question: "Question 2", scheme: "B", answer: "", images: [] });
+    });
+    await click("Generate all");
+    download.mockResolvedValue({ ok: true, value: "shared" });
+    await click("Export question");
+    await click("Keep");
+    expect(await list()).toHaveLength(2);
+    await click("Export question");
+    expect(await list()).toHaveLength(2);
+    await click("Yes, clear shared questions");
+    expect((await list()).map(e => e.key)).toEqual(["2"]);
+  } finally { await cleanup(); }
+});
 
 it("retains an entire failed write for local retry without a second dispatch", async () => {
   const { el, run, click, cleanup } = await setup();
@@ -73,10 +127,10 @@ it("previews, edits and clears only exported questions after a confirmed save", 
     await click("Save");
     expect(el.querySelector(".anki-preview b")?.textContent).toBe("[…]");
     expect(el.querySelector("img")).toBeNull();
-    download.mockResolvedValueOnce({ ok: true, value: "cancelled" });
+    download.mockResolvedValueOnce({ ok: true, value: "canceled" });
     await click("Export all (.apkg)");
     expect(await list()).toHaveLength(2);
     await click("Export all (.apkg)");
-    expect((await list()).map(e => e.key)).toEqual(["Physics"]);
+    expect((await list()).map(e => e.title)).toEqual(["Physics"]);
   } finally { await cleanup(); }
 });

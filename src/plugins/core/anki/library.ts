@@ -19,7 +19,7 @@ export function draft(front: string, back: string, images: number[]): Card {
 }
 
 // Blob-backed images stay outside the SDK's 2 MiB JSON preference file.
-// Each edit and each generated batch commits as a single record.
+// Each edit and each generated batch commits in a single transaction.
 function openLibrary(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("yapexam-core-anki", 1);
@@ -81,8 +81,35 @@ export function flag(source: AnkiSource) {
   });
 }
 
+export function subjectKey(entry: Entry): string {
+  if (entry.subjectId) return entry.subjectId;
+  // Archived Practice captures have no live ID. The snapshot key retains it.
+  try {
+    const key = JSON.parse(entry.key);
+    if (Array.isArray(key) && typeof key[0] === "string" && key[0]) return key[0];
+  } catch { /* Older records may only have a display name. */ }
+  return entry.subjectLabel || entry.title.split(" · ")[0] || "Unsorted";
+}
 
-export const subject = (entry: Entry) => entry.subjectLabel?.trim() || entry.title.split(" · ")[0]?.trim() || "Unsorted";
+export function subjectFolders(entries: Entry[]) {
+  const folders = new Map<string, { name: string; items: Entry[] }>();
+  for (const entry of entries) {
+    const key = subjectKey(entry);
+    const folder = folders.get(key) ?? { name: "", items: [] };
+    folder.items.push(entry);
+    // Entries are chronological. Prefer the newest captured name after a rename.
+    folder.name = entry.subjectLabel?.trim() || entry.title.split(" · ")[0]?.trim() || "Unsorted";
+    folders.set(key, folder);
+  }
+  const used = new Set<string>();
+  for (const folder of folders.values()) {
+    const base = folder.name;
+    for (let n = 2; used.has(folder.name); n++) folder.name = base + " (" + n + ")";
+    used.add(folder.name);
+  }
+  return folders;
+}
+
 function selected(entry: Entry) {
   return entry.images.flatMap((image, i) => image.excluded || image.student ? [] : [i]);
 }

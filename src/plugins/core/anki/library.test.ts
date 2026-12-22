@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { ankiSource, type AnkiSource } from "@shared/anki.js";
 import type { PracticeDetail } from "@shared/practice.js";
 import type { PluginContext } from "@shared/plugin-sdk.js";
-import { draft, flag, generate, list, batches, remove, commit } from "./library.js";
+import { draft, flag, generate, list, batches, remove, commit, subjectFolders } from "./library.js";
 
 const source: AnkiSource = {
   key: "one", title: "Q1", subjectId: "subject", question: "What?", scheme: "Solution", answer: "Guess",
@@ -36,6 +36,17 @@ it("uses only the selected MCQ's verified key, even when the rubric contains a s
 
 const basic = { type: "Basic", front: "Prompt", back: "Solution", images: [1] };
 const entry = { ...source, images: [{ side: "front" as const, blob: new Blob(["crop"]) }], created: 0, cards: [] };
+
+it("keeps archived Practice captures with the same subject across a rename", () => {
+  const previous = { ...entry, title: "History · Paper · Q1" };
+  const archived = { ...entry, key: JSON.stringify([entry.subjectId, "hash", "Q2", "digest"]),
+    subjectId: null, subjectLabel: "World History", created: 2 };
+  const other = { ...archived, key: JSON.stringify(["other", "hash", "Q2", "digest"]) };
+  const folders = subjectFolders([previous, archived, other]);
+  expect(folders.get("subject")).toEqual({ name: "World History", items: [previous, archived] });
+  expect(folders.get("other")).toEqual({ name: "World History (2)", items: [other] });
+});
+
 function mock(results: unknown) {
   const run = vi.fn().mockResolvedValue({ text: JSON.stringify({ results }) });
   return { ctx: { agents: { run } } as unknown as PluginContext, run };

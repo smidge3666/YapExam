@@ -6,7 +6,7 @@ import { sha1 } from "@noble/hashes/legacy.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { complete, fieldsFor, plain, ordinals } from "./format.js";
-import { subject, type Entry } from "./library.js";
+import { subjectFolders, subjectKey, type Entry } from "./library.js";
 
 // Anki's legacy deck-package format uses a schema-11 SQLite collection,
 // numeric ZIP entries for media, and a JSON map from numbers to filenames.
@@ -45,7 +45,7 @@ const cloze = {
   tmpls: [{ ...model.tmpls[0]!, name: "Cloze", qfmt: "{{cloze:Text}}", afmt: "{{cloze:Text}}<br>{{Extra}}" }],
 };
 
-export async function buildPackage(entries: Entry[]) {
+export async function buildPackage(entries: Entry[], folders = subjectFolders(entries)) {
   const selected = entries.flatMap(entry => entry.cards.map(card => ({ entry, card })));
   if (!selected.length || selected.some(({ card }) => !complete(card))) throw Error("Finish editing incomplete cards before exporting.");
   const SQL = await init({ wasmBinary: Uint8Array.from(atob(wasm.split(",")[1]!), ch => ch.charCodeAt(0)) });
@@ -59,14 +59,15 @@ export async function buildPackage(entries: Entry[]) {
   const decks: Record<number, typeof deck> = { [did]: deck };
   const ids = new Map<string, number>();
   for (const entry of entries) {
-    const label = subject(entry);
-    if (ids.has(label)) continue;
+    const key = subjectKey(entry);
+    if (ids.has(key)) continue;
+    const label = folders.get(key)!.name;
     const name = "YapExam::" + (label.replace(/[\x00-\x1f"<>:]/g, " ").trim() || "Unsorted");
     if (Object.values(decks).some(d => d.name.toLowerCase() === name.toLowerCase()))
       throw Error("Two subjects have the same Anki deck name. Export them separately.");
     const id = did + ids.size + 1;
     decks[id] = { ...deck, id, name };
-    ids.set(label, id);
+    ids.set(key, id);
   }
   const db = new SQL.Database();
   let size = 0, position = 0;
@@ -85,7 +86,7 @@ export async function buildPackage(entries: Entry[]) {
         const filename = "yapexam-" + bytesToHex(sha256(data)) + (image.blob.type === "image/jpeg" ? ".jpg" : ".png");
         if (!media.includes(filename)) {
           size += data.length;
-          if (size > 60 * 1024 * 1024) throw Error("Select fewer cards to keep the deck under 64 MiB.");
+          if (size > 60 * 1024 * 1024) throw Error("Too much media. Use Export question under Source question or deselect figures in the note editor.");
           files[String(media.length)] = data;
           media.push(filename);
         }
@@ -99,7 +100,7 @@ export async function buildPackage(entries: Entry[]) {
       db.run("INSERT INTO notes VALUES(?,?,?,?,-1,' YapExam ',?,?,?,0,'')",
         [id, card.id, card.type === "Cloze" ? cloze.id : modelId, modified, fields.front + "\x1f" + fields.back, sort, checksum]);
       for (const ordinal of ordinals(card)) db.run("INSERT INTO cards VALUES(?,?,?,?,?,-1,0,0,?,0,0,0,0,0,0,0,0,'')",
-        [now + position, id, ids.get(subject(entry))!, ordinal, modified, ++position]);
+        [now + position, id, ids.get(subjectKey(entry))!, ordinal, modified, ++position]);
     }
     files["collection.anki2"] = db.export();
     files.media = strToU8(JSON.stringify({ ...media }));

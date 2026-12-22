@@ -106,7 +106,7 @@ Turn on **Anki** in **Settings → Plugins → Core Plugins**. Once analysis fin
 
 In a paper’s **Grading** tab, choose **Anki · Flag all wrong** to save every zero-mark or incorrect answer. Open the adjacent dropdown to flag all partial marks. Incorrect MCQs count as wrong even when no marks are assigned. Counts include previously flagged questions. The summary shows how many were saved, already flagged or failed. If a grade changes during capture, that question fails and the batch continues.
 
-Open **Anki** in the sidebar. Each subject folder shows its queued questions and notes. Open a source to check the question, scheme and selected figures. For an MCQ, the scheme includes only the verified key. You can remove a question or choose **Add card** to write a note yourself.
+Open **Anki** in the sidebar. Each subject folder shows its queued questions and notes under the most recently flagged name. Subjects with the same name get separate folders numbered within the queue. Open a source to check the question, scheme and selected figures. For an MCQ, the scheme includes only the verified key. You can remove a question or choose **Add card** to write a note yourself.
 
 Choose one model in **Settings → Models → Individual models → Anki** for all subjects. Edit **Settings → Agents → cardmaker.md** for teaching rules and **Settings → Schemas → anki.md** for the JSON output contract. Keep the required fields, source IDs and figure numbering intact. Each file has its own **Restore default**. Older custom instructions in agents/anki.md stay on disk and are no longer applied.
 
@@ -114,7 +114,7 @@ Choose **Generate** beside a subject or **Generate all** across subjects. Genera
 
 Scroll through the rendered notes. Click a preview to edit the fields, format text, select figures or edit simple HTML. For Cloze, select text and choose **Cloze**. Each distinct deletion number creates a separate review card. Choose **Save** to keep an edit. Delete any unwanted notes before export. Removing the last note queues its source again.
 
-**Export all (.apkg)** includes every saved note in the corresponding **YapExam::Subject** subdeck. **Export subject** includes just the open folder. A successful desktop save clears the exported questions. On Android, confirm after sharing to clear them. Cancelling keeps the queue. You can flag a cleared question again. Queued questions and edits stay on this device outside Android folder backups.
+**Export all (.apkg)** includes every saved note in the corresponding **YapExam::Subject** subdeck. **Export subject** includes just the open folder. If a package is too large, open **Source question** and choose **Export question** to save that question’s notes separately. A successful desktop save clears the exported questions while the Anki page remains open. On Android, confirm after sharing to clear them. Cancelling keeps the queue. You can flag a cleared question again. Queued questions and edits stay on this device outside Android folder backups.
 
 ### Mobile interface
 
