@@ -192,6 +192,14 @@ Analysis timing uses the existing redacted session log. Page task events record 
 
 After the desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs --ux-only`. The disposable Home fixture checks Automatic at 718, 719 and 720 CSS pixels, fixed ranges, preference stability, sidebar changes, phone rotation and tablet sizing. At 719 pixels it measures the keyboard focus outline and rendered label text, including Vietnamese and Hungarian month names near the right edge of the annual grid.
 
+### Antigravity ACP transport gate (desktop)
+
+Run `npx vitest run src/app/main/antigravity/acp.test.ts` from the repo root. A disposable executable named `agy` speaks real newline-delimited ACP across a subprocess boundary. The fixture verifies catalog-only discovery, explicit non-default selection, one admitted prompt, ordered inputs, bounded answer-only output, existing grading validation, cancellation/cleanup, QA blocking, and no replay after a drop. It uses no provider account, credential or network.
+
+On Linux with `bwrap`, a merged-/usr filesystem and a locally installed standalone `agy`, run `sh scripts/antigravity-acp-offline.sh`. The script runs only the binary and system libraries in a network-isolated namespace with a synthetic home and no keyring. Installed Antigravity CLI **1.6.2** returned ACP v1 on initialize and `-32000` on account-free session creation. The script never sends a prompt. It intentionally fails rather than running unisolated when namespaces are unavailable.
+
+The first **live** acceptance action is separate and opt-in: use a disposable OS account/keyring already signed in to Antigravity, not a real student profile. With explicit authorization, do one discovery, choose one returned model and send **one synthetic text prompt** with a unique rubric marker using the isolated candidate launcher. Verify the no-tools agent and instructions were actually loaded, no independent tools/hooks/MCP actions occurred, only the selected route answered, cancellation/exit cleanup and session-file isolation hold, and the expected bounded text passes the app's validation. Do not infer tool isolation solely from a plausible answer. Stop and report if the CLI does not expose enough evidence. No retry, real paper or image is included in this authorization; a separately scoped image check is necessary before enabling a model for Vision. One ACP prompt is not a promise of one billable backend inference.
+
 ## Paper opening, departure and raster progress (2026-12-13)
 
 Run these checks after the desktop build and fixture generation with `YAPEXAM_TEST_HEADLESS=1` on headless Linux.
