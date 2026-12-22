@@ -334,7 +334,7 @@ async function checkOfflineLifecycle(app) {
     sqliteHandles: await sqliteHandles(),
   });
   const bootstrap = await expectOk("app:bootstrap");
-  assert.ok(bootstrap.providers.every(p => p.kind === "antigravity-acp" && p.connectionState !== "connected" && !p.models.length));
+  assert.equal(bootstrap.providers.length, 0);
   await until(() => app.evaluate(`document.querySelectorAll('.session-status-action.red').length === 2`), "background rows loaded");
   assert.equal(await fileExists(join(folder, "analysis-v5.sqlite")), false, "explorer rows don't create a database");
   const subject = await expectOk("subject:create", { name: "No-provider CRUD", settings: { schemaId: null, customModels: [], roleOverrides: {} } });

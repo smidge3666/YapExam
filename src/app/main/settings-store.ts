@@ -1,6 +1,6 @@
 import { PLUGIN_ROLE_KEY_PATTERN } from "@shared/plugin-paths.js";
-import type { PluginRoleRoutingTable, Role, RoleRouting, RoleRoutingTable } from "@shared/types.js";
-import { ROLES, THINKING_LEVELS } from "@shared/types.js";
+import type { PluginRoleRoutingTable, Role, RoleRouting, RoleRoutingTable, Subject } from "@shared/types.js";
+import { ANTIGRAVITY_PROVIDER_ID, ROLES, THINKING_LEVELS } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
 import { readJson, writeJsonAtomic } from "./fs.js";
 import {
@@ -31,6 +31,7 @@ const ALLOWED_ANALYSIS_PREFERENCE_KEYS = new Set([
 
 interface SettingsFile {
   version: 1;
+  antigravityAdded?: boolean;
   roleRouting: RoleRoutingTable;
   pluginRoleRouting?: PluginRoleRoutingTable;
   pageTimeoutSeconds?: number;
@@ -69,6 +70,23 @@ export class SettingsStore {
       return this.pluginRoleRouting;
     });
   }
+  #acpAdded?: boolean;
+  get antigravityAdded() { return this.#acpAdded === true; }
+  /** Before opt-in existed, only a saved model choice (not the automatic row) was evidence of use. */
+  restoreLegacyAntigravity(subjects: readonly Subject[]) {
+    if (this.#acpAdded !== undefined) return;
+    const usesAcp = (ref?: { providerId: string } | null) => ref?.providerId === ANTIGRAVITY_PROVIDER_ID;
+    this.#acpAdded = [...Object.values(this.#value), ...Object.values(this.#pluginRoutes)].some(r => usesAcp(r?.model)) ||
+      subjects.some(({ settings }) => settings.customModels.some(usesAcp) ||
+        [...Object.values(settings.roleOverrides), ...Object.values(settings.pluginRoleOverrides ?? {})].some(r => usesAcp(r?.model)));
+  }
+  async setAntigravityAdded(added: boolean) {
+    await this.#enqueue(async () => {
+      if (this.#acpAdded === added) return;
+      await writeJsonAtomic(this.paths.settingsFile, this.#snapshot({ antigravityAdded: added }));
+      this.#acpAdded = added;
+    });
+  }
   #value: RoleRoutingTable = {};
   #pageTimeoutSeconds = PAGE_TIMEOUT_DEFAULT_SECONDS;
   #visionPagesPerCall: VisionPagesPerCall = VISION_PAGES_PER_CALL_DEFAULT;
@@ -78,6 +96,7 @@ export class SettingsStore {
   constructor(private readonly paths: AppPaths) {}
   async load(): Promise<void> {
     const file = await readJson<SettingsFile>(this.paths.settingsFile, EMPTY);
+    this.#acpAdded = typeof file.antigravityAdded === "boolean" ? file.antigravityAdded : undefined;
     this.#pluginRoutes = pluginRoutes(file.pluginRoleRouting);
     const stored = file.roleRouting;
     this.#pageTimeoutSeconds = validPageTimeoutSeconds(file.pageTimeoutSeconds) ? file.pageTimeoutSeconds : PAGE_TIMEOUT_DEFAULT_SECONDS;
@@ -117,6 +136,7 @@ export class SettingsStore {
   #snapshot(overrides?: Partial<SettingsFile>): SettingsFile {
     return {
       version: 1,
+      antigravityAdded: overrides?.antigravityAdded ?? this.#acpAdded,
       pluginRoleRouting: overrides?.pluginRoleRouting ?? this.#pluginRoutes,
       roleRouting: overrides?.roleRouting ?? this.#value,
       pageTimeoutSeconds: overrides?.pageTimeoutSeconds ?? this.#pageTimeoutSeconds,

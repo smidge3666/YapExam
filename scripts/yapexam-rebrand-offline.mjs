@@ -190,7 +190,7 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     } else console.log("LIMIT native window title: no X11 DISPLAY");
     const fresh = await invoke(run, "app:bootstrap");
     check("fresh default profile has exact workspace marker", await readFile(join(defaultDir, "workspace-version"), "utf8") === "3\n");
-    check("fresh default profile: no subjects or model providers", fresh.subjects.length === 0 && fresh.providers.every(p => p.kind === "antigravity-acp" && p.connectionState !== "connected" && !p.models.length));
+    check("fresh default profile: no subjects or model providers", fresh.subjects.length === 0 && fresh.providers.length === 0);
     check("fresh default profile: no legacy language", await run.page.evaluate("localStorage.getItem('yapexam-language') === null"));
     const subject = await invoke(run, "subject:create", { name: "Offline rebrand subject",
       settings: { schemaId: null, roleOverrides: {}, customModels: [] } });
@@ -276,7 +276,7 @@ await withTestElectron("yapexam-rebrand-", async (overrideDir, launchOverride, s
     // profile owns its singleton. It must not see or write the default profile.
     const override = await boot("override");
     const clean = await invoke(override, "app:bootstrap");
-    check("explicit override is independent and starts empty", clean.subjects.length === 0 && clean.providers.every(p => p.kind === "antigravity-acp" && p.connectionState !== "connected" && !p.models.length) &&
+    check("explicit override is independent and starts empty", clean.subjects.length === 0 && clean.providers.length === 0 &&
       await override.page.evaluate("JSON.parse(localStorage.getItem('yapexam-theme'))?.name === 'learnharness dark' && localStorage.getItem('yapexam-language') === null"));
     await debug(override);
     assert.deepEqual(await debugUi(override), debugDefaults);

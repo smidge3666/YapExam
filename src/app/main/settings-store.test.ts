@@ -13,6 +13,27 @@ import {
 } from "./analysis/analysis-config.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 
+describe("optional ACP connection", () => {
+  it("recognizes legacy model assignments but never restores an explicitly removed provider", async () => {
+    const paths = appPaths(await trackTempDir("acp-settings-")), store = new SettingsStore(paths);
+    const subjects = new SubjectStore(paths);
+    const model = { providerId:"antigravity-acp", modelId:"previously-selected" };
+    const subject = await subjects.create("Fixture", { customModels: [{...model, thinkingLevel:"off"}], roleOverrides:{}, schemaId:null });
+    await store.load();
+    store.restoreLegacyAntigravity([subject]);
+    expect(store.antigravityAdded).toBe(true);
+    await store.setAntigravityAdded(false);
+    await store.load();
+    store.restoreLegacyAntigravity([subject]);
+    expect(store.antigravityAdded).toBe(false);
+    const role = {model,thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:null};
+    await writeFile(paths.settingsFile, JSON.stringify({version:1,roleRouting:{grader:role}}));
+    await store.load();
+    store.restoreLegacyAntigravity([]);
+    expect(store.antigravityAdded).toBe(true);
+  });
+});
+
 describe("analysis preferences", () => {
   it("defaults legacy settings to 60s timeout, 4 parallel Vision pages, and WebP without replacing role routing", async () => {
     const paths = appPaths(await trackTempDir("yapexam-timeout-"));

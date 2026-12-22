@@ -125,8 +125,8 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   try { await native.initialize(); }
   catch { log.warn("provider.native", "Native connections could not be loaded"); }
   const acp = host.antigravity;
-  const acpFor = (id: string) => id === ANTIGRAVITY_PROVIDER_ID ? acp?.summary() : undefined;
-  const allProviders = () => [...providers.list(), ...native.list(), ...(acp ? [acp.summary()] : [])];
+  const acpFor = (id: string) => id === ANTIGRAVITY_PROVIDER_ID && settings.antigravityAdded ? acp?.summary() : undefined;
+  const allProviders = () => [...providers.list(), ...native.list(), ...(acp && settings.antigravityAdded ? [acp.summary()] : [])];
   const roleProvider = (id: string) => acpFor(id) ?? providers.get(id) ?? native.get(id);
   const dispatchNative: DispatchNative = async (providerId, input, beforeSend) => {
     try { return await native.dispatch(providerId, input, beforeSend); }
@@ -205,7 +205,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       const resolved = resolveRole("vision", settings.roleRouting, overrides);
       if (!resolved.model) throw new Error("no vision model is assigned");
       if (resolved.model.providerId === ANTIGRAVITY_PROVIDER_ID) {
-        const row = acp?.summary();
+        const row = acpFor(resolved.model.providerId);
         const model = row?.models.find(m => m.id === resolved.model!.modelId);
         if (row?.connectionState !== "connected" || !model?.inputModalities.includes("image"))
           throw appError(E.INVALID, "Check Google Antigravity in Providers and choose a model with verified image input.");
@@ -288,7 +288,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       try {
         const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || (channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:")) || channel === "analysis:removeUnit" || channel === "analysis:retryStructure" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
-        const nativeSender = channel.startsWith("provider:native-") || channel === "provider:acp-discover";
+        const nativeSender = channel.startsWith("provider:native-") || channel.startsWith("provider:acp-");
         const cacheSender = channel.startsWith("pdfCache:") || channel.startsWith("backup:");
         const coverSender = channel === "session:getCoverPreview" || channel === "session:saveCoverInk" || channel === "session:saveCoverThumb";
         const practiceSender = channel.startsWith("practice:") || channel === "subject:delete";
@@ -461,6 +461,8 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
 
   handle("app:bootstrap", async () => {
     const durable = await loadDurable();
+    const savedSubjects = await subjects.list();
+    if (acp) settings.restoreLegacyAntigravity(savedSubjects);
     const providerList = allProviders();
     return {
       appVersion: host.appVersion,
@@ -473,7 +475,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         reason: null,
       },
       providers: providerList,
-      subjects: await subjects.list(),
+      subjects: savedSubjects,
       schemas: await listSchemas(paths, resourcesDir),
       roleRouting: settings.roleRouting,
     } satisfies Bootstrap;
@@ -515,8 +517,13 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   handle("deepgram:test", () => deepgram.test());
 
   handle("provider:list", async () => allProviders());
+  handle("provider:acp-set-added", async (added) => {
+    if (!acp || typeof added !== "boolean") throw appError(E.INVALID, "Antigravity setup requires desktop Settings.");
+    await settings.setAntigravityAdded(added);
+    if (!added) acp.reset();
+  });
   handle("provider:acp-discover", async (request, peer) => {
-    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity discovery requires desktop Settings.");
+    if (request != null || !acp || !settings.antigravityAdded || !peer?.isLive()) throw appError(E.INVALID, "Antigravity discovery requires desktop Settings.");
     const controller = new AbortController();
     const release = peer.onReset(() => controller.abort());
     try { return await acp.discover(controller.signal); } finally { release(); }
@@ -611,7 +618,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   });
 
   handle("provider:delete", async ({ providerId }) => {
-    if (providerId === ANTIGRAVITY_PROVIDER_ID) throw appError(E.INVALID, "Antigravity uses the CLI's own sign-in.");
+    if (providerId === ANTIGRAVITY_PROVIDER_ID) throw appError(E.INVALID, "Use Remove provider in Antigravity settings.");
     if (native.get(providerId)) throw appError(E.INVALID, "Use Disconnect for native providers.");
     await providers.delete(providerId);
     log.info("provider.delete", "Provider deleted", { providerId });
@@ -629,7 +636,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     return result;
   });
 
-  handle("provider:models", async ({ providerId }) => providerId === ANTIGRAVITY_PROVIDER_ID ? acp?.summary().models ?? [] : native.get(providerId)?.models ?? providers.modelsPath(providerId));
+  handle("provider:models", async ({ providerId }) => providerId === ANTIGRAVITY_PROVIDER_ID ? acpFor(providerId)?.models ?? [] : native.get(providerId)?.models ?? providers.modelsPath(providerId));
 
   handle("subject:list", async () => subjects.list());
 
@@ -1025,7 +1032,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     visionPagesPerCall: () => settings.visionPagesPerCall,
     visionConcurrency: () => settings.visionConcurrency,
     clerk: { notify: (title, message, severity) => notify(title, message, severity) },
-    hasProvider: () => providers.count() > 0 || native.list().some(provider => provider.connectionState === "connected") || acp?.summary().connectionState === "connected",
+    hasProvider: () => providers.count() > 0 || native.list().some(provider => provider.connectionState === "connected") || acpFor(ANTIGRAVITY_PROVIDER_ID)?.connectionState === "connected",
     dispatchNative, dispatchAcp: acp?.dispatch,
     // The effective vision model: subject override, else global (decisions §7). Main
     // resolves it at call time so a Settings change applies to the next page.

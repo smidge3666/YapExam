@@ -30,19 +30,90 @@ const pick = async (label: string, value: string) => {
   await act(async () => option(label, value)!.click());
 };
 
-it("shows the desktop verification gate without launching anything, and no control on Android", async () => {
+it("adds the desktop provider only from +, retains the gate on reopening, and restores the + choice after removal", async () => {
+  let added = false, mount = 0;
   const discover = vi.fn();
-  vi.stubGlobal("harness", { "deepgram:status": async () => ({ ok: false }), "provider:acp-discover": discover });
-  const view = () => <Providers models={{}} providers={[provider("unverified")]} onModels={vi.fn()} onSaved={vi.fn()} onDeleted={vi.fn()} />;
-  await act(() => root.render(view()));
-  const row = host.querySelector(".provider-list details")!;
-  await act(() => row.querySelector("summary")!.click());
-  expect(row.textContent).toContain("Not yet verified");
-  expect(row.querySelectorAll("button,input")).toHaveLength(0);
-  document.documentElement.dataset.mobile = "true";
-  await act(() => root.render(view()));
-  expect(host.textContent).not.toContain("Antigravity");
+  const setAdded = vi.fn(async (next: boolean) => { added = next; return { ok: true }; });
+  vi.stubGlobal("harness", { "deepgram:status": async () => ({ ok: false }), "provider:acp-set-added": setAdded, "provider:acp-discover": discover });
+  const view = async () => root.render(<Providers key={mount} models={{}} providers={added ? [provider("unverified")] : []}
+    onModels={vi.fn()} onSaved={view} onDeleted={view} />);
+  const row = () => host.querySelector<HTMLDetailsElement>(".provider-list details");
+  const menu = () => act(() => trigger("Add provider").click());
+  await act(view);
+  expect(row()).toBeNull();
+  await menu();
+  const choices = host.querySelectorAll<HTMLButtonElement>(".provider-add-options button");
+  expect(choices).toHaveLength(3);
+  expect(choices[1]!.textContent).toBe("Google Antigravity");
+  expect(choices[2]!.textContent).toBe("Custom Provider");
+  expect(setAdded).not.toHaveBeenCalled();
+  await act(async () => { choices[1]!.click(); choices[1]!.click(); });
+  expect(setAdded.mock.calls).toEqual([[true]]);
+  expect(row()?.open).toBe(true);
+  expect(row()?.textContent).toContain("Not yet verified");
+  expect(getButton("Discover models")).toBeUndefined();
+  expect(row()?.querySelector("input")).toBeNull();
+  // Reopening the Settings screen uses main's saved presence, not renderer state.
+  mount++; await act(view);
+  expect(row()).not.toBeNull();
+  await menu(); expect(getButton("Google Antigravity")).toBeUndefined(); await menu();
+  await act(() => row()!.querySelector("summary")!.click());
+  expect(row()?.textContent).toContain("keeps your CLI sign-in and saved model assignments");
+  await act(async () => getButton("Remove provider")!.click());
+  expect(setAdded.mock.calls).toEqual([[true], [false]]);
+  expect(row()).toBeNull();
+  await menu(); expect(getButton("Google Antigravity")).toBeDefined();
   expect(discover).not.toHaveBeenCalled();
+});
+
+it("can remove during discovery without a late reply restoring the row", async () => {
+  let finish!: () => void;
+  const pending = new Promise<{ ok: boolean }>(resolve => { finish = () => resolve({ ok: true }); });
+  const discover = vi.fn(() => pending);
+  let added = true;
+  const setAdded = vi.fn(async (value: boolean) => { added = value; return { ok: true }; });
+  vi.stubGlobal("harness", { "deepgram:status": async () => ({ ok: false }), "provider:acp-set-added": setAdded, "provider:acp-discover": discover });
+  const view = async () => root.render(<Providers models={{}} providers={added ? [provider("disconnected")] : []}
+    onModels={vi.fn()} onSaved={view} onDeleted={view} />);
+  await act(view);
+  await act(() => host.querySelector("summary")!.click());
+  await act(() => getButton("Discover models")!.click());
+  expect(discover).toHaveBeenCalledOnce();
+  await act(async () => getButton("Remove provider")!.click());
+  expect(setAdded.mock.calls).toEqual([[false]]);
+  expect(host.querySelector(".provider-list details")).toBeNull();
+  await act(async () => finish());
+  expect(host.querySelector(".provider-list details")).toBeNull();
+  expect(document.activeElement).toBe(trigger("Add provider"));
+  await act(() => trigger("Add provider").click());
+  expect(getButton("Google Antigravity")?.disabled).toBe(false);
+});
+
+it("keeps ACP out of both the add menu and rows on Android, even with a desktop summary", async () => {
+  vi.stubGlobal("harness", { "deepgram:status": async () => ({ ok: false }) });
+  document.documentElement.dataset.mobile = "true";
+  const view = (added: boolean) => root.render(<Providers models={{}} providers={added ? [provider("unverified")] : []}
+    onModels={vi.fn()} onSaved={vi.fn()} onDeleted={vi.fn()} />);
+  await act(() => view(false));
+  await act(() => trigger("Add provider").click());
+  expect(host.querySelectorAll(".provider-add-options button")).toHaveLength(2);
+  expect(host.textContent).not.toContain("Antigravity");
+  await act(() => view(true));
+  expect(host.textContent).not.toContain("Antigravity");
+});
+
+it("leaves a rejected add retryable without fabricating a provider row", async () => {
+  const setAdded = vi.fn(async () => ({ ok: false }));
+  vi.stubGlobal("harness", { "deepgram:status": async () => ({ ok: false }), "provider:acp-set-added": setAdded });
+  const saved = vi.fn();
+  await act(() => root.render(<Providers models={{}} providers={[]} onModels={vi.fn()} onSaved={saved} onDeleted={vi.fn()} />));
+  await act(() => trigger("Add provider").click());
+  await act(async () => getButton("Google Antigravity")!.click());
+  expect(host.querySelector('[role="status"]')?.textContent).toContain("Could not update the provider list");
+  expect(host.querySelector(".provider-list details")).toBeNull();
+  expect(saved).not.toHaveBeenCalled();
+  await act(() => trigger("Add provider").click());
+  expect(getButton("Google Antigravity")?.disabled).toBe(false);
 });
 
 it("explicit discovery feeds the real core, plugin and subject model controls; text never qualifies for Vision", async () => {

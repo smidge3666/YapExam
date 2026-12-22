@@ -102,6 +102,7 @@ describe("headless app router", () => {
   it("registers every non-window channel and bootstraps without Electron", async () => {
     const { invoke, handlers } = await fixture();
     expect([...handlers.keys()].sort()).toEqual(INVOKABLE_CHANNELS.filter(channel => !channel.startsWith("window:")).sort());
+    await expect(invoke("provider:acp-set-added", true)).rejects.toThrow("desktop Settings");
     expect(await invoke("backup:status", undefined)).toMatchObject({ supported: false, configured: false });
     await expect(invoke("backup:syncNow", undefined)).rejects.toThrow("not supported");
     const initial = await invoke("app:bootstrap", undefined);
@@ -113,9 +114,13 @@ describe("headless app router", () => {
 
   it.skipIf(process.platform === "win32")("discovers then assigns an ACP model through the Settings IPC and runs the selected plugin role", async () => {
     const cli = await acpFixture("ok", "one synthetic answer");
-    const { invoke } = await fixture(cli.provider);
+    const { invoke, paths } = await fixture(cli.provider);
     const id = ANTIGRAVITY_PROVIDER_ID;
-    expect((await invoke("app:bootstrap", undefined)).providers).toContainEqual(expect.objectContaining({id,connectionState:"disconnected"}));
+    expect((await invoke("app:bootstrap", undefined)).providers).toEqual([]);
+    await expect(invoke("provider:acp-discover", undefined)).rejects.toThrow("desktop Settings");
+    await expect(invoke("provider:acp-set-added", true, null)).rejects.toThrow("denied");
+    await invoke("provider:acp-set-added", true);
+    expect(await invoke("provider:list", undefined)).toContainEqual(expect.objectContaining({id,connectionState:"disconnected"}));
     await expect(invoke("provider:acp-discover", undefined, null)).rejects.toThrow("denied");
     expect(await invoke("provider:acp-discover", undefined)).toMatchObject({ id, connectionState:"connected" });
     expect((await invoke("provider:models", {providerId:id})).map(x => x.id)).toEqual(["second"]);
@@ -132,6 +137,22 @@ describe("headless app router", () => {
     expect(rows.filter(row => row.spawn)).toHaveLength(2);
     expect(rows.filter(row=>row.spawn)[1].prompt).not.toContain(synthetic);
     expect(await cli.cleanup()).toEqual([]);
+    const reloaded = new SettingsStore(paths);
+    await reloaded.load();
+    expect(reloaded.antigravityAdded).toBe(true);
+    await invoke("provider:acp-set-added", false);
+    expect(await invoke("provider:list", undefined)).toEqual([]);
+    expect(await invoke("provider:models", {providerId:id})).toEqual([]);
+    expect(await invoke("plugins:runAgent", {pluginId:"core-anki",roleId:"cards",requestId:"removed",content:synthetic}))
+      .toMatchObject({reason:"provider-unavailable"});
+    expect((await invoke("app:bootstrap", undefined)).providers).toEqual([]);
+    await reloaded.load();
+    reloaded.restoreLegacyAntigravity([]);
+    expect(reloaded.antigravityAdded).toBe(false);
+    expect(reloaded.roleRouting.grader).toEqual(route);
+    await invoke("provider:acp-set-added", true);
+    expect(await invoke("provider:list", undefined)).toContainEqual(expect.objectContaining({id,connectionState:"disconnected",models:[],lastDiscovery:null}));
+    expect((await cli.rows()).filter(row=>row.spawn)).toHaveLength(2);
   });
 
   it.each(["custom", "plugin"])("retains overlapping subject edits after reload with %s delayed", async first => {
