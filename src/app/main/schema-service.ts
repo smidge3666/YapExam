@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { appError, E } from "@shared/errors.js";
 import type { SchemaRef } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
-import { decodeSchemaSource, loadSchemaResult, parseSchemaText, readSchemaSource, SCHEMA_ID, SchemaParseError } from "./analysis/schema-parser.js";
+import { decodeSchemaSource, isPluginSchema, loadSchemaResult, parseSchemaText, readSchemaSource, SCHEMA_ID, SchemaParseError } from "./analysis/schema-parser.js";
 import { ensureDir } from "./fs.js";
 import { SubjectStore } from "./subject-store.js";
 
@@ -31,6 +31,7 @@ export async function listSchemas(paths: AppPaths, resourcesDir: string): Promis
       throw error;
     }
     for (const entry of entries) {
+      if (isPluginSchema(source, entry.name)) continue;
       if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
       const id = entry.name.slice(0, -3);
       if (SCHEMA_ID.test(id)) byId.set(id, source);

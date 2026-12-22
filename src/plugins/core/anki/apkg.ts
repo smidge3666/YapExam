@@ -5,7 +5,8 @@ import { zipSync, strToU8 } from "fflate";
 import { sha1 } from "@noble/hashes/legacy.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { complete, type Entry } from "./library.js";
+import { complete, fieldsFor, plain, ordinals } from "./format.js";
+import { subjectFolders, subjectKey, type Entry } from "./library.js";
 
 // Anki's legacy deck-package format uses a schema-11 SQLite collection,
 // numeric ZIP entries for media, and a JSON map from numbers to filenames.
@@ -37,43 +38,55 @@ const model = {
     .nightMode .blue{color:rgb(98,160,234)}.nightMode .green{color:rgb(87,227,137)}`,
   latexPre: "", latexPost: "", req: [[0, "any", [0]]],
 };
-function html(text: string) {
-  return text.trim().replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "")
-    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-    .replace(/\[(?=sound:|\/?latex\]|\/?\$)/gi, "&#91;").replace(/\r?\n/g, "<br>");
-}
+const cloze = {
+  ...model, id: modelId + 1, name: "YapExam • Cloze", type: 1, req: [],
+  css: model.css + ".cloze{font-weight:bold;color:#2478db}",
+  flds: model.flds.map((f,i) => ({ ...f, name: i ? "Extra" : "Text" })),
+  tmpls: [{ ...model.tmpls[0]!, name: "Cloze", qfmt: "{{cloze:Text}}", afmt: "{{cloze:Text}}<br>{{Extra}}" }],
+};
 
-export async function buildPackage(entries: Entry[], name: string) {
-  const selected = entries.flatMap(entry => entry.cards.filter(c => c.approved).map(card => ({ entry, card })));
-  if (!selected.length || selected.some(({ card }) => !complete(card))) throw Error("Approve complete cards before exporting.");
-  if (!name.trim() || name.length > 120 || /[\x00-\x1f"<>]/.test(name) || name.split("::").some(p => !p.trim()))
-    throw Error("Enter a valid Anki deck name.");
+export async function buildPackage(entries: Entry[], folders = subjectFolders(entries)) {
+  const selected = entries.flatMap(entry => entry.cards.map(card => ({ entry, card })));
+  if (!selected.length || selected.some(({ card }) => !complete(card))) throw Error("Finish editing incomplete cards before exporting.");
   const SQL = await init({ wasmBinary: Uint8Array.from(atob(wasm.split(",")[1]!), ch => ch.charCodeAt(0)) });
-  const db = new SQL.Database();
   const files: Record<string, Uint8Array> = {};
   const media: string[] = [];
   const now = Date.now();
   const seconds = Math.floor(now / 1000);
   const did = now;
-  const deck = { id: did, name: name.trim(), mod: seconds, usn: -1, desc: "", dyn: 0, collapsed: false,
+  const deck = { id: did, name: "YapExam", mod: seconds, usn: -1, desc: "", dyn: 0, collapsed: false,
     conf: 1, extendNew: 0, extendRev: 0, newToday: [0,0], revToday: [0,0], lrnToday: [0,0], timeToday: [0,0] };
-  let size = 0;
+  const decks: Record<number, typeof deck> = { [did]: deck };
+  const ids = new Map<string, number>();
+  for (const entry of entries) {
+    const key = subjectKey(entry);
+    if (ids.has(key)) continue;
+    const label = folders.get(key)!.name;
+    const name = "YapExam::" + (label.replace(/[\x00-\x1f"<>:]/g, " ").trim() || "Unsorted");
+    if (Object.values(decks).some(d => d.name.toLowerCase() === name.toLowerCase()))
+      throw Error("Two subjects have the same Anki deck name. Export them separately.");
+    const id = did + ids.size + 1;
+    decks[id] = { ...deck, id, name };
+    ids.set(key, id);
+  }
+  const db = new SQL.Database();
+  let size = 0, position = 0;
   try {
     db.run(schema);
     db.run("INSERT INTO col VALUES(1,?,?,?,11,0,0,0,?,?,?,'{}','{}')",
-      [seconds, now, now, JSON.stringify({ nextPos: selected.length + 1, curDeck: did, activeDecks: [did] }),
-        JSON.stringify({ [modelId]: model }), JSON.stringify({ [did]: deck })]);
+      [seconds, now, now, JSON.stringify({ nextPos: selected.reduce((n, item) => n + ordinals(item.card).length, 1), curDeck: did, activeDecks: [did] }),
+        JSON.stringify({ [modelId]: model, [cloze.id]: cloze }), JSON.stringify(decks)]);
     for (const [i, { entry, card }] of selected.entries()) {
-      const fields = { front: html(card.front), back: html(card.back) };
-      if (card.accent === "blue" || card.accent === "green")
-        fields.back = `<b class="${card.accent}">${fields.back}</b>`;
+      const fields = fieldsFor(card);
+      const sort = plain(fields.front);
       for (const index of card.images) {
         const image = entry.images[index]!;
+        if (image.student) continue;
         const data = new Uint8Array(await image.blob.arrayBuffer());
         const filename = "yapexam-" + bytesToHex(sha256(data)) + (image.blob.type === "image/jpeg" ? ".jpg" : ".png");
         if (!media.includes(filename)) {
           size += data.length;
-          if (size > 60 * 1024 * 1024) throw Error("Select fewer cards to keep the deck under 64 MiB.");
+          if (size > 60 * 1024 * 1024) throw Error("Too much media. Use Export question under Source question or deselect figures in the note editor.");
           files[String(media.length)] = data;
           media.push(filename);
         }
@@ -81,13 +94,13 @@ export async function buildPackage(entries: Entry[], name: string) {
       }
       const id = now + i;
       const modified = Math.floor(card.modified / 1000);
-      const sort = card.front.trim().replace(/\r?\n/g, " ");
+
       // Legacy Anki checksum is the first four SHA-1 bytes of the first field.
       const checksum = new DataView(sha1(strToU8(sort)).buffer).getUint32(0);
       db.run("INSERT INTO notes VALUES(?,?,?,?,-1,' YapExam ',?,?,?,0,'')",
-        [id, card.id, modelId, modified, fields.front + "\x1f" + fields.back, sort, checksum]);
-      db.run("INSERT INTO cards VALUES(?,?,?,0,?,-1,0,0,?,0,0,0,0,0,0,0,0,'')",
-        [id, id, did, modified, i + 1]);
+        [id, card.id, card.type === "Cloze" ? cloze.id : modelId, modified, fields.front + "\x1f" + fields.back, sort, checksum]);
+      for (const ordinal of ordinals(card)) db.run("INSERT INTO cards VALUES(?,?,?,?,?,-1,0,0,?,0,0,0,0,0,0,0,0,'')",
+        [now + position, id, ids.get(subjectKey(entry))!, ordinal, modified, ++position]);
     }
     files["collection.anki2"] = db.export();
     files.media = strToU8(JSON.stringify({ ...media }));

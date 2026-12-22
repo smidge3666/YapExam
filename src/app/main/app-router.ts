@@ -350,7 +350,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       throw appError(E.INVALID, "Invalid or oversized Anki package.");
     if (host.saveAnkiPackage) return host.saveAnkiPackage(bytes, peer!, () => checkAnki(peer));
     if (!host.beginLogShare || bytes.length > 16 * 1024 * 1024)
-      throw appError(E.INVALID, "Share up to 16 MiB at a time. Select fewer cards.");
+      throw appError(E.INVALID, "Share up to 16 MiB at a time. Use Export question under Source question or deselect figures in the note editor.");
     const sink = await host.beginLogShare("YapExam.apkg", peer!);
     let shared = false;
     try {

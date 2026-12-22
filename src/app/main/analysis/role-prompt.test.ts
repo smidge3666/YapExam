@@ -90,13 +90,13 @@ describe("Settings agent prompt editing", () => {
     const paths = appPaths(join(await tmpRoot(), "ud"));
     const resources = join(process.cwd(), "resources");
     const refs = await listAgentPrompts(paths, resources);
-    expect(refs.map(r => r.id)).toEqual(["vision", "grader", "formatter", "anki"]);
+    expect(refs.map(r => r.id)).toEqual(["vision", "grader", "formatter", "cardmaker", "anki:cards"]);
     for (const ref of refs) {
       const original = await readAgentPrompt(paths, resources, ref.id);
       const edited = original + "\n\n## Custom instructions\n\n- Preserve examples.\n";
       expect(ref.source).toBe("bundled");
       expect(await writeAgentPrompt(paths, ref.id, edited)).toMatchObject({ id: ref.id, source: "user" });
-      expect(await readFile(join(resources, "agents", ref.fileName), "utf8")).toBe(original);
+      expect(await readFile(join(resources, ref.id === "anki:cards" ? "schemas" : "agents", ref.fileName), "utf8")).toBe(original);
       expect(await loadRolePrompt(paths, resources, ref.id)).toMatchObject({ text: edited, source: "user", promptHash: sha256(edited) });
       expect(await readAgentPrompt(paths, resources, ref.id)).toBe(edited);
       expect((await listAgentPrompts(paths, resources)).find(r => r.id === ref.id)?.source).toBe("user");

@@ -53,7 +53,7 @@ Omit visionGrading for automatic evidence-based routing. Use true where the exam
 
 Runs with a configured schema pin its exact bytes/digest, canonical language and prose. Changed schema context blocks new analysis continuation, repair and grading until an explicit fresh analysis; saved answers remain readable. Practice likewise checks its captured/current schema identity. Formatter receives text and target language, not rubric rules. Vision and Grader receive delimited schema prose as reference data, not trusted instructions.
 
-The single bundled schema is [general.md](../resources/schemas/general.md) (`language: en`), which provides general exam-agnostic guidance. Users can edit it to save a local override or create additional schemas for other languages, subjects or `visionGrading: true` workflows.
+The single bundled grading schema is [general.md](../resources/schemas/general.md) (`language: en`), which provides general exam-agnostic guidance. Users can edit it to save a local override or create additional schemas for other languages, subjects or `visionGrading: true` workflows. The bundled [Anki output contract](../resources/schemas/anki.md) is separate. A user grading guide named `anki.md` can be assigned to subjects independently.
 
 The three configurable model roles are Vision, Grader and Formatter. Runtime prompt defaults live in [resources/agents](../resources/agents) (role prompts `vision.md`, `grader.md` and `formatter.md`, plus analysis task prompts `paper-structure.md` and `manual-repair-v4.md` that reuse the configured Formatter and Vision routes); user overrides are loaded at task time. There is no Checker role or automatic second-model voting.
 

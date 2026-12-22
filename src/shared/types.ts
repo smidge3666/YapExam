@@ -450,7 +450,7 @@ export interface SchemaRef {
 
 /** Active Markdown prompt for one existing model role. */
 export interface AgentPromptRef {
-  readonly id: Role | "anki";
+  readonly id: Role | "cardmaker" | "anki:cards";
   readonly fileName: string;
   readonly displayName: string;
   readonly source: "bundled" | "user";

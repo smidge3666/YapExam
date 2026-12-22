@@ -21,6 +21,16 @@ class BackupPathPolicyTest {
         assertEquals("Test  X", BackupPathPolicy.folderLabel("Test/\nX"))
     }
 
+    @Test fun ankiOverridesAreBoundedAndSeparateFromGradingAndPluginData() {
+        val paths = listOf("agents/anki.md", "agents/cardmaker.md", "schemas/anki.md", "schemas/plugins/anki.md")
+        assertTrue(BackupPathPolicy.directory.matches("schemas/plugins"))
+        assertFalse(BackupPathPolicy.directory.matches("schemas/plugins/other"))
+        paths.forEach { assertEquals(it, 512L * 1024, BackupPathPolicy.limit(it)) }
+        manifest(paths.associateWith { entry() }).validate()
+        listOf("schemas/plugins/other.md", "schemas/plugins/../anki.md", "plugins/anki.md")
+            .forEach { assertEquals(it, 0L, BackupPathPolicy.limit(it)) }
+    }
+
     @Test fun objectNamesAndManifestIdentity() {
         val item = entry()
         assertEquals("yapexam-data-${item.objectId}.bin", item.name)

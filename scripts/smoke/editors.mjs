@@ -62,8 +62,12 @@ async function runSchemaEditor(userData, launch, stop, check) {
     const subject = await evaluate(`window.harness["subject:create"]({name:"Schema editor subject",settings:{schemaId:${JSON.stringify(id)},customModels:[],roleOverrides:{}}})`);
     check("subject points to bundled schema with no medium override", subject.ok && !("medium" in subject.value.settings));
     await settings();
-    const expectedIds = ["general"];
-    check("fresh profile lists the bundled general schema", await evaluate(`JSON.stringify([...document.querySelectorAll("[data-schema-id]")].map(e=>e.dataset.schemaId).sort())===${JSON.stringify(JSON.stringify(expectedIds))}`));
+    const expectedIds = ["anki:cards", "general"];
+    check("fresh profile lists the Anki contract and general grading schema", await evaluate(`JSON.stringify([...document.querySelectorAll("[data-schema-id]")].map(e=>e.dataset.schemaId).sort())===${JSON.stringify(JSON.stringify(expectedIds))}`));
+    await select('[data-schema-id="anki:cards"]');
+    await click(".schema-source-toggle");
+    await poll('document.querySelector(".schema-file-editor textarea")?.value.includes("Anki batch schema")', "Anki schema source");
+    check("Anki schema opens without grading controls", await evaluate('!document.querySelector("[data-testid=schema-answer-language]")'));
     await select(selector);
     check("schema opens by filename with one language setting and directly editable formatted body", await evaluate(`(() => {
       const notebook=document.querySelector(${JSON.stringify(editor)});
@@ -242,7 +246,7 @@ async function runAgentEditor(userData, launch, stop, check) {
   };
   try {
     await open();
-    check("Agents shows four role prompts without schema controls", await page.evaluate(`[...document.querySelectorAll("[data-agent-id]")].map(e=>e.dataset.agentId).join(",")==="vision,grader,formatter,anki" && !document.querySelector("[data-testid=schema-answer-language]") && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"`));
+    check("Agents shows four role prompts without schema controls", await page.evaluate(`[...document.querySelectorAll("[data-agent-id]")].map(e=>e.dataset.agentId).join(",")==="vision,grader,formatter,cardmaker" && !document.querySelector("[data-testid=schema-answer-language]") && document.querySelector(".schema-notebook .cm-content").getAttribute("contenteditable")==="false"`));
     await click(".schema-pencil");
     await page.evaluate('document.querySelector(".schema-notebook .cm-content").focus()');
     await key("End", "End", 2);

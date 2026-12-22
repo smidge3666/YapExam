@@ -296,11 +296,10 @@ internal class BackupFolderBridge(private val context: Context, private val sqli
             val children = dir.listFiles() ?: throw LocalBackupChanged()
             children.forEach { file ->
                 val path = file.relativeTo(live).invariantSeparatorsPath
-                if (path.startsWith("schemas/") && file.isFile && path.endsWith(".md") && BackupPathPolicy.limit(path) == 0L) {
+                if (path.substringBeforeLast('/') == "schemas" && file.isFile && path.endsWith(".md") && BackupPathPolicy.limit(path) == 0L) {
                     throw UnsupportedSchema()
                 }
-                val directory = path.matches(Regex("subjects(/[a-f0-9]{32}(/sessions(/[a-f0-9]{32})?)?)?|schemas|agents"))
-                if (directory) {
+                if (BackupPathPolicy.directory.matches(path)) {
                     if (!file.exists()) throw LocalBackupChanged()
                     if (file.isDirectory) visit(file)
                 } else if (path.endsWith("/analysis-v5.sqlite")) {

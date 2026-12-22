@@ -1,119 +1,136 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
+import { File } from "node:buffer";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { PluginContext } from "@shared/plugin-sdk.js";
 import { AnkiPage } from "./index.js";
-import { flag, list } from "./library.js";
+import { commit, flag, list } from "./library.js";
 
-it("stops the batch and retains returned cards for a local retry when storage fails", async () => {
+vi.mock("./apkg.js", () => ({ buildPackage: async () => new Uint8Array([1]) }));
+
+async function setup(subjects = ["Biology", "Physics"]) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("indexedDB", new IDBFactory());
-  const el = document.createElement("div");
-  const root = createRoot(el);
-  const run = vi.fn().mockResolvedValue({ text: '{"cards":[{"front":"Recovered","back":"Answer","images":[]}]}' });
-  const button = (label: string) => [...el.querySelectorAll("button")].find(b => b.textContent === label)!;
-  try {
-    for (const key of ["one", "two"]) await flag({ key, subjectId: key, title: key, question: key, scheme: "A", answer: "", images: [] });
-    await act(async () => { root.render(<AnkiPage ctx={{ agents: { run } } as unknown as PluginContext} />); });
-    await act(async () => { await list(); });
-    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
-    await act(async () => { button("Generate all queued (2)").click(); await list(); });
-    await act(async () => { await list(); });
-    expect(el.querySelector("textarea")?.value).toBe("Recovered");
-    expect(el.textContent).toContain("Unsaved changes");
-    expect((await list()).map(e => e.cards.length)).toEqual([0, 0]);
-    await act(async () => { button("Retry save").click(); await list(); });
-    await act(async () => { await list(); });
-    expect(el.textContent).toContain("Saved locally");
-    expect((await list()).map(e => e.cards.length)).toEqual([1, 0]);
-    expect(run).toHaveBeenCalledOnce();
-  } finally {
-    await act(async () => root.unmount());
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  }
-});
-
-it.each([["interrupted", "interrupted"], ["prompt", "anki.md in Settings → Agents"]])(
-  "keeps completed drafts after %s, retries only queued work and clears approval on edits", async (reason, message) => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("indexedDB", new IDBFactory());
-  const el = document.createElement("div");
-  const root = createRoot(el);
-  const run = vi.fn().mockResolvedValueOnce({ text: '{"cards":[{"front":"First","back":"1","images":[]}]}' })
-    .mockRejectedValueOnce(Object.assign(Error(reason), { reason }))
-    .mockResolvedValueOnce({ text: '{"cards":[{"front":"Second","back":"2","images":[]}]}' });
-  const ctx = { agents: { run } } as unknown as PluginContext;
-  const button = (label: string) => [...el.querySelectorAll("button")].find(b => b.textContent === label)!;
-  const click = async (node: HTMLElement) => {
-    await act(async () => { node.click(); await list(); });
-  };
-  try {
-    for (const key of ["one", "two"]) await flag({ key, subjectId: key, title: key, question: key, scheme: "A", answer: "", images: [] });
-    await act(async () => { root.render(<AnkiPage ctx={ctx} />); });
-    await act(async () => { await list(); });
-    await click(button("Generate all queued (2)"));
-    await act(async () => { await list(); });
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain(message);
-    expect((await list()).map(e => e.cards.length)).toEqual([1, 0]);
-    await click(button("Generate cards"));
-    await act(async () => { await list(); });
-    expect(run.mock.calls.map(call => call[2].subjectId)).toEqual(["one", "two", "two"]);
-    const approve = el.querySelector<HTMLInputElement>(".anki-card input")!;
-    const download = button("Export approved (.apkg)");
-    expect(download.disabled).toBe(true);
-    await click(approve);
-    expect(download.disabled).toBe(false);
-    await act(async () => {
-      const input = el.querySelector("textarea")!;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Revised");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      await list();
-    });
-    expect(approve.checked).toBe(false);
-    expect(download.disabled).toBe(true);
-    expect((await list())[1]?.cards[0]).toMatchObject({ front: "Revised", approved: false });
-  } finally {
-    await act(async () => root.unmount());
-    vi.unstubAllGlobals();
-  }
-});
-
-it("opens the override for the selected question and never substitutes a different subject", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("indexedDB", new IDBFactory());
-  // jsdom does not implement native dialog methods.
-  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-  HTMLDialogElement.prototype.close = function () { this.open = false; };
-  const subjects = ["Maths", "History"].map(id => ({ id, name: id, settings: {} }));
+  vi.stubGlobal("File", File);
+  const download = vi.fn().mockResolvedValue({ ok: true, value: "saved" });
   vi.stubGlobal("harness", {
-    "subject:list": async () => ({ ok: true, value: subjects }),
+    "plugins:ankiExport": download,
     "provider:list": async () => ({ ok: true, value: [] }),
     "settings:getPluginRoleRouting": async () => ({ ok: true, value: {} }),
   });
-  const el = document.body.appendChild(document.createElement("div"));
+  const el = document.createElement("div");
   const root = createRoot(el);
-  const click = async (selector: string) => act(async () => { el.querySelector<HTMLButtonElement>(selector)!.click(); });
-  try {
-    for (const key of ["Archived", "History"]) await flag({ key, subjectId: key, title: key, question: key, scheme: "", answer: "", images: [] });
-    await act(async () => root.render(<AnkiPage ctx={{} as PluginContext} />));
-    await act(async () => { await list(); });
-    await click(".anki-list button:last-child");
-    await click(".subject-override");
-    expect(el.querySelector<HTMLSelectElement>('select[aria-label="Subject"]')?.value).toBe("History");
-    expect(el.querySelector('[aria-label="History · Anki model"]')).toBeTruthy();
-    await click("dialog .close-button");
-    await click(".anki-list button:first-child");
-    await click(".subject-override");
-    expect(el.querySelector<HTMLSelectElement>('select[aria-label="Subject"]')?.value).toBe("");
-    expect(el.querySelector("dialog .routing-grid")).toBeNull();
-  } finally {
-    await act(async () => root.unmount());
-    el.remove();
-    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
-    Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
-    vi.unstubAllGlobals();
+  const run = vi.fn(async (_role, { content }) => ({ text: JSON.stringify({
+    results: JSON.parse(content[0].text).questions.map(({ id }: { id: number }) => ({
+      id, cards: [{ type: "Cloze", front: "Recall {{c1::Answer}}", back: "", images: [] }],
+    })),
+  }) }));
+  for (const [index, title] of subjects.entries()) {
+    const key = String(index + 1);
+    await flag({ key, subjectId: key, title, question: "Question " + key, scheme: "A", answer: "", images: [] });
   }
+  await act(async () => root.render(<AnkiPage ctx={{ agents: { run } } as unknown as PluginContext} />));
+  await act(async () => { await list(); });
+  async function click(label: string) {
+    const button = [...el.querySelectorAll("button")].find(b => (b.getAttribute("aria-label") ?? b.textContent) === label)!;
+    await act(async () => { button.click(); });
+    await act(async () => { await list(); });
+  }
+  const leave = () => act(async () => root.unmount());
+  return { el, run, click, download, leave, cleanup: async () => {
+    if (el.hasChildNodes()) await leave();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  } };
+}
+
+it("generates and exports only the chosen subject when names coincide", async () => {
+  const { el, run, click, cleanup } = await setup(["Physics", "Physics"]);
+  try {
+    await click("Generate Physics");
+    const sent = JSON.parse(run.mock.calls[0]![1].content[0].text);
+    expect(sent.questions.map((q: { question: string }) => q.question)).toEqual(["Question 1"]);
+    expect(el.querySelectorAll(".anki-folder")).toHaveLength(2);
+    await click("Generate all");
+    await click("Physics");
+    await click("Export subject");
+    expect((await list()).map(e => e.key)).toEqual(["2"]);
+  } finally { await cleanup(); }
+});
+
+it("keeps local edits when a desktop save finishes after leaving Anki", async () => {
+  const { click, download, leave, cleanup } = await setup();
+  try {
+    let finish!: () => void;
+    const save = new Promise<void>(resolve => { finish = resolve; });
+    download.mockReturnValueOnce(save.then(() => ({ ok: true, value: "saved" })));
+    await click("Generate all");
+    await click("Export all (.apkg)");
+    expect(download).toHaveBeenCalledOnce();
+    await leave();
+    const [entry] = await list();
+    await commit([{ ...entry!, cards: entry!.cards.map(card => ({ ...card, back: "Edited later" })) }]);
+    finish();
+    await download.mock.results[0]!.value;
+    expect((await list())[0]?.cards[0]?.back).toBe("Edited later");
+  } finally { await cleanup(); }
+});
+
+it("can share one question from a large subject and clears it only after confirmation", async () => {
+  const { click, download, cleanup } = await setup(["Physics"]);
+  try {
+    await act(async () => {
+      await flag({ key: "2", subjectId: "1", title: "Physics", question: "Question 2", scheme: "B", answer: "", images: [] });
+    });
+    await click("Generate all");
+    download.mockResolvedValue({ ok: true, value: "shared" });
+    await click("Export question");
+    await click("Keep");
+    expect(await list()).toHaveLength(2);
+    await click("Export question");
+    expect(await list()).toHaveLength(2);
+    await click("Yes, clear shared questions");
+    expect((await list()).map(e => e.key)).toEqual(["2"]);
+  } finally { await cleanup(); }
+});
+
+it("retains an entire failed write for local retry without a second dispatch", async () => {
+  const { el, run, click, cleanup } = await setup();
+  try {
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    await click("Generate all");
+    expect(el.querySelectorAll(".anki-preview")).toHaveLength(2);
+    expect(el.textContent).toContain("Unsaved changes");
+    expect((await list()).map(e => e.cards.length)).toEqual([0, 0]);
+    await click("Retry save");
+    expect((await list()).map(e => e.cards.length)).toEqual([1, 1]);
+    expect(run).toHaveBeenCalledOnce();
+  } finally { await cleanup(); }
+});
+
+it("previews, edits and clears only exported questions after a confirmed save", async () => {
+  const { el, run, click, download, cleanup } = await setup();
+  try {
+    expect(el.textContent).not.toContain("Subject override");
+    await click("Generate Biology");
+    expect(run).toHaveBeenCalledOnce();
+    expect(el.querySelector(".cloze")?.textContent).toBe("[…]");
+    await act(async () => el.querySelector<HTMLButtonElement>(".anki-open")!.click());
+    await click("HTML");
+    const input = el.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "<b>{{c1::Edited}}</b><img src=x>");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Save");
+    expect(el.querySelector(".anki-preview b")?.textContent).toBe("[…]");
+    expect(el.querySelector("img")).toBeNull();
+    download.mockResolvedValueOnce({ ok: true, value: "canceled" });
+    await click("Export all (.apkg)");
+    expect(await list()).toHaveLength(2);
+    await click("Export all (.apkg)");
+    expect((await list()).map(e => e.title)).toEqual(["Physics"]);
+  } finally { await cleanup(); }
 });

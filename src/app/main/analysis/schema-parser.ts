@@ -18,6 +18,9 @@ export type ParsedSchema = MarkPolicy & {
 
 export const SCHEMA_ID = /^[a-z0-9][a-z0-9._-]*$/i;
 export const MAX_SCHEMA_BYTES = 512 * 1024;
+// The bundled Anki contract shares the directory, but is never a grading guide.
+export const isPluginSchema = (source: SchemaSource, fileName: string) =>
+  source === "bundled" && fileName.toLowerCase() === "anki.md";
 
 type FailureCode = "invalid_yaml" | "invalid_policy" | "missing_field" | "missing_file" | "unreadable";
 export type SchemaParseResult =
@@ -94,6 +97,7 @@ export async function readSchemaSource(paths: AppPaths, resourcesDir: string, sc
     throw new SchemaParseError(schemaId, "invalid_policy", "That schema id is not valid.");
   }
   for (const [dir, source] of [[paths.userSchemasDir, "user"], [join(resourcesDir, "schemas"), "bundled"]] as const) {
+    if (isPluginSchema(source, schemaId + ".md")) continue;
     try { return { source, bytes: await readFile(join(dir, schemaId + ".md")) }; }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {

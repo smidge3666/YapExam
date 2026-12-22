@@ -185,12 +185,16 @@ export class PluginStore {
     const enabled = this.getEnabledAgentRole(pluginId, roleId);
     if (!enabled) throw Error("Disabled.");
     if (enabled.manifest === anki) {
-      const prompt = await loadRolePrompt(this.paths, resourcesDir, "anki", async path => {
+      const load = (id: string) => loadRolePrompt(this.paths, resourcesDir, id, async path => {
         const bytes = await boundedIfPresent(path, MAX_PROMPT_BYTES);
         return bytes && decodePrompt(bytes);
       });
+      const [prompt, schema] = await Promise.all([load("cardmaker"), load("anki:cards")]);
+      const text = prompt.text + "\n\n" + schema.text;
+      if (Buffer.byteLength(text) > MAX_PROMPT_BYTES) throw Error("Instructions too large.");
       if (this.getEnabledAgentRole(pluginId, roleId)?.role !== enabled.role) throw Error("Disabled.");
-      return { ...prompt, role: pluginRoleKey(pluginId, roleId) };
+      return { ...prompt, text, promptHash: sha256(text), source: schema.source === "user" ? "user" : prompt.source,
+        role: pluginRoleKey(pluginId, roleId) };
     }
     const path = await pluginAssetPath(this.paths, pluginId, enabled.role.prompt);
     const text = decodePrompt(await bounded(path, MAX_PROMPT_BYTES));

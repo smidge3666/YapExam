@@ -14,7 +14,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AppPaths } from "../paths.js";
 import { ensureDir } from "../fs.js";
 import { ROLES, type AgentPromptRef } from "@shared/types.js";
@@ -57,6 +57,12 @@ export function selectVisionPrompt(prompt: RolePrompt, version: 3 | 4): RoleProm
   return { ...prompt, text, promptHash: sha256(text) };
 }
 
+function promptFile(root: string, role: string, user = false) {
+  // Separate from subject grading overrides, including a user guide named anki.md.
+  return role === "anki:cards" ? join(root, "schemas", user ? "plugins" : "", "anki.md")
+    : join(root, "agents", `${role}.md`);
+}
+
 /**
  * Load a role prompt, preferring the user copy.
  *
@@ -70,8 +76,8 @@ export async function loadRolePrompt(
   role: string,
   read = tryRead,
 ): Promise<RolePrompt> {
-  const userPath = join(paths.userData, "agents", `${role}.md`);
-  const bundledPath = join(resourcesDir, "agents", `${role}.md`);
+  const userPath = promptFile(paths.userData, role, true);
+  const bundledPath = promptFile(resourcesDir, role);
 
   const fromUser = await read(userPath);
   if (fromUser !== null) {
@@ -103,7 +109,7 @@ async function tryRead(path: string): Promise<string | null> {
 
 export const MAX_PROMPT_BYTES = 512 * 1024;
 
-const PROMPT_IDS: readonly AgentPromptRef["id"][] = [...ROLES, "anki"];
+const PROMPT_IDS: readonly AgentPromptRef["id"][] = [...ROLES, "cardmaker", "anki:cards"];
 
 function assertRole(id: string): AgentPromptRef["id"] {
   if (!PROMPT_IDS.includes(id as AgentPromptRef["id"])) throw appError(E.INVALID, "Unknown agent prompt.");
@@ -111,6 +117,7 @@ function assertRole(id: string): AgentPromptRef["id"] {
 }
 
 function promptRef(id: AgentPromptRef["id"], source: AgentPromptRef["source"]): AgentPromptRef {
+  if (id === "anki:cards") return { id, fileName: "anki.md", displayName: "Anki", source };
   return { id, fileName: `${id}.md`, displayName: id[0]!.toUpperCase() + id.slice(1), source };
 }
 
@@ -132,9 +139,8 @@ export async function writeAgentPrompt(paths: AppPaths, id: string, text: string
   const role = assertRole(id);
   if (typeof text !== "string" || !text.trim()) throw appError(E.INVALID, "An agent prompt cannot be empty.");
   checkSize(text);
-  const dir = join(paths.userData, "agents");
-  await ensureDir(dir);
-  const destination = join(dir, `${role}.md`);
+  const destination = promptFile(paths.userData, role, true);
+  await ensureDir(dirname(destination));
   const temp = `${destination}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     await writeFile(temp, text, { encoding: "utf8", mode: 0o600 });
@@ -147,9 +153,9 @@ export async function writeAgentPrompt(paths: AppPaths, id: string, text: string
 
 export async function restoreAgentPrompt(paths: AppPaths, resourcesDir: string, id: string): Promise<{ file: AgentPromptRef; text: string }> {
   const role = assertRole(id);
-  const text = await tryRead(join(resourcesDir, "agents", `${role}.md`));
+  const text = await tryRead(promptFile(resourcesDir, role));
   if (text === null || !text.trim()) throw appError(E.NOT_FOUND, "The bundled agent prompt is unavailable.");
   checkSize(text);
-  await rm(join(paths.userData, "agents", `${role}.md`), { force: true });
+  await rm(promptFile(paths.userData, role, true), { force: true });
   return { file: promptRef(role, "bundled"), text };
 }

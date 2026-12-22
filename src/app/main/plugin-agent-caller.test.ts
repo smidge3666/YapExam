@@ -172,20 +172,38 @@ it("runs the bundled Anki role in Safe Mode only while explicitly enabled and as
   expect(await caller.run(job)).toEqual({ reason: "incompatible-model" });
   inputModalities.push("image");
   expect(await caller.run(job)).toHaveProperty("result");
-  expect(dispatchNative.mock.calls[0]![1].instructions).toBe(await readFile("resources/agents/anki.md", "utf8"));
-  await writeAgentPrompt(paths, "anki", "Custom recall instructions");
+  const suffix = "\n\n" + await readFile("resources/schemas/anki.md", "utf8");
+  expect(dispatchNative.mock.calls[0]![1].instructions).toBe(await readFile("resources/agents/cardmaker.md", "utf8") + suffix);
+  await writeAgentPrompt(paths, "cardmaker", "Custom recall instructions");
   expect(await caller.run(job)).toHaveProperty("result");
-  expect(dispatchNative.mock.calls[1]![1].instructions).toBe("Custom recall instructions");
+  expect(dispatchNative.mock.calls[1]![1].instructions).toBe("Custom recall instructions" + suffix);
   for (const invalid of [" ", new Uint8Array([0xff]), "é".repeat(MAX_PROMPT_BYTES / 2 + 1)]) {
-    await writeFile(join(paths.userData, "agents", "anki.md"), invalid);
+    await writeFile(join(paths.userData, "agents", "cardmaker.md"), invalid);
     expect(await caller.run(job)).toEqual({ reason: "prompt" });
   }
   expect(dispatchNative).toHaveBeenCalledTimes(2);
-  await restoreAgentPrompt(paths, "resources", "anki");
+  await restoreAgentPrompt(paths, "resources", "cardmaker");
   expect(await caller.run(job)).toHaveProperty("result");
   expect(dispatchNative.mock.calls[2]![1].instructions).toBe(dispatchNative.mock.calls[0]![1].instructions);
   const disable = plugins.setConfig({ enabled: { "core-anki": false } });
   expect(await caller.run(job)).toEqual({ reason: "interrupted" });
   await disable;
   expect(dispatchNative).toHaveBeenCalledTimes(3);
+});
+
+it("uses only global Anki routing and combines independent overrides on each request", async () => {
+  const { caller, plugins, settings, subjects, dispatchNative, paths } = await setup();
+  const key = "plugin:core-anki:cards";
+  await plugins.setConfig({ enabled: { "core-anki": true } });
+  await settings.updatePluginRoleRouting({ [key]: route });
+  const subject = await subjects.create("Subject", { schemaId: null, customModels: [], roleOverrides: {},
+    pluginRoleOverrides: { [key]: { ...route, model: { ...route.model, modelId: "local" } } } });
+  await writeAgentPrompt(paths, "cardmaker", "Rules");
+  await writeAgentPrompt(paths, "anki:cards", "Format");
+  const job = { ...request, pluginId: "core-anki", roleId: "cards", subjectId: subject.id };
+  expect(await caller.run(job)).toMatchObject({ result: { model: "global" } });
+  expect(dispatchNative.mock.calls[0]![1].instructions).toBe("Rules\n\nFormat");
+  await writeFile(join(paths.userData, "schemas", "plugins", "anki.md"), new Uint8Array([0xff]));
+  expect(await caller.run(job)).toEqual({ reason: "prompt" });
+  expect(dispatchNative).toHaveBeenCalledOnce();
 });

@@ -1,10 +1,11 @@
+import { complete } from "./format.js";
 import { visionImages } from "./vision.js";
 import type { AnkiSource } from "@shared/anki.js";
 import { encodeBase64 } from "@shared/base64.js";
 import type { PluginAgentContentPart, PluginContext } from "@shared/plugin-sdk.js";
 
 export type Card = {
-  id: string; front: string; back: string; images: number[]; approved: boolean;
+  id: string; front: string; back: string; images: number[]; type?: "Basic" | "Cloze"; rich?: boolean;
   accent: "plain" | "blue" | "green"; modified: number;
 };
 export type Entry = Omit<AnkiSource, "images"> & {
@@ -14,49 +15,11 @@ export type Entry = Omit<AnkiSource, "images"> & {
 };
 
 export function draft(front: string, back: string, images: number[]): Card {
-  return { id: crypto.randomUUID(), front, back, images, approved: false, accent: "blue", modified: Date.now() };
-}
-
-export function parseCards(text: string, imageCount: number): Card[] {
-  const invalid = Error("The model returned no usable cards. Check the source or write a card manually.");
-  let parsed;
-  try { parsed = JSON.parse(text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1")); }
-  catch { throw invalid; }
-  const valid = (s: unknown): s is string => typeof s === "string" && !!s.trim() && s.length <= 20000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s);
-  if (!Array.isArray(parsed?.cards) || !parsed.cards.length || parsed.cards.length > 12) throw invalid;
-  return parsed.cards.map((c: Record<string, unknown>) => {
-    if (!valid(c?.front) || !valid(c.back) || !Array.isArray(c.images) ||
-      c.images.some(i => !Number.isInteger(i) || i < 1 || i > imageCount) || new Set(c.images).size !== c.images.length) throw invalid;
-    return draft(c.front.trim(), c.back.trim(), c.images.map(i => i - 1));
-  });
-}
-
-export async function generate(ctx: PluginContext, entry: Entry, signal: AbortSignal) {
-  const indices = entry.images.flatMap((image, index) => image.excluded ? [] : [index]);
-  if (!entry.question.trim() && !indices.some(i => entry.images[i]!.side === "front" && !entry.images[i]!.student))
-    throw Error("No question text saved. Select a question figure in Source question or write the card manually.");
-  const images = indices.map(index => entry.images[index]!);
-  const blobs = await visionImages(images.map(image => image.blob), signal);
-  const content: PluginAgentContentPart[] = [{ type: "text", text: JSON.stringify({
-    question: entry.question, markingScheme: entry.scheme, studentAnswer: entry.answer,
-    images: images.map(({ side, student }, i) => ({
-      number: i + 1, source: student ? "student answer" : side === "front" ? "question" : "marking scheme",
-    })),
-  }) }];
-  for (const blob of blobs) {
-    content.push({ type: "image", mimeType: blob.type === "image/jpeg" ? "image/jpeg" : "image/png",
-      data: encodeBase64(new Uint8Array(await blob.arrayBuffer())) });
-  }
-  signal.throwIfAborted();
-  const result = await ctx.agents.run("cards", { content }, { subjectId: entry.subjectId, signal });
-  signal.throwIfAborted();
-  return parseCards(result.text, images.length).map(card => ({
-    ...card, images: card.images.map(i => indices[i]!).filter(i => !entry.images[i]!.student),
-  }));
+  return { id: crypto.randomUUID(), front, back, images, type: "Basic", accent: "plain", modified: Date.now() };
 }
 
 // Blob-backed images stay outside the SDK's 2 MiB JSON preference file.
-// Each edit and each generated batch commits as a single record.
+// Each edit and each generated batch commits in a single transaction.
 function openLibrary(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("yapexam-core-anki", 1);
@@ -88,7 +51,15 @@ export const list = () => serialize(async () => {
   const rows: Entry[] = await transaction("readonly", store => store.getAll());
   return rows.sort((a, b) => a.created - b.created);
 });
-export const save = (entry: Entry) => serialize(() => transaction("readwrite", store => store.put(entry)));
+export function commit(entries: Entry[], deleted: string[] = []) {
+  return serialize(() => transaction("readwrite", store => {
+    try {
+      for (const key of deleted) store.delete(key);
+      for (const entry of entries) store.put(entry);
+      return store.count();
+    } catch (error) { store.transaction.abort(); throw error; }
+  }));
+}
 export const remove = (key: string) => serialize(() => transaction("readwrite", store => store.delete(key)));
 
 const listeners = new Set<(entry: Entry) => void>();
@@ -109,4 +80,108 @@ export function flag(source: AnkiSource) {
     return true;
   });
 }
-export const complete = (card: Card) => !!card.front.trim() && !!card.back.trim();
+
+export function subjectKey(entry: Entry): string {
+  if (entry.subjectId) return entry.subjectId;
+  // Archived Practice captures have no live ID. The snapshot key retains it.
+  try {
+    const key = JSON.parse(entry.key);
+    if (Array.isArray(key) && typeof key[0] === "string" && key[0]) return key[0];
+  } catch { /* Older records may only have a display name. */ }
+  return entry.subjectLabel || entry.title.split(" · ")[0] || "Unsorted";
+}
+
+export function subjectFolders(entries: Entry[]) {
+  const folders = new Map<string, { name: string; items: Entry[] }>();
+  for (const entry of entries) {
+    const key = subjectKey(entry);
+    const folder = folders.get(key) ?? { name: "", items: [] };
+    folder.items.push(entry);
+    // Entries are chronological. Prefer the newest captured name after a rename.
+    folder.name = entry.subjectLabel?.trim() || entry.title.split(" · ")[0]?.trim() || "Unsorted";
+    folders.set(key, folder);
+  }
+  const used = new Set<string>();
+  for (const folder of folders.values()) {
+    const base = folder.name;
+    for (let n = 2; used.has(folder.name); n++) folder.name = base + " (" + n + ")";
+    used.add(folder.name);
+  }
+  return folders;
+}
+
+function selected(entry: Entry) {
+  return entry.images.flatMap((image, i) => image.excluded || image.student ? [] : [i]);
+}
+
+function request(entries: Entry[]) {
+  const blobs: Blob[] = [];
+  const questions = entries.map((entry, i) => {
+    const images = selected(entry).map(index => {
+      const { blob, side } = entry.images[index]!;
+      return { number: blobs.push(blob), source: side === "front" ? "question" : "marking scheme", index };
+    });
+    return { id: i + 1, question: entry.question, markingScheme: entry.scheme, images };
+  });
+  return { questions, blobs, text: JSON.stringify({ questions }, (key, value) => key === "index" ? undefined : value) };
+}
+
+// Reserve space for the instructions, vision tokens and typical multi-card
+// responses. Providers may omit token limits. Never replay a dispatched batch.
+export function batches(entries: Entry[], context: number | null, output: number) {
+  const groups: Entry[][] = [];
+  let group: Entry[] = [];
+  function fits(items: Entry[]) {
+    const { text, blobs } = request(items);
+    const bytes = new TextEncoder().encode(text).length;
+    const response = items.length * 256;
+    return bytes <= 256 * 1024 && (items.length === 1 || blobs.length <= 24 && response <= output)
+      && (!context || 1024 + Math.ceil(bytes / 3) + Math.min(4, blobs.length) * 1536 + response <= context);
+  }
+  for (const entry of entries) {
+    if (group.length && !fits([...group, entry])) { groups.push(group); group = []; }
+    if (!fits([entry])) throw Error(entry.title + " exceeds the model limit. Deselect figures or choose a larger model.");
+    group.push(entry);
+  }
+  if (group.length) groups.push(group);
+  return groups;
+}
+
+export async function generate(ctx: PluginContext, entries: Entry[], signal: AbortSignal) {
+  const { questions, blobs, text } = request(entries);
+  if (questions.some(q => !q.question.trim() && !q.images.some(image => image.source === "question")))
+    throw Error("No question text saved. Select a question figure or remove the empty question.");
+  const content: PluginAgentContentPart[] = [{ type: "text", text }];
+  for (const blob of await visionImages(blobs, signal)) {
+    content.push({ type: "image", mimeType: blob.type === "image/jpeg" ? "image/jpeg" : "image/png",
+      data: encodeBase64(new Uint8Array(await blob.arrayBuffer())) });
+  }
+  signal.throwIfAborted();
+  const result = await ctx.agents.run("cards", { content }, { signal, timeoutMs: 180000 });
+  signal.throwIfAborted();
+  const file = new File([result.text], "anki.json", { type: "application/json" });
+  const invalid = Error("Invalid Anki batch. Check the cardmaker instructions and Anki schema.");
+  let results;
+  try { results = JSON.parse(await file.text()).results; } catch { throw invalid; }
+  if (!Array.isArray(results) || results.length !== entries.length) throw invalid;
+  const seen = new Set<number>();
+  return results.map((row): Entry => {
+    const q = questions[row?.id - 1];
+    if (!q || q.id !== row.id || seen.has(q.id) || !Array.isArray(row.cards) || row.cards.length > 12) throw invalid;
+    seen.add(q.id);
+    const cards = row.cards.map((c: Card) => {
+      if (!c || (c.type !== "Basic" && c.type !== "Cloze") || typeof c.front !== "string" || typeof c.back !== "string"
+        || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(c.front + c.back)
+        || !Array.isArray(c.images) || new Set(c.images).size !== c.images.length) throw invalid;
+      const indices = c.images.map(number => {
+        const image = q.images.find(i => i.number === number);
+        if (!image) throw invalid;
+        return image.index;
+      });
+      const card = { ...draft(c.front.trim(), c.back.trim(), indices), type: c.type };
+      if (!complete(card)) throw invalid;
+      return card;
+    });
+    return { ...entries[q.id - 1]!, cards };
+  });
+}

@@ -41,6 +41,14 @@ beforeEach(async () => {
 });
 
 describe("schema listing and override resolution", () => {
+  it("never falls back to the Anki batch contract after deleting a grading guide named anki.md", async () => {
+    await writeFile(join(resources, "schemas", "anki.md"), "# Anki batch schema");
+    await writeSchema(paths, resources, "anki", schema("en"));
+    expect(await readSchema(paths, resources, "anki")).toBe(schema("en"));
+    await deleteSchema(paths, resources, "anki");
+    expect((await listSchemas(paths, resources)).map(s => s.id)).not.toContain("anki");
+    await expect(readSchema(paths, resources, "anki")).rejects.toMatchObject({ code: "E_NOT_FOUND" });
+  });
   it("lists only direct valid stems and uses filenames, canonical language and raw digest", async () => {
     expect(await listSchemas(paths,resources)).toEqual([
       {id:"bundled-one",fileName:"bundled-one.md",source:"bundled",language:"en",digest:digest(bundled)},
@@ -202,7 +210,7 @@ describe("bundled single-language guides", () => {
 
   it("ships only the general English guide", async () => {
     const files = (await readdir(join(resources,"schemas"))).filter(x=>x.endsWith(".md")).sort();
-    expect(files).toEqual(Object.keys(inventory).map(x=>x+".md").sort());
+    expect(files).toEqual(["anki.md", ...Object.keys(inventory).map(x=>x+".md")].sort());
   });
   it.each(Object.entries(inventory))("parses %s as %s and round-trips an exact user copy", async (id, language) => {
     const raw = await readFile(join(resources,"schemas",id+".md"),"utf8");
