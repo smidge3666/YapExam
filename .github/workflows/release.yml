@@ -38,7 +38,7 @@ jobs:
       - name: Build Linux .deb and .AppImage
         run: npm run dist:linux
 
-      - name: Check Linux launcher icons
+      - name: Check packaged runtime and Linux launcher icons
         run: node scripts/check-linux-icons.mjs dist/*.deb dist/*.AppImage
 
       - name: Upload Linux binaries
