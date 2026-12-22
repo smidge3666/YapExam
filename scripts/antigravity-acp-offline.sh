@@ -21,7 +21,7 @@ agents.mkdir(parents=True)
     'excludeDefaultComponents: true\ntools: []\ncommandExecutionPolicy: "off"\n---\nSynthetic role.\n'
 )
 with subprocess.Popen(
-    ["/opt/agy", "acp", "--stdio", "--agent", "yapexam-role", "--sandbox", "--disable-telemetry"],
+    ["/opt/agy", "acp", "--stdio", "--agent", "yapexam-role", "--sandbox", "--include-default-customizations=false", "--disable-telemetry"],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
 ) as cli:
     def request(i, method, params):

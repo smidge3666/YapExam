@@ -110,3 +110,24 @@ it("places ordered native attachments after their v4 page labels", async () => {
   ]);
   expect(payload(h).images).toEqual([{data:"AQID",mimeType:"image/png"},{data:"BAUG",mimeType:"image/png"}]);
 });
+
+it("sends attested ACP Vision labels and images in order; no key, fallback, or fabricated usage", async () => {
+  const acpTarget = { ...target, kind: "antigravity-acp", thinking: "off", maxOutputTokens: null, temperature: null } as const;
+  const { resolveKey, dispatch } = harness();
+  const acp = vi.fn<import("../voice/formatter-caller.js").DispatchAcp>(async (data, before) => {
+    await before?.();
+    expect(data.instructions).toBe("synthetic vision prompt");
+    expect(data.content.map(p => p.type)).toEqual(["text", "text", "image", "text", "image"]);
+    expect(data.content.filter(p => p.type === "image").map(p => p.data)).toEqual(["AQID", "BAUG"]);
+    return "{}";
+  });
+  const caller = createPageModelCaller(resolveKey, dispatch, acp);
+  const before = vi.fn(async () => {});
+  const args = input({ extractionVersion: 4, beforeAcpPrompt: before, batchPages: [
+    { pageNumber: 7, image: image([1,2,3]) }, { pageNumber: 9, image: image([4,5,6]) }] });
+  expect(await caller.call(acpTarget, args)).toMatchObject({ text: "{}", usage: null, status: null, stopReason: "stop" });
+  for (const t of [{ ...acpTarget, temperature: 1 }, { ...acpTarget, inputModalities: ["text"] }])
+    expect((await caller.call(t, args)).nativeFailure).toBe("unsupported");
+  expect(before).toHaveBeenCalledOnce(); expect(acp).toHaveBeenCalledOnce();
+  expect(dispatch).not.toHaveBeenCalled(); expect(resolveKey).not.toHaveBeenCalled();
+});

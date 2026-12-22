@@ -1,24 +1,32 @@
 import { describe, expect, it, vi } from "vitest";
-import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { trackTempDir } from "../test-support/temp-dirs.js";
+import { appendFile } from "node:fs/promises";
+import { acpFixture as fixture } from "../test-support/acp-fixture.js";
+import { AntigravityProvider } from "./provider.js";
 import { prepareGrade, validateGrade } from "../grading/grader.js";
 import { answer, flatReply, flatUnit, schema } from "../test-support/grading-fixture.js";
 import { runAcp, type AcpTurn } from "./acp.js";
-import { launchAntigravity } from "./process.js";
 
 const sample: AcpTurn = { model: "second", content: [{ type: "text", text: "Grade this synthetic answer" }], maxOutputBytes: 300 };
-async function fixture(behavior = "ok", answer = '{"mark":1}') {
-  const base = await trackTempDir("acp-fixture-"), dir = join(base, "temps"), exe = join(base, "agy"), journal = join(base, "journal");
-  await mkdir(dir);
-  await writeFile(join(base, "fixture.json"), JSON.stringify({ behavior, journal, answer }));
-  const body = await readFile(join(process.cwd(), "src/app/main/test-support/antigravity-cli-fixture.cjs"), "utf8");
-  await writeFile(exe, "#!" + process.execPath + "\n" + body); await chmod(exe, 0o700);
-  const launch = () => launchAntigravity(exe, "Synthetic rubric only.", dir);
-  return { run: (turn?: AcpTurn, signal = AbortSignal.timeout(4000)) => runAcp(launch, signal, turn),
-    rows: async () => (await readFile(journal, "utf8")).trim().split("\n").map(s => JSON.parse(s)), cleanup: () => readdir(dir) };
-}
 describe.skipIf(process.platform === "win32")("Antigravity ACP v1, fake stdio executable; no account or network", () => {
+  it("does not touch a CLI, home or keyring without release evidence", async () => {
+    const verify = vi.fn(), provider = new AntigravityProvider("unverified", verify), signal = new AbortController().signal;
+    expect(await provider.discover(signal)).toMatchObject({ connectionState: "unverified", models: [] });
+    await expect(provider.dispatch({ model:"second", instructions:"",content:[{type:"text",text:"synthetic"}],signal,maxOutputBytes:50 })).rejects.toMatchObject({ kind: "route" });
+    expect(verify).not.toHaveBeenCalled();
+  });
+  it("checks the build, retained model and image proof again before admitted work", async () => {
+    const f = await fixture(), signal = new AbortController().signal;
+    expect((await f.provider.discover(signal)).models).toMatchObject([{ id: "second", inputModalities: ["text"] }]);
+    const input = { model:"second",instructions:"synthetic",content: [{type:"text" as const,text:"hello"}],signal,maxOutputBytes:80 };
+    await expect(f.provider.dispatch({ ...input, model:"first" })).rejects.toMatchObject({kind:"model"});
+    await expect(f.provider.dispatch({ ...input, content:[{type:"image",data:"AAAA",mimeType:"image/png"}] })).rejects.toMatchObject({kind:"unsupported"});
+    const beforeSend = vi.fn();
+    await appendFile(f.exe, "\n// changed unreviewed executable");
+    await expect(f.provider.dispatch(input, beforeSend)).rejects.toMatchObject({kind:"route"});
+    expect(beforeSend).not.toHaveBeenCalled();
+    expect((await f.rows()).filter(r => r.method === "session/prompt")).toHaveLength(0);
+    expect(await f.cleanup()).toEqual([]);
+  });
   it("discovers the account-shaped catalog without a model turn and removes the profile", async () => {
     const f = await fixture();
     vi.stubEnv("GEMINI_API_KEY","fixture-only");
@@ -29,6 +37,7 @@ describe.skipIf(process.platform === "win32")("Antigravity ACP v1, fake stdio ex
       expect(rows.filter(r => r.method).map(r => r.method)).toEqual(["initialize","session/new"]);
       expect(rows[0]).toMatchObject({ambientKey:false, denied:true, prompt:expect.stringContaining("excludeDefaultComponents: true")});
       expect(rows[0].args).toContain("--sandbox");
+      expect(rows[0].args).toContain("--include-default-customizations=false");
       expect(rows[0].args).not.toContain("--dangerously-skip-permissions");
       expect(rows[1].params.clientCapabilities).toEqual({});
       expect(rows[2].params.mcpServers).toEqual([]);

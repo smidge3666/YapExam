@@ -126,3 +126,39 @@ describe("whole-paper caller capacity, routing and guard", () => {
     expect(JSON.parse(await readFile(join(path + ".receipts", receipts[0]!), "utf8"))).toMatchObject({ role: "formatter", ordinal: 1 });
   });
 });
+
+it("admits an ACP Formatter at the last boundary, including a changed catalog revision and a local output bound", async () => {
+  const f = await fixture();
+  let revision = 1, changeAtSend = false, sends = 0;
+  const before = vi.fn(async () => {}), report = vi.fn();
+  f.deps.credential = vi.fn(async () => { throw Error("no app credential lookup"); });
+  const dispatch = vi.fn<NonNullable<RoleChatDeps["dispatchAcp"]>>(async (input, admit) => {
+    if (changeAtSend) revision++;
+    await admit!();
+    sends++;
+    expect(input.instructions).toBe("paper structure fixture");
+    expect(input.content).toEqual([{ type: "text", text: content() }]);
+    expect(input.maxOutputBytes).toBeGreaterThan(0);
+    return "valid transport reply";
+  });
+  f.deps.dispatchAcp = dispatch;
+  f.deps.provider = id => ({ kind: "antigravity-acp", id, connectionState: "connected", catalogRevision: revision,
+    models: [{ id: "fixture", contextLength: null, inputModalities: ["text"] }] });
+  const caller = await preparePaperStructureCaller(f.deps, "subject");
+  expect(await caller.call(content(), new AbortController().signal, before, report)).toBe("valid transport reply");
+  expect(report.mock.calls[1]![1]).not.toHaveProperty("usage");
+  changeAtSend = true;
+  await expect(caller.call(content(), new AbortController().signal, before, report)).rejects.toMatchObject({ code: "route" });
+  expect(before).toHaveBeenCalledTimes(1);
+  expect(sends).toBe(1);
+  for (const override of [{ temperature: .5 }, { maxOutputTokens: 42 }, { thinking: { kind: "preset", level: "high" } }]) {
+    const prev = f.routing.formatter!;
+    Object.assign(f.routing, { formatter: { ...prev, ...override } });
+    await expect(preparePaperStructureCaller(f.deps, "subject")).rejects.toMatchObject({ code: "route" });
+    Object.assign(f.routing, { formatter: prev });
+  }
+  vi.stubEnv("YAPEXAM_QA_BUDGET_FILE", "unused-synthetic-path");
+  await expect(preparePaperStructureCaller(f.deps, "subject")).rejects.toMatchObject({ code: "route" });
+  expect(f.deps.credential).not.toHaveBeenCalled();
+  expect(f.send).not.toHaveBeenCalled();
+});

@@ -42,7 +42,7 @@ async function setup(vision = false, native = true) {
     provider: id => native ? { id, models, kind: "pi-native", upstreamId: "test", connectionState: "connected" }
       : { id, models, kind: "api-compatible", baseUrl: "http://127.0.0.1:1/v1", thinkingLevelMap: {} } };
   const caller = new PluginAgentCaller(plugins, settings, subjects, deps);
-  return { caller, plugins, settings, subjects, dispatchNative, fetcher, inputModalities, prompt, paths };
+  return { caller, plugins, settings, subjects, dispatchNative, fetcher, inputModalities, prompt, paths, deps };
 }
 
 it("never falls back to core, honors subject assignment and rereads prompts", async () => {
@@ -206,4 +206,28 @@ it("uses only global Anki routing and combines independent overrides on each req
   await writeFile(join(paths.userData, "schemas", "plugins", "anki.md"), new Uint8Array([0xff]));
   expect(await caller.run(job)).toEqual({ reason: "prompt" });
   expect(dispatchNative).toHaveBeenCalledOnce();
+});
+
+it("uses only a verified ACP plugin role model; missing images, options and authentication block dispatch", async () => {
+  const { caller, settings, deps, plugins } = await setup(true);
+  let connected = true;
+  const modalities = ["text"];
+  deps.provider = id => ({ kind: "antigravity-acp", id, connectionState: connected ? "connected" : "authentication",
+    models: [{ id: "global", contextLength: null, inputModalities: modalities }] });
+  const send = vi.fn<NonNullable<RoleChatDeps["dispatchAcp"]>>(async ({ instructions, content }, before) => {
+    expect(instructions).toBe("first"); expect(content).toEqual([image]);
+    await before?.(); return "hello";
+  });
+  deps.dispatchAcp = send;
+  deps.credential = vi.fn(async () => { throw Error("not a custom provider"); });
+  expect(await caller.run(request)).toEqual({ reason: "incompatible-model" });
+  modalities.push("image");
+  expect(await caller.run({ ...request, content: [image] })).toEqual({ result: { text: "hello", model: "global", providerId: "fixture", usage: undefined } });
+  await settings.updatePluginRoleRouting({ [key]: { ...route, temperature: .4 } });
+  expect(await caller.run(request)).toEqual({ reason: "incompatible-model" });
+  connected = false;
+  expect(await caller.run(request)).toEqual({ reason: "provider-unavailable" });
+  await plugins.setConfig({ enabled: { tools: false } });
+  expect(await caller.run(request)).toEqual({ reason: "interrupted" });
+  expect(send).toHaveBeenCalledOnce(); expect(deps.credential).not.toHaveBeenCalled();
 });

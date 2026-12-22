@@ -192,9 +192,11 @@ Analysis timing uses the existing redacted session log. Page task events record 
 
 After the desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs --ux-only`. The disposable Home fixture checks Automatic at 718, 719 and 720 CSS pixels, fixed ranges, preference stability, sidebar changes, phone rotation and tablet sizing. At 719 pixels it measures the keyboard focus outline and rendered label text, including Vietnamese and Hungarian month names near the right edge of the annual grid.
 
-### Antigravity ACP transport gate (desktop)
+### Antigravity ACP Settings, routing and release gate (desktop)
 
 Run `npx vitest run src/app/main/antigravity/acp.test.ts` from the repo root. A disposable executable named `agy` speaks real newline-delimited ACP across a subprocess boundary. The fixture verifies catalog-only discovery, explicit non-default selection, one admitted prompt, ordered inputs, bounded answer-only output, existing grading validation, cancellation/cleanup, QA blocking, and no replay after a drop. It uses no provider account, credential or network.
+
+The [renderer Settings test](../src/app/renderer/ui/antigravity-settings.test.tsx) clicks discovery and the actual core, subject and plugin pickers. The [headless router](../src/app/main/app-router.test.ts) discovers fixtures through real Settings IPC, saves the assignments, and sends a synthetic Anki turn through the chosen CLI model. The [live acceptance helper](antigravity-smoke.md) has its own offline fixture and cannot unlock production by itself. The built-Electron provider smoke (`YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs providers`) checks that the real desktop row is visible on a clean profile and opens without a model request.
 
 On Linux with `bwrap`, a merged-/usr filesystem and a locally installed standalone `agy`, run `sh scripts/antigravity-acp-offline.sh`. The script runs only the binary and system libraries in a network-isolated namespace with a synthetic home and no keyring. Installed Antigravity CLI **1.6.2** returned ACP v1 on initialize and `-32000` on account-free session creation. The script never sends a prompt. It intentionally fails rather than running unisolated when namespaces are unavailable.
 

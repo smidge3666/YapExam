@@ -105,12 +105,19 @@ async function exercise(userData, launch, stop, check) {
         probe.remove(); return matches;
       })()`));
 
+      const acp = await evaluate(`(() => {
+        const row = [...document.querySelectorAll(".provider-list details")].find(e => e.querySelector("summary")?.textContent.includes("Google Antigravity"));
+        if (!row) return false;
+        row.querySelector("summary").click();
+        return row.open && !row.querySelector("input, textarea");
+      })()`);
+      check('Desktop Settings opens the Google Antigravity row without credentials or discovery', acp);
       const stt=await evaluate(`window.harness['deepgram:status']()`);
       check('Deepgram status contains presence, no saved credential or default profile', stt.ok && stt.value.configured && stt.value.sttProfile===null && Object.keys(stt.value).sort().join(',')==='configured,storageAvailable,sttProfile,weakStorage');
       check('bootstrap no longer exposes local directory paths', !('schemasDir' in bootstrap.value) && !('userDataPath' in bootstrap.value));
       const fs=await import('node:fs/promises');
       check('Deepgram secret absent from logs, metadata and encrypted blob', (await Promise.all(['logs/main.log','providers.json','keys/deepgram-stt.bin'].map(p=>fs.readFile(join(userData,p))))).every(bytes=>!bytes.includes(canary)));
-      check('Deepgram removal leaves model providers alone',(await evaluate(`window.harness['deepgram:deleteCredential']()`)).ok && (await evaluate(`window.harness['provider:list']()`)).value.length===1);
+      check('Deepgram removal leaves model providers alone',(await evaluate(`window.harness['deepgram:deleteCredential']()`)).ok && (await evaluate(`window.harness['provider:list']()`)).value.filter(p=>p.kind!=="antigravity-acp").length===1);
     }, { entry: await loopbackMainEntry(userData) });
   } finally {
     await fake.close();

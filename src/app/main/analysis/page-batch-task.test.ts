@@ -9,7 +9,8 @@ import { AnalysisManifestDoc, PageAnalysisDoc, PageAttemptCursorDoc, PageAttempt
 import { AnalysisRunner } from "./analysis-runner.js";
 import { BitmapRejected } from "./bitmap-broker.js";
 import { AnalyzePageBatchTask } from "./page-batch-task.js";
-import { createFakeModelCaller, type PageCallInput } from "./page-model-caller.js";
+import { ANTIGRAVITY_PROVIDER_ID } from "@shared/types.js";
+import { createPageModelCaller, createFakeModelCaller, type PageCallInput } from "./page-model-caller.js";
 import type { PageTaskDeps } from "./page-task.js";
 import { attemptDocKey, pageDocKey } from "./run-manifest.js";
 
@@ -159,5 +160,26 @@ it.each(["bitmap", "model"])("interrupts a pending %s without recording an extra
       expect(await f.attempt(i)).toMatchObject({status:"interrupted",modelCalled:phase === "model",errorCode:null});
       expect(await f.cursor(i)).toMatchObject({attempts:1,modelCalls:phase === "model" && i === 0 ? 1 : 0});
     }
+  } finally { await f.close(); }
+});
+
+it("reserves both ACP page slots at send and never retries an interrupted or invalid pair", async () => {
+  const f = await fixture();
+  try {
+    const target = { providerId: ANTIGRAVITY_PROVIDER_ID, modelId: "synthetic", thinking: "off", maxOutputTokens: null,
+      temperature: null, kind: "antigravity-acp", contextLength: null, inputModalities: ["text", "image"] } as const;
+    f.deps.resolveTarget = async () => ({ ...target, target });
+    const evidence: unknown[] = [];
+    f.deps.caller = createPageModelCaller(async () => { throw Error("no key"); }, undefined, async (_input, admit) => {
+      evidence.push(await f.attempt(0));
+      await admit!();
+      for (const i of [0,1]) evidence.push(await f.attempt(i));
+      throw Error("uncertain");
+    });
+    await f.run();
+    expect(evidence).toEqual([undefined, ...[0,1].map(() => expect.objectContaining({ providerId: ANTIGRAVITY_PROVIDER_ID,
+      status: "interrupted", modelCalled: true }))]);
+    for (const i of [0,1]) expect(await f.page(i)).toMatchObject({ status: "failed", attempts: 1, modelCalls: 1 - i, usage: null });
+    expect(f.deps.sleep).not.toHaveBeenCalled();
   } finally { await f.close(); }
 });

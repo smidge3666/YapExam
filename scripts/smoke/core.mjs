@@ -13,7 +13,7 @@ async function exercise(userData, launch, stop, check) {
         bootstrap?.value?.workspace?.reason === null,
       JSON.stringify(bootstrap?.value?.workspace),
     );
-    check("no providers ship by default", bootstrap?.value?.providers?.length === 0);
+    check("no connected providers or models ship by default", bootstrap?.value?.providers?.every(p => p.kind === "antigravity-acp" && p.connectionState !== "connected" && !p.models.length));
     const localSubject = await evaluate(
       `window.harness['subject:create']({ name: 'Local folder', settings: { schemaId: null, customModels: [], roleOverrides: {} } })`,
     );

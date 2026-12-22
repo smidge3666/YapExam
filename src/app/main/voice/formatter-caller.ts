@@ -12,7 +12,18 @@ import { qaBudgetEnabled, qaBudgetFetch } from "../qa-budget.js";
 type RoleModelMetadata = { id: string; contextLength: number | null; maxOutputTokens?: number | null; inputModalities?: readonly string[]; metadataSource?: "pi"; thinkingLevels?: readonly import("@shared/types.js").ThinkingLevel[] };
 type ProviderBase = { id: string; thinkingLevelMap: ThinkingLevelMap; models: readonly RoleModelMetadata[] };
 type Provider = (ProviderBase & { kind?: "api-compatible"; baseUrl: string })
-  | { kind: "pi-native"; id: string; upstreamId: string; connectionState: "connected" | "connecting" | "disconnected" | "reconnect-required"; models?: readonly RoleModelMetadata[] };
+  | { kind: "pi-native"; id: string; upstreamId: string; connectionState: "connected" | "connecting" | "disconnected" | "reconnect-required"; models?: readonly RoleModelMetadata[] }
+  | { kind: "antigravity-acp"; id: string; connectionState: "unverified" | "connected" | "disconnected" | "authentication" | "unavailable"; models: readonly RoleModelMetadata[] };
+export type DispatchAcp = (input: {
+  model: string; instructions: string; content: readonly (TextContent | ImageContent)[];
+  signal: AbortSignal; maxOutputBytes: number;
+}, beforeSend?: () => Promise<void>) => Promise<string>;
+
+// ACP has no verified controls for these overrides; do not silently drop them.
+export function acpRoleSupported(role: Pick<ResolvedRole, "thinking" | "temperature" | "maxOutputTokens">, model?: RoleModelMetadata) {
+  return role.thinking.kind === "preset" && role.thinking.level === "off" &&
+    role.temperature === null && role.maxOutputTokens === null && model?.inputModalities?.includes("text") === true;
+}
 export type DispatchNative = (providerId: string, input: NativeModelInput, beforeSend?: () => Promise<void>) => Promise<NativeModelResponse>;
 
 /** Preserve the association between ordered image attachments and their preceding labels. */
@@ -55,6 +66,7 @@ export type RoleChatDeps = {
   provider(id: string): Provider | undefined;
   credential(id: string): Promise<string | null>;
   dispatchNative?: DispatchNative;
+  dispatchAcp?: DispatchAcp;
   fetch?: typeof fetch;
   timeoutMs?: number;
 };
@@ -118,15 +130,17 @@ export async function dispatchRoleChat(deps: RoleChatDeps, options: {
     if (images && !options.requiresVision || options.requiresVision && !model?.inputModalities?.includes("image"))
       throw new RoleChatFault("image");
   }
-  if (qaBudgetEnabled() && provider.kind === "pi-native") throw new RoleChatFault("route");
+  if (qaBudgetEnabled() && (provider.kind === "pi-native" || provider.kind === "antigravity-acp")) throw new RoleChatFault("route");
   const preset = role.thinking.kind === "preset" ? role.thinking.level : null;
-  if (provider.kind === "pi-native") {
+  if (provider.kind === "pi-native" || provider.kind === "antigravity-acp") {
+    const acp = provider.kind === "antigravity-acp";
     const model = provider.models?.find(m => m.id === role.model!.modelId);
-    if (provider.connectionState !== "connected" || !deps.dispatchNative || preset === null ||
-      model?.metadataSource !== "pi" || !model.inputModalities?.includes("text") ||
-      !model.thinkingLevels?.includes(preset)) throw new RoleChatFault("route");
-    const payload = nativeContent(content);
-    if (payload.images?.length && (roleName === "formatter" || !model.inputModalities.includes("image"))) throw new RoleChatFault("image");
+    if (provider.connectionState !== "connected" || !model || preset === null || (acp
+      ? !deps.dispatchAcp || !acpRoleSupported(role, model)
+      : !deps.dispatchNative || model.metadataSource !== "pi" || !model.inputModalities?.includes("text") ||
+        !model.thinkingLevels?.includes(preset))) throw new RoleChatFault("route");
+    if (Array.isArray(content) && content.some(part => part.type === "image") &&
+        (roleName === "formatter" || !model.inputModalities?.includes("image"))) throw new RoleChatFault("image");
     const prompt = preparedPrompt ?? await loadRolePrompt(deps.paths, deps.resourcesDir, roleName).catch(() => { throw new RoleChatFault("prompt"); });
     if (!prompt.text.trim() || Buffer.byteLength(prompt.text) > maxMessageBytes) throw new RoleChatFault("prompt");
     const deadline = AbortSignal.timeout(timeoutMs);
@@ -135,18 +149,24 @@ export async function dispatchRoleChat(deps: RoleChatDeps, options: {
       ...(label(provider.id) ? { providerId: provider.id } : {}), thinking: preset, promptHash: prompt.promptHash, promptSource: prompt.source };
     let startedAt = Date.now(), boundaryError: unknown;
     try {
-      const result = await deps.dispatchNative(provider.id, { model: role.model.modelId, instructions: prompt.text, ...payload,
-        thinking: preset, maxOutputTokens: policy?.maxOutputTokens ?? role.maxOutputTokens, temperature: role.temperature, signal: abort, maxOutputBytes }, async () => {
+      const admit = async () => {
         abort.throwIfAborted();
         if (beforeDispatch) try { await beforeDispatch(provenance); } catch (error) { boundaryError = error; throw error; }
         abort.throwIfAborted();
         startedAt = Date.now();
         report("start", provenance);
-      });
+      };
+      const result = acp
+        ? { text: await deps.dispatchAcp!({ model: role.model.modelId, instructions: prompt.text,
+          content: typeof content === "string" ? [{ type: "text", text: content }] : content,
+          signal: abort, maxOutputBytes }, admit) }
+        : await deps.dispatchNative!(provider.id, { model: role.model.modelId, instructions: prompt.text, ...nativeContent(content),
+          thinking: preset, maxOutputTokens: policy?.maxOutputTokens ?? role.maxOutputTokens,
+          temperature: role.temperature, signal: abort, maxOutputBytes }, admit);
       abort.throwIfAborted();
       const text = result.text.trim();
       if (!text || Buffer.byteLength(text) > maxOutputBytes || !policy && roleName === "formatter" && text.length > C.maxText) throw new RoleChatFault("response");
-      report("response", { ...provenance, ms: Date.now() - startedAt, usage: result.usage });
+      report("response", { ...provenance, ms: Date.now() - startedAt, ...("usage" in result ? { usage: result.usage } : {}) });
       return text;
     } catch (error) {
       if (boundaryError !== undefined && error === boundaryError) throw error;

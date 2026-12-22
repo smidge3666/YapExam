@@ -228,7 +228,19 @@ export interface PiNativeStatus {
   readonly prompt: PiNativePrompt | null;
 }
 
-export type ProviderSummary = ApiCompatibleProviderSummary | PiNativeProviderSummary;
+export const ANTIGRAVITY_PROVIDER_ID = "antigravity-acp" as const;
+/** Desktop-owned CLI account. No key, endpoint or manual model configuration. */
+export interface AntigravityProviderSummary extends ProviderSummaryBase {
+  readonly id: typeof ANTIGRAVITY_PROVIDER_ID;
+  readonly kind: "antigravity-acp";
+  readonly connectionState: "unverified" | "disconnected" | "connected" | "authentication" | "unavailable";
+  readonly catalogRevision: number;
+  readonly baseUrl?: never;
+  readonly hasKey?: never;
+  readonly manualModelIds?: never;
+  readonly thinkingLevelMap?: never;
+}
+export type ProviderSummary = ApiCompatibleProviderSummary | PiNativeProviderSummary | AntigravityProviderSummary;
 
 /**
  * Create or update an API-compatible provider only.

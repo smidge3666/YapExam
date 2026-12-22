@@ -1,14 +1,27 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, chmod, copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream, constants } from "node:fs";
+import { createHash } from "node:crypto";
+import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { AcpFault, type AcpProcess } from "./acp.js";
 
-/** POSIX candidate launcher. No renderer or Settings entry point until a real
- * disposable-account check proves isolated profile + keyring + role selection.
- * The only intentionally shared account facility is the OS keyring. */
-export async function launchAntigravity(executable: string, instructions: string, tempRoot = tmpdir()): Promise<AcpProcess> {
+/** Fixed known install locations. Never execute an arbitrary PATH, IPC or env override. */
+export async function findAntigravityExecutable(): Promise<string | null> {
+  if (process.platform !== "linux") return null;
+  for (const exe of ["/usr/local/bin/agy", "/usr/bin/agy", join(homedir(), ".local", "bin", "agy")]) {
+    try { await access(exe, constants.X_OK); if ((await stat(exe)).isFile()) return exe; } catch { /* try next fixed location */ }
+  }
+  return null;
+}
+export async function executableDigest(exe: string) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(exe)) hash.update(chunk);
+  return hash.digest("hex");
+}
+/** The only intentionally shared account facility is the OS keyring. */
+export async function launchAntigravity(executable: string, instructions: string, tempRoot = tmpdir(), expectedDigest?: string): Promise<AcpProcess> {
   if (process.platform === "win32" || !isAbsolute(executable) || basename(executable) !== "agy")
     throw new AcpFault("unavailable");
   if (Buffer.byteLength(instructions) > 2 * 1024 * 1024) throw new AcpFault("unsupported");
@@ -33,7 +46,16 @@ export async function launchAntigravity(executable: string, instructions: string
     };
     const bus = process.env.DBUS_SESSION_BUS_ADDRESS;
     if (process.platform === "linux" && bus && /^unix:path=\/[^,;\s]+$/.test(bus)) env.DBUS_SESSION_BUS_ADDRESS = bus;
-    const child = spawn(executable, ["acp", "--stdio", "--agent", "yapexam-role", "--sandbox", "--disable-telemetry"], {
+    // Launch the bytes reviewed, not a replacement following a CLI auto-update.
+    // A fresh private copy also prevents a path replacement between check and spawn.
+    let program = executable;
+    if (expectedDigest !== undefined) {
+      program = join(root, "agy");
+      await copyFile(executable, program, constants.COPYFILE_FICLONE);
+      if (await executableDigest(program) !== expectedDigest) throw new AcpFault("unsupported");
+      await chmod(program, 0o500);
+    }
+    const child = spawn(program, ["acp", "--stdio", "--agent", "yapexam-role", "--sandbox", "--include-default-customizations=false", "--disable-telemetry"], {
       cwd: workspace, env, shell: false, detached: true, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
     });
     // Attach before returning to handle ENOENT and early exits.

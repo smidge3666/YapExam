@@ -40,7 +40,7 @@ function cancellation(signal: AbortSignal) {
 }
 /** The caller supplies a fresh, isolated process with the trusted role prompt loaded.
  * There is intentionally no credential parameter, shell string, fallback or retry. */
-export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?: AcpTurn):
+export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?: AcpTurn, expectedVersion?: string):
     Promise<{ catalog: AcpCatalog; text?: string }> {
   const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(turn ? 180_000 : 15_000)]);
   if (qaBudgetEnabled()) throw new AcpFault("unsupported");
@@ -104,7 +104,7 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
     const peer = conn.agent;
     const ready = await peer.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
     if (ready.protocolVersion !== 1 || ready.agentInfo?.name !== "Antigravity ACP Server" ||
-        !textId(ready.agentInfo.version)) throw new AcpFault("unsupported");
+        (!textId(ready.agentInfo.version) || expectedVersion !== undefined && ready.agentInfo.version !== expectedVersion)) throw new AcpFault("unsupported");
     const opened = await peer.request(methods.agent.session.new, { cwd: proc.cwd, mcpServers: [] });
     if (!textId(opened.sessionId)) throw new AcpFault("response");
     session = opened.sessionId;

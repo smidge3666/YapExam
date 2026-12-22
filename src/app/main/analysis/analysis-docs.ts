@@ -74,6 +74,8 @@ export type PageAttemptDoc = {
   readonly extractionVersion?: ExtractionVersion;
   readonly producer?: PageAnalysis["producer"];
   readonly modelCalled?: boolean;
+  /** Binds an uncertain ACP receipt even if the role changes before resume. */
+  readonly providerId?: string;
   readonly status: PageStatus | "interrupted";
   readonly errorCode: PageError["code"] | null;
   readonly validation?: NonNullable<PageError["validation"]>;
