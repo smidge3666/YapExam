@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { ankiSource, type AnkiSource } from "@shared/anki.js";
 import type { PracticeDetail } from "@shared/practice.js";
 import type { PluginContext } from "@shared/plugin-sdk.js";
-import { draft, flag, generate, list, parseCards, remove, save } from "./library.js";
+import { draft, flag, generate, list, batches, remove, commit } from "./library.js";
 
 const source: AnkiSource = {
   key: "one", title: "Q1", subjectId: "subject", question: "What?", scheme: "Solution", answer: "Guess",
@@ -29,65 +29,63 @@ it("uses only the selected MCQ's verified key, even when the rubric contains a s
   }, images: [] } as unknown as PracticeDetail;
   const projected = ankiSource(input, "A");
   expect(projected.scheme).toBe("B");
-  const run = vi.fn().mockResolvedValue({ text: '{"cards":[{"front":"Name a metal","back":"Iron","images":[]}]}' });
-  await generate({ agents: { run } } as unknown as PluginContext, { ...projected, created: 0, cards: [], images: [] }, new AbortController().signal);
-  expect(JSON.parse(run.mock.calls[0]![1].content[0].text)).toMatchObject({ markingScheme: "B", studentAnswer: "A" });
+  expect(projected.question).toContain("Iron");
   delete input.unit.choice!.key;
   expect(ankiSource(input, "A").scheme).toBe("");
 });
 
-it("sends saved text without excluded figures and stops before dispatch for an empty question", async () => {
-  const run = vi.fn().mockResolvedValue({ text: '{"cards":[{"front":"Q","back":"A","images":[]}]}' });
-  const ctx = { agents: { run } } as unknown as PluginContext;
-  const entry = { ...source, created: 0, cards: [], images: [{ side: "front" as const, blob: new Blob(), excluded: true }] };
+const basic = { type: "Basic", front: "Prompt", back: "Solution", images: [1] };
+const entry = { ...source, images: [{ side: "front" as const, blob: new Blob(["crop"]) }], created: 0, cards: [] };
+function mock(results: unknown) {
+  const run = vi.fn().mockResolvedValue({ text: JSON.stringify({ results }) });
+  return { ctx: { agents: { run } } as unknown as PluginContext, run };
+}
+
+it("maps reordered sources and selected images without student answers or ink", async () => {
+  const { ctx, run } = mock([{ id: 2, cards: [{ ...basic, images: [2] }] }, { id: 1, cards: [basic] }]);
   const signal = new AbortController().signal;
-  await generate(ctx, entry, signal);
-  expect(run.mock.calls[0]![1].content).toEqual([{ type: "text", text: JSON.stringify({
-    question: "What?", markingScheme: "Solution", studentAnswer: "Guess", images: [],
-  }) }]);
-  await expect(generate(ctx, { ...entry, question: "" }, signal)).rejects.toThrow("Select a question figure");
+  const rows = await generate(ctx, [entry, { ...entry, key: "two", images: [
+    { ...entry.images[0]!, excluded: true }, { ...entry.images[0]!, student: true }, ...entry.images,
+  ] }], signal);
   expect(run).toHaveBeenCalledOnce();
+  const [, { content }, options] = run.mock.calls[0]!;
+  expect(options.subjectId).toBeUndefined();
+  expect(content).toHaveLength(3);
+  expect(content[0].text).not.toMatch(/Guess|student|answer/i);
+  expect(JSON.parse(content[0].text).questions[1]).toEqual({ id: 2, question: "What?", markingScheme: "Solution",
+    images: [{ number: 2, source: "question" }] });
+  expect(rows.map(r => [r.key, r.cards[0]?.images])).toEqual([["two", [2]], ["one", [0]]]);
 });
 
-it("persists independent drafts, suppresses duplicate flags and sends the selected snapshot once", async () => {
-  expect(await Promise.all([flag(source), flag(source)])).toEqual([true, false]);
-  const [entry] = await list();
-  const run = vi.fn(async () => ({ text: JSON.stringify({ cards: [{ front: "Prompt", back: "Answer", images: [1] }] }) }));
-  const ctx = { agents: { run } } as unknown as PluginContext;
-  const ctrl = new AbortController();
-  const cards = await generate(ctx, entry!, ctrl.signal);
-  expect(run).toHaveBeenCalledWith("cards", { content: [
-    { type: "text", text: expect.stringContaining("Solution") }, { type: "image", mimeType: "image/png", data: "AQID" },
-  ] }, { subjectId: "subject", signal: ctrl.signal });
-  expect(cards[0]).toMatchObject({ approved: false, images: [0] });
-  await save({ ...entry!, cards: [...cards, draft("Extra", "Manual", [])] });
-  expect(await flag(source)).toBe(false);
-  expect((await list())[0]!.cards).toHaveLength(2);
-  ctrl.abort();
-  await expect(generate(ctx, entry!, ctrl.signal)).rejects.toMatchObject({ name: "AbortError" });
-  expect(run).toHaveBeenCalledTimes(1);
-  await remove(entry!.key);
-  expect(await list()).toEqual([]);
-});
-
-it("rejects malformed batches and invented image references as a whole", () => {
-  for (const images of [[0], [2], ["1"], [1,1], null]) {
-    expect(() => parseCards(JSON.stringify({ cards: [{ front: "Q", back: "A", images }] }), 1)).toThrow();
+it("rejects invalid cards, incomplete source sets and cross-source image references", async () => {
+  const signal = new AbortController().signal;
+  for (const card of [{ ...basic, type: "Cloze" }, { ...basic, type: "Other" }, { ...basic, front: "" },
+    ...[[0], [2], ["1"], [1,1], null].map(images => ({...basic, images}))]) {
+    await expect(generate(mock([{ id: 1, cards: [card] }]).ctx, [entry], signal)).rejects.toThrow("Invalid");
   }
-  for (const text of ["{}", "null", "invalid", '{"cards":[]}']) expect(() => parseCards(text, 1)).toThrow();
+  const row = { id: 1, cards: [basic] };
+  for (const results of [[row], [row,row], [row,{ ...row, id: 2 }]])
+    await expect(generate(mock(results).ctx, [entry,entry], signal)).rejects.toThrow("Invalid");
 });
 
-it("maps the model's image numbers back to selected figures and keeps student ink out of generated cards", async () => {
-  const blob = new Blob([new Uint8Array([1])], { type: "image/png" });
-  const run = vi.fn(async () => ({ text: '{"cards":[{"front":"Prompt","back":"Solution","images":[1,2]}]}' }));
-  const ctx = { agents: { run } } as unknown as PluginContext;
-  const cards = await generate(ctx, { ...source, cards: [], created: 1, images: [
-    { side: "front", blob, excluded: true }, { side: "back", blob }, { side: "back", student: true, blob },
-  ] }, new AbortController().signal);
-  expect(run).toHaveBeenCalledWith("cards", { content: [
-    { type: "text", text: expect.stringContaining("student answer") }, expect.anything(), expect.anything(),
-  ] }, expect.anything());
-  expect(cards[0]?.images).toEqual([1]);
+it("splits before dispatch, blocks empty inputs and honours cancellation", async () => {
+  expect(batches([entry,entry,entry], null, 512).map(g => g.length)).toEqual([2,1]);
+  expect(batches([entry,entry], 3500, 8192)).toHaveLength(2);
+  const { ctx, run } = mock([]);
+  const controller = new AbortController();
+  await expect(generate(ctx, [{ ...entry, question: "", images: [] }], controller.signal)).rejects.toThrow("Select");
+  controller.abort();
+  await expect(generate(ctx, [entry], controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("deduplicates pending snapshots and allows reflagging after export", async () => {
+  expect(await Promise.all([flag(source), flag(source)])).toEqual([true, false]);
+  await commit([{ ...entry, cards: [draft("Q", "A", [])] }]);
+  expect((await list())[0]?.cards).toHaveLength(1);
+  await commit([], [source.key]);
+  expect(await flag(source)).toBe(true);
+  await remove(source.key);
 });
 
 it("packs long sources into numbered sheets in one generation call and preserves original image indices", async () => {
@@ -99,13 +97,13 @@ it("packs long sources into numbered sheets in one generation call and preserves
   }) });
   try {
     const images = Array.from({ length: 7 }, () => ({ side: "front" as const, blob: new Blob(["crop"]) }));
-    const run = vi.fn().mockResolvedValue({ text: '{"cards":[{"front":"Q","back":"A","images":[7]}]}' });
+    const { run } = mock([{ id: 1, cards: [{ ...basic, images: [7] }] }]);
     const cards = await generate({ agents: { run } } as unknown as PluginContext,
-      { ...source, created: 1, cards: [], images }, new AbortController().signal);
+      [{ ...source, created: 1, cards: [], images }], new AbortController().signal);
     expect(run).toHaveBeenCalledOnce();
     expect(run.mock.calls[0]![1].content).toHaveLength(5);
     expect(ctx2d.fillText.mock.calls.map(c => c[0])).toEqual(images.map((_, i) => "Figure " + (i + 1)));
-    expect(cards[0]?.images).toEqual([6]);
+    expect(cards[0]?.cards[0]?.images).toEqual([6]);
     expect(close).toHaveBeenCalledTimes(7);
   } finally { vi.unstubAllGlobals(); }
 });

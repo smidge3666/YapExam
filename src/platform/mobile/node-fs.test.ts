@@ -240,12 +240,12 @@ describe("mobile filesystem parity", () => {
     await plugins.setConfig({ enabled: { "core-anki": true } });
     const read = () => plugins.readAgentRolePrompt("core-anki", "cards", resources);
     const original = await read();
-    expect(original).toMatchObject({ source: "bundled", text: mobileResources[resources + "/agents/anki.md"] });
-    await writeAgentPrompt(paths, "anki", "Use short questions.");
-    expect(await read()).toMatchObject({ source: "user", text: "Use short questions." });
-    await fs.writeFile(data + "/agents/anki.md", new Uint8Array([0xff]));
+    expect(original).toMatchObject({ source: "bundled", text: mobileResources[resources + "/agents/cardmaker.md"] + "\n\n" + mobileResources[resources + "/schemas/anki.md"] });
+    await writeAgentPrompt(paths, "cardmaker", "Use short questions.");
+    expect(await read()).toMatchObject({ source: "user", text: "Use short questions.\n\n" + mobileResources[resources + "/schemas/anki.md"] });
+    await fs.writeFile(data + "/agents/cardmaker.md", new Uint8Array([0xff]));
     await expect(read()).rejects.toThrow();
-    await restoreAgentPrompt(paths, resources, "anki");
+    await restoreAgentPrompt(paths, resources, "cardmaker");
     expect(await read()).toEqual(original);
   });
 

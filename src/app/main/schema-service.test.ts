@@ -202,7 +202,7 @@ describe("bundled single-language guides", () => {
 
   it("ships only the general English guide", async () => {
     const files = (await readdir(join(resources,"schemas"))).filter(x=>x.endsWith(".md")).sort();
-    expect(files).toEqual(Object.keys(inventory).map(x=>x+".md").sort());
+    expect(files).toEqual(["anki.md", ...Object.keys(inventory).map(x=>x+".md")].sort());
   });
   it.each(Object.entries(inventory))("parses %s as %s and round-trips an exact user copy", async (id, language) => {
     const raw = await readFile(join(resources,"schemas",id+".md"),"utf8");

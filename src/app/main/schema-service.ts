@@ -31,6 +31,7 @@ export async function listSchemas(paths: AppPaths, resourcesDir: string): Promis
       throw error;
     }
     for (const entry of entries) {
+      if (source === "bundled" && entry.name === "anki.md") continue;
       if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
       const id = entry.name.slice(0, -3);
       if (SCHEMA_ID.test(id)) byId.set(id, source);

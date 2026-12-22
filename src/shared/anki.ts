@@ -3,6 +3,7 @@ import { isFullPageEvidence, type PracticeDetail, type PracticeSnapshot } from "
 export interface AnkiSource {
   key: string;
   subjectId: string | null;
+  subjectLabel?: string;
   title: string;
   question: string;
   scheme: string;
@@ -17,6 +18,7 @@ export function ankiSource(card: PracticeSnapshot | PracticeDetail, answer: stri
   return {
     key: JSON.stringify([card.practiceSubjectKey, source.questionSha256, source.locator, card.digest]),
     subjectId: card.liveSubjectId,
+    subjectLabel: card.subjectLabel,
     title: [card.subjectLabel, source.sessionLabel, unit.printedUnitId ?? unit.unitId].join(" · "),
     question: [unit.questionText, unit.questionScope?.instruction].filter(Boolean).join("\n").replace(/<figure\s+id="[^"]+"\s*\/>/g, "").trim(),
     // A shared MCQ rubric can contain the keys to the entire paper.

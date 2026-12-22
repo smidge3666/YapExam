@@ -74,6 +74,7 @@ export class PluginAgentCaller {
     const { signal } = controller;
     this.active.set(key, controller);
     try {
+      if (enabled.manifest === anki) subjectId = undefined;
       const visionRole = enabled.role.requiresVision === true;
       const message = validateContent(content, visionRole || enabled.manifest === anki);
       const requiresVision = visionRole || (Array.isArray(message) && message.some(part => part.type === "image"));
