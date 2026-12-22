@@ -1471,12 +1471,13 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
 
   const reload = useCallback(async () => {
     const prompts = await window.harness["agent:list"](undefined);
-    if (!prompts.ok) { setStatus(prompts.error.message); return; }
-    if (agents) setFiles(prompts.value.filter(p => p.id !== "anki:cards"));
+    if (!prompts.ok) setStatus(prompts.error.message);
+    const available = prompts.ok ? prompts.value : [];
+    if (agents) setFiles(available.filter(p => p.id !== "anki:cards"));
     else {
       const guides = await window.harness["schema:list"](undefined);
-      if (guides.ok) setFiles([...guides.value, ...prompts.value.filter(p => p.id === "anki:cards")]);
-      else setStatus(guides.error.message);
+      if (!guides.ok) setStatus(guides.error.message);
+      setFiles([...(guides.ok ? guides.value : []), ...available.filter(p => p.id === "anki:cards")]);
     }
   }, [agents]);
   useEffect(() => { void reload(); }, [reload]);
@@ -1639,7 +1640,7 @@ function SchemaFiles({ departure, agents = false, preview = false }: { departure
       <div className="schema-layout" data-inline-schema={inlineSchema || undefined}>
         <FileList className="schema-list" role={inlineSchema ? "group" : undefined} aria-label={t.files}>
           {files.map(item => <Fragment key={item.id}><button type="button" className={`schema-list-item ${open === item.id ? "selected" : ""}`} data-schema-id={agents ? undefined : item.id} data-agent-id={agents ? item.id : undefined} aria-pressed={open === item.id} disabled={busy} onClick={() => select(item.id)}>
-            <strong>{item.fileName}</strong>
+            <strong>{item.fileName}{item.id === "anki:cards" && files.some(f => f.id.toLowerCase() === "anki") && " · Anki"}</strong>
           </button>{inlineSchema && file?.id === item.id && detail}</Fragment>)}
         </FileList>
         {!inlineSchema && detail}
