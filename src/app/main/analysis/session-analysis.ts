@@ -1,3 +1,7 @@
+import { selection, type CaptureItem, type CapturePin } from "../anki-queue.js";
+import type { AnkiSelection, AnkiSource } from "@shared/anki.js";
+import type { ManifestDoc, PageDoc } from "./analysis-docs.js";
+import { ManualSchemeDoc, repairKey } from "./manual-scheme.js";
 import type { PracticeLocator } from "../practice-store.js";
 /**
  * Per-session analysis service (contract §9, §16b; owner §4).
@@ -161,6 +165,11 @@ export interface OpenSessionInput {
  * responsibility and not re-implemented here — the review found the first version had
  * bypassed it and could open one session twice.
  */
+class ChangedCapture extends Error {}
+const captureHash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const paperIdentity = (m: ManifestDoc) => captureHash([m.runId, m.questionSha256, m.schemeSha256,
+  m.pageRanges, m.pageKeys, m.schemaSnapshot?.digest, m.structure?.inputDigest, m.paperType]);
+
 interface SessionExtras {
   /**
    * The guard's live handle.
@@ -287,58 +296,196 @@ export class SessionAnalysisService {
     });
   }
 
+  async admitAnki(input: AnkiSelection, senderId: number, save: (pins: CapturePin[]) => Promise<number>) {
+    const rows = selection(input);
+    // Authenticate synchronously. A later normal departure queues behind this
+    // metadata read, even if it immediately clears the foreground visit.
+    const { extras, key } = this.#repairVisit(rows[0]!, senderId);
+    return this.withLifecycle(input.subjectId, input.sessionId, async () => {
+      if (this.#sessions.get(key) !== extras || extras.closing || extras.runner.isRunning ||
+          this.#pdfMutations.has(key) || extras.voice?.busy || extras.grading?.busy ||
+          (extras.admissions && (this.#ankiActive?.key !== key || !this.#ankiActive.reserved))) throw repairError("Paper busy.");
+      extras.admissions++; extras.admissionRevision++;
+      try {
+        const manifest = await extras.harness.snapshot(AnalysisManifestDoc, this.#context);
+        if (!manifest || manifest.runId !== input.runId || !manifest.questionSha256 || !isFinalAnalysis(manifest))
+          throw repairError("Finish analysis before flagging.");
+        const paper = paperIdentity(manifest);
+        const pins = await Promise.all(rows.map(async row => {
+          const { content, answer } = await this.#ankiPin(extras, manifest, row);
+          return { ...row, paper, content, revision: answer?.revision ?? null };
+        }));
+        return await save(pins);
+      } finally { extras.admissions--; extras.admissionRevision++; }
+    });
+  }
+
+  async #ankiPin(extras: SessionExtras, manifest: ManifestDoc, address: AnswerAddress) {
+    const { runId, unitId } = address;
+    const [scheme, saved] = await Promise.all([
+      extras.harness.snapshot(ManualSchemeDoc, repairKey(runId, unitId), this.#context),
+      extras.harness.snapshot(AnswerDoc, answerKey(address), this.#context),
+    ]);
+    const base = manifest.extractionVersion === 4
+      ? manifest.structure?.projection?.units.find(u => u.unitId === unitId)
+      : await extras.harness.snapshot(GradableUnitDoc, runId + "/" + unitId, this.#context);
+    const repair = manifest.questionRepairs?.[unitId];
+    if (manifest.removedUnitIds?.includes(unitId) || (!base && !repair)) throw new ChangedCapture();
+    return { content: captureHash([base, repair, scheme?.correction]), answer: saved?.current ?? null };
+  }
+
+  #ankiActive?: { key: string; controller: AbortController; reserved: boolean; id: string };
+  #ankiCache?: { key: string; batch: string; paper: string; pages: PageDoc[]; pixels: Map<string, PageBitmap>;
+    schema: ParsedSchema | null; schemaId: string | null; projection: string; units: GradableUnit[] };
+  #ankiExpiry?: ReturnType<typeof setTimeout>;
+
+  hasActiveCapture(subjectId: string, sessionId: string) {
+    return this.#ankiActive?.key === this.#key(subjectId, sessionId);
+  }
+  releaseCaptureSession?: (subjectId: string, sessionId: string) => void;
+  interruptCapture() {
+    this.#ankiActive?.controller.abort();
+    this.releaseCapture();
+  }
+  releaseCapture() {
+    clearTimeout(this.#ankiExpiry);
+    this.#ankiCache = undefined;
+  }
+
+  async consumeAnki(item: CaptureItem, authorize: () => void, project: (s: PracticeSnapshot, a: StoredAnswer | null) => AnkiSource) {
+    const { subjectId, sessionId } = item;
+    const key = this.#key(subjectId, sessionId);
+    if (this.#ankiActive || this.#departures.has(key) || this.#shuttingDown) return "busy" as const;
+    const controller = new AbortController();
+    this.#ankiActive = { key, controller, reserved: false, id: item.id };
+    const active = this.#ankiActive;
+    clearTimeout(this.#ankiExpiry);
+    try {
+      const extras = await this.withLifecycle(subjectId, sessionId, async () => {
+        authorize();
+        if (!this.#sessions.has(key)) {
+          if (!await this.hasStoredAnalysis(subjectId, sessionId) || !await exists(sessionFile(this.paths,subjectId,sessionId)))
+            throw new ChangedCapture();
+          await this.ensureOpenForRead(subjectId, sessionId, true);
+        }
+        const session = this.#sessions.get(key);
+        if (!session || session.closing || session.admissions || session.runner.isRunning || session.voice?.busy ||
+            session.grading?.busy || this.#pdfMutations.has(key) || this.#repairReads.has(key) || this.#departures.has(key)) return;
+        active.reserved = true;
+        session.admissions++; session.admissionRevision++;
+        return session;
+      });
+      if (!extras) return "busy" as const;
+      // The per-item reservation excludes mutations. Never hold the lifecycle
+      // queue while waiting for the renderer to return pixels or save the copy.
+      const check = () => {
+        controller.signal.throwIfAborted();
+        authorize();
+        if (extras.closing || this.#departures.has(key) || this.#shuttingDown) throw Error("Interrupted");
+      };
+      return await this.#captureSnapshot(item, key, extras, check, project, item);
+    } catch (error) {
+      if (controller.signal.aborted || this.#shuttingDown || this.#departures.has(key)) return "busy" as const;
+      return error instanceof ChangedCapture ? "changed" as const : "failed" as const;
+    } finally {
+      this.#ankiActive = undefined;
+      this.releaseCaptureSession?.(subjectId, sessionId);
+      if (controller.signal.aborted || this.#shuttingDown) this.releaseCapture();
+      else if (this.#ankiCache) this.#ankiExpiry = setTimeout(() => this.releaseCapture(), 10000);
+    }
+  }
+
   /** Keep the exact current source alive and idle through the caller's durable commit. */
-  async withPracticeSnapshot<T>(request: PracticeSaveRequest, senderId: number, commit: (snapshot: PracticeSnapshot, answer: StoredAnswer | null, gradeRow?: import("@shared/analysis.js").GradeRow) => Promise<T> | T, target: "practice" | "anki" = "practice"): Promise<T> {
+  async withPracticeSnapshot<T>(request: PracticeSaveRequest, senderId: number, commit: (snapshot: PracticeSnapshot) => Promise<T> | T): Promise<T> {
     const initial = this.#repairVisit(request, senderId);
     return this.withLifecycle(request.subjectId, request.sessionId, async () => {
-      const {subjectId,sessionId,runId,unitId} = request;
       const ensureVisit = () => {
         const current = this.#repairVisit(request, senderId);
         if (current.visit !== initial.visit || current.extras !== initial.extras || current.extras.runner.isRunning || current.extras.voice?.busy || current.extras.grading?.busy || this.#repairReads.has(current.key)) throw repairError("Finish the current paper operation before saving a practice card.");
-        return current;
       };
-      const {key,extras} = ensureVisit();
+      ensureVisit();
+      const { key, extras } = initial;
       if (extras.admissions) throw repairError("Finish the current paper operation before saving a practice card.");
-      extras.admissions += 1; extras.admissionRevision += 1;
-      try {
-        const manifest = await extras.harness.snapshot(AnalysisManifestDoc,this.#context);
-        if (!manifest || manifest.runId !== runId || !manifest.questionSha256 || !isFinalAnalysis(manifest) || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("Finish analysis of the current question paper before saving.");
-        const unit = await this.readUnit(subjectId,sessionId,unitId);
-        if (!unit || unit.runId !== runId) throw repairError("The selected question is no longer available.");
-        const pages: import("./analysis-docs.js").PageDoc[] = [];
-        for (const pageKey of manifest.pageKeys) {
-          const page = await this.#readPageDoc(extras,runId,pageKey,this.#context);
-          if (page?.runId === runId && (page.status === "committed" || manifest.extractionVersion === 4)) pages.push(page);
-        }
-        assertPracticeStructure(manifest,pages,unit);
-        const questionKeys = manifest.pageKeys.filter(k => k.startsWith("q:"));
-        const schemeKeys = manifest.pageKeys.filter(k => k.startsWith("s:"));
-        const schemeComplete = !!manifest.schemeSha256 && schemeKeys.length > 0 && schemeKeys.every(k => pages.some(p => p.pageKey === k && p.slot === "scheme"));
-        const manualPageCount = request.regions === undefined ? undefined : await countPdfPages(join(sessionDir(this.paths,subjectId,sessionId),"question.pdf")) ?? undefined;
-        const subject = await new SubjectStore(this.paths).get(subjectId);
-        const session = await readJson<SessionSummary|null>(sessionFile(this.paths,subjectId,sessionId),null);
-        if (!subject || !session || session.id !== sessionId || session.subjectId !== subjectId) throw repairError("The original subject or session is unavailable.");
-        const loadCurrentSchema = () => subject.settings.schemaId && this.gradeHost ? this.gradeHost.grader.load(subject.settings.schemaId).then(s => s.schema).catch(() => null) : Promise.resolve(null);
-        const loadedSchema = await loadCurrentSchema();
-        const pinned = manifest.schemaSnapshot;
-        const matchingSchema = !!pinned && !!loadedSchema && pinned.schemaId === subject.settings.schemaId &&
-          pinned.schemaId === loadedSchema.schemaId && pinned.digest === loadedSchema.digest && pinned.language === loadedSchema.language;
-        const schemaVisionGrading = pinned?.visionGrading === true;
-        const evidence = captureEvidence(unit,pages,questionKeys,manifest.extractionVersion === 4 || schemeComplete,request.regions,manualPageCount,manifest.pageRanges.question !== null,schemaVisionGrading);
-        if (target === "anki") evidence.assets = ankiRegions(unit, pages);
-        ensureVisit();
-        this.#practiceRaster.set(key,{runId,pages:new Set(evidence.assets.map(a => a.pageKey))});
-        const images = await this.#gradeBitmaps(extras,subjectId,sessionId,runId,evidence.assets.map((a,i) => ({pageKey:a.pageKey,figureId:a.figureId ?? `practice-region-${i}`,box:a.box,evidenceKind:a.evidenceKind})),new AbortController().signal);
-        const assets = await captureAssets(evidence.assets,images);
-        // GradeService.state recomputes the exact current input digest without dispatch.
-        // Permit only this read while the source reservation is held; canStart still refuses
-        // all grade admissions during capture. No seed is copied from an unverifiable row.
+      extras.admissions++; extras.admissionRevision++;
+      return this.#captureSnapshot(request, key, extras, ensureVisit, commit);
+    });
+  }
+
+  async #captureSnapshot<T>(request: PracticeSaveRequest, key: string, extras: SessionExtras, ensureVisit: () => void,
+    commit: (snapshot: PracticeSnapshot, answer: StoredAnswer | null) => Promise<T> | T, item?: CaptureItem): Promise<T> {
+    const {subjectId,sessionId,runId,unitId} = request;
+    try {
+      ensureVisit();
+      const manifest = await extras.harness.snapshot(AnalysisManifestDoc,this.#context);
+      if (!manifest || manifest.runId !== runId || !manifest.questionSha256 || !isFinalAnalysis(manifest) || (await this.#staleVerdict(subjectId,sessionId,undefined,undefined,manifest)).stale) {
+        if (item) throw new ChangedCapture();
+        throw repairError("Finish analysis of the current question paper before saving.");
+      }
+      const verify = async (current: ManifestDoc, item: CaptureItem) => {
+        if (paperIdentity(current) !== item.paper || !isFinalAnalysis(current)) throw new ChangedCapture();
+        const { content, answer } = await this.#ankiPin(extras, current, item);
+        if (content !== item.content || (answer?.revision ?? null) !== item.revision) throw new ChangedCapture();
+        return answer;
+      };
+      if (item) await verify(manifest, item);
+      const cache = item && this.#ankiCache?.key === key && this.#ankiCache.batch === item.batch && this.#ankiCache.paper === item.paper ? this.#ankiCache : undefined;
+      const pages: PageDoc[] = cache?.pages ?? [];
+      if (!cache) for (const pageKey of manifest.pageKeys) {
+        const page = await this.#readPageDoc(extras,runId,pageKey,this.#context);
+        if (page?.runId === runId && (page.status === "committed" || manifest.extractionVersion === 4)) pages.push(page);
+      }
+      const projection = item ? captureHash([manifest.structure?.projection, manifest.questionRepairs, manifest.removedUnitIds]) : "";
+      const units = item ? cache?.projection === projection ? cache.units :
+        (await projectCommittedUnits(manifest, pages.filter(p => p.status === "committed"), extras.harness, this.#context)).units : [];
+      const unit = item ? units.find(u => u.unitId === unitId) : await this.readUnit(subjectId,sessionId,unitId);
+      if (!unit || unit.runId !== runId) {
+        if (item) throw new ChangedCapture();
+        throw repairError("The selected question is no longer available.");
+      }
+      assertPracticeStructure(manifest,pages,unit);
+      const questionKeys = manifest.pageKeys.filter(k => k.startsWith("q:"));
+      const schemeKeys = manifest.pageKeys.filter(k => k.startsWith("s:"));
+      const schemeComplete = !!manifest.schemeSha256 && schemeKeys.length > 0 && schemeKeys.every(k => pages.some(p => p.pageKey === k && p.slot === "scheme"));
+      const manualPageCount = request.regions === undefined ? undefined : await countPdfPages(join(sessionDir(this.paths,subjectId,sessionId),"question.pdf")) ?? undefined;
+      const subject = await new SubjectStore(this.paths).get(subjectId);
+      const session = await readJson<SessionSummary|null>(sessionFile(this.paths,subjectId,sessionId),null);
+      if (!subject || !session || session.id !== sessionId || session.subjectId !== subjectId) throw repairError("The original subject or session is unavailable.");
+      const loadCurrentSchema = () => subject.settings.schemaId && this.gradeHost ? this.gradeHost.grader.load(subject.settings.schemaId).then(s => s.schema).catch(() => null) : Promise.resolve(null);
+      const loadedSchema = cache && cache.schemaId === subject.settings.schemaId ? cache.schema : await loadCurrentSchema();
+      const pixels = cache?.pixels ?? new Map<string, PageBitmap>();
+      if (item) this.#ankiCache = { key, batch: item.batch, paper: item.paper, pages, pixels, schema: loadedSchema,
+        schemaId: subject.settings.schemaId, projection, units };
+      const pinned = manifest.schemaSnapshot;
+      const matchingSchema = !!pinned && !!loadedSchema && pinned.schemaId === subject.settings.schemaId &&
+        pinned.schemaId === loadedSchema.schemaId && pinned.digest === loadedSchema.digest && pinned.language === loadedSchema.language;
+      const schemaVisionGrading = pinned?.visionGrading === true;
+      const evidence = captureEvidence(unit,pages,questionKeys,manifest.extractionVersion === 4 || schemeComplete,request.regions,manualPageCount,manifest.pageRanges.question !== null,schemaVisionGrading);
+      if (item) evidence.assets = ankiRegions(unit, pages);
+      ensureVisit();
+      this.#practiceRaster.set(key,{runId,pages:new Set(evidence.assets.map(a => a.pageKey))});
+      const links = evidence.assets.map((a,i) => ({ pageKey: a.pageKey, figureId: a.figureId ?? `practice-region-${i}`,
+        box: a.box, evidenceKind: a.evidenceKind }));
+      const signal = item ? this.#ankiActive!.controller.signal : new AbortController().signal;
+      const images = await this.#gradeBitmaps(extras, subjectId, sessionId, runId, links, signal, pixels);
+      const assets = await captureAssets(evidence.assets,images);
+      // GradeService.state recomputes the exact current input digest without dispatch.
+      // Permit only this read while the source reservation is held; canStart still refuses
+      // all grade admissions during capture. No seed is copied from an unverifiable row.
+      let gradeRow;
+      if (!item) {
         this.#practiceGradeReads.add(key);
-        let gradeRow;
         try { gradeRow = extras.gradingReady ? await extras.grading?.state(runId).then(s => s.rows.find(r => r.unitId === unitId && r.state === "committed")).catch(() => undefined) : undefined; }
         finally { this.#practiceGradeReads.delete(key); }
-        const answer = await extras.harness.snapshot(AnswerDoc,answerKey(request),this.#context);
-        const originalGrade = matchingSchema && gradeRow && gradeRow.revision === answer?.current?.revision ? originalGradeSeed(gradeRow.grade) : null;
+      }
+      let answer: StoredAnswer | null;
+      if (item) {
+        const latest = await extras.harness.snapshot(AnalysisManifestDoc,this.#context);
+        if (!latest || (await this.#staleVerdict(subjectId,sessionId,undefined,undefined,latest)).stale) throw new ChangedCapture();
+        answer = await verify(latest, item);
+        if (item.expectedGrade && (!answer || !await extras.grading?.matchesCapture(latest,
+            pages.filter(p => p.status === "committed"), unit, answer, item.expectedGrade))) throw new ChangedCapture();
+      } else {
+        answer = (await extras.harness.snapshot(AnswerDoc,answerKey(request),this.#context))?.current ?? null;
         const latestUnit = await this.readUnit(subjectId,sessionId,unitId);
         if (JSON.stringify(latestUnit) !== JSON.stringify(unit) || (await this.#staleVerdict(subjectId,sessionId)).stale) throw repairError("The source changed during capture. Retry saving the card.");
         if (manifest.extractionVersion === 4) {
@@ -347,22 +494,23 @@ export class SessionAnalysisService {
         }
         const latestSchema = await loadCurrentSchema();
         if (latestSchema?.digest !== loadedSchema?.digest || latestSchema?.language !== loadedSchema?.language || latestSchema?.schemaId !== loadedSchema?.schemaId) throw repairError("The schema changed during capture. Retry saving the card.");
-        const latestSubject = await new SubjectStore(this.paths).get(subjectId);
-        if (JSON.stringify(latestSubject) !== JSON.stringify(subject)) throw repairError("The subject changed during capture. Retry saving the card.");
-        ensureVisit();
-        const snapshot: Omit<PracticeSnapshot,"digest"> = {
-          ...(manifest.extractionVersion === 4 ? {snapshotVersion:4 as const} : {}),
-          practiceSubjectKey:subjectId,liveSubjectId:subjectId,subjectLabel:subject.name,settings:subject.settings,
-          source:{subjectId,sessionId,runId,unitId,questionSha256:manifest.questionSha256,schemeSha256:manifest.schemeSha256,sessionLabel:session.name,locator:evidence.locator},
-          unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,schemaVisionGrading,gradingBlock:evidence.gradingBlock ?? (!matchingSchema ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
-        };
-        return await commit({...snapshot,digest:practiceDigest(snapshot)}, answer?.current ?? null, gradeRow);
-      } finally {
-        this.#practiceRaster.delete(key);
-        this.#practiceGradeReads.delete(key);
-        extras.admissions -= 1; extras.admissionRevision += 1;
       }
-    });
+      const latestSubject = await new SubjectStore(this.paths).get(subjectId);
+      if (JSON.stringify(latestSubject) !== JSON.stringify(subject)) throw repairError("The subject changed during capture. Retry saving the card.");
+      ensureVisit();
+      const originalGrade = matchingSchema && gradeRow && gradeRow.revision === answer?.revision ? originalGradeSeed(gradeRow.grade) : null;
+      const snapshot: Omit<PracticeSnapshot,"digest"> = {
+        ...(manifest.extractionVersion === 4 ? {snapshotVersion:4 as const} : {}),
+        practiceSubjectKey:subjectId,liveSubjectId:subjectId,subjectLabel:subject.name,settings:subject.settings,
+        source:{subjectId,sessionId,runId,unitId,questionSha256:manifest.questionSha256,schemeSha256:manifest.schemeSha256,sessionLabel:session.name,locator:evidence.locator},
+        unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,schemaVisionGrading,gradingBlock:evidence.gradingBlock ?? (!matchingSchema ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
+      };
+      return await commit({...snapshot,digest:practiceDigest(snapshot)}, answer);
+    } finally {
+      this.#practiceRaster.delete(key);
+      this.#practiceGradeReads.delete(key);
+      extras.admissions -= 1; extras.admissionRevision += 1;
+    }
   }
 
   #repairVisit(address: AnswerAddress, senderId: number) {
@@ -467,6 +615,7 @@ export class SessionAnalysisService {
           await saveScheme(tx, manifest, request.unitId, content, preview?.regions ?? [],
             apply?.confirmMaximumConflict === true, preview?.requiresVisualGrading ?? false, apply?.entry);
         }, this.#context);
+        this.releaseCapture();
         this.#repairPreviews.delete(target.key);
         this.#questionPreviews.delete(target.key);
         if (target.manifest.extractionVersion === 4) {
@@ -584,6 +733,7 @@ export class SessionAnalysisService {
           }
         },this.#context);
         this.#questionPreviews.delete(target.key);
+        this.releaseCapture();
         this.#repairPreviews.delete(target.key);
         // Derive the same shared projection immediately; no model calls or page status changes.
         await this.deriveUnitsAndPairing(request.subjectId,request.sessionId,{expectedRunId:request.runId});
@@ -662,7 +812,7 @@ export class SessionAnalysisService {
       const extras = this.#sessions.get(key);
       // The voice busy flag includes finalized utterance writes and queued or
       // active auto-send work; a detached Harness must not close under them.
-      if (!extras || this.isForeground(subjectId, sessionId) || this.hasActiveAnalysis(subjectId, sessionId) ||
+      if (!extras || this.#ankiActive?.key === key || this.isForeground(subjectId, sessionId) || this.hasActiveAnalysis(subjectId, sessionId) ||
           hasPendingWork?.() || extras.admissions !== 0 || extras.grading?.busy || extras.voice?.busy ||
           this.#repairReads.has(key) || this.#pdfMutations.has(key)) return false;
       await this.close(subjectId, sessionId);
@@ -741,6 +891,7 @@ export class SessionAnalysisService {
 
   #latchDeparture(subjectId: string, sessionId: string): () => void {
     const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+    if (this.#ankiActive?.key === key) this.interruptCapture();
     this.#departures.set(key, (this.#departures.get(key) ?? 0) + 1);
     if (this.#logVisit?.key === key) this.#logVisit = undefined;
     this.#repairReads.get(key)?.abort();
@@ -772,7 +923,7 @@ export class SessionAnalysisService {
   voice(subjectId: string, sessionId: string): AnswerService {
     const key = this.#key(subjectId, sessionId);
     const session = this.#sessions.get(key);
-    if (this.#shuttingDown || this.#departures.has(key) || this.#pdfMutations.has(key) || session?.closing || !session?.voice || !session.voiceReady || this.#opening.has(key) || session.admissions > 0)
+    if (this.hasActiveCapture(subjectId, sessionId) && !this.isForeground(subjectId, sessionId) || this.#shuttingDown || this.#departures.has(key) || this.#pdfMutations.has(key) || session?.closing || !session?.voice || !session.voiceReady || this.#opening.has(key) || session.admissions > 0)
       throw new VoiceFault(E.ANSWER_STALE);
     return session.voice;
   }
@@ -780,17 +931,17 @@ export class SessionAnalysisService {
   grading(subjectId: string, sessionId: string): GradeService {
     const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
     const extras = this.#sessions.get(key);
-    if (!extras?.grading || !extras.gradingReady || extras.closing || this.#opening.has(key) || this.#departures.has(key) || this.#shuttingDown)
+    if (this.hasActiveCapture(subjectId, sessionId) && !this.isForeground(subjectId, sessionId) || !extras?.grading || !extras.gradingReady || extras.closing || this.#opening.has(key) || this.#departures.has(key) || this.#shuttingDown)
       throw new GradeFault(E.GRADE_STALE);
     return extras.grading;
   }
 
   async #gradeBitmaps(extras: SessionExtras, subjectId: string, sessionId: string, runId: string,
-    links: DiagramLink[], signal: AbortSignal): Promise<LinkedDiagram[]> {
+    links: DiagramLink[], signal: AbortSignal, pages = new Map<string, PageBitmap>()): Promise<LinkedDiagram[]> {
     if (!links.length) return [];
     const key = this.#key(subjectId,sessionId);
     const result: LinkedDiagram[] = [];
-    const pages = new Map<string, PageBitmap>();
+
     if (extras.closing || signal.aborted || this.#departures.has(key)) throw new GradeFault(E.GRADE_INTERRUPTED);
     const practice = this.#practiceRaster.get(key);
     if (!practice && !extras.grading?.busy || this.#gradeRaster.has(key)) throw new GradeFault(E.GRADE_INTERRUPTED);
@@ -810,8 +961,10 @@ export class SessionAnalysisService {
         const request = { runId, pageKey: link.pageKey, ...parsed, longEdgePx: ANALYSIS_CONFIG.renderLongEdgePx,
           reason: "initial" as const, purpose: "grading" as const, requestId: randomUUID() };
         try {
-          page = await extras.broker.request(request, () => this.#onRequestPage?.({ subjectId, sessionId, ...request }) ?? null, signal);
+          page = await extras.broker.request(request, () => this.#onRequestPage?.({ subjectId, sessionId, ...request,
+            ...(this.#ankiActive?.controller.signal === signal && { captureId: this.#ankiActive.id }) }) ?? null, signal);
         } catch { throw new GradeFault(E.GRADE_IMAGE); }
+        if (this.#ankiActive?.key === key && pages.size >= 4) pages.delete(pages.keys().next().value!);
         pages.set(link.pageKey, page);
       }
       if (page.mimeType !== "image/png" && page.mimeType !== "image/jpeg") throw new GradeFault(E.GRADE_IMAGE);
@@ -834,6 +987,7 @@ export class SessionAnalysisService {
 
   closeAll(permanent = false): Promise<void> {
     this.#permanentShutdown ||= permanent;
+    this.interruptCapture();
     if (this.#closeAllWork) return this.#closeAllWork;
     this.#closeAllWork = (async () => {
       const results = await Promise.allSettled([...new Set([...this.#sessions.keys(), ...this.#opening.keys(), ...this.#lifecycle.keys()])].map(key => {
@@ -2342,9 +2496,10 @@ export class SessionAnalysisService {
     sessionId: string,
     current?: { readonly question: string | null; readonly scheme: string | null },
     liveMirror?: { readonly question: string | null; readonly scheme: string | null },
+    currentManifest?: ManifestDoc,
   ): Promise<{ stale: boolean; reasons: readonly ("pdf_replaced_or_removed" | "page_range_changed")[] }> {
     const session = await this.#requireOpen(subjectId, sessionId, this.#context);
-    const manifest = await session.harness.snapshot(AnalysisManifestDoc, this.#context);
+    const manifest = currentManifest ?? await session.harness.snapshot(AnalysisManifestDoc, this.#context);
     if (!manifest || manifest.runId === null) return { stale: false, reasons: [] };
 
     const dir = sessionDir(this.paths, subjectId, sessionId);

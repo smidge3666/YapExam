@@ -196,3 +196,5 @@ export async function pluginAssetPath(paths: AppPaths, id: string, asset: string
   if (!(await pluginStat(path))?.isFile()) throw Error("Missing plugin file.");
   return path;
 }
+
+export const ankiQueueFile = (paths: AppPaths) => join(paths.userData, "anki-captures.json");

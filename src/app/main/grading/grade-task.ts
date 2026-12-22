@@ -596,6 +596,21 @@ export class GradeService {
     const current = await this.#candidate(paper, unit, JSON.parse(JSON.stringify(answer)) as StoredAnswer);
     requireGrade(gradeKey(current.identity) === gradeKey(i) && !signal.aborted && !this.#closing);
   }
+  // Background captures borrow verified evidence without opening foreground grading
+  // or reading unrelated answers. Recompute the same identity used by #rows.
+  async matchesCapture(manifest: ManifestDoc, pages: PageAnalysis[], unit: GradableUnit, answer: StoredAnswer,
+    expected: import("@shared/anki.js").ExpectedGrade) {
+    if (this.#closing || this.#unsafe || !answer.answered || answer.revision !== expected.revision) return false;
+    const pinned = manifest.schemaSnapshot;
+    const paper: Paper = { manifest, pages, units: [unit], schemaId: pinned?.schemaId ?? null,
+      loaded: pinned ? { schema: pinned, schemaDigest: pinned.digest } : null, schemaCurrent: false };
+    const { identity } = await this.#candidate(paper, unit, answer);
+    if (identity.gradingInputDigest !== expected.digest) return false;
+    const generation = (await this.#h.snapshot(GradeClearDoc, clearKey(identity), ctx))?.generation ?? 0;
+    const grade = visibleGrade(await this.#h.snapshot(GradeDoc, gradeKey(identity), ctx), generation);
+    return grade?.gradingInputDigest === expected.digest && grade.committedAt === expected.committedAt;
+  }
+
   async #rows(runId: string): Promise<GradeRow[]> {
     requireGrade(!await this.deps.stale());
     const paper = await this.#paper(runId, undefined, undefined, true);

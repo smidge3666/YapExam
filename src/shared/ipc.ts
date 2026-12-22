@@ -379,6 +379,7 @@ export interface IpcContract extends PluginsIpc, BackupIpc {
       reason: "initial" | "fallback_after_cap";
       requestId: string;
       purpose: "analysis" | "grading";
+      captureId?: string;
       encoding?: { readonly mimeType: "image/png" | "image/webp"; readonly quality?: number };
     };
     response: void;
@@ -387,7 +388,7 @@ export interface IpcContract extends PluginsIpc, BackupIpc {
   /** Close the session harness (contract §16b). Used by delete and by switching sessions. */
   "analysis:closeHarness": {
     request: { subjectId: string; sessionId: string; checkOnly?: boolean; keepActiveAnalysis?: boolean };
-    response: { readonly closed: boolean; readonly analysisActive?: boolean };
+    response: { readonly closed: boolean; readonly analysisActive?: boolean; readonly captureActive?: boolean };
   };
 
   // --- notifications (spec §19) -----------------------------------------

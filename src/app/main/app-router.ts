@@ -1,3 +1,4 @@
+import { AnkiQueue } from "./anki-queue.js";
 import { UNSUPPORTED_BACKUP } from "@shared/backup-ipc.js";
 import type { IpcChannel, IpcRequest, IpcResponse } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
@@ -290,7 +291,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         // The log footer is an automatic bounded poll. A stale visit or a transient
         // log read error is already logged and shown inline by the panel; toasting it
         // on every poll (especially during departure) defeats the quiet log UI.
-        if (channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("pdfCache:") && channel !== "session:setPdf" && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
+        if (!["plugins:ankiSubmit", "plugins:ankiStatus", "plugins:ankiConsume", "plugins:ankiAck"].includes(channel) && channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("pdfCache:") && channel !== "session:setPdf" && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
         return { ok: false, error: appErrorValue };
       }
     });
@@ -323,17 +324,41 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       checkAnki(peer);
       return source;
     }
-    const { subjectId, sessionId, runId, unitId } = address;
-    return analysis.withPracticeSnapshot({ subjectId, sessionId, runId, unitId }, peer!.id, (snapshot, answer, row) => {
-      checkAnki(peer);
+    throw appError(E.INVALID, "Invalid Practice card.");
+  });
+
+  const captures = new AnkiQueue(paths);
+  const accessChanged = plugins.onAgentAccessChange;
+  plugins.onAgentAccessChange = () => {
+    accessChanged?.();
+    if (!plugins.isAgentAccessAllowed(anki.id)) analysis.interruptCapture();
+  };
+  handle("plugins:ankiSubmit", async (input, peer) => {
+    checkAnki(peer);
+    return analysis.admitAnki(input, peer!.id, pins => captures.enqueue(pins, () => checkAnki(peer)));
+  });
+  handle("plugins:ankiStatus", async (action, peer) => {
+    checkAnki(peer);
+    const status = await captures.status(action);
+    if (!status.pending) analysis.releaseCapture();
+    return status;
+  });
+  handle("plugins:ankiAck", async ({ id, outcome }, peer) => {
+    checkAnki(peer);
+    return captures.finish(assertId(id), outcome);
+  });
+  handle("plugins:ankiConsume", async (id, peer) => {
+    checkAnki(peer);
+    if (host.activeAnalysisPeer()?.id !== peer!.id) throw appError(E.INVALID, "Anki is unavailable.");
+    const item = await captures.get(assertId(id));
+    if (!item) return "gone";
+    const { runId, unitId } = item;
+    const result = await analysis.consumeAnki(item, () => checkAnki(peer), (snapshot, answer) => {
       const { unit } = snapshot;
       const matches = answer?.answered && answer.runId === runId && answer.unitId === unitId &&
         (unit.choice ? answer.inputBasis === "choice" && answer.choiceRevision === choiceAnswerRevision(unit) &&
           isChoice(answer.finalText) && availableChoices(unit.choice).includes(answer.finalText) : answer.inputBasis !== "choice");
-      const expected = address.expectedGrade;
-      if (expected && (!matches || answer.revision !== expected.revision || row?.state !== "committed" ||
-        row.revision !== expected.revision || !row.grade || row.grade.gradingInputDigest !== expected.digest ||
-        row.grade.committedAt !== expected.committedAt)) throw appError(E.INVALID, "This grade changed. Refresh Grading and try again.");
+      if (item.expectedGrade && !matches) throw appError(E.INVALID, "This grade changed.");
       const source = ankiSource(snapshot, matches ? answer.finalText : "");
       if (matches && answer.inputBasis === "handwriting") {
         let bytes;
@@ -342,7 +367,10 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         source.images.push({ side: "back", student: true, bytes: new Uint8Array(bytes), mimeType: "image/png" });
       }
       return source;
-    }, "anki");
+    });
+    const pending = await captures.get(id);
+    checkAnki(peer);
+    return pending ? result : "gone";
   });
   handle("plugins:ankiExport", async (bytes, peer) => {
     checkAnki(peer);
@@ -657,8 +685,10 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         practiceVoice.cancel(card.id);
       }
       const subjectSessions = await sessions.list(subjectId);
-      await analysis.withSubjectDeletion(subjectId, subjectSessions.map(row => row.id), () =>
-        pdfCache.mutate({ subjectId }, () => sessions.covers.mutate(() => subjects.remove(subjectId))));
+      await analysis.withSubjectDeletion(subjectId, subjectSessions.map(row => row.id), async () => {
+        await captures.cancel(subjectId);
+        await pdfCache.mutate({ subjectId }, () => sessions.covers.mutate(() => subjects.remove(subjectId)));
+      });
       await store.finishSubjectDeletion(subjectId);
       log.info("subject.delete", "Subject deleted", { subjectId });
     } catch (error) {
@@ -875,6 +905,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     // A failed close refuses the delete rather than half-removing an analysed session.
     await analysis.withDeparture(subjectId, sessionId, async () => {
       await analysis.closeForDeletion(subjectId, sessionId);
+      await captures.cancel(subjectId, sessionId);
       await pdfCache.mutate({ subjectId, sessionId }, () => sessions.remove(subjectId, sessionId));
     });
     log.info("session.delete", "Session deleted", { subjectId, sessionId });
@@ -940,8 +971,8 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
 
   handle("schema:list", async () => listSchemas(paths, resourcesDir));
   handle("schema:read", async ({ id }) => readSchema(paths, resourcesDir, id));
-  handle("schema:write", async ({ id, text }) => mutateSchema(() => writeSchema(paths, resourcesDir, id, text)));
-  handle("schema:delete", async ({ id }) => mutateSchema(() => deleteSchema(paths, resourcesDir, id)));
+  handle("schema:write", async ({ id, text }) => mutateSchema(() => writeSchema(paths, resourcesDir, id, text).finally(() => analysis.interruptCapture())));
+  handle("schema:delete", async ({ id }) => mutateSchema(() => deleteSchema(paths, resourcesDir, id).finally(() => analysis.interruptCapture())));
   handle("agent:list", async () => listAgentPrompts(paths, resourcesDir));
   handle("agent:read", async ({ id }) => readAgentPrompt(paths, resourcesDir, id));
   handle("agent:write", async ({ id, text }) => writeAgentPrompt(paths, id, text));
@@ -1053,8 +1084,8 @@ export function toAppError(channel: IpcChannel, error: unknown): AppError {
     if (isAppError(error) && [E.INVALID, E.ANSWER_BUSY].some(code => error.code === code)) return error;
     return appError(E.INVALID, "Could not complete the backup operation. Check the backup status and folder.");
   }
-  if (channel === "plugins:ankiCapture" || channel === "plugins:ankiExport")
-    return isAppError(error) ? error : appError(E.INVALID, channel === "plugins:ankiCapture"
+  if (channel.startsWith("plugins:anki"))
+    return isAppError(error) ? error : appError(E.INVALID, channel !== "plugins:ankiExport"
       ? "Could not capture this question. Check the question and marking scheme."
       : "Could not export the deck. Choose an .apkg file outside app storage.");
   if (channel.startsWith("plugins:")) {
