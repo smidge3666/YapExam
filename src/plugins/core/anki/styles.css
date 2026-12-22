@@ -56,3 +56,6 @@
     & button { min-height: 40px; }
   }
 }
+
+.anki-captures { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
+.anki-captures button { color: inherit; background: transparent; border: 0; text-decoration: underline; cursor: pointer; }

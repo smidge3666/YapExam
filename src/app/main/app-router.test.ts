@@ -160,31 +160,33 @@ describe("headless app router", () => {
 
   it("only captures verified student drawings for the enabled Anki plugin", async () => {
     const { invoke, analysis } = await fixture();
-    const address = { subjectId: "s", sessionId: "p", runId: "r", unitId: "q" };
+    const address = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "r", unitId: "q" };
     const snapshot = { source: address, unit: { questionText: "Draw it" }, assets: [] } as unknown as PracticeSnapshot;
     const image = (pngBase64: string) => ({ pngBase64, sha256: createHash("sha256").update(pngBase64, "base64").digest("hex") });
     const answer: StoredAnswer = { ...address, revision: 1, answered: true, inputBasis: "handwriting", finalText: "",
       submissionId: "ink", rawTranscript: "", segments: [], normalizedText: null, formatId: null, language: null,
       committedAt: 1, handwritingImage: image("bm90IHBuZw==") };
-    const capture = vi.spyOn(analysis, "withPracticeSnapshot").mockImplementation(async (_, __, commit) => commit(snapshot, answer));
-    await expect(invoke("plugins:ankiCapture", address)).rejects.toThrow("Anki is unavailable");
-    expect(capture).not.toHaveBeenCalled();
+    const admission = vi.spyOn(analysis, "admitAnki").mockImplementation(async (_, __, save) =>
+      save([{ ...address, revision: 1, paper: "a".repeat(64), content: "b".repeat(64) }]));
+    vi.spyOn(analysis, "consumeAnki").mockImplementation(async (_, __, commit) => commit(snapshot, answer));
+    await expect(invoke("plugins:ankiSubmit", address)).rejects.toThrow("Anki is unavailable");
+    expect(admission).not.toHaveBeenCalled();
     await invoke("plugins:setConfig", { enabled: { "core-anki": true } });
-    await expect(invoke("plugins:ankiCapture", address)).rejects.toThrow("verify the saved drawing");
+    await invoke("plugins:ankiSubmit", address);
+    const id = (await invoke("plugins:ankiStatus", undefined)).next!.id;
+    await expect(invoke("plugins:ankiConsume", id)).rejects.toThrow("verify the saved drawing");
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC";
     answer.handwritingImage = image(png);
-    const captured = await invoke("plugins:ankiCapture", address);
-    expect(captured.images).toEqual([{ side: "back", student: true, mimeType: "image/png", bytes: new Uint8Array(Buffer.from(png, "base64")) }]);
-    const expectedGrade = { revision: 1, digest: "digest", committedAt: 7 };
-    await expect(invoke("plugins:ankiCapture", { ...address, expectedGrade })).rejects.toThrow("grade changed");
-    capture.mockImplementation(async (_, __, commit) => commit(snapshot, answer, {
-      state: "committed", revision: 1, unitId: "q", code: null,
-      grade: { gradingInputDigest: "digest", committedAt: 7 } as import("@shared/analysis.js").StoredGrade,
-    }));
-    expect(await invoke("plugins:ankiCapture", { ...address, expectedGrade })).toEqual(captured);
-    await expect(invoke("plugins:ankiCapture", { ...address, expectedGrade: { ...expectedGrade, committedAt: 6 } })).rejects.toThrow("grade changed");
+    expect(await invoke("plugins:ankiConsume", id)).toMatchObject({ images: [
+      { side: "back", student: true, mimeType: "image/png", bytes: new Uint8Array(Buffer.from(png, "base64")) },
+    ] });
     answer.unitId = "other";
-    expect((await invoke("plugins:ankiCapture", address)).images).toEqual([]);
+    expect(await invoke("plugins:ankiConsume", id)).toMatchObject({ images: [] });
+    await invoke("plugins:setConfig", { enabled: { "core-anki": false } });
+    await expect(invoke("plugins:ankiConsume", id)).rejects.toThrow("Anki is unavailable");
+    await invoke("plugins:setConfig", { enabled: { "core-anki": true } });
+    expect(await invoke("plugins:ankiAck", { id, outcome: "saved" })).toEqual({ saved: 1, existing: 0, failed: 0 });
+    expect(await invoke("plugins:ankiConsume", id)).toBe("gone");
   });
 
   it("discards a staged Anki export if the plugin is disabled before sharing", async () => {

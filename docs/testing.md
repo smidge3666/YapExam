@@ -92,6 +92,16 @@ On Cinnamon, search for YapExam in the menu and check the running window in the 
 
 The focused Escape, touch-ink and pinch suites use a browser-style event target for teardown tests. It normalizes the capture option on Node 22/24 without changing which listeners are removed. Real browser interaction checks still use native events.
 
+## Offline Anki background capture
+
+After a desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/mcq-offline.mjs --anki`. The [Electron fixture](../scripts/mcq-offline.mjs) uses a disposable profile and a guarded loopback provider to prepare two wrong MCQs. It clicks **Flag all wrong** and a different paper in the same renderer turn. It holds the first grading bitmap until the other paper is visible, checks that both items remain pending, releases the bitmap and verifies two saved questions, their answers, separate verified keys and nonempty front crops. It returns to the first paper and flags one question again.
+
+A Linux headless run measured 3 ms from bulk click to durable queue confirmation and 777 ms from click to final acknowledgement, including the artificial hold. The single repeat flag took 3 ms to queue and 266 ms to confirm the existing copy. Flagging made zero provider calls. These are fixture measurements, not latency guarantees.
+
+Coverage includes delayed capture, departure and re-entry, cold background reopen, clear and regrade, changed answers, repaired keys, replaced PDFs, interruption, image reuse, Practice, receipt recovery, quota rollback and upgrade from IndexedDB v1. The regression tests hold a bitmap while reading and saving answers and drafts, starting instant grading, or dismissing an earlier failure. They also check storage recovery separately from failed question counts.
+
+The full suite passed 2,401 tests across 209 files. Typecheck, both builds and the mobile bundle check passed. Vite warned about large mobile chunks. The UI check used automation. Physical Android, OS suspension and live providers were not tested.
+
 ## Offline session usability
 
 After generating fixtures and building, run the [session usability smoke](../scripts/session-usability-offline.mjs):

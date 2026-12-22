@@ -177,6 +177,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
 
   // The session service asks for bitmaps; it must not know about the platform host.
   sessionService.setPageRequester(requestPage);
+  sessionService.releaseCaptureSession = releaseIfDetached;
   // A harness fault must reach the user, not only the log (rule 14).
   sessionService.setNotifier((title, message, severity) => clerk.notify(title, message, severity));
 
@@ -794,10 +795,11 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
   handle("analysis:closeHarness", async ({ subjectId, sessionId, checkOnly, keepActiveAnalysis }) => {
     const key = `${subjectId}/${sessionId}`;
     const active = sessionService.hasActiveAnalysis(subjectId, sessionId) || pendingStarts.has(key) || pendingRetries.has(key);
-    if (checkOnly === true) return { closed: false, analysisActive: active };
+    const capture = sessionService.hasActiveCapture(subjectId, sessionId);
+    if (checkOnly === true) return { closed: false, analysisActive: active, ...(capture && { captureActive: true }) };
     if (keepActiveAnalysis === true) {
       sessionService.leaveForeground(subjectId, sessionId);
-      if (active) return { closed: false, analysisActive: true };
+      if (active || capture) return { closed: false, analysisActive: active, ...(capture && { captureActive: true }) };
     }
     const pending = pendingStarts.get(key);
     if (pending) pending.stopped = true;

@@ -118,3 +118,47 @@ it("packs long sources into numbered sheets in one generation call and preserves
     expect(close).toHaveBeenCalledTimes(7);
   } finally { vi.unstubAllGlobals(); }
 });
+
+it("upgrades v1 without losing edits and never resurrects a removed receipted copy", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  try {
+    const { receipts, retire } = await import("./library.js");
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open("yapexam-core-anki", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("questions", { keyPath: "key" })
+        .add({ ...source, created: 1, images: [], cards: [draft("Edited", "Saved", [])] });
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => { open.result.close(); resolve(); };
+    });
+    expect(await flag(source, "duplicate")).toBe(false);
+    expect((await list())[0]?.cards[0]?.front).toBe("Edited");
+    await remove(source.key);
+    expect(await flag(source, "duplicate")).toBe(false);
+    expect(await list()).toEqual([]);
+    expect(await flag(source, "fresh")).toBe(true);
+    await commit([], [source.key]);
+    expect(await flag(source, "fresh")).toBe(false);
+    expect(await receipts()).toEqual([{ id: "duplicate", outcome: "existing" }, { id: "fresh", outcome: "saved" }]);
+    await retire("fresh");
+    await retire("duplicate");
+    expect(await receipts()).toEqual([]);
+    expect(await list()).toEqual([]);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("rolls back both records on quota failure and refuses revoked writes", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const add = IDBObjectStore.prototype.add;
+  const spy = vi.spyOn(IDBObjectStore.prototype, "add").mockImplementation(function(this: IDBObjectStore, value, key) {
+    if (this.name === "receipts") throw new DOMException("Full", "QuotaExceededError");
+    return add.call(this, value, key);
+  });
+  try {
+    const { receipts } = await import("./library.js");
+    await expect(flag(source, "full")).rejects.toBeDefined();
+    spy.mockRestore();
+    await expect(flag(source, "aborted", AbortSignal.abort())).rejects.toThrow();
+    expect(await list()).toEqual([]);
+    expect(await receipts()).toEqual([]);
+  } finally { spy.mockRestore(); vi.unstubAllGlobals(); }
+});

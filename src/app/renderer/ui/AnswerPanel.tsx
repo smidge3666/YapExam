@@ -260,7 +260,7 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
   return code && Object.hasOwn(t.faults, code) ? t.faults[code as keyof typeof t.faults] : t.unavailable;
 }
 
-type FlagGrades = (rows: GradeRow[], progress: (done: number) => void) => Promise<void>;
+type FlagGrades = (rows: GradeRow[]) => Promise<void>;
 
 function AnkiGradeActions({ groups, disabled, flag }: {
   groups: Record<"zero" | "partial", GradeRow[]>;
@@ -273,9 +273,8 @@ function AnkiGradeActions({ groups, disabled, flag }: {
   const toggle = useRef<HTMLButtonElement>(null);
   const run = async (rows: GradeRow[]) => {
     setOpen(false);
-    const update = (done: number) => setProgress(done + "/" + rows.length);
-    update(0);
-    try { await flag(rows, update); }
+    setProgress(ms ? "Menyimpan permintaan…" : "Submitting…");
+    try { await flag(rows); }
     finally { setProgress(null); }
   };
   if (progress) return <span role="status">Anki · {progress}</span>;

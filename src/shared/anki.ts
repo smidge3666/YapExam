@@ -29,3 +29,15 @@ export function ankiSource(card: PracticeSnapshot | PracticeDetail, answer: stri
     })),
   };
 }
+
+export type ExpectedGrade = { revision: number; digest: string; committedAt: number };
+export type AnkiSelection = import("./voice.js").AnswerRun & (
+  { unitId: string } | { rows: { unitId: string; expectedGrade: ExpectedGrade }[] }
+);
+export type CaptureAction = { kind: "retry" | "dismiss"; ids: string[] };
+export type CaptureStatus = {
+  pending: number; failed: number; retryable: number; failedIds: string[];
+  next?: { id: string; subjectId: string; sessionId: string };
+};
+export type CaptureOutcome = "saved" | "existing" | "failed" | "changed";
+export type CaptureSummary = { saved: number; existing: number; failed: number };

@@ -1,5 +1,7 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useRef, useState } from "react";
+import { capture } from "./capture.js";
+import { currentAppLanguage } from "../../../app/renderer/i18n.js";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PluginContext, PluginModule } from "@shared/plugin-sdk.js";
 import { Editor, Figure, Preview } from "./editor.js";
 import { batches, commit, draft, generate, list, subjectFolders, watchFlags, type Card, type Entry } from "./library.js";
@@ -16,6 +18,26 @@ function failure(error: unknown) {
     return "Anki generation failed (" + error.reason + "). Check your provider before trying again.";
   }
   return error instanceof Error ? error.message : "Could not finish this action.";
+}
+
+function CaptureCounts() {
+  const { pending, failed, retryable, storageError } = useSyncExternalStore(capture.subscribe, capture.snapshot);
+  const [open, setOpen] = useState(false);
+  const ms = currentAppLanguage() === "ms";
+  if (storageError) return <div className="anki-captures" role="alert">
+    {ms ? "Semak storan dan cuba lagi." : "Anki capture paused. Check storage and retry."}
+    <button onClick={() => capture.wake?.()}>{ms ? "Cuba lagi" : "Retry"}</button>
+  </div>;
+  if (!pending && !failed) return null;
+  return <div className="anki-captures" role="status">
+    {!!pending && <span>{pending} {ms ? "menunggu" : "pending"}</span>}
+    {!!failed && <button aria-expanded={open} onClick={() => setOpen(!open)}>{failed} {ms ? "gagal" : "failed"}</button>}
+    {!!failed && open && <>
+      {!!retryable && <button onClick={() => { setOpen(false); capture.wake?.("retry"); }}>{ms ? "Cuba lagi" : "Retry"}</button>}
+      {failed > retryable && <span>{ms ? "Tandakan semula soalan yang berubah." : "Flag changed questions again."}</span>}
+      <button onClick={() => { setOpen(false); capture.wake?.("dismiss"); }}>{ms ? "Tutup" : "Dismiss"}</button>
+    </>}
+  </div>;
 }
 
 export function AnkiPage({ ctx }: { ctx: PluginContext }) {
@@ -121,6 +143,7 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
         <button className="primary-button" disabled={locked || !ready.length} onClick={() => download(ready)}>Export all (.apkg)</button>
       </div>
     </header>
+    <CaptureCounts />
     {error && <p role="alert">{error}</p>}
     {writeError && <p role="alert">Unsaved changes. Keep this page open and check storage.
       <button className="secondary-button" disabled={!!busy} onClick={() => run(async () => {

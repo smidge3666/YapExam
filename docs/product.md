@@ -102,11 +102,15 @@ Plugins can add sidebar views, paper tabs, settings and tools. **Tools** toggles
 
 ### Anki
 
-Turn on **Anki** in **Settings → Plugins → Core Plugins**. Once analysis finishes, select a question and choose **⋯ → Flag for Anki**, or use **Flag for Anki** on an open Practice card. The actions menu opens above or below the button to fit the visible page. Flagging saves a local copy without changing the paper or Practice. Flagging the same snapshot again keeps your original copy and edits.
+Turn on **Anki** in **Settings → Plugins → Core Plugins**. Once analysis finishes, select a question and choose **⋯ → Flag for Anki**, or use **Flag for Anki** on an open Practice card. The actions menu opens above or below the button to fit the visible page. Flagging the same snapshot again keeps your original copy and edits. An open Practice card uses its stored material immediately.
+
+For a paper, **Submitting** means the app is recording your selection. **Queued** confirms the request is saved on this device. You can switch papers or open Anki immediately. **Saved** means the local copy and its images are in the Anki library. Only saved copies can be edited, generated or exported. Flagging makes no model calls and does not generate cards, sync or export.
+
+Anki shows pending and failed counts when needed. Open the failed count to retry temporary failures or dismiss them. These actions apply only to the failures shown when you click. If capture pauses because storage is unavailable, check storage and choose **Retry** to resume. If the paper, question, submitted answer or selected grade changed, flag it again. Deleting a paper or subject cancels unfinished captures and leaves saved copies intact. Disabling Anki pauses capture. Unfinished requests resume on re-enable or next launch. Capture stops when the app exits and may pause while Android suspends the app.
 
 In a paper’s **Grading** tab, choose **Anki · Flag all wrong** to save every zero-mark or incorrect answer. Open the adjacent dropdown to flag all partial marks. Incorrect MCQs count as wrong even when no marks are assigned. Counts include previously flagged questions. The summary shows how many were saved, already flagged or failed. If a grade changes during capture, that question fails and the batch continues.
 
-Open **Anki** in the sidebar. Each subject folder shows its queued questions and notes under the most recently flagged name. Subjects with the same name get separate folders numbered within the queue. Open a source to check the question, scheme and selected figures. For an MCQ, the scheme includes only the verified key. You can remove a question or choose **Add card** to write a note yourself.
+Open **Anki** in the sidebar. Each subject folder shows its saved questions and notes under the most recently flagged name. Subjects with the same name get separate folders numbered within the queue. Open a source to check the question, scheme and selected figures. For an MCQ, the scheme includes only the verified key. You can remove a question or choose **Add card** to write a note yourself.
 
 Choose one model in **Settings → Models → Individual models → Anki** for all subjects. Edit **Settings → Agents → cardmaker.md** for teaching rules and **Settings → Schemas → anki.md** for the JSON output contract. Keep the required fields, source IDs and figure numbering intact. Each file has its own **Restore default**. Older custom instructions in agents/anki.md stay on disk and are no longer applied.
 

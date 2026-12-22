@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { withTestElectron, freePort, connectTestPage, eventually } from "./test-electron.mjs";
 import { fixturePdfBytes, invoke, loopbackMainEntry, pageHelpers, seedPdfSubject, waitForRenderer } from "./smoke/harness.mjs";
 
+const testAnki = process.argv.includes("--anki");
 const address = {subjectId:"a".repeat(32),sessionId:"b".repeat(32)};
 const diagramAddress = {...address,sessionId:"c".repeat(32)};
 const diagramName = "Diagram options";
@@ -162,11 +163,26 @@ try {
       pageRanges:{question:"1-2",scheme:"1"},
     }], schemaId);
     const port=await freePort(), entry=await loopbackMainEntry(profile);
-    // Delay only the response, after the real choice handler has persisted B.
+    // Hold the first capture bitmap until the test confirms the other paper is open.
+    // The regular MCQ test delays only the response after a persisted choice.
     await writeFile(entry, `
       import { ipcMain } from "electron";
       const register = ipcMain.handle.bind(ipcMain);
-      ipcMain.handle = (channel, handler) => register(channel, channel !== "answer:choice" ? handler : async (event, request) => {
+      let release, held = false, queuedAt, savedAt;
+      const gate = new Promise(resolve => release = resolve);
+      const capture = async (channel, handler, event, request) => {
+        if (channel === "analysis:submitBitmap" && request.purpose === "grading" && !held) {
+          held = true;
+          await gate;
+        }
+        if (channel === "plugins:ankiStatus" && request === "release-test-bitmap") { release(); request = undefined; }
+        const result = await handler(event, request);
+        if (channel === "plugins:ankiSubmit" && result.ok) queuedAt = Date.now();
+        if (channel === "plugins:ankiAck" && result.value) savedAt = Date.now();
+        if (channel === "plugins:ankiStatus" && result.ok) Object.assign(result.value,{ held, queuedAt, savedAt });
+        return result;
+      };
+      ipcMain.handle = (channel, handler) => register(channel, ${testAnki} ? (event, request) => capture(channel, handler, event, request) : channel !== "answer:choice" ? handler : async (event, request) => {
         const result = await handler(event, request);
         if (request.choice === "B") await new Promise(resolve => setTimeout(resolve, 150));
         return result;
@@ -182,6 +198,7 @@ try {
       const provider=await value("provider:save",{id:null,label:"Maths fixture",baseUrl:`http://127.0.0.1:${server.address().port}/v1`,apiKey:"sk-offline-maths",thinkingLevelMap:{off:"off"}});
       const route={model:{providerId:provider.id,modelId:"fixture"},thinking:{kind:"preset",level:"off"},temperature:null,maxOutputTokens:8192};
       await value("settings:updateRoleRouting",{routing:{vision:route,formatter:route}});
+      if (testAnki) await value("plugins:setConfig", { enabled: { "core-anki": true } });
       await page.send("Page.reload");
       await openPaper(name);
       if(await evaluate("document.querySelector('.paper-controls-toggle')?.getAttribute('aria-expanded')==='false'")) await click("Show paper controls");
@@ -202,6 +219,62 @@ try {
         await evaluate("document.querySelector("+selector+").click()");
         await poll("document.querySelector('.choice-buttons button:enabled')","choices");
       };
+      if (testAnki) {
+        for (const u of units) await value("answer:choice", { ...addr(u), structureRevision:u.structureRevision,
+          submissionId:randomUUID(), choice:"A", expectedRevision:0 });
+        await value("grading:start", run);
+        await eventually(async () => (await value("grading:state", run)).rows.filter(r=>r.grade?.finalMarks===0).length===2,"two wrong answers");
+        await send("Page.reload");
+        await openPaper(name);
+        await evaluate("document.querySelector('#session-tab-grading').click()");
+        await poll("document.querySelector('.anki-grade-actions button:enabled')?.textContent.includes('(2)')","bulk action");
+        const before = calls.length;
+        const status = () => value("plugins:ankiStatus");
+        const start = await evaluate(`(() => {
+          const start = Date.now();
+          document.querySelector('.anki-grade-actions button').click();
+          document.querySelectorAll('.session-entry-name').forEach(el => {
+            if (el.textContent === '${diagramName}') el.closest('button').click();
+          });
+          return start;
+        })()`);
+        await eventually(async () => (await status()).pending === 2, "queued");
+        const queued = (await status()).queuedAt - start;
+        await poll(`document.querySelector(".page-bar h1")?.textContent === "${diagramName}"`, "switched paper");
+        await eventually(async () => (await status()).held, "blocked raster");
+        assert.equal((await status()).pending, 2);
+        await value("plugins:ankiStatus", "release-test-bitmap");
+        await eventually(async () => !(await status()).pending, "batch completion");
+        const completed = (await status()).savedAt - start;
+        assert.equal((await status()).failed, 0);
+        await evaluate("[...document.querySelectorAll('.nav-item')].find(el=>el.textContent.toLowerCase().includes('anki')).click()");
+        await poll("document.body.innerText.includes('2 questions queued')","two Anki copies");
+        const copies = await evaluate(`new Promise((resolve, reject) => {
+          const open = indexedDB.open("yapexam-core-anki");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const read = db.transaction("questions").objectStore("questions").getAll();
+            read.onsuccess = () => resolve(read.result.map(row => ({
+              scheme: row.scheme, answer: row.answer, question: row.question,
+              crops: row.images.every(i => i.side === "front" && i.blob.size > 0) && row.images.length > 0,
+            })));
+            read.onerror = () => reject(read.error);
+            db.close();
+          };
+        })`);
+        assert.deepEqual(copies.map(c => c.scheme).sort(), ["B","C"]);
+        assert.ok(copies.every(c => c.answer === "A" && c.crops && c.question.includes(c.scheme === "B" ? "wavelength" : "north")));
+        await openPaper(name);
+        await select(shared);
+        await click("Question 1 actions");
+        const single = Date.now();
+        await click("Flag for Anki");
+        await poll("document.body.innerText.includes('1 already flagged')", "duplicate");
+        assert.equal(calls.length, before);
+        console.log("PASS offline Anki", {queued, completed, singleQueued: (await status()).queuedAt-single, singleCompleted: (await status()).savedAt-single, providerCalls: calls.length-before});
+        return;
+      }
       const navKey=async letter=>{for(const type of ["keyDown","keyUp"]) await dispatchKey(type,letter,"Key"+letter.toUpperCase(),letter.toUpperCase().charCodeAt(0));};
       const optionsVisible = async (u, mobile = false) => {
         const selector=JSON.stringify('.pdf-overlay-box[data-unit-id="'+u.unitId+'"]');
