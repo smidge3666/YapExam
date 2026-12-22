@@ -204,6 +204,8 @@ interface SessionExtras {
    * `finally`. Closing refuses to begin while a reservation is held, so the two cannot overlap.
    */
   admissions: number;
+  /** Anki reads reserve the paper against replacement, but can share it with foreground answers. */
+  ankiReads: number;
   /** Detects admission entry/release even when the count returns to zero during a read. */
   admissionRevision: number;
   /** Set the moment a close/delete begins, BEFORE any wait.
@@ -277,7 +279,7 @@ export class SessionAnalysisService {
     return this.withLifecycle(request.subjectId,request.sessionId,async () => {
       const {subjectId,sessionId,runId,unitId} = request;
       const {extras,visit} = this.#repairVisit(request,senderId);
-      if (visit !== initial.visit || extras !== initial.extras || extras.runner.isRunning || extras.admissions || extras.grading?.busy) throw repairError("Finish the current paper operation before looking up a saved card.");
+      if (visit !== initial.visit || extras !== initial.extras || extras.runner.isRunning || extras.admissions > extras.ankiReads || extras.grading?.busy) throw repairError("Finish the current paper operation before looking up a saved card.");
       // This is a passive lookup. The lifecycle queue protects source identity
       // without reserving exclusive work or rejecting concurrent answer/grade reads.
       const manifest = await extras.harness.snapshot(AnalysisManifestDoc,this.#context);
@@ -304,8 +306,8 @@ export class SessionAnalysisService {
     return this.withLifecycle(input.subjectId, input.sessionId, async () => {
       if (this.#sessions.get(key) !== extras || extras.closing || extras.runner.isRunning ||
           this.#pdfMutations.has(key) || extras.voice?.busy || extras.grading?.busy ||
-          (extras.admissions && (this.#ankiActive?.key !== key || !this.#ankiActive.reserved))) throw repairError("Paper busy.");
-      extras.admissions++; extras.admissionRevision++;
+          extras.admissions > extras.ankiReads) throw repairError("Paper busy.");
+      extras.admissions++; extras.ankiReads++; extras.admissionRevision++;
       try {
         const manifest = await extras.harness.snapshot(AnalysisManifestDoc, this.#context);
         if (!manifest || manifest.runId !== input.runId || !manifest.questionSha256 || !isFinalAnalysis(manifest))
@@ -316,7 +318,7 @@ export class SessionAnalysisService {
           return { ...row, paper, content, revision: answer?.revision ?? null };
         }));
         return await save(pins);
-      } finally { extras.admissions--; extras.admissionRevision++; }
+      } finally { extras.admissions--; extras.ankiReads--; extras.admissionRevision++; }
     });
   }
 
@@ -372,11 +374,11 @@ export class SessionAnalysisService {
         if (!session || session.closing || session.admissions || session.runner.isRunning || session.voice?.busy ||
             session.grading?.busy || this.#pdfMutations.has(key) || this.#repairReads.has(key) || this.#departures.has(key)) return;
         active.reserved = true;
-        session.admissions++; session.admissionRevision++;
+        session.admissions++; session.ankiReads++; session.admissionRevision++;
         return session;
       });
       if (!extras) return "busy" as const;
-      // The per-item reservation excludes mutations. Never hold the lifecycle
+      // The reservation excludes paper replacement and repairs. Never hold the lifecycle
       // queue while waiting for the renderer to return pixels or save the copy.
       const check = () => {
         controller.signal.throwIfAborted();
@@ -497,6 +499,12 @@ export class SessionAnalysisService {
       }
       const latestSubject = await new SubjectStore(this.paths).get(subjectId);
       if (JSON.stringify(latestSubject) !== JSON.stringify(subject)) throw repairError("The subject changed during capture. Retry saving the card.");
+      // Answers can be submitted during the raster or grade check. Make the
+      // pinned revision the last asynchronous check before synchronous projection.
+      if (item) {
+        const saved = await extras.harness.snapshot(AnswerDoc, answerKey(item), this.#context);
+        if ((saved?.current?.revision ?? null) !== item.revision) throw new ChangedCapture();
+      }
       ensureVisit();
       const originalGrade = matchingSchema && gradeRow && gradeRow.revision === answer?.revision ? originalGradeSeed(gradeRow.grade) : null;
       const snapshot: Omit<PracticeSnapshot,"digest"> = {
@@ -509,6 +517,7 @@ export class SessionAnalysisService {
     } finally {
       this.#practiceRaster.delete(key);
       this.#practiceGradeReads.delete(key);
+      if (item) extras.ankiReads--;
       extras.admissions -= 1; extras.admissionRevision += 1;
     }
   }
@@ -923,7 +932,8 @@ export class SessionAnalysisService {
   voice(subjectId: string, sessionId: string): AnswerService {
     const key = this.#key(subjectId, sessionId);
     const session = this.#sessions.get(key);
-    if (this.hasActiveCapture(subjectId, sessionId) && !this.isForeground(subjectId, sessionId) || this.#shuttingDown || this.#departures.has(key) || this.#pdfMutations.has(key) || session?.closing || !session?.voice || !session.voiceReady || this.#opening.has(key) || session.admissions > 0)
+    if (this.#shuttingDown || this.#departures.has(key) || this.#pdfMutations.has(key) || session?.closing || !session?.voice || !session.voiceReady || this.#opening.has(key) ||
+        session.admissions > session.ankiReads || (this.hasActiveCapture(subjectId, sessionId) && !this.isForeground(subjectId, sessionId)))
       throw new VoiceFault(E.ANSWER_STALE);
     return session.voice;
   }
@@ -1548,7 +1558,7 @@ export class SessionAnalysisService {
         selected: new Set<string>(),
         pageRanges: { question: null, scheme: null },
         // Written and read synchronously, so no await can slip between the check and the set.
-        admissions: 0,
+        admissions: 0, ankiReads: 0,
         admissionRevision: 0,
         closing: false,
         deps,
@@ -1561,8 +1571,17 @@ export class SessionAnalysisService {
         extras.grading = new GradeService({ ids: { subjectId: input.subjectId, sessionId: input.sessionId }, harness,
           conversationId: root.id, host: this.gradeHost,
           available: () => !extras.closing && !this.#shuttingDown && !this.#departures.has(key) &&
-            !this.#pdfMutations.has(key) && !extras.runner.isRunning && (!extras.admissions || this.#practiceGradeReads.has(key)),
-          canStart: () => !extras.admissions && !extras.voice?.busy && !this.#repairReads.has(key),
+            !this.#pdfMutations.has(key) && !extras.runner.isRunning && (extras.admissions === extras.ankiReads || this.#practiceGradeReads.has(key)),
+          canStart: () => {
+            if (extras.admissions > extras.ankiReads || extras.voice?.busy || this.#repairReads.has(key)) return false;
+            // A grade or clear takes priority over a local capture. Abort releases
+            // the broker request synchronously. The worker retries the pinned item.
+            if (this.#ankiActive?.key === key && this.#ankiActive.reserved) {
+              this.interruptCapture();
+              this.#practiceRaster.delete(key);
+            }
+            return true;
+          },
           stale: async () => (await this.#staleVerdict(input.subjectId, input.sessionId)).stale,
           sourcesCurrent: async manifest => {
             const dir = sessionDir(this.paths, input.subjectId, input.sessionId);
@@ -1591,7 +1610,7 @@ export class SessionAnalysisService {
       }
       if (this.voiceHost) {
         const extras = this.#sessions.get(key)!;
-        const localSaveBusy = () => extras.closing || extras.runner.isRunning || extras.admissions > 0 || this.#pdfMutations.has(key);
+        const localSaveBusy = () => extras.closing || extras.runner.isRunning || extras.admissions > extras.ankiReads || this.#pdfMutations.has(key);
         extras.voice = new AnswerService({
           ids: { subjectId: input.subjectId, sessionId: input.sessionId }, harness, conversationId: root.id, host: this.voiceHost,
           units: async runId => {

@@ -128,6 +128,8 @@ it("keeps a blocked crop alive across leave and re-entry, reuses pages and never
     expect(await ipc.invoke("analysis:closeHarness", { ...ids, checkOnly: true })).toMatchObject({ captureActive: true, analysisActive: false });
     expect(await ipc.invoke("analysis:closeHarness", { ...ids, keepActiveAnalysis: true })).toMatchObject({ closed: false, captureActive: true });
     expect(service.isForeground(ids.subjectId,ids.sessionId)).toBe(false);
+    expect(() => service.voice(ids.subjectId, ids.sessionId)).toThrow();
+    expect(() => service.grading(ids.subjectId, ids.sessionId)).toThrow();
     service.beginAgentLogVisit(ids.subjectId,ids.sessionId,9)();
     gate.release();
     expect(await work).toMatchObject({ scheme: "B" });
@@ -225,4 +227,50 @@ it("rejects a repaired key before rendering and requires a fresh flag", async ()
   await f.queue.finish(item.id, "changed");
   await f.enqueue(f.address);
   expect(await f.service.consumeAnki(await f.next(), allow, project)).toMatchObject({ scheme: "A" });
+});
+
+it("keeps answers, drafts and grades available while a crop waits and rejects a replaced answer", async () => {
+  const f = await setup();
+  const peer = { identity: {}, live: () => true, send: vi.fn() };
+  const [choice, written] = await f.service.readUnits(ids.subjectId, ids.sessionId);
+  const gate = requestGate();
+  const requests = raster(f.service, gate.pending);
+  await f.enqueue(f.address);
+  const work = f.service.consumeAnki(await f.next(), allow, project);
+  try {
+    await vi.waitFor(() => expect(requests).toEqual(["q:01"]));
+    const voice = f.service.voice(ids.subjectId, ids.sessionId);
+    expect(await voice.get(peer, f.address)).toEqual({ answer: null });
+    const address = { ...ids, unitId: written!.unitId };
+    const draft = await voice.draftGet(peer, address);
+    expect(await voice.draftSave(peer, { ...address, expectedRevision: draft.revision,
+      structureRevision: draft.structureRevision, text: "Keep this", ink: [] })).toMatchObject({ text: "Keep this" });
+    expect(await f.grading().state(ids.runId)).toMatchObject({ rows: [{ unitId: written!.unitId, state: "ungraded" }] });
+    expect(await voice.saveChoice(peer, { ...f.address, expectedRevision: 0, structureRevision: choice!.structureRevision!,
+      submissionId: "new-choice", choice: "A" })).toMatchObject({ revision: 1 });
+    gate.release();
+    expect(await work).toBe("changed");
+    expect(f.requests).toHaveLength(0);
+  } finally { gate.release(); await work; }
+});
+
+it("yields a blocked crop to instant grading and resumes the same flag", async () => {
+  const f = await setup();
+  const [choice] = await f.service.readUnits(ids.subjectId, ids.sessionId);
+  await f.service.voice(ids.subjectId, ids.sessionId).saveChoice({ identity: {}, live: () => true, send: vi.fn() },
+    { ...f.address, choice: "A", structureRevision: choice!.structureRevision!, expectedRevision: 0, submissionId: "first" });
+  await f.enqueue(f.address);
+  const item = await f.next();
+  const started = vi.fn(() => 7);
+  f.service.setPageRequester(started);
+  const work = f.service.consumeAnki(item, allow, project);
+  try {
+    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+    const result = await f.grading().startUnit(ids.runId, item.unitId, 1, true);
+    expect(result.rows[0]?.state).toBe("committed");
+    expect(await work).toBe("busy");
+    raster(f.service);
+    expect(await f.service.consumeAnki(item, allow, project)).toMatchObject({ scheme: "B" });
+    expect(f.requests).toHaveLength(0);
+  } finally { f.service.interruptCapture(); await work; }
 });
