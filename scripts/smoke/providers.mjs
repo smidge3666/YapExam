@@ -113,10 +113,10 @@ async function exercise(userData, launch, stop, check) {
         if (row()) return false;
         add(); (await wait(choice)).click();
         const added = await wait(row);
-        if (!added.open) added.querySelector("summary").click();
+        await wait(()=>added.open && document.activeElement === added.querySelector("summary"));
         if (added.querySelector("input, textarea")) return false;
-        (await wait(()=>[...added.querySelectorAll("button")].find(b=>b.textContent==="Remove provider"))).click();
-        await wait(()=>!row());
+        (await wait(()=>[...added.querySelectorAll("button")].find(b=>!b.disabled && b.textContent==="Remove provider"))).click();
+        await wait(()=>!row() && document.activeElement === document.querySelector('button[aria-label="Add provider"]'));
         add(); await wait(choice); add();
         return true;
       })()`);

@@ -66,6 +66,29 @@ it("adds the desktop provider only from +, retains the gate on reopening, and re
   expect(discover).not.toHaveBeenCalled();
 });
 
+it("can remove during discovery without a late reply restoring the row", async () => {
+  let finish!: () => void;
+  const pending = new Promise<{ ok: boolean }>(resolve => { finish = () => resolve({ ok: true }); });
+  const discover = vi.fn(() => pending);
+  let added = true;
+  const setAdded = vi.fn(async (value: boolean) => { added = value; return { ok: true }; });
+  vi.stubGlobal("harness", { "deepgram:status": async () => ({ ok: false }), "provider:acp-set-added": setAdded, "provider:acp-discover": discover });
+  const view = async () => root.render(<Providers models={{}} providers={added ? [provider("disconnected")] : []}
+    onModels={vi.fn()} onSaved={view} onDeleted={view} />);
+  await act(view);
+  await act(() => host.querySelector("summary")!.click());
+  await act(() => getButton("Discover models")!.click());
+  expect(discover).toHaveBeenCalledOnce();
+  await act(async () => getButton("Remove provider")!.click());
+  expect(setAdded.mock.calls).toEqual([[false]]);
+  expect(host.querySelector(".provider-list details")).toBeNull();
+  await act(async () => finish());
+  expect(host.querySelector(".provider-list details")).toBeNull();
+  expect(document.activeElement).toBe(trigger("Add provider"));
+  await act(() => trigger("Add provider").click());
+  expect(getButton("Google Antigravity")?.disabled).toBe(false);
+});
+
 it("keeps ACP out of both the add menu and rows on Android, even with a desktop summary", async () => {
   vi.stubGlobal("harness", { "deepgram:status": async () => ({ ok: false }) });
   document.documentElement.dataset.mobile = "true";

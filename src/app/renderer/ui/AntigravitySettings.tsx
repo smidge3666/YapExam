@@ -43,7 +43,7 @@ export function AntigravitySettings({ provider, initiallyOpen, removing, onChang
     </>}
     {failed && <p role="alert">{t.failed}</p>}
     <p className="field-note">{t.removeHint}</p>
-    <button type="button" className="danger-link" disabled={busy || removing} onClick={onRemove}>{t.remove}</button>
+    <button type="button" className="danger-link" disabled={removing} onClick={onRemove}>{t.remove}</button>
     </div>
   </details>;
 }
