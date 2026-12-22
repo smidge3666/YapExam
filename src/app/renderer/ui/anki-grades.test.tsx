@@ -43,16 +43,22 @@ it("offers separate Anki batches only when enabled and counts committed verdicts
   } finally { await act(() => root.unmount()); }
 });
 
-it("keeps saving after a stale grade and reports duplicates separately", async () => {
-  const capture = vi.fn(async ({ unitId }) => unitId === "1" ? { ok: false, error: { message: "stale" } }
-    : { ok: true, value: { key: unitId } });
-  vi.stubGlobal("harness", { "plugins:ankiCapture": capture });
-  vi.mocked(flag).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-  const showToast = vi.fn(), progress = vi.fn();
+it("submits a frozen selection once and preserves grade checks for one row", async () => {
+  const submit = vi.fn(async () => ({ ok: true, value: 2 }));
+  vi.stubGlobal("harness", { "plugins:ankiSubmit": submit });
+  const showToast = vi.fn();
+  const ctx = { ui: { showToast } } as unknown as PluginContext;
   const run = { subjectId: "s", sessionId: "p", runId: "r" };
-  await flagGradesForAnki({ ui: { showToast } } as unknown as PluginContext, run, rows.slice(0, 3), progress, "en");
-  expect(capture).toHaveBeenCalledWith({ ...run, unitId: "0", expectedGrade: { revision: 3, digest: "digest", committedAt: 8 } });
-  expect(flag).toHaveBeenCalledTimes(2);
-  expect(progress.mock.calls).toEqual([[1], [2], [3]]);
-  expect(showToast).toHaveBeenCalledWith("Anki · 1 saved · 1 already flagged · 1 failed", "error");
+  for (const length of [2, 1]) {
+    const selected = structuredClone(rows.slice(0, length));
+    const work = flagGradesForAnki(ctx, run, selected);
+    selected[0]!.grade!.committedAt = 9;
+    expect(submit).toHaveBeenLastCalledWith({ ...run, rows: selected.map(({ unitId }) => ({
+      unitId, expectedGrade: { revision: 3, digest: "digest", committedAt: 8 },
+    })) });
+    await work;
+  }
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(flag).not.toHaveBeenCalled();
+  expect(showToast).toHaveBeenCalledWith("Anki · Queued 2", "success");
 });

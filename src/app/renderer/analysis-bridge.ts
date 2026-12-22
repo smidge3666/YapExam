@@ -86,8 +86,12 @@ export class AnalysisBridge {
     this.#unsubscribe = this.#harness.onAnalysisRequestPage((request) => {
       const sessionKey = `${request.subjectId}/${request.sessionId}`;
       const visit = this.#visits.get(sessionKey);
-      if (visit?.blocked) return;
-      const current = () => generation === this.#generation && this.#visits.get(sessionKey) === visit;
+      const capture = request.captureId && request.captureId === this.#capture?.id && this.#capture.key === sessionKey ? this.#capture : undefined;
+      if ((visit?.blocked || request.captureId) && !capture) return;
+      if (capture) capture.used = true;
+      const current = () => generation === this.#generation && (capture
+        ? !capture.controller.signal.aborted && this.#capture === capture
+        : this.#visits.get(sessionKey) === visit);
       this.#queue = this.#queue.then(async () => {
         if (!current()) return;
         const work = this.#handle(request, current);
@@ -101,6 +105,23 @@ export class AnalysisBridge {
   /** Drain requests already delivered by main before releasing the old session's readers. */
   drain(): Promise<void> {
     return this.#queue;
+  }
+
+  #capture?: { id: string; key: string; controller: AbortController; used: boolean };
+  hasCapture(subjectId: string, sessionId: string) {
+    return this.#capture?.key === subjectId + "/" + sessionId;
+  }
+
+  // Only an admitted item from main may borrow a detached session. Deletion
+  // still invalidates the visit synchronously through blockSession.
+  async withCapture<T>({ subjectId, sessionId, id }: { subjectId: string; sessionId: string; id: string }, work: (signal: AbortSignal) => Promise<T>) {
+    const capture = { id, key: subjectId + "/" + sessionId, controller: new AbortController(), used: false };
+    this.#capture = capture;
+    try { return await work(capture.controller.signal); }
+    finally {
+      if (this.#capture === capture) this.#capture = undefined;
+      if (capture.used) void this.releaseSession(subjectId, sessionId);
+    }
   }
 
   /** Release settled background readers after queued work, without blocking future requests. */
@@ -118,6 +139,7 @@ export class AnalysisBridge {
   /** Latch departure before main closes; queued/late IPC must not open a new reader. */
   blockSession(subjectId: string, sessionId: string): void {
     const key = `${subjectId}/${sessionId}`;
+    if (this.#capture?.key === key) this.#capture.controller.abort();
     this.#visits.set(key, { generation: (this.#visits.get(key)?.generation ?? 0) + 1, blocked: true });
   }
 
@@ -137,6 +159,7 @@ export class AnalysisBridge {
   }
 
   stop(): void {
+    this.#capture?.controller.abort();
     this.#generation += 1;
     this.#unsubscribe?.();
     this.#unsubscribe = null;

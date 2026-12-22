@@ -22,20 +22,23 @@ export function draft(front: string, back: string, images: number[]): Card {
 // Each edit and each generated batch commits in a single transaction.
 function openLibrary(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("yapexam-core-anki", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("questions", { keyPath: "key" });
+    const request = indexedDB.open("yapexam-core-anki", 2);
+    request.onupgradeneeded = event => {
+      if (!event.oldVersion) request.result.createObjectStore("questions", { keyPath: "key" });
+      request.result.createObjectStore("receipts", { keyPath: "id" });
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-async function transaction<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>) {
+async function transaction<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>, name = "questions") {
   const db = await openLibrary();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction("questions", mode);
+      const tx = db.transaction(name, mode);
       tx.onabort = () => reject(tx.error);
-      const request = work(tx.objectStore("questions"));
+      const request = work(tx.objectStore(name));
       tx.oncomplete = () => resolve(request.result);
     });
   } finally { db.close(); }
@@ -68,16 +71,46 @@ export function watchFlags(listener: (entry: Entry) => void) {
   return () => listeners.delete(listener);
 }
 
-export function flag(source: AnkiSource) {
+type Receipt = { id: string; outcome: "saved" | "existing" };
+export const receipts = () => serialize(() => transaction<Receipt[]>("readonly", store => store.getAll(), "receipts"));
+export const retire = (id: string) => serialize(() => transaction("readwrite", store => store.delete(id), "receipts"));
+
+export function flag(source: AnkiSource, id?: string, signal?: AbortSignal) {
   const entry: Entry = {
     ...source, created: Date.now(), cards: [],
     images: source.images.map(i => ({ side: i.side, student: i.student, blob: new Blob([new Uint8Array(i.bytes)], { type: i.mimeType }) })),
   };
   return serialize(async () => {
-    if (await transaction("readonly", store => store.getKey(entry.key)) !== undefined) return false;
-    await transaction("readwrite", store => store.add(entry));
-    for (const notify of listeners) notify(entry);
-    return true;
+    const db = await openLibrary();
+    try {
+      const added = await new Promise<boolean>((resolve, reject) => {
+        signal?.throwIfAborted();
+        const tx = db.transaction(["questions", "receipts"], "readwrite");
+        const abort = () => { try { tx.abort(); } catch { /* Already committed. */ } };
+        signal?.addEventListener("abort", abort, { once: true });
+        const questions = tx.objectStore("questions"), receipts = tx.objectStore("receipts");
+        let inserted = false;
+        tx.onabort = () => { signal?.removeEventListener("abort", abort); reject(tx.error); };
+        tx.oncomplete = () => { signal?.removeEventListener("abort", abort); resolve(inserted); };
+        const insert = () => {
+          const key = questions.getKey(entry.key);
+          key.onsuccess = () => {
+            try {
+              inserted = key.result === undefined;
+              if (inserted) questions.add(entry);
+              if (id) receipts.add({ id, outcome: inserted ? "saved" : "existing" });
+            } catch { tx.abort(); }
+          };
+        };
+        if (!id) return insert();
+        const previous = receipts.get(id);
+        previous.onsuccess = () => { if (!previous.result) insert(); };
+      });
+      if (added) for (const notify of listeners) {
+        try { notify(entry); } catch { /* The transaction is already durable. */ }
+      }
+      return added;
+    } finally { db.close(); }
   });
 }
 

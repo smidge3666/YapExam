@@ -134,3 +134,28 @@ it("previews, edits and clears only exported questions after a confirmed save", 
     expect((await list()).map(e => e.title)).toEqual(["Physics"]);
   } finally { await cleanup(); }
 });
+
+it("shows only nonzero capture counts and keeps pending work out of generation and export", async () => {
+  const { capture } = await import("./capture.js");
+  const { el, click, cleanup } = await setup([]);
+  const wake = vi.fn();
+  capture.wake = wake;
+  try {
+    expect(el.querySelector(".anki-captures")).toBeNull();
+    await act(() => capture.update({ pending: 3, failed: 2, retryable: 1 }));
+    const counts = el.querySelector(".anki-captures")!;
+    expect(counts.textContent).toBe("3 pending2 failed");
+    expect(el.querySelector("progress")).toBeNull();
+    expect(el.querySelectorAll("header button:disabled")).toHaveLength(2);
+    await click("2 failed");
+    await click("Retry");
+    expect(wake).toHaveBeenCalledWith("retry");
+    await act(() => capture.update({ pending: 0, failed: 1, retryable: 0 }));
+    await click("1 failed");
+    expect(counts.textContent).not.toContain("Retry");
+    await click("Dismiss");
+    expect(wake).toHaveBeenCalledWith("dismiss");
+    await act(() => capture.update({ pending: 0, failed: 0, retryable: 0 }));
+    expect(el.querySelector(".anki-captures")).toBeNull();
+  } finally { capture.wake = undefined; await cleanup(); }
+});

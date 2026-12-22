@@ -259,3 +259,26 @@ it("departure blocks queued work and late delivered IPC, waits for an in-flight 
     bridge.stop();
   }
 });
+
+it("borrows a departed paper for capture and releases the independent reader on failure", async () => {
+  const f = fakeHarness([]);
+  const dispose = vi.fn();
+  const bridge = new AnalysisBridge({ harness: f.harness, openRasteriser: async () => ({
+    renderPage: async () => page(1600), dispose,
+  }) });
+  bridge.start();
+  const { subjectId, sessionId } = REQUEST;
+  try {
+    bridge.blockSession(subjectId, sessionId);
+    await expect(bridge.withCapture({ subjectId, sessionId, id: "job" }, async () => {
+      expect(bridge.hasCapture(subjectId, sessionId)).toBe(true);
+      f.deliver({ ...REQUEST, purpose: "grading", captureId: "job" });
+      await bridge.drain();
+      throw Error("storage");
+    })).rejects.toThrow("storage");
+    await bridge.drain();
+    expect(bridge.hasCapture(subjectId, sessionId)).toBe(false);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(f.payloads).toHaveLength(1);
+  } finally { bridge.stop(); }
+});

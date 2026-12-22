@@ -1,4 +1,4 @@
-import { flagForAnki, flagGradesForAnki } from "../plugins/anki.js";
+import { startAnki, submitAnki, flagGradesForAnki } from "../plugins/anki.js";
 import { manifest as ankiManifest } from "../../../plugins/core/anki/manifest.js";
 import { playSound } from "./sound-effects.js";
 import { analysisCompletedSuccessfully, feedback } from "./study-feedback.js";
@@ -257,6 +257,8 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     else after();
   };
   const navigation = useRef(false);
+  const anki = sidebarViews.find(item => item.ctx.manifest.id === ankiManifest.id)?.ctx;
+  useEffect(() => anki && startAnki(anki, bridge, () => navigation.current), [anki, bridge]);
   const checkingDeparture = useRef(false);
   const [departurePrompt, setDeparturePrompt] = useState<{ after: () => void; deleting: boolean; active: boolean } | null>(null);
   const [checkingClose, setCheckingClose] = useState(false);
@@ -369,7 +371,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       const rowBeforeLeave = analysisRowsRef.current.get(prefix);
       const closed = await window.harness["analysis:closeHarness"](deleting || stopActive ? ids : { ...ids, keepActiveAnalysis: true });
       if (!closed.ok) return; // Main surfaced the error; keep the old screen.
-      if (!deleting && !closed.value.closed && closed.value.analysisActive) {
+      if (!deleting && (closed.value.analysisActive || closed.value.captureActive || bridge.hasCapture(ids.subjectId, ids.sessionId))) {
         flushSync(() => { after(); });
         departed = true;
         const rowAfter = analysisRowsRef.current.get(prefix);
@@ -2899,7 +2901,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         if (unitId !== answerAddress.unitId || currentAnswerAddress.current !== answerAddress || practiceLock.current) return;
         practiceLock.current = true;
         setPracticeBusy(true);
-        void flagForAnki(anki, answerAddress).finally(() => { practiceLock.current = false; setPracticeBusy(false); });
+        void submitAnki(anki, answerAddress).finally(() => { practiceLock.current = false; setPracticeBusy(false); });
       } : undefined,
       onRemoveQuestion: canRemoveQuestion ? unitId => {
         if (analysis.units.some(unit => unit.runId === runId && unit.unitId === unitId)) setRemoveTarget({ runId, unitId });
@@ -3118,11 +3120,11 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
               <GradingControls onSelectUnit={jumpToUnit} grading={grading} busy={gradeBusy || !!preparingInk}
-                onFlagAnki={anki && gradingAddress && status !== "stopped" ? async (rows, progress) => {
+                onFlagAnki={anki && gradingAddress && status !== "stopped" ? async rows => {
                   if (practiceLock.current) return;
                   practiceLock.current = true;
                   setPracticeBusy(true);
-                  try { await flagGradesForAnki(anki, gradingAddress, rows, progress, currentAppLanguage()); }
+                  try { await flagGradesForAnki(anki, gradingAddress, rows); }
                   finally { practiceLock.current = false; setPracticeBusy(false); }
                 } : undefined}
                 detectedInkUnitIds={detectedInkUnitIds} preparingInk={preparingInk} prepareError={prepareError}
