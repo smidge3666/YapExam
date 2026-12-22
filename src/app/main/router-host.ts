@@ -37,7 +37,11 @@ export interface ShellHost {
   readonly antigravity?: {
     reset(): void;
     summary(): import("@shared/types.js").AntigravityProviderSummary;
+    loginStatus(): import("@shared/types.js").AntigravityLoginStatus;
+    loginUrl(): string | null;
     discover(signal: AbortSignal): Promise<import("@shared/types.js").AntigravityProviderSummary>;
+    startLogin(openExternal: (url: string) => Promise<void>, onConnected?: () => Promise<void>): Promise<void>;
+    cancelLogin(): Promise<void>;
     dispatch: import("./voice/formatter-caller.js").DispatchAcp;
   };
   backup?: import("@shared/backup-ipc.js").BackupHost;
