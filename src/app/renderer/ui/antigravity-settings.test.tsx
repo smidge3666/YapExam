@@ -111,6 +111,26 @@ it("places Google Antigravity inside Native Providers on desktop, supports Sign 
   expect(host.querySelector(".provider-list .native-provider-row")).toBeNull();
 });
 
+it("syncs the parent provider list if Antigravity is already connected when opened", async () => {
+  const connected = provider("connected");
+  let added = false;
+  vi.stubGlobal("harness", {
+    "deepgram:status": async () => ({ ok: false }),
+    "provider:native-inventory": async () => ({ ok: true, value: [] }),
+    "provider:acp-status": async () => ({ ok: true, value: { summary: connected, canOpenBrowser: false, error: null } }),
+  });
+  const onSaved = vi.fn(async () => {
+    added = true;
+    root.render(<Providers models={{}} providers={[connected]} onModels={vi.fn()} onSaved={onSaved} onDeleted={vi.fn()} />);
+  });
+  await act(async () => root.render(<Providers models={{}} providers={added ? [connected] : []} onModels={vi.fn()} onSaved={onSaved} onDeleted={vi.fn()} />));
+  await act(() => trigger("Add provider").click());
+  await act(async () => getButton("Native Providers")!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[data-provider-id="${id}"]`)!.click());
+  expect(onSaved).toHaveBeenCalledTimes(1);
+  expect(host.querySelector(".provider-list .native-provider-row")?.textContent).toContain("Google Antigravity");
+});
+
 it("keeps ACP out of both the add menu, Native Providers list, and rows on Android", async () => {
   vi.stubGlobal("harness", {
     "deepgram:status": async () => ({ ok: false }),

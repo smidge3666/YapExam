@@ -536,9 +536,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     const controller = new AbortController();
     const release = peer.onReset(() => controller.abort());
     try {
-      const summary = await acp.discover(controller.signal);
-      if (summary.connectionState === "connected") await settings.setAntigravityAdded(true);
-      return summary;
+      return await acp.discover(controller.signal, async () => { await settings.setAntigravityAdded(true); });
     } finally { release(); }
   });
   handle("provider:acp-login", async (request, peer) => {

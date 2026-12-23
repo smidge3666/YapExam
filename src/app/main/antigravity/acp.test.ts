@@ -59,11 +59,27 @@ describe.skipIf(process.platform === "win32")("Antigravity ACP v1, fake stdio ex
   it("opens Google sign-in URL safely, auto-discovers models after login exits 0, and cleans up temp dirs", async () => {
     const f = await fixture("login-ok");
     const opened: string[] = [];
-    const onConnected = vi.fn(async () => {});
+    const seenStates: string[] = [];
+    let releaseConnected!: () => void;
+    const connectedStarted = new Promise<void>(resolve => {
+      releaseConnected = resolve;
+    });
+    let allowConnected!: () => void;
+    const connectedGate = new Promise<void>(resolve => { allowConnected = resolve; });
+    const onConnected = vi.fn(async () => {
+      // Provider must stay connecting until onConnected finishes persisting antigravityAdded.
+      seenStates.push(f.provider.summary().connectionState);
+      releaseConnected();
+      await connectedGate;
+    });
     await f.provider.startLogin(async url => {
       opened.push(url);
       await f.setBehavior("ok");
     }, onConnected);
+    await connectedStarted;
+    expect(seenStates).toEqual(["connecting"]);
+    expect(f.provider.summary().connectionState).toBe("connecting");
+    allowConnected();
     const deadline = Date.now() + 4000;
     while (f.provider.summary().connectionState !== "connected" && Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 20));
@@ -79,6 +95,7 @@ describe.skipIf(process.platform === "win32")("Antigravity ACP v1, fake stdio ex
     expect(onConnected).toHaveBeenCalledTimes(1);
     const rows = await f.rows();
     expect(rows.find(r => r.login)).toMatchObject({ args: ["login"], hasOpenerShim: true });
+    expect(rows.find(r => r.spawn && !r.login)).toMatchObject({ unifiedSession: true });
     expect(await f.cleanup()).toEqual([]);
   });
 
@@ -114,7 +131,7 @@ describe.skipIf(process.platform === "win32")("Antigravity ACP v1, fake stdio ex
       expect(catalog.models.map(m => m.id)).toEqual(["first", "second"]);
       const rows = await f.rows();
       expect(rows.filter(r => r.method).map(r => r.method)).toEqual(["initialize", "session/new"]);
-      expect(rows[0]).toMatchObject({ ambientKey: false, denied: true, prompt: expect.stringContaining("excludeDefaultComponents: true") });
+      expect(rows[0]).toMatchObject({ ambientKey: false, denied: true, unifiedSession: true, prompt: expect.stringContaining("excludeDefaultComponents: true") });
       expect(rows[0].args).toContain("--sandbox");
       expect(rows[0].args).toContain("--include-default-customizations=false");
       expect(rows[0].args).not.toContain("--dangerously-skip-permissions");

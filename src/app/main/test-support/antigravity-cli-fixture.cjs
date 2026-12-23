@@ -35,7 +35,8 @@ if (process.argv[2] === "login") {
 
 record({ spawn: true, args: process.argv.slice(2), home: process.env.HOME, cwd: process.cwd(),
   ambientKey: !!process.env.GEMINI_API_KEY, prompt: readFileSync(".agents/agents/yapexam-role.md", "utf8"),
-  denied: existsSync(join(process.env.HOME, ".gemini", "antigravity-cli", "settings.json")) });
+  denied: existsSync(join(process.env.HOME, ".gemini", "antigravity-cli", "settings.json")),
+  unifiedSession: existsSync(join(process.env.HOME, ".gemini", "antigravity-unified-session")) });
 const send = m => process.stdout.write(JSON.stringify({jsonrpc:"2.0", ...m}) + "\n");
 const sid = "session-test";
 const config = selected => [{ type: "select", id: "model", name: "Model", currentValue: selected,

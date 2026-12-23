@@ -17,6 +17,8 @@ export function AntigravitySettings({ provider, onChanged, onLocked }: {
   const alive = useRef(false);
   const busyRef = useRef<AcpAction | null>(null);
   const lastRef = useRef<AntigravityLoginStatus | null>(null);
+  const providerRef = useRef(provider);
+  providerRef.current = provider;
   const changedRef = useRef(onChanged);
   changedRef.current = onChanged;
 
@@ -44,7 +46,12 @@ export function AntigravitySettings({ provider, onChanged, onLocked }: {
               prev.summary.connectionState !== next.summary.connectionState ||
               prev.summary.catalogRevision !== next.summary.catalogRevision
             );
-            if (changed && next.summary.connectionState !== "connecting") {
+            const parentOutOfSync = next.summary.connectionState === "connected" && (
+              !providerRef.current ||
+              providerRef.current.connectionState !== "connected" ||
+              providerRef.current.catalogRevision !== next.summary.catalogRevision
+            );
+            if ((changed && next.summary.connectionState !== "connecting") || parentOutOfSync) {
               await changedRef.current();
             }
           }

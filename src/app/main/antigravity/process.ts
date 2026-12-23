@@ -88,6 +88,10 @@ export async function launchAntigravity(executable: string, instructions: string
     await writeFile(join(data, "settings.json"), JSON.stringify({
       deny: ["read_file(*)", "write_file(*)", "command(*)", "unsandboxed(*)", "mcp(*)", "read_url(*)", "execute_url(*)"],
     }), { mode: 0o600 });
+    // `agy` only queries its unified OS keyring entry when this 0-byte sentinel exists
+    // under `$HOME/.gemini`. Creating it in the isolated temp HOME lets ACP reuse the
+    // keyring login without reading or copying anything from the user's real HOME.
+    await writeFile(join(gemini, "antigravity-unified-session"), "", { mode: 0o600 });
     const env = keyringEnv(home, tmp);
     // Re-check the binary digest in place before spawning (without copying a 350+ MB
     // binary into /tmp on every turn) so a mid-session CLI update fails closed.

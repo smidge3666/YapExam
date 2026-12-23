@@ -198,39 +198,55 @@ export class AntigravityProvider {
       signal.removeEventListener("abort", onAbort);
       await proc.close().catch(() => {});
       if (scope !== this.scope || this.activeLogin !== login) return;
-      this.activeLogin = null;
       if (controller.signal.aborted || scope.signal.aborted) {
+        this.activeLogin = null;
         this.lastError = null;
         this.clear("disconnected");
         return;
       }
       if (code === 0 && !signal.aborted) {
-        const discovered = await this.discover(scope.signal);
-        if (scope === this.scope && discovered.connectionState === "connected") {
-          this.lastError = null;
-          await onConnected?.();
-        }
+        // Keep the connecting lock and cancel handle active through post-login discovery,
+        // while hiding the now-finished OAuth URL.
+        login.url = null;
+        await this.runDiscovery(AbortSignal.any([controller.signal, scope.signal]), {
+          keepConnecting: true,
+          login,
+          onConnected,
+        });
+        if (this.activeLogin === login) this.activeLogin = null;
         return;
       }
+      this.activeLogin = null;
       this.lastError = /keyring|secret\s*service|keychain/i.test(stderrBuf) ? "keyring" : "login";
       this.clear("authentication");
     })();
   }
 
-  async discover(signal: AbortSignal) {
+  async discover(signal: AbortSignal, onConnected?: () => Promise<void>) {
     if (qaBudgetEnabled() || this.discovering || this.activeLogin || this.initial === "unavailable" || this.initial === "unverified") {
       return this.summary();
     }
+    return this.runDiscovery(signal, { onConnected });
+  }
+
+  private async runDiscovery(
+    callerSignal: AbortSignal,
+    options?: { keepConnecting?: boolean; login?: ActiveLogin; onConnected?: () => Promise<void> },
+  ) {
+    if (qaBudgetEnabled() || this.discovering || this.initial === "unavailable" || this.initial === "unverified") {
+      return this.summary();
+    }
     const scope = this.scope;
-    signal = AbortSignal.any([signal, scope.signal]);
+    const signal = AbortSignal.any([callerSignal, scope.signal]);
     this.discovering = true;
     this.lastError = null;
-    this.clear("disconnected");
+    if (!options?.keepConnecting) this.clear("disconnected");
     try {
       const runtime = await this.verify();
       const { catalog } = await runAcp(runtime.launch(""), signal);
       signal.throwIfAborted();
-      this.models = catalog.models.map(model => ({
+      if (scope !== this.scope) return this.summary();
+      const models: DiscoveredModel[] = catalog.models.map(model => ({
         id: model.id,
         displayName: model.name,
         ownedBy: null,
@@ -239,12 +255,22 @@ export class AntigravityProvider {
         thinkingLevels: ["off"],
         inputModalities: catalog.acceptsImages ? ["text", "image"] : ["text"],
       }));
+      // Persist provider inclusion before publishing "connected" so the next status poll
+      // refreshes a provider list that already contains Google Antigravity.
+      await options?.onConnected?.();
+      signal.throwIfAborted();
+      if (scope !== this.scope) return this.summary();
+      if (options?.login && this.activeLogin === options.login) this.activeLogin = null;
+      this.models = models;
       this.checked = { runtime, version: catalog.version };
       this.state = "connected";
+      this.lastError = null;
+      this.revision++;
     } catch (error) {
       if (scope !== this.scope) return this.summary();
+      if (options?.login && this.activeLogin === options.login) this.activeLogin = null;
       const nextState: State = error instanceof AcpFault && error.kind === "authentication" ? "authentication"
-        : error instanceof AcpFault && error.kind === "interrupted" ? "disconnected"
+        : (error instanceof AcpFault && error.kind === "interrupted") || signal.aborted ? "disconnected"
         : "unavailable";
       this.lastError = nextState === "unavailable" ? "unavailable" : null;
       this.clear(nextState);
