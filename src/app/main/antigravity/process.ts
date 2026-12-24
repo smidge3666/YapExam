@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { validAccountEmail } from "../pi-native-credentials.js";
 import { AcpFault, type AcpProcess } from "./acp.js";
 
 export type AcpLoginProcess = {
@@ -15,9 +16,15 @@ export type AcpLoginProcess = {
 /** Fixed known install locations. Never execute an arbitrary PATH, IPC or env override. */
 export async function findAntigravityExecutable(): Promise<string | null> {
   if (process.platform !== "linux" && process.platform !== "darwin") return null;
+  const home = homedir();
+  const extra = [
+    join(home, ".local", "bin", "agy"),
+    join(home, ".antigravity", "antigravity", "bin", "agy"),
+    join(home, ".antigravity", "bin", "agy"),
+  ];
   const candidates = process.platform === "darwin"
-    ? ["/opt/homebrew/bin/agy", "/usr/local/bin/agy", "/usr/bin/agy", join(homedir(), ".local", "bin", "agy")]
-    : ["/usr/local/bin/agy", "/usr/bin/agy", join(homedir(), ".local", "bin", "agy")];
+    ? ["/opt/homebrew/bin/agy", "/usr/local/bin/agy", "/usr/bin/agy", ...extra]
+    : ["/usr/local/bin/agy", "/usr/bin/agy", ...extra];
   for (const exe of candidates) {
     try { await access(exe, constants.X_OK); if ((await stat(exe)).isFile()) return exe; } catch { /* try next fixed location */ }
   }
@@ -40,11 +47,28 @@ function keyringEnv(home: string, tmp: string, pathPrefix?: string): NodeJS.Proc
     XDG_CACHE_HOME: join(home, ".cache"),
     XDG_STATE_HOME: join(home, ".local", "state"),
   };
+  const safePassthrough = [
+    "USER", "LOGNAME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR",
+  ] as const;
+  for (const key of safePassthrough) {
+    const val = process.env[key];
+    if (val && val.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(val)) env[key] = val;
+  }
   if (process.platform === "linux") {
-    const bus = process.env.DBUS_SESSION_BUS_ADDRESS;
-    if (bus && /^unix:(?:path|abstract)=[^\s\u0000-\u001f\u007f]+$/.test(bus)) env.DBUS_SESSION_BUS_ADDRESS = bus;
     const runtimeDir = process.env.XDG_RUNTIME_DIR;
     if (runtimeDir && isAbsolute(runtimeDir) && !/[\s\u0000-\u001f\u007f]/.test(runtimeDir)) env.XDG_RUNTIME_DIR = runtimeDir;
+    const bus = process.env.DBUS_SESSION_BUS_ADDRESS;
+    if (bus && /^unix:(?:path|abstract)=[^\s\u0000-\u001f\u007f]+$/.test(bus)) {
+      env.DBUS_SESSION_BUS_ADDRESS = bus;
+    } else if (env.XDG_RUNTIME_DIR) {
+      // Desktop launchers / AppImages may omit DBUS_SESSION_BUS_ADDRESS while XDG_RUNTIME_DIR/bus exists.
+      env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${join(env.XDG_RUNTIME_DIR, "bus")}`;
+    }
+    for (const key of ["XDG_CURRENT_DESKTOP", "GNOME_KEYRING_CONTROL", "KDE_FULL_SESSION"] as const) {
+      const val = process.env[key];
+      if (val && val.length <= 256 && !/[\u0000-\u001f\u007f]/.test(val)) env[key] = val;
+    }
   }
   return env;
 }
@@ -141,5 +165,55 @@ export async function launchAntigravityLogin(executable: string, tempRoot = tmpd
   } catch (err) {
     await rm(root, { force: true, recursive: true, maxRetries: 3, retryDelay: 25 });
     throw err instanceof AcpFault ? err : new AcpFault("unavailable");
+  }
+}
+
+export function extractStatusEmail(text: string): string | null {
+  const match = text.match(/[^\s"'<>()[\]]+@[^\s"'<>()[\]]+\.[^\s"'<>()[\].,;:]+/);
+  return match && validAccountEmail(match[0]) ? match[0] : null;
+}
+
+/**
+ * Query `agy login --status` in an isolated temp HOME sharing only the OS keyring
+ * to surface the non-secret signed-in email after explicit discovery.
+ */
+export async function readAntigravityAccountEmail(executable: string, callerSignal: AbortSignal, tempRoot = tmpdir()): Promise<string | null> {
+  if (process.platform === "win32" || !isAbsolute(executable) || basename(executable) !== "agy") return null;
+  if (callerSignal.aborted) return null;
+  const root = await mkdtemp(join(tempRoot, "yapexam-acp-status-"));
+  const home = join(root, "home"), tmp = join(root, "tmp"), gemini = join(home, ".gemini");
+  try {
+    await Promise.all([mkdir(gemini, { recursive: true }), mkdir(tmp)]);
+    await writeFile(join(gemini, "antigravity-unified-session"), "", { mode: 0o600 });
+    const env = keyringEnv(home, tmp);
+    const child = spawn(executable, ["login", "--status"], {
+      cwd: tmp, env, shell: false, detached: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    });
+    const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+    const close = makeCloser(child, closed, root);
+    const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(5_000)]);
+    let output = "";
+    const collect = (chunk: Buffer | string) => {
+      if (output.length >= 4096) return;
+      output += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    };
+    child.stdout?.on("data", collect);
+    child.stderr?.on("data", collect);
+    const onAbort = () => { void close().catch(() => {}); };
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      const code = await new Promise<number | null>(resolve => {
+        child.once("exit", exitCode => resolve(exitCode));
+        child.once("error", () => resolve(null));
+      });
+      if (code !== 0 || signal.aborted) return null;
+      return extractStatusEmail(output);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      await close().catch(() => {});
+    }
+  } catch {
+    await rm(root, { force: true, recursive: true, maxRetries: 3, retryDelay: 25 }).catch(() => {});
+    return null;
   }
 }

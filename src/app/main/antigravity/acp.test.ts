@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { appendFile } from "node:fs/promises";
 import { acpFixture as fixture } from "../test-support/acp-fixture.js";
 import { AntigravityProvider } from "./provider.js";
+import { extractStatusEmail } from "./process.js";
 import { prepareGrade, validateGrade } from "../grading/grader.js";
 import { answer, flatReply, flatUnit, schema } from "../test-support/grading-fixture.js";
 import { runAcp, type AcpTurn } from "./acp.js";
@@ -197,5 +198,25 @@ describe.skipIf(process.platform === "win32")("Antigravity ACP v1, fake stdio ex
     finally { vi.unstubAllEnvs(); }
     await expect(runAcp(launch, AbortSignal.abort(), sample)).rejects.toMatchObject({ kind: "interrupted" });
     expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("extracts signed-in email safely and does not misreport non-missing discovery faults as unavailable", async () => {
+    expect(extractStatusEmail("Signed in (student@example.com).")).toBe("student@example.com");
+    expect(extractStatusEmail("Signed in as alice.smith@school.edu.my\n")).toBe("alice.smith@school.edu.my");
+    expect(extractStatusEmail("Error: not signed in")).toBeNull();
+
+    const f = await fixture("no-models");
+    const result = await f.provider.discover(new AbortController().signal);
+    expect(result.connectionState).toBe("disconnected");
+    expect(f.provider.loginStatus().error).toBe("discovery");
+    expect(await f.cleanup()).toEqual([]);
+
+    const provider = new AntigravityProvider("disconnected", async () => ({
+      exe: "/usr/bin/agy",
+      digest: "0".repeat(64),
+      launch: () => async () => { throw new Error("unexpected"); },
+      readAccountEmail: async () => "user@example.com",
+    }));
+    expect(provider.summary().accountEmail).toBeUndefined();
   });
 });

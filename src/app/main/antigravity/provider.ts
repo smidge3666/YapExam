@@ -10,8 +10,10 @@ import {
   findAntigravityExecutable,
   launchAntigravity,
   launchAntigravityLogin,
+  readAntigravityAccountEmail,
   type AcpLoginProcess,
 } from "./process.js";
+import { log } from "../logger.js";
 import { NativeTransportFault } from "../pi-native-transport.js";
 import type { DispatchAcp } from "../voice/formatter-caller.js";
 import { qaBudgetEnabled } from "../qa-budget.js";
@@ -21,6 +23,7 @@ export type AntigravityRuntime = {
   digest: string;
   launch(instructions: string): AcpLaunch;
   launchLogin?: () => Promise<AcpLoginProcess>;
+  readAccountEmail?: (signal: AbortSignal) => Promise<string | null>;
 };
 
 const LOGIN_TIMEOUT_MS = 300_000;
@@ -49,6 +52,7 @@ export function createDesktopAntigravity() {
       digest,
       launch: instructions => () => launchAntigravity(exe, instructions, undefined, digest),
       launchLogin: () => launchAntigravityLogin(exe),
+      readAccountEmail: signal => readAntigravityAccountEmail(exe, signal),
     };
   });
 }
@@ -67,6 +71,7 @@ export class AntigravityProvider {
   private state: State;
   private revision = 0;
   private models: DiscoveredModel[] = [];
+  private accountEmail: string | null = null;
   private last: AntigravityProviderSummary["lastDiscovery"] = null;
   private checked?: CheckedCli;
   private readonly created = new Date().toISOString();
@@ -86,6 +91,7 @@ export class AntigravityProvider {
       label: "Google Antigravity",
       connectionState: this.state,
       catalogRevision: this.revision,
+      ...(this.accountEmail ? { accountEmail: this.accountEmail } : {}),
       models: this.models,
       modelConfigs: [],
       createdAt: this.created,
@@ -110,6 +116,7 @@ export class AntigravityProvider {
     this.state = state;
     this.checked = undefined;
     this.models = [];
+    this.accountEmail = null;
     this.revision++;
   }
 
@@ -255,6 +262,9 @@ export class AntigravityProvider {
         thinkingLevels: ["off"],
         inputModalities: catalog.acceptsImages ? ["text", "image"] : ["text"],
       }));
+      const email = await runtime.readAccountEmail?.(signal).catch(() => null) ?? null;
+      signal.throwIfAborted();
+      if (scope !== this.scope) return this.summary();
       // Persist provider inclusion before publishing "connected" so the next status poll
       // refreshes a provider list that already contains Google Antigravity.
       await options?.onConnected?.();
@@ -262,6 +272,7 @@ export class AntigravityProvider {
       if (scope !== this.scope) return this.summary();
       if (options?.login && this.activeLogin === options.login) this.activeLogin = null;
       this.models = models;
+      this.accountEmail = email;
       this.checked = { runtime, version: catalog.version };
       this.state = "connected";
       this.lastError = null;
@@ -269,10 +280,18 @@ export class AntigravityProvider {
     } catch (error) {
       if (scope !== this.scope) return this.summary();
       if (options?.login && this.activeLogin === options.login) this.activeLogin = null;
-      const nextState: State = error instanceof AcpFault && error.kind === "authentication" ? "authentication"
-        : (error instanceof AcpFault && error.kind === "interrupted") || signal.aborted ? "disconnected"
-        : "unavailable";
-      this.lastError = nextState === "unavailable" ? "unavailable" : null;
+      const kind = error instanceof AcpFault ? error.kind : "unknown";
+      if (kind !== "interrupted" && !signal.aborted) {
+        log.warn("antigravity.discover.failed", "Antigravity discovery failed", { kind });
+      }
+      const nextState: State = kind === "authentication" ? "authentication"
+        : kind === "interrupted" || signal.aborted ? "disconnected"
+        : kind === "unavailable" ? "unavailable"
+        : "disconnected";
+      this.lastError = kind === "unavailable" ? "unavailable"
+        : kind === "timeout" ? "timeout"
+        : kind === "authentication" || kind === "interrupted" || signal.aborted ? null
+        : "discovery";
       this.clear(nextState);
     } finally {
       if (scope === this.scope) {

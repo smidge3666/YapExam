@@ -188,6 +188,7 @@ export interface PiNativeProviderSummary extends ProviderSummaryBase {
   readonly upstreamId: string;
   readonly connectionState: PiNativeConnectionState;
   readonly authType: PiNativeAuthType | null;
+  readonly accountEmail?: string | null;
   readonly baseUrl?: never;
   readonly hasKey?: never;
   readonly manualModelIds?: never;
@@ -225,6 +226,7 @@ export interface PiNativeStatus {
   readonly providerId: string | null;
   readonly state: PiNativeConnectionState;
   readonly authType: PiNativeAuthType | null;
+  readonly accountEmail?: string | null;
   readonly prompt: PiNativePrompt | null;
 }
 
@@ -235,6 +237,7 @@ export interface AntigravityProviderSummary extends ProviderSummaryBase {
   readonly kind: "antigravity-acp";
   readonly connectionState: "unverified" | "disconnected" | "connecting" | "connected" | "authentication" | "unavailable";
   readonly catalogRevision: number;
+  readonly accountEmail?: string | null;
   readonly baseUrl?: never;
   readonly hasKey?: never;
   readonly manualModelIds?: never;
@@ -244,7 +247,7 @@ export interface AntigravityProviderSummary extends ProviderSummaryBase {
 export interface AntigravityLoginStatus {
   readonly summary: AntigravityProviderSummary;
   readonly canOpenBrowser: boolean;
-  readonly error: "keyring" | "login" | "unavailable" | null;
+  readonly error: "keyring" | "login" | "unavailable" | "timeout" | "discovery" | null;
 }
 export type ProviderSummary = ApiCompatibleProviderSummary | PiNativeProviderSummary | AntigravityProviderSummary;
 

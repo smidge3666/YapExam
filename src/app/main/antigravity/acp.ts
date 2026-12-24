@@ -21,8 +21,11 @@ export type AcpLaunch = () => Promise<AcpProcess>;
 
 const textId = (value: unknown): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value);
+function findModelConfigOption(options: SessionConfigOption[] | null | undefined) {
+  return options?.find(option => option.id === "model" || (option as { category?: string }).category === "model");
+}
 function catalog(options: SessionConfigOption[] | null | undefined) {
-  const model = options?.find(option => option.id === "model");
+  const model = findModelConfigOption(options);
   if (model?.type !== "select" || !Array.isArray(model.options)) throw new AcpFault("model");
   const models: AcpModel[] = [];
   const ids = new Set<string>();
@@ -32,8 +35,8 @@ function catalog(options: SessionConfigOption[] | null | undefined) {
       ids.add(row.value); models.push({ id: row.value, name: row.name });
     }
   }
-  if (!ids.has(model.currentValue)) throw new AcpFault("model");
-  return { models, current: model.currentValue };
+  if (!models.length || !ids.has(model.currentValue)) throw new AcpFault("model");
+  return { models, current: model.currentValue, configId: model.id };
 }
 function cancellation(signal: AbortSignal) {
   return new AcpFault(signal.reason?.name === "TimeoutError" ? "timeout" : "interrupted");
@@ -42,7 +45,7 @@ function cancellation(signal: AbortSignal) {
  * There is intentionally no credential parameter, shell string, fallback or retry. */
 export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?: AcpTurn, expectedVersion?: string):
     Promise<{ catalog: AcpCatalog; text?: string }> {
-  const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(turn ? 180_000 : 15_000)]);
+  const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(turn ? 180_000 : 45_000)]);
   if (qaBudgetEnabled()) throw new AcpFault("unsupported");
   if (signal.aborted) throw cancellation(signal);
   if (turn && (!textId(turn.model) || !Number.isSafeInteger(turn.maxOutputBytes) || turn.maxOutputBytes <= 0 ||
@@ -89,7 +92,9 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
         if (!session || sessionId !== session) return;
         if (["tool_call", "tool_call_update", "plan", "subagent_update"].includes(update.sessionUpdate)) { fail(); return; }
         if (turn && sending && update.sessionUpdate === "config_option_update") {
-          try { if (catalog(update.configOptions).current !== turn.model) fail(); } catch { fail(); }
+          if (findModelConfigOption(update.configOptions)) {
+            try { if (catalog(update.configOptions).current !== turn.model) fail(); } catch { fail(); }
+          }
           return;
         }
         if (!sending || !turn || update.sessionUpdate !== "agent_message_chunk") return;
@@ -117,7 +122,7 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
     if (!reported.models.some(m => m.id === turn.model)) throw new AcpFault("model");
     if (!result.acceptsImages && turn.content.some(part => part.type === "image")) throw new AcpFault("unsupported");
     if (reported.current !== turn.model) {
-      const selected = await peer.request(methods.agent.session.setConfigOption, { sessionId: session, configId: "model", value: turn.model });
+      const selected = await peer.request(methods.agent.session.setConfigOption, { sessionId: session, configId: reported.configId, value: turn.model });
       if (catalog(selected.configOptions).current !== turn.model) throw new AcpFault("model");
     }
     if (signal.aborted) throw cancellation(signal);

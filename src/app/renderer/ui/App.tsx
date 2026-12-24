@@ -1795,12 +1795,12 @@ export function Providers({ providers, models, onModels, onSaved, onDeleted }: {
       <div className="panel-body tight">
         {!isMobile() && acp && <button type="button" className="row native-provider-row" key={acp.id} onClick={() => setNative({ id: acp.id })}>
           <span className="row-avatar">G</span>
-          <span className="row-text"><strong>{acp.label}</strong><small>{ANTIGRAVITY_STRINGS[currentAppLanguage()][acp.connectionState]}</small></span>
+          <span className="row-text"><strong>{acp.label}</strong><small>{ANTIGRAVITY_STRINGS[currentAppLanguage()][acp.connectionState]}{acp.accountEmail ? ` · ${acp.accountEmail}` : ""}</small></span>
           <span className="row-meta">{acp.models.length} models</span>
         </button>}
         {providers.filter(provider => provider.kind === "pi-native").map(provider => <button type="button" className="row native-provider-row" key={provider.id} onClick={() => setNative({ id: provider.upstreamId })}>
           <span className="row-avatar">{provider.label.slice(0, 1).toUpperCase()}</span>
-          <span className="row-text"><strong>{provider.label}</strong><small>{PROVIDER_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>
+          <span className="row-text"><strong>{provider.label}</strong><small>{PROVIDER_STRINGS[currentAppLanguage()][provider.connectionState]}{provider.accountEmail ? ` · ${provider.accountEmail}` : ""}</small></span>
           <span className="row-meta">{provider.models.length} models</span>
         </button>)}
         {custom.map((provider) => <button type="button" className="row" key={provider.id} onClick={() => { setEditing({ id: provider.id }); setNotice(""); }}>
