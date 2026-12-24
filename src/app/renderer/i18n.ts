@@ -42,6 +42,7 @@ export const ANTIGRAVITY_STRINGS = {
     missing: "The Google Antigravity CLI (agy) was not found. Install it on this computer, then try again.",
     loginFailed: "Could not complete Google sign-in. Check that the Antigravity CLI is installed and try again.",
     keyringFailed: "Could not save credentials because the OS keyring is unavailable or locked. Unlock your keyring and try again.",
+    timeout: "The Antigravity CLI timed out while starting or discovering models. Check your network connection and try again.",
     about: "Discovery verifies the CLI and lists models available to your account without sending a prompt or any exam content.",
     discover: "Discover models", discovering: "Discovering models…", failed: "Could not discover models. Check the CLI and your sign-in, then try again.",
     empty: "No models were returned by the CLI.", choose: "Assign a model in Settings → Models.",
@@ -61,6 +62,7 @@ export const ANTIGRAVITY_STRINGS = {
     missing: "CLI Google Antigravity (agy) tidak ditemui. Pasang pada komputer ini, kemudian cuba lagi.",
     loginFailed: "Log masuk Google tidak dapat diselesaikan. Semak pemasangan CLI Antigravity dan cuba lagi.",
     keyringFailed: "Kelayakan tidak dapat disimpan kerana stor kunci OS tidak tersedia atau terkunci. Buka kunci stor kunci anda dan cuba lagi.",
+    timeout: "CLI Antigravity tamat masa semasa memulakan atau mencari model. Semak sambungan rangkaian anda dan cuba lagi.",
     about: "Carian mengesahkan CLI dan menyenaraikan model untuk akaun anda tanpa menghantar arahan atau kandungan peperiksaan.",
     discover: "Cari model", discovering: "Sedang mencari model…", failed: "Model tidak dapat ditemui. Semak CLI dan status log masuk, kemudian cuba lagi.",
     empty: "Tiada model dikembalikan oleh CLI.", choose: "Pilih model di Tetapan → Model.",
@@ -207,6 +209,9 @@ export interface AppStrings {
   readonly "session.delete.title": string;
   readonly "session.delete.body": string;
   readonly "session.delete.confirm": string;
+  readonly "session.markDone": string;
+  readonly "session.unmarkDone": string;
+  readonly "session.status.done": string;
   readonly "session.close.deleteWarning": string;
   readonly "session.close.deleteBody": string;
   readonly "session.close.stopDelete": string;
@@ -368,6 +373,9 @@ const EN: AppStrings = {
   "session.delete.title": "Delete session?",
   "session.delete.body": "This permanently removes the session, its imported PDF copies, analysis and saved answers. Your original PDFs and saved Practice cards are not affected.",
   "session.delete.confirm": "Delete session",
+  "session.markDone": "Mark as done",
+  "session.unmarkDone": "Mark as not done",
+  "session.status.done": "Done",
   "session.close.deleteWarning": "Stop analysis and delete session?",
   "session.close.deleteBody": "Analysis is still running. Deleting will stop it and remove this session and its saved progress. Your original PDFs are not affected.",
   "session.close.stopDelete": "Stop and delete",
@@ -529,6 +537,9 @@ const MS: AppStrings = {
   "session.delete.title": "Padam sesi?",
   "session.delete.body": "Sesi, salinan PDF yang diimport, analisis dan jawapan tersimpan akan dipadam secara kekal. PDF asal dan kad Latihan tersimpan tidak terjejas.",
   "session.delete.confirm": "Padam sesi",
+  "session.markDone": "Tandakan selesai",
+  "session.unmarkDone": "Tanda belum selesai",
+  "session.status.done": "Selesai",
   "session.close.deleteWarning": "Hentikan analisis dan padam sesi?",
   "session.close.deleteBody": "Analisis masih berjalan. Pemadaman akan menghentikan analisis dan membuang sesi serta kemajuannya. PDF asal anda tidak terjejas.",
   "session.close.stopDelete": "Henti dan padam",

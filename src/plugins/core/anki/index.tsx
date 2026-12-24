@@ -3,6 +3,7 @@ import { capture } from "./capture.js";
 import { currentAppLanguage } from "../../../app/renderer/i18n.js";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PluginContext, PluginModule } from "@shared/plugin-sdk.js";
+import type { SchemaRef, Subject } from "@shared/types.js";
 import { CardBrowser } from "./browser.js";
 import { batches, commit, generate, list, resolveLanguages, subjectFolders, watchFlags, type Card, type Entry } from "./library.js";
 export { default as styles } from "./styles.css?inline";
@@ -42,6 +43,8 @@ function CaptureCounts() {
 
 export function AnkiPage({ ctx }: { ctx: PluginContext }) {
   const [rows, setRows] = useState<Entry[]>();
+  const [subjectsMeta, setSubjectsMeta] = useState<readonly Subject[]>([]);
+  const [schemasMeta, setSchemasMeta] = useState<readonly SchemaRef[]>([]);
   const [folder, select] = useState("");
   const [editor, edit] = useState<{ key: string; card: Card }>();
   const [shared, setShared] = useState<Entry[]>([]);
@@ -53,9 +56,21 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
   const active = useRef<AbortController | null>(null);
   useEffect(() => {
     let live = true;
+    const loadMeta = () => {
+      void Promise.all([
+        window.harness["subject:list"](undefined),
+        window.harness["schema:list"](undefined),
+      ]).then(([subs, schs]) => {
+        if (!live) return;
+        if (subs.ok) setSubjectsMeta(subs.value);
+        if (schs.ok) setSchemasMeta(schs.value);
+      }).catch(() => {});
+    };
     void list().then(items => { if (live) setRows(items); }).catch(() => setError("Could not open saved questions."));
+    loadMeta();
     const stop = watchFlags(item => setRows(prev => prev && !prev.some(e => e.key === item.key) ? [...prev, item] : prev));
-    return () => { live = false; stop(); active.current?.abort(); };
+    window.addEventListener("yapexam:schema-change", loadMeta);
+    return () => { live = false; stop(); window.removeEventListener("yapexam:schema-change", loadMeta); active.current?.abort(); };
   }, []);
 
   if (!rows) return <p role={error ? "alert" : "status"}>{error || "Loading saved questions…"}</p>;
@@ -65,6 +80,20 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
   const locked = !!busy || !!editor || writeError;
   const ready = rows.filter(e => e.cards.length);
   const queued = (items: Entry[]) => items.filter(e => !e.cards.length);
+  const subjectById = new Map(subjectsMeta.map(s => [s.id, s]));
+  const schemaById = new Map(schemasMeta.map(s => [s.id, s]));
+  const folderLanguage = (items: Entry[]): string | null => {
+    for (const item of items) {
+      const subject = item.subjectId ? subjectById.get(item.subjectId) : undefined;
+      if (subject) {
+        const schema = subject.settings.schemaId ? schemaById.get(subject.settings.schemaId) : undefined;
+        if (schema?.language) return schema.language;
+      } else if (item.schemaLanguage) {
+        return item.schemaLanguage;
+      }
+    }
+    return null;
+  };
   async function update(next: Entry[]) {
     const changes = new Map(next.map(e => [e.key, e]));
     setRows(prev => prev?.map(e => changes.get(e.key) ?? e));
@@ -162,14 +191,17 @@ export function AnkiPage({ ctx }: { ctx: PluginContext }) {
     <div className="anki-layout">
       <aside>
         <div className="anki-list">
-          <button disabled={locked} aria-pressed={visible === rows} onClick={() => select("")}>All subjects</button>
-          {[...folders].map(([key, { name, items }]) => <div key={key} className="anki-folder">
-            <button disabled={locked} aria-label={name} aria-pressed={folder === key} onClick={() => select(key)}>
-              <strong>▱ {name}</strong><small>{queued(items).length} queued · {count(items.flatMap(e => e.cards).length, "note")}</small>
-            </button>
-            <button disabled={locked || !queued(items).length} aria-label={"Generate " + name}
-              onClick={() => { select(key); void compile(items); }}>Generate</button>
-          </div>)}
+          <button className="anki-all-button" disabled={locked} aria-pressed={visible === rows} onClick={() => select("")}>All subjects</button>
+          {[...folders].map(([key, { name, items }]) => {
+            const lang = folderLanguage(items);
+            return <div key={key} className="anki-folder" data-active={folder === key}>
+              <button className="anki-folder-select" disabled={locked} aria-label={name} aria-pressed={folder === key} onClick={() => select(key)}>
+                <strong>{name}{lang && <span className="anki-folder-lang">({lang})</span>}</strong>
+              </button>
+              <button className="anki-folder-generate" disabled={locked || !queued(items).length} aria-label={"Generate " + name}
+                onClick={() => { select(key); void compile(items); }}>Generate</button>
+            </div>;
+          })}
         </div>
         <small>Generate sends questions, schemes and selected figures to your Anki model. Charges may apply.</small>
       </aside>

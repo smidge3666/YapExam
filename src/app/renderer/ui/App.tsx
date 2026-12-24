@@ -23,9 +23,9 @@ import { useHandwriting } from "./handwriting.js";
 import { AnswerDrafts } from "./answer-drafts.js";
 import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { PageMapColorSettings } from "./AnalysisPageMap.js";
-import { PageMapThemeContext } from "./page-map-palette.js";
+import { PageMapThemeContext, themePageMapPalette } from "./page-map-palette.js";
 import { SidebarBrand, SidebarToggle, WindowChrome } from "./WindowChrome.js";
-import { ChevronRightIcon, CloseIcon, HomeIcon, MoreHorizontalIcon, PanelRightIcon, PlusIcon, PracticeIcon, SearchIcon, SettingsIcon, SubjectsIcon } from "./icons.js";
+import { AnkiIcon, ChevronRightIcon, CloseIcon, HomeIcon, MoreHorizontalIcon, PanelRightIcon, PlusIcon, PracticeIcon, SearchIcon, SettingsIcon, SubjectsIcon } from "./icons.js";
 import type {
   AppNotification,
   CustomModel,
@@ -135,6 +135,7 @@ export function App() {
     root.style.setProperty("--dim", theme.dim);
     root.style.setProperty("--text", theme.text);
     root.style.setProperty("--accent", theme.accent);
+    root.style.setProperty("--done-dot", themePageMapPalette(theme).paired);
     root.style.setProperty("--viewer-margin", `${viewerMargin}px`);
     writeStored(STORAGE_KEYS.theme, JSON.stringify(theme));
     writeStored(VIEWER_MARGIN_KEY, String(viewerMargin));
@@ -640,7 +641,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <button type="button" className={`nav-item ${view === "practice" ? "active" : ""}`} onClick={() => { if (view !== "practice") leaveSession(() => { closeMobileDrawer(); setSelectedSession(null); setView("practice"); }); else closeMobileDrawer(); }} title={PRACTICE_STRINGS[currentAppLanguage()].title}><span className="nav-glyph" aria-hidden="true"><PracticeIcon size={15} /></span><span>{PRACTICE_STRINGS[currentAppLanguage()].nav}</span></button>
             {sidebarViews.map(item => <button key={item.key} type="button" className={"nav-item" + (activeView === item ? " active" : "")}
               onClick={() => void leaveSession(() => { closeMobileDrawer(); setSelectedSession(null); setView(`plugin:${item.key}`); })}>
-              <span className="nav-glyph" aria-hidden="true">{item.def.icon ?? "◇"}</span><span>{item.def.label}</span>
+              <span className="nav-glyph" aria-hidden="true">{item.ctx.manifest.id === ankiManifest.id ? <AnkiIcon size={15} /> : (item.def.icon ?? "◇")}</span><span>{item.def.label}</span>
             </button>)}
           </div>
 
@@ -788,7 +789,7 @@ function ExplorerStatusAction({ session, revision, liveProgress, paused, onOpen 
     };
   }, [session.subjectId, session.id, revision, paused, loaded.revision]);
 
-  const presented = presentSidebarStatus(loaded.status, loaded.revision, revision, liveProgress, t);
+  const presented = presentSidebarStatus({ ...loaded.status, done: session.done }, loaded.revision, revision, liveProgress, t);
   return <button
     type="button"
     className={`session-status-action ${presented.tone}`}
@@ -949,6 +950,13 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
     refreshStatus([selectedSession]);
   };
 
+  const toggleSessionDone = async (session: SessionSummary) => {
+    const result = await window.harness["session:setDone"]({ subjectId: session.subjectId, sessionId: session.id, done: !session.done });
+    if (!result.ok) { setSessionDeleteError(result.error.message); return; }
+    setSessions(previous => previous.map(row => row.id === result.value.id ? result.value : row));
+    await onSubjects();
+  };
+
   const requestSessionDelete = async (session: SessionSummary) => {
     if (sessionDeleteBusy) return;
     deleteFocusTarget.current = session;
@@ -1047,7 +1055,7 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
     <section className="page-section">
       <div className="section-head subject-sessions-head"><h2>Sessions</h2>{!isMobile() && <button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}><PlusIcon size={16} /></button>}</div>
       {sessionDeleteError && !deletingSession && <div className="banner error" role="alert">{sessionDeleteError}</div>}
-      <SubjectSessionCards key={subject.id} sessions={subjectSessions} addSession={isMobile() ? { ref: sessionAdd, onClick: () => setShowSession(true) } : undefined} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onDelete={session => void requestSessionDelete(session)} />
+      <SubjectSessionCards key={subject.id} sessions={subjectSessions} addSession={isMobile() ? { ref: sessionAdd, onClick: () => setShowSession(true) } : undefined} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onToggleDone={session => void toggleSessionDone(session)} onDelete={session => void requestSessionDelete(session)} />
     </section>
     <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
       <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
@@ -1787,12 +1795,12 @@ export function Providers({ providers, models, onModels, onSaved, onDeleted }: {
       <div className="panel-body tight">
         {!isMobile() && acp && <button type="button" className="row native-provider-row" key={acp.id} onClick={() => setNative({ id: acp.id })}>
           <span className="row-avatar">G</span>
-          <span className="row-text"><strong>{acp.label}</strong><small>{ANTIGRAVITY_STRINGS[currentAppLanguage()][acp.connectionState]}</small></span>
+          <span className="row-text"><strong>{acp.label}</strong><small>{ANTIGRAVITY_STRINGS[currentAppLanguage()][acp.connectionState]}{acp.accountEmail ? ` · ${acp.accountEmail}` : ""}</small></span>
           <span className="row-meta">{acp.models.length} models</span>
         </button>}
         {providers.filter(provider => provider.kind === "pi-native").map(provider => <button type="button" className="row native-provider-row" key={provider.id} onClick={() => setNative({ id: provider.upstreamId })}>
           <span className="row-avatar">{provider.label.slice(0, 1).toUpperCase()}</span>
-          <span className="row-text"><strong>{provider.label}</strong><small>{PROVIDER_STRINGS[currentAppLanguage()][provider.connectionState]}</small></span>
+          <span className="row-text"><strong>{provider.label}</strong><small>{PROVIDER_STRINGS[currentAppLanguage()][provider.connectionState]}{provider.accountEmail ? ` · ${provider.accountEmail}` : ""}</small></span>
           <span className="row-meta">{provider.models.length} models</span>
         </button>)}
         {custom.map((provider) => <button type="button" className="row" key={provider.id} onClick={() => { setEditing({ id: provider.id }); setNotice(""); }}>
@@ -2186,6 +2194,13 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
       pendingCoverPick.current = undefined;
     };
   }, [session.subjectId, session.id, session.questionPdf?.sha256, leaving]);
+
+  const toggleDone = async () => {
+    setActionError(null);
+    const result = await window.harness["session:setDone"]({ subjectId: session.subjectId, sessionId: session.id, done: !session.done });
+    if (!result.ok) { setActionError(result.error.message); return; }
+    await onSessionChanged();
+  };
 
   const mutateSlot = async (slot: PdfSlot, selectionId?: string, allowCoverLoss = false) => {
     const visit = slotVisit.current;
@@ -3008,6 +3023,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         <div className="paper-session-menu" ref={sessionMenu}>
           <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => setSessionMenuOpen(open => !open)}><MoreHorizontalIcon size={15} /><span className="sr-only">⋯</span></button>
           {sessionMenuOpen && <div className="paper-session-options">
+            <button type="button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); void toggleDone(); }}>{session.done ? t["session.unmarkDone"] : t["session.markDone"]}</button>
             <button type="button" className="danger-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); onDelete(); }}>{t["session.delete.confirm"]}</button>
           </div>}
         </div>

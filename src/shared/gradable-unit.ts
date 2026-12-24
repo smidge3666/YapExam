@@ -91,6 +91,16 @@ export function correctnessOnly(unit: GradableUnit): boolean {
     unit.marks.questionMaximum === null && unit.marks.schemeMaximum === null && unit.marks.childrenMaximum === null;
 }
 
+/** True when a single-choice unit has a verified key, clean review state, and usable allocation for local deterministic grading. */
+export function eligibleLocalChoice(unit: GradableUnit): boolean {
+  const choice = unit.choice;
+  if (!choice?.key || !isChoice(choice.key.id) || !availableChoices(choice).includes(choice.key.id)) return false;
+  if (unit.structureReview || unit.driftFlags.includes("identity_collision") || unit.driftFlags.includes("family_uncertain")) return false;
+  if (unit.manualQuestion && !unit.manualQuestion.contextComplete) return false;
+  if (unit.marks?.status === "resolved") return unit.marks.maximum !== null && unit.marks.maximum > 0;
+  return correctnessOnly(unit);
+}
+
 /** Opaque host-issued keys; membership is checked against the current committed run. */
 export function isUnitKey(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9()._:@-]{0,127}$/.test(value);

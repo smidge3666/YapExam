@@ -52,6 +52,28 @@ export function PracticeIcon(props: IconProps) {
   );
 }
 
+export function AnkiIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="2.5" y="2.5" width="19" height="19" rx="4.5" fill="#2a2d34" stroke="currentColor" strokeWidth="1.4" strokeOpacity="0.65" />
+      <path
+        d="M12.9 5.8 14.7 9.6l4.1.6-3 2.9.7 4.1-3.6-1.9-3.7 1.9.7-4.1-3-2.9 4.1-.6 1.9-3.8Z"
+        fill="#39a0ff"
+        stroke="#8fd0ff"
+        strokeWidth="0.9"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function SettingsIcon(props: IconProps) {
   return (
     <StrokeIcon {...props}>

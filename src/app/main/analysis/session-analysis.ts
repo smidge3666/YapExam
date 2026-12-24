@@ -61,7 +61,7 @@ import { BitmapBroker, BitmapRejected, type BitmapAcceptance, type PageBitmap } 
 import { computeStaleness, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey, usesObjectiveSchemePrompt } from "./run-manifest.js";
 import { deriveAnalysis } from "./pairing.js";
 import { projectCommittedUnits } from "./structure-projection.js";
-import { availableChoices, correctnessOnly, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, correctnessOnly, eligibleLocalChoice, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingCoverage, PairingReason, PairingResult, PairingStatus } from "@shared/pairing.js";
 import { sameSchema } from "./schema-context.js";
 import type { ParsedSchema } from "./schema-parser.js";
@@ -506,12 +506,13 @@ export class SessionAnalysisService {
         if ((saved?.current?.revision ?? null) !== item.revision) throw new ChangedCapture();
       }
       ensureVisit();
-      const originalGrade = matchingSchema && gradeRow && gradeRow.revision === answer?.revision ? originalGradeSeed(gradeRow.grade) : null;
+      const verifiedChoice = eligibleLocalChoice(unit);
+      const originalGrade = (matchingSchema || verifiedChoice) && gradeRow && gradeRow.revision === answer?.revision ? originalGradeSeed(gradeRow.grade) : null;
       const snapshot: Omit<PracticeSnapshot,"digest"> = {
         ...(manifest.extractionVersion === 4 ? {snapshotVersion:4 as const} : {}),
         practiceSubjectKey:subjectId,liveSubjectId:subjectId,subjectLabel:subject.name,settings:subject.settings,
         source:{subjectId,sessionId,runId,unitId,questionSha256:manifest.questionSha256,schemeSha256:manifest.schemeSha256,sessionLabel:session.name,locator:evidence.locator},
-        unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,schemaVisionGrading,gradingBlock:evidence.gradingBlock ?? (!matchingSchema ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
+        unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,schemaVisionGrading,gradingBlock:evidence.gradingBlock ?? (!matchingSchema && !verifiedChoice ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
       };
       return await commit({...snapshot,digest:practiceDigest(snapshot)}, answer);
     } finally {
@@ -1989,15 +1990,18 @@ export class SessionAnalysisService {
     const manifest = await harness.snapshot(AnalysisManifestDoc, context);
     if (manifest?.runId !== progress.runId || !manifest.structure) throw new Error("Missing current paper structure admission.");
     const prior = manifest.structure;
-    if (progress.status === "stopped" || progress.pagesDone !== progress.pagesTotal) {
+    const allVisionFailed = progress.pagesTotal > 0 && progress.pagesFailed >= progress.pagesTotal;
+    if (progress.status === "stopped" || progress.pagesDone !== progress.pagesTotal || allVisionFailed) {
+      const nextState = allVisionFailed ? "review" : "interrupted";
+      const nextCode = allVisionFailed ? "vision_failed" : "interrupted";
       await harness.commit(async tx => {
         const target = await tx.doc(AnalysisManifestDoc);
         if (target.runId !== progress.runId || !target.structure) return;
-        target.structure = { ...target.structure, state: "interrupted", code: "interrupted", canRetry: false };
+        target.structure = { ...target.structure, state: nextState, code: nextCode, canRetry: false };
         target.status = progress.status;
         (await tx.doc(RunStateDocToken, conversationId)).status = progress.status;
       }, context);
-      return { ...progress, structureState: "interrupted" };
+      return { ...progress, structureState: nextState };
     }
     session.runner.publishStructuring(progress);
     const pages = (await Promise.all(manifest.pageKeys.map(key =>

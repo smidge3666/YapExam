@@ -106,6 +106,14 @@ describe("explorer status — never colour alone", () => {
     expect(unknown.tone).toBe("red");
     expect(unknown.label).toBe(EN["analysis.status.notStarted"]);
   });
+
+  it.each(BOTH)("presents done sessions with the done tone and accessible text unless live analysis is running (%s)", (_, strings) => {
+    expect(presentStatus({ status: "complete", pagesDone: 5, pagesFailed: 0, done: true, strings })).toEqual({
+      tone: "done", label: strings["session.status.done"], tooltip: strings["session.status.done"],
+    });
+    expect(presentStatus({ status: "not_started", pagesDone: 0, pagesFailed: 0, done: true, strings }).tone).toBe("done");
+    expect(presentStatus({ status: "running", pagesDone: 2, pagesFailed: 0, done: true, strings }).tone).toBe("busy");
+  });
 });
 
 describe("overlay drift tooltip", () => {

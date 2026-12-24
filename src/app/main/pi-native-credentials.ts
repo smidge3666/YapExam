@@ -21,7 +21,7 @@ export class PiNativeFault extends Error {
   }
 }
 
-type Metadata = { id: string; upstreamId: string; createdAt: string; updatedAt: string };
+type Metadata = { id: string; upstreamId: string; createdAt: string; updatedAt: string; accountEmail?: string | null };
 type Envelope = { type: Credential["type"]; expires?: number; encrypted: string };
 type RecordFile = Metadata & { credential: Envelope | null };
 export type PiNativeConnectionMetadata = Metadata & { type: Credential["type"] | null; expires?: number };
@@ -30,6 +30,40 @@ const opaquePattern = /^[0-9a-f]{32}$/;
 const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 const validDate = (x: unknown): x is string => typeof x === "string" && Number.isFinite(Date.parse(x));
 const validKey = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 16384 && !/[\s\u0000-\u001f\u007f]/u.test(x);
+export const validAccountEmail = (x: unknown): x is string =>
+  typeof x === "string" && x.length >= 3 && x.length <= 254 && /^[^\s\u0000-\u001f\u007f@]+@[^\s\u0000-\u001f\u007f@]+\.[^\s\u0000-\u001f\u007f@]+$/.test(x);
+
+function decodeJwtPayload(token: unknown): Record<string, unknown> | null {
+  if (typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const parsed: unknown = JSON.parse(Buffer.from(padded, "base64").toString("utf8"));
+    return isObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Extract a non-secret signed-in email from OAuth JWT claims without ever logging tokens. */
+export function extractOAuthAccountEmail(credential: Credential): string | null {
+  if (credential.type !== "oauth") return null;
+  const record = credential as Record<string, unknown>;
+  for (const direct of [record.email, record.accountEmail]) {
+    if (validAccountEmail(direct)) return direct;
+  }
+  for (const token of [record.idToken, record.id_token, record.access]) {
+    const payload = decodeJwtPayload(token);
+    if (!payload) continue;
+    const openaiProfile = isObject(payload["https://api.openai.com/profile"]) ? payload["https://api.openai.com/profile"] : null;
+    for (const candidate of [openaiProfile?.email, payload.email, payload.preferred_username, payload.upn]) {
+      if (validAccountEmail(candidate)) return candidate;
+    }
+  }
+  return null;
+}
 export function assertNativeKey(x: unknown): asserts x is string {
   if (!validKey(x)) throw new PiNativeFault("permission");
 }
@@ -151,7 +185,10 @@ function parseRecord(value: unknown, upstreamId: string): RecordFile {
       throw new PiNativeFault("storage");
     credential = { type: c.type, encrypted: c.encrypted, ...(c.type === "oauth" ? { expires: c.expires as number } : {}) };
   }
-  return { id: value.id, upstreamId, createdAt: value.createdAt, updatedAt: value.updatedAt, credential };
+  const accountEmail = value.accountEmail === undefined || value.accountEmail === null
+    ? null
+    : validAccountEmail(value.accountEmail) ? value.accountEmail : null;
+  return { id: value.id, upstreamId, createdAt: value.createdAt, updatedAt: value.updatedAt, ...(accountEmail ? { accountEmail } : {}), credential };
 }
 
 function abort(signal?: AbortSignal): void {
@@ -164,6 +201,9 @@ export class PiNativeCredentialStore implements CredentialStore {
   readonly #chains = new Map<string, Promise<unknown>>();
   readonly #generation = new Map<string, number>();
   readonly #allowed = new Set<string>();
+  readonly #freshLogin = new Set<string>();
+  readonly #emailBackfillChecked = new Map<string, string>();
+  readonly #emailBackfillInFlight = new Map<string, Promise<string | null>>();
   #initialized = false;
   constructor(readonly paths: AppPaths, readonly storage: PiNativeStorageAdapter) {}
 
@@ -219,6 +259,11 @@ export class PiNativeCredentialStore implements CredentialStore {
   }
   #epoch(id: string): number { return this.#generation.get(id) ?? 0; }
   invalidate(id: string): void { this.#assertProvider(id); this.#generation.set(id, this.#epoch(id) + 1); }
+  /** Mark an explicit new login so a different account without an email claim does not inherit a prior account's email. */
+  markFreshLogin(id: string, active: boolean): void {
+    if (active) this.#freshLogin.add(id);
+    else this.#freshLogin.delete(id);
+  }
   #check(id: string, epoch: number, signal?: AbortSignal): void {
     abort(signal);
     if (this.#epoch(id) !== epoch) throw new PiNativeFault("interrupted");
@@ -300,16 +345,62 @@ export class PiNativeCredentialStore implements CredentialStore {
       if (value === undefined) return current;
       const credential = validateCredential(value);
       const at = new Date(Math.max(Date.now(), row ? Date.parse(row.updatedAt) + 1 : 0)).toISOString();
-      const metadata: Metadata = row ? { id: row.id, upstreamId: id, createdAt: row.createdAt, updatedAt: at } :
-        { id: newId(), upstreamId: id, createdAt: at, updatedAt: at };
+      const inheritPriorEmail = !this.#freshLogin.has(id) && row?.credential?.type === "oauth";
+      const extractedEmail = credential.type === "oauth"
+        ? (extractOAuthAccountEmail(credential) ?? (inheritPriorEmail ? row?.accountEmail ?? null : null))
+        : null;
+      const metadata: Metadata = row
+        ? { id: row.id, upstreamId: id, createdAt: row.createdAt, updatedAt: at, ...(extractedEmail ? { accountEmail: extractedEmail } : {}) }
+        : { id: newId(), upstreamId: id, createdAt: at, updatedAt: at, ...(extractedEmail ? { accountEmail: extractedEmail } : {}) };
       let encrypted: Buffer;
       try { encrypted = (await this.storage.encrypt(JSON.stringify({ id: metadata.id, upstreamId: id, credential }))).blob; }
       catch { throw new PiNativeFault("storage"); }
       check();
       await this.#write({ ...metadata, credential: { type: credential.type, encrypted: encrypted.toString("base64"),
         ...(credential.type === "oauth" ? { expires: credential.expires } : {}) } }, check);
+      this.#freshLogin.delete(id);
+      this.#emailBackfillChecked.delete(id);
       return credential;
     });
+  }
+
+  /** Populate non-secret accountEmail for an already-stored OAuth record without altering tokens. */
+  async backfillAccountEmail(id: string): Promise<string | null> {
+    const row = this.#records.get(id);
+    if (!row?.credential || row.credential.type !== "oauth") return null;
+    if (row.accountEmail) return row.accountEmail;
+    if (this.#emailBackfillChecked.get(id) === row.updatedAt) return null;
+    const existing = this.#emailBackfillInFlight.get(id);
+    if (existing) return existing;
+    const updatedAt = row.updatedAt;
+    let task!: Promise<string | null>;
+    task = (async () => {
+      try {
+        const credential = await this.read(id);
+        if (!credential || credential.type !== "oauth") return null;
+        const email = extractOAuthAccountEmail(credential);
+        if (!email) {
+          this.#emailBackfillChecked.set(id, updatedAt);
+          return null;
+        }
+        const epoch = this.#epoch(id);
+        const check = () => this.#check(id, epoch);
+        await this.#enqueue(id, async () => {
+          check();
+          const latest = this.#records.get(id);
+          if (!latest?.credential || latest.credential.type !== "oauth" || latest.accountEmail) return;
+          await this.#write({ ...latest, accountEmail: email }, check);
+        });
+        this.#emailBackfillChecked.set(id, updatedAt);
+        return email;
+      } catch {
+        return null;
+      } finally {
+        if (this.#emailBackfillInFlight.get(id) === task) this.#emailBackfillInFlight.delete(id);
+      }
+    })();
+    this.#emailBackfillInFlight.set(id, task);
+    return task;
   }
 
   async delete(id: string, options?: AuthOperationOptions): Promise<void> {
@@ -318,7 +409,12 @@ export class PiNativeCredentialStore implements CredentialStore {
     return this.#enqueue(id, async () => {
       check();
       const row = this.#records.get(id);
-      if (row?.credential) await this.#write({ ...row, updatedAt: new Date().toISOString(), credential: null }, check);
+      this.#emailBackfillChecked.delete(id);
+      this.#freshLogin.delete(id);
+      if (row?.credential) {
+        const { accountEmail: _removed, ...rest } = row;
+        await this.#write({ ...rest, updatedAt: new Date().toISOString(), credential: null }, check);
+      }
     });
   }
 }

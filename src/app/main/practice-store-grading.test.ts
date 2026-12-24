@@ -190,4 +190,95 @@ describe("Practice grading", () => {
     expect(duplicate.attemptCount).toBe(1);
     expect(await store.hasAttempt(r.id, r.revision, r.attemptId)).toBe(true);
   });
+
+  it("grades verified MCQ cards locally without requiring a schema or positive marks", async () => {
+    const mcqSnap = snapshot();
+    const unknownMarks = { ...mcqSnap.unit.marks!, status: "unknown" as const, maximum: null, source: "unknown" as const, schemeMaximum: null, questionMaximum: null };
+    const { children: _c, shared: _s, ...resolution } = unknownMarks;
+    mcqSnap.unit = {
+      ...mcqSnap.unit,
+      marks: unknownMarks,
+      rubric: { ...mcqSnap.unit.rubric!, marks: resolution },
+      choice: {
+        options: (["A", "B", "C", "D"] as const).map(id => ({ id, sources: ["f1"] })),
+        key: { id: "C" as const, source: "s1" },
+      },
+    };
+    mcqSnap.settings = { schemaId: null, roleOverrides: {}, customModels: [] };
+    mcqSnap.schemaDigest = null;
+    mcqSnap.schemaLanguage = null;
+    mcqSnap.gradingBlock = null;
+    mcqSnap.digest = practiceContentDigest(mcqSnap);
+    const saved = await store.save(mcqSnap, request);
+    expect(saved.kind).toBe("saved");
+    const card = saved.card;
+    const wrongAttempt = { id: card.id, revision: card.assessmentRevision, attemptId: "mcq-attempt-1", answer: "A" };
+    await store.beginGrade(card.id, card.assessmentRevision, wrongAttempt.attemptId);
+    const gradedWrong = await store.grade(wrongAttempt, {
+      ...grade(0),
+      route: { providerId: null, model: null, thinking: null },
+      choiceResult: { selected: "A", correct: "C" },
+      effectiveMaximum: null,
+      schemeMaxMarks: null,
+      finalMarks: null,
+      awardedMarks: null,
+      items: [],
+    }, "choice-v1");
+    expect(gradedWrong.status).toBe("needs-practice");
+    expect(gradedWrong.latest?.grade?.choiceResult).toEqual({ selected: "A", correct: "C" });
+
+    const rightAttempt = { id: card.id, revision: card.assessmentRevision, attemptId: "mcq-attempt-2", answer: "C" };
+    await store.beginGrade(card.id, card.assessmentRevision, rightAttempt.attemptId);
+    const gradedRight = await store.grade(rightAttempt, {
+      ...grade(0),
+      route: { providerId: null, model: null, thinking: null },
+      choiceResult: { selected: "C", correct: "C" },
+      effectiveMaximum: null,
+      schemeMaxMarks: null,
+      finalMarks: null,
+      awardedMarks: null,
+      items: [],
+    }, "choice-v1");
+    expect(gradedRight.status).toBe("correct");
+  });
+
+  it("blocks local MCQ grading when marks conflict or the unit has review drift flags", async () => {
+    const conflictSnap = snapshot();
+    const conflictMarks = { ...conflictSnap.unit.marks!, status: "conflict" as const, maximum: null, source: "unknown" as const };
+    const { children: _c, shared: _s, ...resolution } = conflictMarks;
+    conflictSnap.unit = {
+      ...conflictSnap.unit,
+      marks: conflictMarks,
+      rubric: { ...conflictSnap.unit.rubric!, marks: resolution },
+      choice: {
+        options: (["A", "B", "C", "D"] as const).map(id => ({ id, sources: ["f1"] })),
+        key: { id: "B" as const, source: "s1" },
+      },
+    };
+    conflictSnap.gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
+    conflictSnap.digest = practiceContentDigest(conflictSnap);
+    const savedConflict = await store.save(conflictSnap, request);
+    expect(savedConflict.kind).toBe("saved");
+    await expect(store.beginGrade(savedConflict.card.id, savedConflict.card.assessmentRevision, "mcq-conflict-1"))
+      .rejects.toThrow(/no longer eligible/);
+
+    const driftSnap = snapshot();
+    driftSnap.source = { ...driftSnap.source, unitId: "u2", locator: "loc-u2" };
+    driftSnap.unit = {
+      ...driftSnap.unit,
+      unitId: "u2",
+      rubric: { ...driftSnap.unit.rubric!, unitId: "u2" },
+      driftFlags: ["identity_collision"],
+      choice: {
+        options: (["A", "B", "C", "D"] as const).map(id => ({ id, sources: ["f1"] })),
+        key: { id: "A" as const, source: "s1" },
+      },
+    };
+    driftSnap.gradingBlock = "The marking scheme or question identity requires review.";
+    driftSnap.digest = practiceContentDigest(driftSnap);
+    const savedDrift = await store.save(driftSnap, { ...request, unitId: "u2" });
+    expect(savedDrift.kind).toBe("saved");
+    await expect(store.beginGrade(savedDrift.card.id, savedDrift.card.assessmentRevision, "mcq-drift-1"))
+      .rejects.toThrow(/no longer eligible/);
+  });
 });

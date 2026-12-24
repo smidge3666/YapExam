@@ -20,7 +20,7 @@ import { sameCounters } from "./viewer-counters.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
 import { bindOverlayActivation, reanchorDisclosure, type DisclosureAnchor, type OverlayMark } from "./overlay-evidence.js";
 import type { Box } from "@shared/analysis.js";
-import { focusZoom, regionHorizontalScroll, regionRevealOffset, type RegionFraming } from "./region-framing.js";
+import { focusZoom, regionHorizontalScroll, regionRevealOffset, regionRevealOffsetForSpan, type RegionFraming } from "./region-framing.js";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -1318,7 +1318,16 @@ export class PdfViewerController {
         height: this.#scroll.clientHeight, page: pageNumber, top, offset: topOffset, region };
     }
     const targetY = () => {
-      const offset = regionRevealOffset(top, topOffset, region, record.viewportHeight, this.#scroll.clientHeight);
+      const endRecord = region?.endPage !== undefined && region.endBottom !== undefined
+        ? this.#pages.get(region.endPage)
+        : undefined;
+      const startYAbs = record.wrapper.offsetTop + (top ?? 0) * record.viewportHeight;
+      const spanHeightPx = endRecord && endRecord.viewportHeight > 0 && top !== undefined && region?.endBottom !== undefined
+        ? (endRecord.wrapper.offsetTop + region.endBottom * endRecord.viewportHeight) - startYAbs
+        : null;
+      const offset = spanHeightPx !== null && Number.isFinite(spanHeightPx) && spanHeightPx >= 0
+        ? regionRevealOffsetForSpan(spanHeightPx, topOffset, region, this.#scroll.clientHeight)
+        : regionRevealOffset(top, topOffset, region, record.viewportHeight, this.#scroll.clientHeight);
       const y = record.wrapper.offsetTop + (top === undefined ? 0 : top * record.viewportHeight - offset);
       return Math.max(0, Math.min(this.scrollableHeight, y));
     };

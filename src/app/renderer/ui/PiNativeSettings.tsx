@@ -180,7 +180,8 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked, d
       return automatic && next.state === "connected" && !providers.some(row =>
         row.kind === "pi-native" && row.id === next.providerId && row.connectionState === "connected");
     }
-    return (prev.state !== next.state || prev.providerId !== next.providerId || prev.authType !== next.authType) && next.state !== "connecting";
+    return (prev.state !== next.state || prev.providerId !== next.providerId || prev.authType !== next.authType ||
+      (prev.accountEmail ?? null) !== (next.accountEmail ?? null)) && next.state !== "connecting";
   }
 
   function statusFailure() {
@@ -286,8 +287,13 @@ export function NativeConnectionControls({ factory, status, busy, error, provide
   const waiting = busy === "connect" || status?.state === "connecting";
   const hasConnection = status?.state === "connected" || status?.state === "reconnect-required";
   const provider = providers.find(row => row.kind === "pi-native" && row.id === status?.providerId && row.upstreamId === factory.id);
+  const accountEmail = status?.accountEmail ?? (provider?.kind === "pi-native" ? provider.accountEmail : null) ?? null;
+  const mobileGoogleHint = isMobile() && factory.id === "google" && !hasConnection;
   return <section className="native-provider" aria-label={factory.label}>
-    <p className="native-provider-status" role="status"><span className={`status-dot ${waiting ? "busy" : status?.state === "connected" ? "connected" : status?.state === "reconnect-required" ? "red" : "grey"}`} aria-hidden="true" />{waiting ? s.connecting : status ? states[status.state] : states.loading}{hasConnection && status?.authType && <> · {status.authType === "oauth" ? s.oauth : s.apiKey}</>}</p>
+    <p className="native-provider-status" role="status"><span className={`status-dot ${waiting ? "busy" : status?.state === "connected" ? "connected" : status?.state === "reconnect-required" ? "red" : "grey"}`} aria-hidden="true" />{waiting ? s.connecting : status ? states[status.state] : states.loading}{hasConnection && status?.authType && <> · {status.authType === "oauth" ? s.oauth : s.apiKey}</>}{hasConnection && accountEmail && <> · {accountEmail}</>}</p>
+    {mobileGoogleHint && <p className="panel-note">{language === "ms"
+      ? "Di Android, gunakan kunci API Gemini dari Google AI Studio di bawah, atau sambungkan OpenRouter / GitHub Copilot untuk model Gemini tanpa kunci API."
+      : "On Android, paste a Gemini API key from Google AI Studio below, or connect OpenRouter or GitHub Copilot OAuth to use Gemini models without an API key."}</p>}
     {factory.available && <p className="panel-note">{s.connectionNote}</p>}
     <p className="panel-note">{[factory.oauth ? `${s.oauth} (${factory.oauthAvailable ? s.canConnect : s.blocked})` : null, factory.apiKey ? `${s.apiKey} (${factory.apiKeyAvailable ? s.canConnect : s.blocked})` : null].filter(Boolean).join(" / ") || s.otherAuth}</p>
     {(factory.reason || !factory.available) && <p className="panel-note">{factory.reason || s.blocked}</p>}

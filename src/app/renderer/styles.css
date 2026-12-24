@@ -622,6 +622,7 @@ dialog.modal.provider-form[open] { display: flex; flex-direction: column; overfl
 .status-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
 .status-dot.red{background:var(--themed-danger, #b45c5c)}
 .status-dot.grey{background:var(--themed-muted, #6f6f6f)}
+.status-dot.done{background:var(--done-dot, var(--themed-ok, #22c55e))}
 .status-dot.busy{background:var(--themed-muted, #8a8a8a);animation:status-pulse calc(1.4s * var(--motion-factor)) ease-in-out infinite}
 @keyframes status-pulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1.1)}}
 

@@ -237,4 +237,15 @@ describe("v4 structure controls", () => {
     expect(html).toContain("3(a) · Scheme required");
     expect(html).toContain("3(b) · Needs review");
   });
+  it("explains when every selected page failed Vision extraction instead of showing region review guidance", () => {
+    const html = render({
+      status: "complete_with_failures",
+      pagesDone: 2,
+      pagesTotal: 2,
+      pagesFailed: 2,
+      structure: { state: "review", code: "vision_failed", canRetry: false, unitCount: 0, reviewRegions: [] },
+    });
+    expect(html).toContain("Every selected page failed Vision extraction");
+    expect(html).not.toContain("Review the marked source regions");
+  });
 });

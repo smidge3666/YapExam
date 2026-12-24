@@ -4,7 +4,7 @@ import { DEFAULT_DRAWING_SHORTCUTS } from "./drawing-shortcuts.js";
 import { admitsInk, boxesByPage, type OverlayBox } from "../pdf/overlay-evidence.js";
 import { emptyUnit, type GradableUnit } from "@shared/gradable-unit.js";
 import { insideBox } from "./handwriting.js";
-import { adjacentQuestion, consumeQuestionShortcut, DEFAULT_QUESTION_SHORTCUTS, questionAction, questionKeyAvailable, questionKeyLabel, questionRevealTopOffset, questionTargets, readQuestionShortcuts, resolveQuestionShortcuts, writeQuestionShortcuts } from "./question-navigation.js";
+import { adjacentQuestion, consumeQuestionShortcut, DEFAULT_QUESTION_SHORTCUTS, questionAction, questionKeyAvailable, questionKeyLabel, questionRevealTopOffset, questionTargets, readQuestionShortcuts, resolveQuestionReveal, resolveQuestionShortcuts, writeQuestionShortcuts } from "./question-navigation.js";
 
 const key = (name: string, extra: Partial<KeyboardEvent> = {}) => ({
   key: name, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
@@ -382,5 +382,48 @@ describe("question navigation", () => {
     expect(questionRevealTopOffset(780, 68)).toBe(390);
     expect(questionRevealTopOffset(100, 68)).toBe(68);
     expect(questionRevealTopOffset(0, 16)).toBe(16);
+  });
+
+  it("frames multipage stems, split options, and multipage written questions across adjacent pages", () => {
+    // Stem on page 1, options on page 2
+    const stemThenOptions = new Map<number, readonly OverlayBox[]>([
+      [1, [box("q1", 0.72, { box: [0.1, 0.72, 0.5, 0.2] })]],
+      [2, [box("q1", 0.05, { box: [0.15, 0.05, 0.55, 0.25], isChoiceOption: true })]],
+    ]);
+    const [t1] = questionTargets(stemThenOptions);
+    expect(resolveQuestionReveal(t1!, stemThenOptions)).toEqual({
+      page: 1, top: 0.72, endPage: 2, endBottom: 0.05 + 0.25, left: 0.1, right: 0.15 + 0.55, overflow: "bottom", useWritingTopOffset: true,
+    });
+
+    // Options split across page 2 and page 3
+    const splitOptions = new Map<number, readonly OverlayBox[]>([
+      [2, [box("q2", 0.75, { box: [0.1, 0.75, 0.5, 0.18], isChoiceOption: true })]],
+      [3, [box("q2", 0.06, { box: [0.12, 0.06, 0.52, 0.14], isChoiceOption: true })]],
+    ]);
+    const [t2] = questionTargets(splitOptions);
+    expect(resolveQuestionReveal(t2!, splitOptions)).toEqual({
+      page: 2, top: 0.75, endPage: 3, endBottom: 0.2, left: 0.1, right: 0.64, overflow: "top", useWritingTopOffset: true,
+    });
+
+    // Written question spanning page 1 and page 2
+    const multiWritten = new Map<number, readonly OverlayBox[]>([
+      [1, [box("w1", 0.65, { box: [0.1, 0.65, 0.6, 0.25] })]],
+      [2, [box("w1", 0.08, { box: [0.1, 0.08, 0.65, 0.2] })]],
+    ]);
+    const [t3] = questionTargets(multiWritten);
+    expect(resolveQuestionReveal(t3!, multiWritten)).toEqual({
+      page: 1, top: 0.65, endPage: 2, endBottom: 0.28, left: 0.1, right: 0.75, overflow: "top", useWritingTopOffset: true,
+    });
+
+    // Two-column cross-page wrap (right column of page 1 -> left column of page 2)
+    // must keep the primary column width instead of widening across the entire page.
+    const twoColWrap = new Map<number, readonly OverlayBox[]>([
+      [1, [box("c1", 0.72, { box: [0.55, 0.72, 0.4, 0.2] })]],
+      [2, [box("c1", 0.06, { box: [0.05, 0.06, 0.4, 0.2] })]],
+    ]);
+    const [t4] = questionTargets(twoColWrap);
+    expect(resolveQuestionReveal(t4!, twoColWrap)).toEqual({
+      page: 1, top: 0.72, endPage: 2, endBottom: 0.26, left: 0.55, right: 0.55 + 0.4, overflow: "top", useWritingTopOffset: true,
+    });
   });
 });

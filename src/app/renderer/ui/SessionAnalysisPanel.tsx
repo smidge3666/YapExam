@@ -97,6 +97,7 @@ export function structureMessage(structure: StructureSummary, ms: boolean): { la
     snapshot: ["The extracted observations could not be assembled for structuring.", "Pemerhatian yang diekstrak tidak dapat disusun."],
     task_failed: ["Paper structuring failed. Committed pages are retained.", "Penyusunan kertas gagal. Halaman yang disimpan dikekalkan."],
     timeout: ["Structuring did not finish. Review the retained source regions; retry only if offered.", "Penyusunan tidak selesai. Semak kawasan sumber yang dikekalkan; cuba lagi jika tersedia."],
+    vision_failed: ["Every selected page failed Vision extraction. Check your Vision provider and model, then retry or analyze again.", "Semua halaman yang dipilih gagal diekstrak oleh Vision. Semak penyedia dan model Vision anda, kemudian cuba lagi."],
   };
   return { label, detail: details[structure.code ?? ""]?.[ms ? 1 : 0] ?? (ms ? "Semak kawasan yang ditandakan dan gunakan pembetulan soalan atau skema." : "Review the marked source regions and use question or scheme repair where needed.") };
 }

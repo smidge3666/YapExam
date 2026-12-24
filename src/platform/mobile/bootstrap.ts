@@ -14,7 +14,7 @@ import { lstat, mkdir, readdir, readFile, writeFile, setMobileFsBackend } from "
 import { serializePracticeStore } from "./capacitor-sql-database.js";
 
 const BACKUP_MUTATIONS = new Set<InvokableChannel>([
-  "subject:create", "subject:updateSettings", "subject:rename", "subject:delete", "session:create", "session:rename",
+  "subject:create", "subject:updateSettings", "subject:rename", "subject:delete", "session:create", "session:rename", "session:setDone",
   "session:delete", "session:setPdf", "session:removePdf", "session:setPageRanges", "session:saveCoverInk",
   "practice:save", "practice:remove", "practice:review", "practice:draft", "practice:grade", "practice:normalize",
   "schema:write", "schema:delete", "agent:write", "agent:restore", "deepgram:setProfile",

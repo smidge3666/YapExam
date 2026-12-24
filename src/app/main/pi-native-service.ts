@@ -89,21 +89,26 @@ export class PiNativeService {
     const connectionState = this.#state(row);
     const provider = this.#factories.get(row.upstreamId);
     const models = connectionState === "connected" ? (provider?.getModels() ?? []).filter(model => model.type === "chat" && model.input.includes("text")).map(projectModel) : [];
+    const accountEmail = connectionState === "connected" || connectionState === "reconnect-required" ? (row.accountEmail ?? null) : null;
     return { kind: "pi-native", id: row.id, upstreamId: row.upstreamId, label: provider?.name ?? row.upstreamId,
-      connectionState, authType: row.type, models, modelConfigs: [], createdAt: row.createdAt, updatedAt: row.updatedAt, lastDiscovery: null };
+      connectionState, authType: row.type, ...(accountEmail ? { accountEmail } : {}), models, modelConfigs: [], createdAt: row.createdAt, updatedAt: row.updatedAt, lastDiscovery: null };
   }
   /** Pin the active login for the lifetime of a paper scan. A routine OAuth
    * refresh rewrites updatedAt, but only a login or disconnect changes the epoch. */
   structureRoute(id: string) {
     const summary = this.get(id);
     if (summary?.authType !== "oauth") return summary;
-    const { updatedAt: _updatedAt, ...route } = summary;
+    const { updatedAt: _updatedAt, accountEmail: _accountEmail, ...route } = summary;
     return { ...route, loginEpoch: this.#epoch(summary.upstreamId) };
   }
   list(): readonly PiNativeProviderSummary[] { return this.#store.metadata().flatMap(row => this.get(row.id) ?? []); }
   status(id: string): Omit<PiNativeStatus, "prompt"> {
     const row = this.#metadata(id) ?? this.#upstream(id);
+    if (row?.type === "oauth" && !row.accountEmail && this.#storageOkay) {
+      void this.#store.backfillAccountEmail(row.upstreamId);
+    }
     return { providerId: row?.id ?? null, authType: row?.type ?? null,
+      ...(row?.type && row.accountEmail ? { accountEmail: row.accountEmail } : {}),
       state: row ? this.#state(row) : this.#attempts.has(id) ? "connecting" : "disconnected" };
   }
 
@@ -158,6 +163,7 @@ export class PiNativeService {
       await this.#store.assertProtected();
       this.#storageOkay = true;
       check();
+      this.#store.markFreshLogin(upstreamId, true);
       const credential = await this.#models.login(upstreamId, type, { ...interaction, signal }, {
         getDeviceId: () => nativeDeviceId(this.paths), agentName: "YapExam",
       });
@@ -184,7 +190,10 @@ export class PiNativeService {
         throw cause;
       }
       throw new PiNativeFault("permission");
-    } finally { if (this.#attempts.get(upstreamId) === attempt) this.#attempts.delete(upstreamId); }
+    } finally {
+      this.#store.markFreshLogin(upstreamId, false);
+      if (this.#attempts.get(upstreamId) === attempt) this.#attempts.delete(upstreamId);
+    }
   }
 
   cancel(upstreamId: string): void {

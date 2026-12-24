@@ -62,7 +62,8 @@ export function dismissMobileDialog(doc: Document): boolean {
   if (picker && (!dialog || dialog.contains(picker))) { picker.click(); return true; }
   if (!dialog) {
     const menu = top(".plugin-tool-menu-toggle[aria-expanded='true']") ??
-      top(".mobile-pdf-menu-toggle[aria-expanded='true']") ?? top(".subject-session-menu-toggle[aria-expanded='true']");
+      top(".mobile-pdf-menu-toggle[aria-expanded='true']") ?? top(".subject-session-menu-toggle[aria-expanded='true']") ??
+      top(".practice-card-menu-toggle[aria-expanded='true']");
     if (menu) { menu.click(); return true; }
     return dismissSettingsHelp(doc);
   }

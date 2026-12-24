@@ -122,6 +122,8 @@ export function AntigravitySettings({ provider, onChanged, onLocked }: {
 
   const statusError = status?.error === "keyring" ? t.keyringFailed
     : status?.error === "login" ? t.loginFailed
+    : status?.error === "timeout" ? t.timeout
+    : status?.error === "discovery" ? t.failed
     : status?.error === "unavailable" ? t.missing
     : "";
   const alertMessage = localError || statusError;
@@ -134,6 +136,7 @@ export function AntigravitySettings({ provider, onChanged, onLocked }: {
     <p className="native-provider-status" role="status">
       <span className={`status-dot ${dotClass}`} aria-hidden="true" />
       {discovering ? t.discovering : t[state]}
+      {state === "connected" && summary?.accountEmail && <> · {summary.accountEmail}</>}
     </p>
     {state === "unverified" ? <p className="panel-note">{t.gate}</p> : <>
       {waiting ? <p className="panel-note">{t.signingIn}</p>

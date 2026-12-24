@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Ref } from "react";
 import type { SessionSummary } from "@shared/types.js";
+import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
 import { MoreHorizontalIcon, PlusIcon } from "./icons.js";
 
@@ -9,11 +10,13 @@ type Props = {
   addSession?: { ref: Ref<HTMLButtonElement>; onClick: () => void };
   onOpen: (session: SessionSummary) => void;
   onRename: (session: SessionSummary) => void;
+  onToggleDone?: (session: SessionSummary) => void;
   onDelete: (session: SessionSummary) => void;
 };
 
 /** Subject presentation only. Reuses the same lazy cover/ink cache as Home and sidebar. */
-export function SubjectSessionCards({ sessions, paused, addSession, onOpen, onRename, onDelete }: Props) {
+export function SubjectSessionCards({ sessions, paused, addSession, onOpen, onRename, onToggleDone, onDelete }: Props) {
+  const t = APP_STRINGS[currentAppLanguage()];
   const [menuId, setMenuId] = useState<string | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -44,6 +47,7 @@ export function SubjectSessionCards({ sessions, paused, addSession, onOpen, onRe
       <div className="subject-session-menu" ref={menuId === session.id ? menu : undefined}>
         <button type="button" className="icon-button subject-session-menu-toggle" data-session-menu-id={session.id} title="Session actions" aria-label={`Session actions for ${session.name}`} aria-expanded={menuId === session.id} onClick={() => setMenuId(id => id === session.id ? null : session.id)}><MoreHorizontalIcon size={16} /></button>
         {menuId === session.id && <div className="subject-session-options" aria-label="Session actions">
+          {onToggleDone && <button type="button" aria-label={`${session.done ? t["session.unmarkDone"] : t["session.markDone"]} ${session.name}`} onClick={() => { setMenuId(null); onToggleDone(session); }}>{session.done ? t["session.unmarkDone"] : t["session.markDone"]}</button>}
           <button type="button" aria-label={`Rename ${session.name}`} onClick={() => { setMenuId(null); onRename(session); }}>Rename</button>
           <button type="button" className="danger-link" aria-label={`Delete ${session.name}`} onClick={() => { setMenuId(null); onDelete(session); }}>Delete</button>
         </div>}

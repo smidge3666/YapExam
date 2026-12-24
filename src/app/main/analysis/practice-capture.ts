@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Box, PageAnalysis, PageUnit, StoredGrade } from "@shared/analysis.js";
-import type { GradableUnit } from "@shared/gradable-unit.js";
+import { eligibleLocalChoice, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PracticeAsset, PracticeRegion, PracticeSnapshot } from "@shared/practice.js";
 import { ankiSource } from "@shared/anki.js";
 import { isFullPageEvidence, type PracticeDetail, practiceVisualEvidenceReady } from "@shared/practice.js";
@@ -203,12 +203,14 @@ function captureV4Evidence(unit: GradableUnit, pages: readonly PageDoc[], questi
       seen.add(id);
     }
   }
+  const verifiedChoice = eligibleLocalChoice(unit);
   let gradingBlock: string | null = null;
-  if (!(unit.marks!.maximum! > 0)) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
+  if (!verifiedChoice && !(unit.marks!.maximum! > 0)) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
+  if (!gradingBlock && unit.marks?.status === "conflict") gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
   if (!gradingBlock) try { assertGradeReview(unit); } catch { gradingBlock = "The marking scheme or question identity requires review."; }
   // Keep the same matched full pages as session grading. The verified
   // fragments above remain the source of the unit's text and rubric.
-  if (!gradingBlock && (unit.requiresVisualGrading || schemaVisionGrading || unit.answerSpaces?.some(s => s.requiresVisualGrading))) {
+  if (!gradingBlock && !verifiedChoice && (unit.requiresVisualGrading || schemaVisionGrading || unit.answerSpaces?.some(s => s.requiresVisualGrading))) {
     const visual = linksForVisual(unit,pages);
     check(visual.length && visual.every(l => l.figureId === `source-page-${l.pageKey}`),incomplete);
     for (const l of visual) {

@@ -19,6 +19,9 @@ export type RegionFraming = {
   /** Re-read clearance after a pane resize or orientation change. */
   measureInsets?: () => { top: number; bottom?: number };
   bottom?: number;
+  /** Optional ending page and bottom fraction for cross-page framing across adjacent pages. */
+  endPage?: number;
+  endBottom?: number;
   bottomOffset?: number;
   left?: number;
   right?: number;
@@ -26,20 +29,27 @@ export type RegionFraming = {
   align?: "center" | "top";
 };
 
+/** Pixel offset from the viewport top for a known pixel span height (single-page or cross-page). */
+export function regionRevealOffsetForSpan(heightPx: number, topOffset: number, region: RegionFraming | undefined,
+    clientHeight: number): number {
+  if (!Number.isFinite(heightPx) || heightPx < 0 || !Number.isFinite(clientHeight) || clientHeight <= 0 ||
+      !Number.isFinite(region?.bottomOffset ?? 0)) return topOffset;
+  const insetTop = Math.min(clientHeight, Math.max(0, topOffset));
+  const insetBottom = Math.min(Math.max(0, clientHeight - insetTop), clientHeight * .6,
+    Math.max(0, region?.bottomOffset ?? 0));
+  const usableHeight = Math.max(0, clientHeight - insetTop - insetBottom);
+  if (region?.align === "top") return insetTop;
+  if (heightPx > usableHeight) return region?.overflow === "bottom" ? insetTop + usableHeight - heightPx : insetTop;
+  return insetTop + (usableHeight - heightPx) / 2;
+}
+
 /** Pixel offset from the viewport top; preserve point reveals without valid region evidence. */
 export function regionRevealOffset(top: number | undefined, topOffset: number, region: RegionFraming | undefined,
     pageHeight: number, clientHeight: number): number {
   if (!Number.isFinite(pageHeight) || pageHeight <= 0 || !Number.isFinite(clientHeight) || clientHeight <= 0 ||
       top === undefined || !Number.isFinite(top) || region?.bottom === undefined || !Number.isFinite(region.bottomOffset ?? 0) ||
       !Number.isFinite(region.bottom) || region.bottom < top) return topOffset;
-  const insetTop = Math.min(clientHeight, Math.max(0, topOffset));
-  const insetBottom = Math.min(Math.max(0, clientHeight - insetTop), clientHeight * .6,
-    Math.max(0, region.bottomOffset ?? 0));
-  const usableHeight = Math.max(0, clientHeight - insetTop - insetBottom);
-  const height = (region.bottom - top) * pageHeight;
-  if (region.align === "top") return insetTop;
-  if (height > usableHeight) return region.overflow === "bottom" ? insetTop + usableHeight - height : insetTop;
-  return insetTop + (usableHeight - height) / 2;
+  return regionRevealOffsetForSpan((region.bottom - top) * pageHeight, topOffset, region, clientHeight);
 }
 
 /** A null target preserves the current pan for page jumps and bookmark restores. */
