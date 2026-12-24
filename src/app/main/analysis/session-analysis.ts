@@ -506,12 +506,13 @@ export class SessionAnalysisService {
         if ((saved?.current?.revision ?? null) !== item.revision) throw new ChangedCapture();
       }
       ensureVisit();
-      const originalGrade = matchingSchema && gradeRow && gradeRow.revision === answer?.revision ? originalGradeSeed(gradeRow.grade) : null;
+      const verifiedChoice = !!unit.choice?.key && availableChoices(unit.choice).includes(unit.choice.key.id);
+      const originalGrade = (matchingSchema || verifiedChoice) && gradeRow && gradeRow.revision === answer?.revision ? originalGradeSeed(gradeRow.grade) : null;
       const snapshot: Omit<PracticeSnapshot,"digest"> = {
         ...(manifest.extractionVersion === 4 ? {snapshotVersion:4 as const} : {}),
         practiceSubjectKey:subjectId,liveSubjectId:subjectId,subjectLabel:subject.name,settings:subject.settings,
         source:{subjectId,sessionId,runId,unitId,questionSha256:manifest.questionSha256,schemeSha256:manifest.schemeSha256,sessionLabel:session.name,locator:evidence.locator},
-        unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,schemaVisionGrading,gradingBlock:evidence.gradingBlock ?? (!matchingSchema ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
+        unit:structuredClone(unit),stimuli:evidence.stimuli,assets,capture:evidence.capture,schemaDigest:matchingSchema ? loadedSchema.digest : null,schemaLanguage:matchingSchema ? loadedSchema.language : null,schemaVisionGrading,gradingBlock:evidence.gradingBlock ?? (!matchingSchema && !verifiedChoice ? "The analysis schema is missing, unavailable or changed. Reanalyse the paper and update this card." : null),originalGrade,
       };
       return await commit({...snapshot,digest:practiceDigest(snapshot)}, answer);
     } finally {

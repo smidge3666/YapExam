@@ -1,4 +1,4 @@
-import { isDirectScheme } from "@shared/gradable-unit.js";
+import { availableChoices, isChoice, isDirectScheme } from "@shared/gradable-unit.js";
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import type { SqlDatabase } from "./sql-database.js";
@@ -82,13 +82,18 @@ function validSchemaSnapshot(s: Pick<PracticeSnapshot, "settings" | "schemaDiges
   try { return new Intl.Locale(s.schemaLanguage).toString() === s.schemaLanguage; }
   catch { return false; }
 }
+function isVerifiedChoiceUnit(unit: PracticeCard["unit"]): boolean {
+  const choice = unit.choice;
+  return !!choice?.key && isChoice(choice.key.id) && availableChoices(choice).includes(choice.key.id);
+}
 function validRubric(s: Pick<PracticeSnapshot, "unit" | "gradingBlock" | "snapshotVersion">): boolean {
   const { rubric, marks } = s.unit;
   const v4 = s.snapshotVersion === 4;
+  const verifiedChoice = isVerifiedChoiceUnit(s.unit);
   if (s.snapshotVersion !== undefined && !v4 || v4 !== (rubric?.contractVersion === 4) ||
       v4 !== (s.unit.structureRevision !== undefined) || s.unit.structureReview ||
       v4 && (!SHA.test(s.unit.structureRevision!) || rubric?.completeness !== "complete" ||
-        (marks?.status !== "resolved" && !(marks?.status === "unknown" && s.gradingBlock)) ||
+        (marks?.status !== "resolved" && !(marks?.status === "unknown" && (s.gradingBlock || verifiedChoice))) ||
         typeof s.unit.requiresVisualGrading !== "boolean")) return false;
   const mark = (v: unknown) => v === null || typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= 1000;
   if (!marks || !["resolved", "unknown", "conflict"].includes(marks.status) ||
@@ -117,7 +122,7 @@ function validRubric(s: Pick<PracticeSnapshot, "unit" | "gradingBlock" | "snapsh
     })) return false;
   }
   return !!s.gradingBlock || !!rubric && rubric.completeness === "complete" &&
-    !!rubric.schemeText.trim() && marks.status === "resolved" && marks.maximum! > 0;
+    !!rubric.schemeText.trim() && (verifiedChoice || marks.status === "resolved" && marks.maximum! > 0);
 }
 function validatedSnapshot(s: PracticeSnapshot, r: PracticeSaveRequest): PracticeSnapshot {
   assertId(s.practiceSubjectKey, "subjectId");
@@ -135,7 +140,7 @@ function validatedSnapshot(s: PracticeSnapshot, r: PracticeSaveRequest): Practic
       !s.assets.every(validAsset) || new Set(s.assets.map(a => a.id)).size !== s.assets.length ||
       s.schemaVisionGrading !== undefined && typeof s.schemaVisionGrading !== "boolean" ||
       s.assets.some(a => a.evidenceKind === "scheme") && !s.source.schemeSha256 ||
-      !s.gradingBlock && !practiceVisualEvidenceReady(s) ||
+      !s.gradingBlock && !isVerifiedChoiceUnit(s.unit) && !practiceVisualEvidenceReady(s) ||
       s.assets.reduce((sum, a) => sum + a.bytes.byteLength, 0) > MAX_TOTAL_BYTES)
     return fail("Invalid or incomplete practice snapshot.");
   if (s.originalGrade && !numericScore(s.originalGrade.score, s.originalGrade.max)) return fail("Invalid original grade.");
@@ -461,6 +466,11 @@ export class PracticeStore {
       (SELECT count(*) FROM grade_admissions WHERE cardId=? AND revision=?) AS n`, [id, revision, id, revision]))?.n as number;
     if (count >= MAX_RECEIPTS) fail("Practice assessment receipt limit reached.");
   }
+  private isVerifiedLocalChoice(card: PracticeCard): boolean {
+    const choice = card.unit.choice;
+    return !!choice?.key && isChoice(choice.key.id) && availableChoices(choice).includes(choice.key.id);
+  }
+
   /** Reserve the exact submission before provider dispatch. An uncertain/failed
    * admission remains an opaque reservation until assessment revision reset.
    * A deliberate retry uses a fresh attempt ID; reopening never auto-dispatches. */
@@ -469,7 +479,8 @@ export class PracticeStore {
     await this.db.transaction(async () => {
       const card = await this.required(id);
       await this.checkDeletion(card.practiceSubjectKey);
-      if (card.assessmentRevision !== revision || card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !await this.subjectExists(card.liveSubjectId))
+      const localChoice = this.isVerifiedLocalChoice(card);
+      if (card.assessmentRevision !== revision || (!localChoice && (card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !await this.subjectExists(card.liveSubjectId))))
         return fail("Practice grade is no longer eligible.", E.CONFLICT);
       if (await this.hasAttempt(id, revision, attemptId) || await this.reserved(id, revision, attemptId))
         return fail("This grade attempt was already admitted. Start a new attempt to retry.", E.CONFLICT);
@@ -498,13 +509,29 @@ export class PracticeStore {
         return fail("Invalid practice attempt admission.", E.CONFLICT);
       if (!admitted) await this.checkReceiptCapacity(r.id, r.revision);
       if (kind === "grade") {
-        const max = grade!.effectiveMaximum ?? grade!.schemeMaxMarks;
-        const expected = card.unit.marks?.status === "resolved" ? card.unit.marks.maximum : null;
-        if (card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !await this.subjectExists(card.liveSubjectId) || max === null || grade!.finalMarks === null || expected !== max || !numericScore(grade!.finalMarks, max))
-          return fail("Grade is incompatible with the saved question.", E.CONFLICT);
-        card.status = grade!.finalMarks === max ? "correct" : "needs-practice";
-        if (!card.best || card.best.policy !== policy || card.best.max !== max || grade!.finalMarks > card.best.score)
-          card.best = { score: grade!.finalMarks, max, policy: policy! };
+        const localChoice = this.isVerifiedLocalChoice(card) && !!grade?.choiceResult;
+        if (localChoice) {
+          const expectedKey = card.unit.choice!.key!.id;
+          const options = availableChoices(card.unit.choice!);
+          const result = grade!.choiceResult!;
+          const expected = card.unit.marks?.status === "resolved" && card.unit.marks.maximum !== null && card.unit.marks.maximum > 0
+            ? card.unit.marks.maximum : null;
+          const max = grade!.effectiveMaximum ?? null;
+          if (result.correct !== expectedKey || !options.includes(result.selected) || max !== expected ||
+              (expected === null ? grade!.finalMarks !== null : grade!.finalMarks === null || !numericScore(grade!.finalMarks, expected)))
+            return fail("Grade is incompatible with the saved question.", E.CONFLICT);
+          card.status = result.selected === result.correct ? "correct" : "needs-practice";
+          if (expected !== null && grade!.finalMarks !== null && (!card.best || card.best.policy !== policy || card.best.max !== expected || grade!.finalMarks > card.best.score))
+            card.best = { score: grade!.finalMarks, max: expected, policy: policy! };
+        } else {
+          const max = grade!.effectiveMaximum ?? grade!.schemeMaxMarks;
+          const expected = card.unit.marks?.status === "resolved" ? card.unit.marks.maximum : null;
+          if (card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !await this.subjectExists(card.liveSubjectId) || max === null || grade!.finalMarks === null || expected !== max || !numericScore(grade!.finalMarks, max))
+            return fail("Grade is incompatible with the saved question.", E.CONFLICT);
+          card.status = grade!.finalMarks === max ? "correct" : "needs-practice";
+          if (!card.best || card.best.policy !== policy || card.best.max !== max || grade!.finalMarks > card.best.score)
+            card.best = { score: grade!.finalMarks, max, policy: policy! };
+        }
       } else {
         card.status = kind === "known" ? "correct" : "needs-practice";
       }

@@ -4,7 +4,7 @@ import { emptyUnit } from "@shared/gradable-unit.js";
 import type { PracticeCard, PracticeAsset, PracticeAssessment, PracticeVoiceTranscript } from "@shared/practice.js";
 import type { Subject } from "@shared/types.js";
 import type { HarnessApi } from "@shared/ipc.js";
-import { practiceShortcut, PracticeEmpty, filterPractice, practiceSubjects, PracticePrompt, PracticeRubric, PracticeUpdatePreview } from "./Practice.js";
+import { practiceShortcut, practicePdfRegions, PracticeEmpty, filterPractice, practiceSubjects, PracticePrompt, PracticeRubric, PracticeUpdatePreview } from "./Practice.js";
 import { practiceVoiceAdapter } from "./practice-voice.js";
 import { practiceMaximum } from "./practice-marks.js";
 
@@ -192,5 +192,37 @@ describe("Practice review loop", () => {
     expect(render("all")).not.toContain("practice-done-block");
     expect(render("wrong", "query")).not.toContain("practice-done-block");
     expect(render("wrong", "", false)).not.toContain("practice-done-block");
+  });
+
+  it("maps 1-5 to available A-E choice shortcuts for MCQ cards and renders Markdown in prompts", () => {
+    vi.stubGlobal("Element", class {});
+    vi.stubGlobal("document", { activeElement: { closest: () => false } });
+    try {
+      const key = (k: string) => ({ key: k } as KeyboardEvent);
+      expect(practiceShortcut(key("1"), false, false, false, ["A", "B", "C", "D"])).toBe("choice:A");
+      expect(practiceShortcut(key("4"), false, false, false, ["A", "B", "C", "D"])).toBe("choice:D");
+      expect(practiceShortcut(key("5"), false, false, false, ["A", "B", "C", "D"])).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+
+    const mcq = card({
+      unit: {
+        ...emptyUnit("12"),
+        questionText: "Which **organelle** produces ATP?\n**A** Ribosome\n**B** *Mitochondrion*",
+        fragments: [
+          { pageKey: "q:02", fragmentId: "stem", box: [0.1, 0.2, 0.7, 0.1] },
+          { pageKey: "q:02", fragmentId: "opts", box: [0.1, 0.35, 0.7, 0.2] },
+        ],
+      },
+    });
+    const html = renderToStaticMarkup(<PracticePrompt card={mcq} images={[]} />);
+    expect(html).toContain("<strong>organelle</strong>");
+    expect(html).toContain("<em>Mitochondrion</em>");
+    expect(html).not.toContain("**A**");
+
+    const regions = practicePdfRegions(mcq.unit);
+    expect(regions).toHaveLength(1);
+    expect(regions[0]!.pageKey).toBe("q:02");
+    expect(regions[0]!.box[1]).toBeCloseTo(0.2 - 0.012);
+    expect(regions[0]!.box[1] + regions[0]!.box[3]).toBeCloseTo(0.55 + 0.012);
   });
 });

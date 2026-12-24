@@ -47,6 +47,7 @@ import { PracticeVoice } from "./practice-voice.js";
 import { VOICE_CONFIG } from "./voice/voice-config.js";
 import { createHash } from "node:crypto";
 import type { StoredAnswer } from "@shared/voice.js";
+import type { StoredGrade } from "@shared/analysis.js";
 
 import { practiceAnkiSource } from "./analysis/practice-capture.js";
 import { ankiSource } from "@shared/anki.js";
@@ -864,6 +865,46 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       // receipt must return the same projection without retransmitting images.
       const { images: _images, ...summary } = card;
       return summary;
+    }
+    const choice = card.unit.choice;
+    if (choice) {
+      const options = availableChoices(choice);
+      if (!choice.key || !isChoice(choice.key.id) || !options.includes(choice.key.id))
+        throw new GradeFault(E.GRADE_REVIEW, undefined, "This multiple-choice question does not have a verified answer key.");
+      const selected = request.answer.trim().toUpperCase();
+      if (!isChoice(selected) || !options.includes(selected))
+        throw new GradeFault(E.GRADE_REVIEW, undefined, "Choose one of the available answer options.");
+      const correct = choice.key.id;
+      const maximum = card.unit.marks?.status === "resolved" && card.unit.marks.maximum !== null && card.unit.marks.maximum > 0
+        ? card.unit.marks.maximum
+        : null;
+      const award = maximum === null ? null : selected === correct ? maximum : 0;
+      const gradingInputDigest = createHash("sha256").update(JSON.stringify([
+        "practice-choice-v1", card.digest, choice, maximum, selected,
+      ])).digest("hex");
+      const localGrade: StoredGrade = {
+        gradingInputDigest,
+        route: { providerId: null, model: null, thinking: null },
+        confidence: null,
+        choiceResult: { selected, correct },
+        effectiveMaximum: maximum,
+        maximumSource: card.unit.marks?.source ?? "unknown",
+        schemeMaxMarks: card.unit.marks?.schemeMaximum ?? null,
+        finalMarks: award,
+        awardedMarks: award,
+        items: maximum === null || award === null ? [] : [{
+          id: "choice",
+          scope: null,
+          availableMarks: maximum,
+          awardedMarks: award,
+          reason: selected === correct ? "Correct" : "Incorrect",
+        }],
+        committedAt: Date.now(),
+      };
+      await store.beginGrade(card.id, request.revision, request.attemptId);
+      const saved = await store.grade({ ...request, answer: selected }, localGrade, "choice-v1");
+      log.info("practice.grading", "Practice MCQ grade committed locally", { cardId: card.id, attemptId: request.attemptId });
+      return saved;
     }
     if (card.gradingBlock || !card.liveSubjectId || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage ||
         !practiceVisualEvidenceReady(card)) throw new GradeFault(E.GRADE_UNCONFIRMED);
