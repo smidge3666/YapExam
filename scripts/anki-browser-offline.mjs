@@ -53,7 +53,7 @@ await withTestElectron("anki-browser-", async (userData, launch) => {
       const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); }`);
     await wait("getSelection()?.toString() === 'Cue 1' && document.queryCommandEnabled('foreColor')", "focused editable selection");
     await click(el('button[aria-label="Front: purple text"]'), "format selected text");
-    const purpleFront = "[...document.querySelectorAll('.anki-preview b, .anki-preview span')].some(n => n.textContent === 'Cue 1' && getComputedStyle(n).color === 'rgb(166, 107, 218)')";
+    const purpleFront = "[...document.querySelectorAll('.anki-preview b, .anki-preview span')].some(n => n.textContent === 'Cue 1' && getComputedStyle(n).color === 'rgb(192, 97, 203)')";
     await wait(purpleFront, "edited front color in live preview");
     await click(button("Save"), "save note");
     await wait("!document.querySelector('.anki-field') && " + purpleFront, "edited purple front persisted");

@@ -60,11 +60,13 @@ function Field({ label, value, change, cloze }: {
       {!source && [["bold","B"],["italic","I"],["underline","U"],["subscript","x₂"],["superscript","x²"],
         ...(cloze ? [["Cloze","Cloze"]] : [])].map(([cmd, text]) =>
         <button key={cmd} type="button" title={cmd} onMouseDown={e => e.preventDefault()} onClick={() => command(cmd!)}>{text}</button>)}
-      {!source && Object.entries(palette).map(([name, hex]) => <button key={name} type="button" className="anki-color"
-        aria-label={label + ": " + name + " text"} title={name + " text"} style={{ backgroundColor: hex }}
-        onMouseDown={e => e.preventDefault()} onClick={() => command("foreColor", hex)} />)}
       <button type="button" aria-pressed={source} onClick={() => toggle(!source)}>HTML</button>
     </div>
+    {!source && <div className="anki-color-grid" role="group" aria-label={label + " text colors"}>
+      {Object.entries(palette).map(([name, hex]) => <button key={name} type="button" className="anki-color"
+        aria-label={label + ": " + name + " text"} title={name + " text"} style={{ backgroundColor: hex }}
+        onMouseDown={e => e.preventDefault()} onClick={() => command("foreColor", hex)} />)}
+    </div>}
     {source ? <textarea aria-label={label + " HTML"} value={value} onChange={e => change(e.target.value)} /> :
       <div ref={ref} role="textbox" aria-label={label} contentEditable onInput={capture}
         onDrop={e => e.preventDefault()} onPaste={e => {

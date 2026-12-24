@@ -242,3 +242,30 @@ it("selects notes independently from focus and confirms one visible batch, reque
     expect(el.querySelectorAll(".anki-row")).toHaveLength(2);
   } finally { await cleanup(); }
 });
+
+it("shows language tags on subject boxes, separates Flagged and Cards tabs with counts, greys out flagged questions with cards, and renders the 16-color palette", async () => {
+  const { el, click, cleanup } = await setup(["Physics", "Sejarah"], {
+    subjectSchemas: { "1": "general", "2": "sejarah" },
+    schemas: [{ id: "general", language: "en" }, { id: "sejarah", language: "ms" }],
+    cards: [[draft("Front 1", "Back 1", [])], []],
+  });
+  try {
+    const folderTexts = [...el.querySelectorAll(".anki-folder-select")].map(b => b.textContent);
+    expect(folderTexts).toEqual(["Physics(en)", "Sejarah(ms)"]);
+    const tabs = [...el.querySelectorAll('[role="tab"]')];
+    expect(tabs.map(t => t.textContent)).toEqual(["Flagged2", "Cards1"]);
+    expect(tabs[1]!.getAttribute("aria-selected")).toBe("true");
+    expect(el.querySelectorAll(".anki-row")).toHaveLength(1);
+    await act(async () => { (tabs[0] as HTMLButtonElement).click(); });
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+    const flaggedRows = [...el.querySelectorAll(".anki-row")];
+    expect(flaggedRows).toHaveLength(2);
+    expect(flaggedRows[0]!.getAttribute("data-has-cards")).toBe("true");
+    expect(flaggedRows[1]!.getAttribute("data-has-cards")).toBeNull();
+    await act(async () => { (tabs[1] as HTMLButtonElement).click(); });
+    await click("Edit card");
+    expect(el.querySelectorAll(".anki-color-grid .anki-color")).toHaveLength(32);
+    expect(el.querySelector('button[aria-label="Front: light blue text"]')?.getAttribute("style")).toContain("rgb(153, 193, 241)");
+    expect(el.querySelector('button[aria-label="Front: off-white text"]')?.getAttribute("style")).toContain("rgb(246, 245, 244)");
+  } finally { await cleanup(); }
+});

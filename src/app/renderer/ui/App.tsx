@@ -25,7 +25,7 @@ import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { PageMapColorSettings } from "./AnalysisPageMap.js";
 import { PageMapThemeContext } from "./page-map-palette.js";
 import { SidebarBrand, SidebarToggle, WindowChrome } from "./WindowChrome.js";
-import { ChevronRightIcon, CloseIcon, HomeIcon, MoreHorizontalIcon, PanelRightIcon, PlusIcon, PracticeIcon, SearchIcon, SettingsIcon, SubjectsIcon } from "./icons.js";
+import { AnkiIcon, ChevronRightIcon, CloseIcon, HomeIcon, MoreHorizontalIcon, PanelRightIcon, PlusIcon, PracticeIcon, SearchIcon, SettingsIcon, SubjectsIcon } from "./icons.js";
 import type {
   AppNotification,
   CustomModel,
@@ -640,7 +640,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <button type="button" className={`nav-item ${view === "practice" ? "active" : ""}`} onClick={() => { if (view !== "practice") leaveSession(() => { closeMobileDrawer(); setSelectedSession(null); setView("practice"); }); else closeMobileDrawer(); }} title={PRACTICE_STRINGS[currentAppLanguage()].title}><span className="nav-glyph" aria-hidden="true"><PracticeIcon size={15} /></span><span>{PRACTICE_STRINGS[currentAppLanguage()].nav}</span></button>
             {sidebarViews.map(item => <button key={item.key} type="button" className={"nav-item" + (activeView === item ? " active" : "")}
               onClick={() => void leaveSession(() => { closeMobileDrawer(); setSelectedSession(null); setView(`plugin:${item.key}`); })}>
-              <span className="nav-glyph" aria-hidden="true">{item.def.icon ?? "◇"}</span><span>{item.def.label}</span>
+              <span className="nav-glyph" aria-hidden="true">{item.ctx.manifest.id === ankiManifest.id ? <AnkiIcon size={15} /> : (item.def.icon ?? "◇")}</span><span>{item.def.label}</span>
             </button>)}
           </div>
 

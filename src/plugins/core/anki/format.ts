@@ -2,8 +2,33 @@ import type { Card } from "./library.js";
 
 // Escape every field first. Reintroduce only fixed formatting elements and a
 // validated foreground colour, never arbitrary attributes, CSS, links or images.
-export const palette = { red: "#e05252", orange: "#e89443", yellow: "#b68b14", green: "#329858",
-  blue: "#397cce", purple: "#a66bda", pink: "#d75b96" } as const;
+export const palette = {
+  "light blue": "#99c1f1",
+  "light green": "#8ff0a4",
+  "light yellow": "#f9f06b",
+  "light orange": "#ffbe6f",
+  "light red": "#f66151",
+  "light purple": "#dc8add",
+  "light brown": "#cdab8f",
+  white: "#ffffff",
+  blue: "#62a0ea",
+  green: "#57e389",
+  yellow: "#f8e45c",
+  orange: "#ffa348",
+  red: "#ed333b",
+  purple: "#c061cb",
+  brown: "#b5835a",
+  "off-white": "#f6f5f4",
+} as const;
+const legacyClassPalette: Record<string, string> = {
+  red: palette.red,
+  orange: palette.orange,
+  yellow: palette.yellow,
+  green: palette.green,
+  blue: palette.blue,
+  purple: palette.purple,
+  pink: "#d75b96",
+};
 const color = (input: string) => {
   const value = input.trim().toLowerCase();
   if (/^(?:black|white|gray|grey|silver|red|maroon|orange|yellow|olive|green|lime|aqua|teal|blue|navy|purple|pink|fuchsia)$/i.test(value)) return value;
@@ -22,7 +47,7 @@ export function html(text: string, rich = false) {
   return escaped.replace(/&lt;(\/?(?:b|strong|i|em|u|s|sub|sup)|br\s*\/?)&gt;/gi,
     (_, tag: string) => tag.toLowerCase().startsWith("br") ? "<br>" : "<" + tag.toLowerCase() + ">")
     .replace(/&lt;b class=["'](red|orange|yellow|green|blue|purple|pink)["']&gt;/gi,
-      (_, name: string) => '<b style="color:' + palette[name.toLowerCase() as keyof typeof palette] + '">')
+      (_, name: string) => '<b style="color:' + legacyClassPalette[name.toLowerCase()] + '">')
     .replace(/&lt;(span|b) style=["']\s*color\s*:\s*([^;'"&]{1,35})\s*;?\s*["']&gt;|&lt;font color=["']([^'"&]{1,35})["']&gt;/gi,
       (source, tag: string | undefined, style: string | undefined, font: string) => {
         const safe = color(style ?? font);
