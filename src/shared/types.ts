@@ -441,6 +441,8 @@ export interface SessionSummary {
    * `{ question: null, scheme: null }`.
    */
   readonly pageRanges?: { readonly question: string | null; readonly scheme: string | null };
+  /** Whether the student has explicitly marked this paper as done. */
+  readonly done?: boolean;
 }
 
 export interface CreateSessionInput {

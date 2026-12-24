@@ -23,7 +23,7 @@ import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
  * for a current complete analysis, `busy` for a run in flight (which gets an animated indicator
  * rather than a third colour).
  */
-export type StatusTone = "red" | "grey" | "busy";
+export type StatusTone = "red" | "grey" | "busy" | "done";
 
 export interface StatusPresentation {
   readonly tone: StatusTone;
@@ -45,10 +45,15 @@ export function presentStatus(input: {
   readonly pagesFailed: number;
   readonly pagesDone: number;
   readonly structure?: import("@shared/analysis.js").StructureSummary;
+  readonly done?: boolean;
   readonly strings?: AppStrings;
 }): StatusPresentation {
   // `AppStrings` is a plain object of values; `AppStrings[key]` is the string itself.
   const s: AppStrings = input.strings ?? APP_STRINGS[currentAppLanguage()];
+  if (input.done && input.status !== "running" && input.status !== "stopping" &&
+      input.structure?.state !== "extracting" && input.structure?.state !== "structuring") {
+    return { tone: "done", label: s["session.status.done"], tooltip: s["session.status.done"] };
+  }
   if ((input.status === "complete" || input.status === "complete_with_failures") && input.structure) {
     const { state, unitCount, reviewRegions } = input.structure;
     if (state === "extracting" || state === "structuring") return { tone: "busy", label: s["analysis.status.inProgress"], tooltip: s["analysis.status.inProgress"] };
@@ -69,7 +74,7 @@ export function presentStatus(input: {
       return {
         tone: "red",
         label: s["analysis.status.completeWithFailures"](input.pagesFailed),
-        tooltip: s["analysis.failures"](input.pagesFailed, input.pagesDone + input.pagesFailed),
+        tooltip: s["analysis.failures"](input.pagesFailed, Math.max(input.pagesDone, input.pagesFailed)),
       };
     case "stopped":
       return { tone: "red", label: s["analysis.status.stopped"](input.pagesDone), tooltip: s["analysis.status.stopped"](input.pagesDone) };

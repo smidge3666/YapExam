@@ -23,7 +23,7 @@ import { useHandwriting } from "./handwriting.js";
 import { AnswerDrafts } from "./answer-drafts.js";
 import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { PageMapColorSettings } from "./AnalysisPageMap.js";
-import { PageMapThemeContext } from "./page-map-palette.js";
+import { PageMapThemeContext, themePageMapPalette } from "./page-map-palette.js";
 import { SidebarBrand, SidebarToggle, WindowChrome } from "./WindowChrome.js";
 import { AnkiIcon, ChevronRightIcon, CloseIcon, HomeIcon, MoreHorizontalIcon, PanelRightIcon, PlusIcon, PracticeIcon, SearchIcon, SettingsIcon, SubjectsIcon } from "./icons.js";
 import type {
@@ -135,6 +135,7 @@ export function App() {
     root.style.setProperty("--dim", theme.dim);
     root.style.setProperty("--text", theme.text);
     root.style.setProperty("--accent", theme.accent);
+    root.style.setProperty("--done-dot", themePageMapPalette(theme).paired);
     root.style.setProperty("--viewer-margin", `${viewerMargin}px`);
     writeStored(STORAGE_KEYS.theme, JSON.stringify(theme));
     writeStored(VIEWER_MARGIN_KEY, String(viewerMargin));
@@ -788,7 +789,7 @@ function ExplorerStatusAction({ session, revision, liveProgress, paused, onOpen 
     };
   }, [session.subjectId, session.id, revision, paused, loaded.revision]);
 
-  const presented = presentSidebarStatus(loaded.status, loaded.revision, revision, liveProgress, t);
+  const presented = presentSidebarStatus({ ...loaded.status, done: session.done }, loaded.revision, revision, liveProgress, t);
   return <button
     type="button"
     className={`session-status-action ${presented.tone}`}
@@ -949,6 +950,13 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
     refreshStatus([selectedSession]);
   };
 
+  const toggleSessionDone = async (session: SessionSummary) => {
+    const result = await window.harness["session:setDone"]({ subjectId: session.subjectId, sessionId: session.id, done: !session.done });
+    if (!result.ok) { setSessionDeleteError(result.error.message); return; }
+    setSessions(previous => previous.map(row => row.id === result.value.id ? result.value : row));
+    await onSubjects();
+  };
+
   const requestSessionDelete = async (session: SessionSummary) => {
     if (sessionDeleteBusy) return;
     deleteFocusTarget.current = session;
@@ -1047,7 +1055,7 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
     <section className="page-section">
       <div className="section-head subject-sessions-head"><h2>Sessions</h2>{!isMobile() && <button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}><PlusIcon size={16} /></button>}</div>
       {sessionDeleteError && !deletingSession && <div className="banner error" role="alert">{sessionDeleteError}</div>}
-      <SubjectSessionCards key={subject.id} sessions={subjectSessions} addSession={isMobile() ? { ref: sessionAdd, onClick: () => setShowSession(true) } : undefined} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onDelete={session => void requestSessionDelete(session)} />
+      <SubjectSessionCards key={subject.id} sessions={subjectSessions} addSession={isMobile() ? { ref: sessionAdd, onClick: () => setShowSession(true) } : undefined} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onToggleDone={session => void toggleSessionDone(session)} onDelete={session => void requestSessionDelete(session)} />
     </section>
     <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
       <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
@@ -2187,6 +2195,13 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     };
   }, [session.subjectId, session.id, session.questionPdf?.sha256, leaving]);
 
+  const toggleDone = async () => {
+    setActionError(null);
+    const result = await window.harness["session:setDone"]({ subjectId: session.subjectId, sessionId: session.id, done: !session.done });
+    if (!result.ok) { setActionError(result.error.message); return; }
+    await onSessionChanged();
+  };
+
   const mutateSlot = async (slot: PdfSlot, selectionId?: string, allowCoverLoss = false) => {
     const visit = slotVisit.current;
     if (removal.current || !visit) { discardPdfPick(selectionId); return; }
@@ -3008,6 +3023,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         <div className="paper-session-menu" ref={sessionMenu}>
           <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => setSessionMenuOpen(open => !open)}><MoreHorizontalIcon size={15} /><span className="sr-only">⋯</span></button>
           {sessionMenuOpen && <div className="paper-session-options">
+            <button type="button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); void toggleDone(); }}>{session.done ? t["session.unmarkDone"] : t["session.markDone"]}</button>
             <button type="button" className="danger-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); onDelete(); }}>{t["session.delete.confirm"]}</button>
           </div>}
         </div>

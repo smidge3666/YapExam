@@ -9,11 +9,12 @@ type Props = {
   addSession?: { ref: Ref<HTMLButtonElement>; onClick: () => void };
   onOpen: (session: SessionSummary) => void;
   onRename: (session: SessionSummary) => void;
+  onToggleDone?: (session: SessionSummary) => void;
   onDelete: (session: SessionSummary) => void;
 };
 
 /** Subject presentation only. Reuses the same lazy cover/ink cache as Home and sidebar. */
-export function SubjectSessionCards({ sessions, paused, addSession, onOpen, onRename, onDelete }: Props) {
+export function SubjectSessionCards({ sessions, paused, addSession, onOpen, onRename, onToggleDone, onDelete }: Props) {
   const [menuId, setMenuId] = useState<string | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -44,6 +45,7 @@ export function SubjectSessionCards({ sessions, paused, addSession, onOpen, onRe
       <div className="subject-session-menu" ref={menuId === session.id ? menu : undefined}>
         <button type="button" className="icon-button subject-session-menu-toggle" data-session-menu-id={session.id} title="Session actions" aria-label={`Session actions for ${session.name}`} aria-expanded={menuId === session.id} onClick={() => setMenuId(id => id === session.id ? null : session.id)}><MoreHorizontalIcon size={16} /></button>
         {menuId === session.id && <div className="subject-session-options" aria-label="Session actions">
+          {onToggleDone && <button type="button" aria-label={`${session.done ? "Mark as not done" : "Mark as done"} ${session.name}`} onClick={() => { setMenuId(null); onToggleDone(session); }}>{session.done ? "Mark as not done" : "Mark as done"}</button>}
           <button type="button" aria-label={`Rename ${session.name}`} onClick={() => { setMenuId(null); onRename(session); }}>Rename</button>
           <button type="button" className="danger-link" aria-label={`Delete ${session.name}`} onClick={() => { setMenuId(null); onDelete(session); }}>Delete</button>
         </div>}

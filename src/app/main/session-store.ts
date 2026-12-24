@@ -155,6 +155,18 @@ export class SessionStore {
     return updated;
   }
 
+  async setDone(subjectId: string, sessionId: string, done: boolean): Promise<SessionSummary> {
+    assertId(subjectId, "subjectId");
+    assertId(sessionId, "sessionId");
+    if (typeof done !== "boolean") throw Object.assign(new Error("Invalid done value"), { code: "E_INVALID" });
+    const path = sessionFile(this.paths, subjectId, sessionId);
+    const session = await readJson<StoredSession | null>(path, null);
+    if (!session) throw Object.assign(new Error("Session not found"), { code: "E_NOT_FOUND" });
+    const updated = { ...session, done };
+    await writeJsonAtomic(path, updated);
+    return updated;
+  }
+
   /**
    * Mirror a derived pair verdict onto the session summary.
    *

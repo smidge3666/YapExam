@@ -958,6 +958,14 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     return updated;
   });
 
+  handle("session:setDone", async ({ subjectId, sessionId, done }) => {
+    const updated = await analysis.withLifecycle(subjectId, sessionId, () =>
+      sessions.setDone(subjectId, sessionId, done),
+    );
+    log.info("session.set_done", "Session done status updated", { subjectId, sessionId, done });
+    return updated;
+  });
+
   handle("session:delete", async ({ subjectId, sessionId }) => {
     // Contract §16b: close the Harness BEFORE the directory is removed, or the SQLite
     // handle makes the rm fail on a host that locks (the EBUSY class Phase 2 paid for).

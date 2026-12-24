@@ -150,6 +150,7 @@ export interface IpcContract extends PluginsIpc, BackupIpc {
   "session:discardPdfPick": { request: { selectionId: string }; response: void };
   "session:create": { request: CreateSessionInput; response: SessionSummary };
   "session:rename": { request: { subjectId: string; sessionId: string; name: string }; response: SessionSummary };
+  "session:setDone": { request: { subjectId: string; sessionId: string; done: boolean }; response: SessionSummary };
   "session:getCoverPreview": { request: CoverAddress; response: CoverPreview };
   "session:saveCoverInk": { request: CoverInkSave; response: CoverInk };
   "session:saveCoverThumb": { request: CoverThumbSave; response: boolean };
@@ -515,6 +516,7 @@ export const INVOKABLE_CHANNELS = [
   "session:discardPdfPick",
   "session:create",
   "session:rename",
+  "session:setDone",
   "session:getCoverPreview",
   "session:saveCoverInk",
   "session:saveCoverThumb",
