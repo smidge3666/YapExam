@@ -32,10 +32,16 @@ Drop in a question paper and its official marking scheme. **YapExam** scans and 
   <img src="docs/assets/demo-answering.gif" alt="Voice dictation, direct-on-PDF handwriting, mark-scheme grading, and side-by-side rubric in YapExam" width="880" />
 </p>
 
+### Multiple Choice with Instant Local Scoring
+
+<p align="center">
+  <img src="docs/assets/demo-mcq.gif" alt="Answering multiple-choice questions with keyboard shortcuts and instant local scoring in YapExam" width="880" />
+</p>
+
 ## Features
 
 - **Direct-on-PDF Paper Analysis** — Scans question papers and marking schemes in parallel, links questions to their marking criteria, and places interactive overlays directly on the original PDF.
-- **Answer Your Way** — **Type** in the floating composer, **speak** with live streaming dictation and auto-formatting, or **write and draw** directly onto the paper (or a side-by-side Answer sheet) with mouse or stylus.
+- **Answer Your Way** — **Type** in the floating composer, **speak** with live streaming dictation and auto-formatting, **write and draw** directly onto the paper (or a side-by-side Answer sheet), or step through **multiple-choice (A–E)** papers with keyboard shortcuts and optional instant local scoring.
 - **Mark-Scheme-Grounded Grading** — Point-by-point marks, highlighted answer phrases, and side-by-side marking schemes. Uses visual grading for diagrams and handwritten workings, and blocks grading instead of guessing when required evidence is missing.
 - **Practice Collection** — Save missed or tricky questions as self-contained snapshots (with figures and rubrics) to revisit, reveal schemes, or re-attempt independently later.
 - **Bring Your Own Models (BYOK)** — Connect your preferred AI providers with your own API keys or supported account connections, and route Vision, Formatting, and Grading models independently.
