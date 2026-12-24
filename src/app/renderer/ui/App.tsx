@@ -33,6 +33,7 @@ import type {
   ProviderSummary,
   PdfSlot,
   SchemaRef,
+  SessionStatusDot,
   SessionSummary,
   Subject,
   AgentPromptRef,
@@ -60,7 +61,7 @@ import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import type { DraftFlushStatus, IpcRequest } from "@shared/ipc.js";
 import { ANTIGRAVITY_STRINGS, APP_STRINGS, COVER_PREVIEW_STRINGS, GRADING_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
-import { advanceSidebarProgress, isLiveAnalysis, presentSidebarStatus, presentStatus, type SidebarAnalysisRow, type SidebarProgress } from "./session-status.js";
+import { advanceSidebarProgress, isLiveAnalysis, nextStatusDot, presentSidebarStatus, presentStatus, type SidebarAnalysisRow, type SidebarProgress } from "./session-status.js";
 import { detectPaperInkUnits } from "./paper-handwriting.js";
 import { gradePaperInk } from "./grade-paper-ink.js";
 import { questionTargets } from "./question-navigation.js";
@@ -545,7 +546,24 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     if (paperOrigin !== "subject") setView(paperOrigin);
   };
 
-  const sessions = useSessions(subjects);
+  const [sessions, setSessionRows] = useSessions(subjects);
+  const [lastSessionUpdate, setLastSessionUpdate] = useState<SessionSummary | null>(null);
+  const statusDotSeq = useRef<Map<string, number>>(new Map());
+
+  const cycleSessionStatus = async (session: SessionSummary, statusDot: SessionStatusDot) => {
+    const key = `${session.subjectId}/${session.id}`;
+    const seq = (statusDotSeq.current.get(key) ?? 0) + 1;
+    statusDotSeq.current.set(key, seq);
+    const apply = (updated: SessionSummary) => {
+      setSessionRows(prev => prev.map(row => row.session.id === updated.id && row.session.subjectId === updated.subjectId ? { ...row, session: updated } : row));
+      setSelectedSession(current => current?.id === updated.id && current.subjectId === updated.subjectId ? updated : current);
+      setLastSessionUpdate(updated);
+    };
+    apply({ ...session, statusDot, done: statusDot === "done" });
+    const result = await window.harness["session:setStatusDot"]({ subjectId: session.subjectId, sessionId: session.id, statusDot });
+    if (statusDotSeq.current.get(key) !== seq) return;
+    apply(result.ok ? result.value : session);
+  };
 
   // Display-only settings can be changed while a paper remains mounted. Keep
   // the existing acknowledged departure for model/provider/schema/agent edits.
@@ -650,7 +668,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <label className="search-field"><span className="search-glyph" aria-hidden="true"><SearchIcon size={13} /></span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
-          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevisions={statusRevisions} analysisRows={analysisRows} statusReadPaused={leaving || (isMobile() && sidebarCollapsed)} previewPaused={sidebarCollapsed || leaving} onSelectSession={openSession} onOpenSubject={openSubject} />
+          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevisions={statusRevisions} analysisRows={analysisRows} statusReadPaused={leaving || (isMobile() && sidebarCollapsed)} previewPaused={sidebarCollapsed || leaving} onSelectSession={openSession} onOpenSubject={openSubject} onCycleStatus={(session, next) => void cycleSessionStatus(session, next)} />
 
           <div className="sidebar-footer">
             <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true"><SettingsIcon size={15} /></span><span>SETTINGS</span></button>
@@ -665,7 +683,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             {activeView && <PluginMount item={activeView} />}
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={session => openSession(session, "welcome")} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
             {view === "practice" && <Practice anki={sidebarViews.find(item => item.ctx.manifest.id === ankiManifest.id)?.ctx} subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => leaveSession(returnFromPaper)}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} lastSessionUpdate={lastSessionUpdate} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => leaveSession(returnFromPaper)}
               fromPractice={paperOrigin === "practice"} initialUnitId={initialPracticeUnitId} consumeInitialUnit={() => setInitialPracticeUnitId(null)}
               onOpenSubject={() => selectedSession && openSubject(selectedSession.subjectId)} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}
 
@@ -706,7 +724,7 @@ function newestFirst(a: SessionRow, b: SessionRow): number {
 }
 
 /** Every session in every subject, loaded once per subject-list change. */
-function useSessions(subjects: readonly Subject[]): readonly SessionRow[] {
+function useSessions(subjects: readonly Subject[]): readonly [readonly SessionRow[], Dispatch<SetStateAction<readonly SessionRow[]>>] {
   const [rows, setRows] = useState<readonly SessionRow[]>([]);
   useEffect(() => {
     let alive = true;
@@ -716,10 +734,10 @@ function useSessions(subjects: readonly Subject[]): readonly SessionRow[] {
     })).then((perSubject) => { if (alive) setRows(perSubject.flat()); });
     return () => { alive = false; };
   }, [subjects]);
-  return rows;
+  return [rows, setRows] as const;
 }
 
-function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevisions, analysisRows, statusReadPaused, previewPaused, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevisions: ReadonlyMap<string, number>; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; statusReadPaused: boolean; previewPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
+function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevisions, analysisRows, statusReadPaused, previewPaused, onSelectSession, onOpenSubject, onCycleStatus }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevisions: ReadonlyMap<string, number>; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; statusReadPaused: boolean; previewPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void; onCycleStatus: (session: SessionSummary, next: SessionStatusDot) => void }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const needle = query.trim().toLowerCase();
   return <div className="session-list">
@@ -744,7 +762,7 @@ function SessionList({ rows, subjects, query, selectedSubject, selectedSession, 
               <span className="session-entry-name">{row.session.name}</span>
 
             </button>
-            <ExplorerStatusAction session={row.session} paused={statusReadPaused} revision={(statusRevisions.get(`${subject.id}/${row.session.id}`) ?? 0) + (analysisRows.get(`${subject.id}/${row.session.id}`)?.revision ?? 0)} liveProgress={analysisRows.get(`${subject.id}/${row.session.id}`)?.progress} onOpen={() => onSelectSession(row.session)} />
+            <ExplorerStatusAction session={row.session} paused={statusReadPaused} revision={(statusRevisions.get(`${subject.id}/${row.session.id}`) ?? 0) + (analysisRows.get(`${subject.id}/${row.session.id}`)?.revision ?? 0)} liveProgress={analysisRows.get(`${subject.id}/${row.session.id}`)?.progress} onCycleStatus={(next) => onCycleStatus(row.session, next)} />
           </div>)}
         </div>}
       </div>;
@@ -768,7 +786,7 @@ function formatDate(iso: string): string {
  * Harness per row (contract §16b's "do not open a Harness for every explorer row"): a single
  * `analysis:state` background read per visible row, with no retained handle.
  */
-function ExplorerStatusAction({ session, revision, liveProgress, paused, onOpen }: { session: SessionSummary; revision: number; paused: boolean; liveProgress?: SidebarProgress; onOpen: () => void }) {
+function ExplorerStatusAction({ session, revision, liveProgress, paused, onCycleStatus }: { session: SessionSummary; revision: number; paused: boolean; liveProgress?: SidebarProgress; onCycleStatus: (next: SessionStatusDot) => void }) {
   const t = APP_STRINGS[currentAppLanguage()];
   const [loaded, setLoaded] = useState<{ revision: number; status: Parameters<typeof presentStatus>[0] }>({
     revision: -1,
@@ -789,13 +807,15 @@ function ExplorerStatusAction({ session, revision, liveProgress, paused, onOpen 
     };
   }, [session.subjectId, session.id, revision, paused, loaded.revision]);
 
-  const presented = presentSidebarStatus({ ...loaded.status, done: session.done }, loaded.revision, revision, liveProgress, t);
+  const presented = presentSidebarStatus({ ...loaded.status, done: session.done, statusDot: session.statusDot }, loaded.revision, revision, liveProgress, t);
+  const busy = presented.tone === "busy";
   return <button
     type="button"
     className={`session-status-action ${presented.tone}`}
-    onClick={onOpen}
-    title={`${t["analysis.openSessionScreen"]} — ${presented.tooltip}`}
-    aria-label={`${t["analysis.openSessionScreen"]} — ${presented.label}`}
+    aria-disabled={busy || undefined}
+    onClick={() => { if (!busy) onCycleStatus(nextStatusDot(presented.tone)); }}
+    title={busy ? presented.tooltip : `${presented.tooltip} — ${t["session.status.cycle"]}`}
+    aria-label={busy ? presented.label : `${presented.label} — ${t["session.status.cycle"]}`}
   >
     <span className={`status-dot ${presented.tone}`} aria-hidden="true" />
     <span className="sr-only">{presented.label}</span>
@@ -868,7 +888,7 @@ interface PaperLinks {
   onOpenSubject: () => void;
 }
 
-function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: PaperLinks & {
+function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, lastSessionUpdate, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: PaperLinks & {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -877,6 +897,7 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
   setConfigurationSubject: (id: string | null) => void;
   selectedSession: SessionSummary | null;
   setSelectedSession: Dispatch<SetStateAction<SessionSummary | null>>;
+  lastSessionUpdate: SessionSummary | null;
   onSubjects: () => Promise<void>;
   onDeleteSession: (session: SessionSummary, confirmed: boolean) => Promise<{ deleted: true } | { deleted: false; active: boolean }>;
   onDeleteSubject: (request: IpcRequest<"subject:delete">, confirmed: boolean) => Promise<{ deleted: true } | { deleted: false; active: boolean }>;
@@ -915,6 +936,11 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
     if (selectedSubject) void window.harness["session:list"]({ subjectId: selectedSubject }).then((result) => { if (current && result.ok) setSessions(result.value); });
     return () => { current = false; };
   }, [selectedSubject, subjects]);
+
+  useEffect(() => {
+    if (!lastSessionUpdate) return;
+    setSessions(prev => prev.map(row => row.id === lastSessionUpdate.id && row.subjectId === lastSessionUpdate.subjectId ? lastSessionUpdate : row));
+  }, [lastSessionUpdate]);
 
   // Restore the invoking overflow control after Cancel, Escape, Back or a failed
   // preflight. Successful deletion leaves no invoking card, so focus Add instead.

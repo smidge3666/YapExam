@@ -5,6 +5,7 @@ import type {
   PdfPairingStatus,
   PdfRef,
   PdfSlot,
+  SessionStatusDot,
   SessionSummary,
 } from "@shared/types.js";
 import type { AppPaths } from "./paths.js";
@@ -156,13 +157,23 @@ export class SessionStore {
   }
 
   async setDone(subjectId: string, sessionId: string, done: boolean): Promise<SessionSummary> {
+    if (typeof done !== "boolean") throw Object.assign(new Error("Invalid done value"), { code: "E_INVALID" });
+    return this.setStatusDot(subjectId, sessionId, done ? "done" : null);
+  }
+
+  async setStatusDot(subjectId: string, sessionId: string, statusDot: SessionStatusDot | null): Promise<SessionSummary> {
     assertId(subjectId, "subjectId");
     assertId(sessionId, "sessionId");
-    if (typeof done !== "boolean") throw Object.assign(new Error("Invalid done value"), { code: "E_INVALID" });
+    if (statusDot !== null && statusDot !== "grey" && statusDot !== "red" && statusDot !== "done") {
+      throw Object.assign(new Error("Invalid status dot value"), { code: "E_INVALID" });
+    }
     const path = sessionFile(this.paths, subjectId, sessionId);
     const session = await readJson<StoredSession | null>(path, null);
     if (!session) throw Object.assign(new Error("Session not found"), { code: "E_NOT_FOUND" });
-    const updated = { ...session, done };
+    const { statusDot: _ignored, ...rest } = session;
+    const updated: StoredSession = statusDot === null
+      ? { ...rest, done: false }
+      : { ...rest, done: statusDot === "done", statusDot };
     await writeJsonAtomic(path, updated);
     return updated;
   }

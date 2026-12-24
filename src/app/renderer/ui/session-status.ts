@@ -13,6 +13,7 @@
 
 import type { IpcRequest } from "@shared/ipc.js";
 import type { DriftFlag } from "@shared/pairing.js";
+import type { SessionStatusDot } from "@shared/types.js";
 import type { AppStrings } from "../i18n.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 
@@ -24,6 +25,15 @@ import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
  * rather than a third colour).
  */
 export type StatusTone = "red" | "grey" | "busy" | "done";
+
+/** Cycle order when clicking a sidebar status dot: grey -> red -> done (green) -> grey. */
+export function nextStatusDot(tone: Exclude<StatusTone, "busy">): SessionStatusDot {
+  switch (tone) {
+    case "grey": return "red";
+    case "red": return "done";
+    case "done": return "grey";
+  }
+}
 
 export interface StatusPresentation {
   readonly tone: StatusTone;
@@ -46,13 +56,22 @@ export function presentStatus(input: {
   readonly pagesDone: number;
   readonly structure?: import("@shared/analysis.js").StructureSummary;
   readonly done?: boolean;
+  readonly statusDot?: SessionStatusDot;
   readonly strings?: AppStrings;
 }): StatusPresentation {
   // `AppStrings` is a plain object of values; `AppStrings[key]` is the string itself.
   const s: AppStrings = input.strings ?? APP_STRINGS[currentAppLanguage()];
-  if (input.done && input.status !== "running" && input.status !== "stopping" &&
-      input.structure?.state !== "extracting" && input.structure?.state !== "structuring") {
-    return { tone: "done", label: s["session.status.done"], tooltip: s["session.status.done"] };
+  const isBusy = input.status === "running" || input.status === "stopping" ||
+    input.structure?.state === "extracting" || input.structure?.state === "structuring";
+  const override: SessionStatusDot | undefined = input.statusDot ?? (input.done ? "done" : undefined);
+  if (override && !isBusy) {
+    if (override === "done") {
+      return { tone: "done", label: s["session.status.done"], tooltip: s["session.status.done"] };
+    }
+    if (override === "red") {
+      return { tone: "red", label: s["session.status.red"], tooltip: s["session.status.red"] };
+    }
+    return { tone: "grey", label: s["session.status.grey"], tooltip: s["session.status.grey"] };
   }
   if ((input.status === "complete" || input.status === "complete_with_failures") && input.structure) {
     const { state, unitCount, reviewRegions } = input.structure;
