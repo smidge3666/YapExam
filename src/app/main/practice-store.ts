@@ -517,7 +517,7 @@ export class PracticeStore {
           const expected = card.unit.marks?.status === "resolved" && card.unit.marks.maximum !== null && card.unit.marks.maximum > 0
             ? card.unit.marks.maximum : null;
           const max = grade!.effectiveMaximum ?? null;
-          if (result.correct !== expectedKey || !options.includes(result.selected) || max !== expected ||
+          if (result.correct !== expectedKey || !isChoice(result.selected) || !options.includes(result.selected) || max !== expected ||
               (expected === null ? grade!.finalMarks !== null : grade!.finalMarks === null || !numericScore(grade!.finalMarks, expected)))
             return fail("Grade is incompatible with the saved question.", E.CONFLICT);
           card.status = result.selected === result.correct ? "correct" : "needs-practice";

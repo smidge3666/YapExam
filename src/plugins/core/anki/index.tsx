@@ -43,8 +43,8 @@ function CaptureCounts() {
 
 export function AnkiPage({ ctx }: { ctx: PluginContext }) {
   const [rows, setRows] = useState<Entry[]>();
-  const [subjectsMeta, setSubjectsMeta] = useState<Subject[]>([]);
-  const [schemasMeta, setSchemasMeta] = useState<SchemaRef[]>([]);
+  const [subjectsMeta, setSubjectsMeta] = useState<readonly Subject[]>([]);
+  const [schemasMeta, setSchemasMeta] = useState<readonly SchemaRef[]>([]);
   const [folder, select] = useState("");
   const [editor, edit] = useState<{ key: string; card: Card }>();
   const [shared, setShared] = useState<Entry[]>([]);

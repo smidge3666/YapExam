@@ -286,7 +286,7 @@ export function NativeConnectionControls({ factory, status, busy, error, provide
   const waiting = busy === "connect" || status?.state === "connecting";
   const hasConnection = status?.state === "connected" || status?.state === "reconnect-required";
   const provider = providers.find(row => row.kind === "pi-native" && row.id === status?.providerId && row.upstreamId === factory.id);
-  const accountEmail = status?.accountEmail ?? provider?.accountEmail ?? null;
+  const accountEmail = status?.accountEmail ?? (provider?.kind === "pi-native" ? provider.accountEmail : null) ?? null;
   const mobileGoogleHint = isMobile() && factory.id === "google" && !hasConnection;
   return <section className="native-provider" aria-label={factory.label}>
     <p className="native-provider-status" role="status"><span className={`status-dot ${waiting ? "busy" : status?.state === "connected" ? "connected" : status?.state === "reconnect-required" ? "red" : "grey"}`} aria-hidden="true" />{waiting ? s.connecting : status ? states[status.state] : states.loading}{hasConnection && status?.authType && <> · {status.authType === "oauth" ? s.oauth : s.apiKey}</>}{hasConnection && accountEmail && <> · {accountEmail}</>}</p>

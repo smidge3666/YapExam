@@ -492,7 +492,7 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
   const hasVerifiedChoiceKey = !!detail?.unit.choice?.key && choiceOptions.includes(detail.unit.choice.key.id);
   const chooseOption = (letter: Choice) => {
     if (!detail || controlsBusy) return;
-    playSound("choice");
+    playSound(`choice${letter}`);
     if (hasVerifiedChoiceKey) {
       review("grade", letter);
     } else {
@@ -556,9 +556,11 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
     });
   };
   const latestChoiceGrade = detail?.latest?.grade?.choiceResult ? detail.latest.grade : null;
-  const activeChoice: Choice | null = isChoice(draft.trim().toUpperCase())
-    ? draft.trim().toUpperCase() as Choice
-    : latestChoiceGrade?.choiceResult?.selected ?? null;
+  const draftUpper = draft.trim().toUpperCase();
+  const latestSelected = latestChoiceGrade?.choiceResult?.selected;
+  const activeChoice: Choice | null = isChoice(draftUpper)
+    ? draftUpper
+    : isChoice(latestSelected) ? latestSelected : null;
   const choiceResultState = latestChoiceGrade?.choiceResult
     ? (latestChoiceGrade.choiceResult.selected === latestChoiceGrade.choiceResult.correct ? "correct" : "incorrect")
     : undefined;
@@ -728,7 +730,7 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
               </div>
               <p>{t.recent}: {detail.latest.grade
                 ? (detail.latest.grade.choiceResult
-                    ? `${choiceVerdict(detail.latest.grade, currentAppLanguage())}${detail.latest.grade.finalMarks !== null ? ` · ${savedScore(detail.latest.grade)}` : ""}`
+                    ? `${choiceVerdict(detail.latest.grade.choiceResult, currentAppLanguage())}${detail.latest.grade.finalMarks !== null ? ` · ${savedScore(detail.latest.grade)}` : ""}`
                     : `${detail.latest.grade.finalMarks} / ${savedMaximum(detail.latest.grade) ?? "?"}`)
                 : detail.latest.kind === "known" ? t.known : t.again}</p>
               {!isChoiceCard && detail.latest.answer && <p className="practice-submitted-answer"><small>{t.answer}:</small> {detail.latest.answer}</p>}

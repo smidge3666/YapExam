@@ -126,7 +126,7 @@ describe("main-owned failed-page retry IPC", () => {
       const ipc = installHandlers(f.service, f.paths, endpoint);
       const requested: string[] = [];
       blankRaster(f, requested);
-      const started = await ipc.invoke("analysis:start", { ...ids, questionPageRange: null, schemePageRange: null, questionPageCount: 3, schemePageCount: 3 });
+      const started = await ipc.invoke<{ runId: string }>("analysis:start", { ...ids, questionPageRange: null, schemePageRange: null, questionPageCount: 3, schemePageCount: 3 });
       expect(started.runId).not.toBe(RUN);
       await f.service.runnerForTest(SUBJECT, SESSION)?.waitForIdle();
       expect(requested.sort()).toEqual(["q:01", "q:02", "q:03", "s:01", "s:02", "s:03"]);
