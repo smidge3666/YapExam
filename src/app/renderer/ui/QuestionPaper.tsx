@@ -24,7 +24,7 @@ import { drawingAction, drawingShortcutBlocked, paperOverlayOpen } from "./drawi
 import { MIN_PEN_SIZE, MAX_PEN_SIZE } from "./pen-preferences.js";
 import { MobileWritingControls } from "./MobileWritingControls.js";
 import { boxesByPage, overlayHiddenReason, reviewRegionRepairable, structureAllowsUnits } from "../pdf/overlay-evidence.js";
-import { adjacentQuestion, consumeQuestionShortcut, questionKeyLabel, questionRevealTopOffset, questionTargets, type QuestionTarget } from "./question-navigation.js";
+import { adjacentQuestion, consumeQuestionShortcut, questionKeyLabel, questionRevealTopOffset, questionTargets, resolveQuestionReveal, type QuestionTarget } from "./question-navigation.js";
 import { structuredGradingNeedsReview } from "./mark-display.js";
 import { SidebarIcon } from "./WindowChrome.js";
 import { ArrowDownIcon, ArrowUpIcon } from "./icons.js";
@@ -275,10 +275,11 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
 
   const writingUnit = !sheetLocked && selected && !selected.choice && !selected.structureReview && structureAllowsUnits(questionOverlay?.structure) && selected.fragments.some(fragment => /^q:\d+$/.test(fragment.pageKey)) && questionOverlay?.status !== "stale" ? selected.unitId : null;
   const { drawingShortcuts, questionShortcuts, penPreferences, updatePen, choiceLayout } = useContext(AnswerPreferencesContext);
-  const targets = useMemo(() => overlay ? questionTargets(boxesByPage(overlay.units, {
+  const overlayPages = useMemo(() => overlay ? boxesByPage(overlay.units, {
     runId: overlay.runId, structure: overlay.structure,
     hidden: overlayHiddenReason({ slot: "question", status: overlay.status, hasRun: !!overlay.runId }),
-  })) : [], [overlay?.units, overlay?.runId, overlay?.structure, overlay?.status]);
+  }) : new Map<number, readonly import("../pdf/overlay-evidence.js").OverlayBox[]>(), [overlay?.units, overlay?.runId, overlay?.structure, overlay?.status]);
+  const targets = useMemo(() => overlay ? questionTargets(overlayPages) : [], [overlay, overlayPages]);
   const navigationEnabled = hasQuestion && !!overlay?.onSelect && !practiceSelection && !questionRepair.active && !repairTarget;
   const sheetOpen = activePanel === "sheet" && writingEnabled && !!writingUnit;
   const targetDrawing = sheetOpen ? handwriting : coverDrawing;
@@ -406,18 +407,30 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
     const target = targets.find(item => item.unitId === pending.unitId);
     // Page geometry may still be loading; onPageCount re-renders this paper
     // when measurement finishes. Keep the request only while its selection is current.
-    const region = target?.optionRegion;
+    const reveal = target ? resolveQuestionReveal(target, overlayPages) : null;
     const duration = animationDuration(260, animationSpeed);
     const stack = questionPaneRef.current?.querySelector(".pdf-page-stack");
     const bottomOffset = () => stack ? parseFloat(getComputedStyle(stack).paddingBottom) || 0 : 0;
-    const revealed = region
-      ? questionRef.current?.scrollToPage(region.page, region.top, writingTopOffset(), duration, {
-          focus, measureInsets: () => ({ top: writingTopOffset(), bottom: bottomOffset() }),
-          bottom: region.bottom, bottomOffset: bottomOffset(), left: region.left, right: region.right, overflow: "bottom",
-        })
-      : target && questionRef.current?.scrollToPage(target.page, target.top, revealTopOffset(), duration, {
-          focus, measureInsets: () => ({ top: revealTopOffset() }), left: target.left, right: target.right,
-        });
+    const revealed = reveal && questionRef.current?.scrollToPage(
+      reveal.page,
+      reveal.top,
+      reveal.useWritingTopOffset ? writingTopOffset() : revealTopOffset(),
+      duration,
+      {
+        focus,
+        measureInsets: () => reveal.useWritingTopOffset
+          ? { top: writingTopOffset(), bottom: bottomOffset() }
+          : { top: revealTopOffset() },
+        bottom: reveal.bottom,
+        endPage: reveal.endPage,
+        endBottom: reveal.endBottom,
+        bottomOffset: reveal.useWritingTopOffset ? bottomOffset() : undefined,
+        left: reveal.left,
+        right: reveal.right,
+        overflow: reveal.overflow,
+        align: reveal.align,
+      },
+    );
     if (!target || revealed) pendingReveal.current = null;
   });
   useEffect(() => {

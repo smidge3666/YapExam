@@ -200,3 +200,108 @@ export function adjacentQuestion(targets: readonly QuestionTarget[], selected: s
 export function questionRevealTopOffset(viewportHeight: number, minTopOffset: number): number {
   return Math.max(minTopOffset, viewportHeight > 0 ? viewportHeight / 2 : 0);
 }
+
+export type QuestionReveal = {
+  page: number;
+  top: number;
+  bottom?: number;
+  endPage?: number;
+  endBottom?: number;
+  left: number;
+  right: number;
+  overflow?: "top" | "bottom";
+  align?: "center" | "top";
+  useWritingTopOffset: boolean;
+};
+
+/**
+ * Compute optimal framing for single-page and multipage questions.
+ * - Cross-page stem + options (page N -> N+1): frames across the page break so both stem and
+ *   choices appear together when they fit, or pins choices above bottom controls showing max stem.
+ * - Options split across pages (continuesNextPage): frames across N -> N+1, top-aligning on overflow
+ *   so page N's options and page N+1's continuation remain as visible together as possible.
+ * - Multipage written questions (page N -> N+1): frames across the page break with top toolbar
+ *   clearance instead of placing the stem at 50% viewport height.
+ */
+export function resolveQuestionReveal(
+  target: QuestionTarget,
+  pages: ReadonlyMap<number, readonly OverlayBox[]>,
+): QuestionReveal {
+  const promptBoxesOnPage = (page: number) => (pages.get(page) ?? []).filter(item =>
+    item.unitId === target.unitId && !item.isAnswerSpace && !item.reviewRegion &&
+    !item.stimulusUnitIds && isValidUnitBox(item.box));
+
+  const region = target.optionRegion;
+  if (region) {
+    if (region.continuesNextPage) {
+      const nextBoxes = promptBoxesOnPage(region.page + 1);
+      if (nextBoxes.length) {
+        const nextBounds = regionBounds(pickFirstColumnCluster(nextBoxes).cluster);
+        return {
+          page: region.page,
+          top: region.top,
+          endPage: region.page + 1,
+          endBottom: nextBounds.bottom,
+          left: Math.min(region.left, nextBounds.left),
+          right: Math.max(region.right, nextBounds.right),
+          overflow: "top",
+          useWritingTopOffset: true,
+        };
+      }
+      return {
+        page: region.page,
+        top: region.top,
+        bottom: region.bottom,
+        left: region.left,
+        right: region.right,
+        align: "top",
+        overflow: "top",
+        useWritingTopOffset: true,
+      };
+    }
+    if (target.page + 1 === region.page) {
+      return {
+        page: target.page,
+        top: target.top,
+        endPage: region.page,
+        endBottom: region.bottom,
+        left: Math.min(target.left, region.left),
+        right: Math.max(target.right, region.right),
+        overflow: "bottom",
+        useWritingTopOffset: true,
+      };
+    }
+    return {
+      page: region.page,
+      top: region.top,
+      bottom: region.bottom,
+      left: region.left,
+      right: region.right,
+      overflow: "bottom",
+      useWritingTopOffset: true,
+    };
+  }
+
+  const nextBoxes = promptBoxesOnPage(target.page + 1);
+  if (nextBoxes.length) {
+    const nextBounds = regionBounds(pickFirstColumnCluster(nextBoxes).cluster);
+    return {
+      page: target.page,
+      top: target.top,
+      endPage: target.page + 1,
+      endBottom: nextBounds.bottom,
+      left: Math.min(target.left, nextBounds.left),
+      right: Math.max(target.right, nextBounds.right),
+      overflow: "top",
+      useWritingTopOffset: true,
+    };
+  }
+
+  return {
+    page: target.page,
+    top: target.top,
+    left: target.left,
+    right: target.right,
+    useWritingTopOffset: false,
+  };
+}

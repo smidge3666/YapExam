@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { regionHorizontalScroll, regionRevealOffset } from "./region-framing.js";
+import { regionHorizontalScroll, regionRevealOffset, regionRevealOffsetForSpan } from "./region-framing.js";
 
 describe("regionRevealOffset", () => {
   it("centres a fitting region and top-aligns tall and explicitly top-aligned regions with live dimensions", () => {
@@ -34,6 +34,11 @@ describe("regionRevealOffset", () => {
       expect(regionRevealOffset(.25, 40, {bottom:.5}, 1000, bad)).toBe(40);
       expect(regionRevealOffset(bad, 40, {bottom:.5}, 1000, 800)).toBe(40);
     }
+  });
+  it("centres a cross-page pixel span when it fits and respects top/bottom overflow when tall", () => {
+    expect(regionRevealOffsetForSpan(300, 40, { bottomOffset: 100, overflow: "bottom" }, 740)).toBe(190);
+    expect(regionRevealOffsetForSpan(700, 40, { bottomOffset: 100, overflow: "bottom" }, 740)).toBe(-60);
+    expect(regionRevealOffsetForSpan(700, 40, { bottomOffset: 100, overflow: "top" }, 740)).toBe(40);
   });
 });
 

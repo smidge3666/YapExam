@@ -420,7 +420,7 @@ export class AnalysisRunner {
       if (input.extractionVersion === 4) {
         if (!input.structure) throw new Error("Paper structure configuration is missing.");
         const prior = manifest.structure;
-        if (prior && ((prior.promptHash !== null && prior.promptHash !== input.structure.promptHash) || (!input.retryStructure && prior.routeHash !== null && prior.routeHash !== input.structure.routeHash) ||
+        if (prior && ((prior.promptHash !== null && prior.promptHash !== input.structure.promptHash) || (!input.retryStructure && !input.preserveRunTotals && prior.state === "ready" && prior.routeHash !== null && prior.routeHash !== input.structure.routeHash) ||
             prior.pageCounts.question !== input.structure.pageCounts.question || prior.pageCounts.scheme !== input.structure.pageCounts.scheme))
           throw new Error("The paper structure configuration changed. Start a fresh analysis.");
         manifest.structure = { ...input.structure, state: input.retryStructure ? "structuring" : "extracting", canRetry: false,

@@ -470,6 +470,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       manifest.pageRanges.question === request.questionPageRange &&
       manifest.pageRanges.scheme === request.schemePageRange &&
       (manifest.status === "stopped" || manifest.status === "running" || manifest.status === "stopping" || manifest.status === "complete_with_failures");
+    // If every attempted page in the prior run failed (zero committed pages),
+    // continuing should start a fresh run so all pages are re-attempted cleanly
+    // instead of skipping every failed page or stalling on prior failed state.
+    const priorState = sameInputs ? await sessionService.state(subjectId, sessionId) : null;
+    const allPriorVisionFailed = priorState !== null && priorState.pagesFailed > 0 && priorState.pagesDone === priorState.pagesFailed;
+    const resumeExisting = sameInputs && !allPriorVisionFailed;
 
     // Record the selection the user asked for, so a LATER change is detectable as staleness.
     await sessionService.setPageRanges(subjectId, sessionId, {
@@ -480,7 +486,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
     const currentSchema = await schemaFor(subjectId);
     if (!currentSchema.ok || !sameSchema(currentSchema.schema, schema.schema)) throw appError(E.INVALID, "The schema context changed. Start a fresh analysis.");
 
-    const runId = sameInputs && manifest?.runId
+    const runId = resumeExisting && manifest?.runId
       ? manifest.runId
       : newRunId(Date.now(), () => Math.random().toString(16).slice(2, 10));
     const pagesTotal = questionRange.pages.length + schemeRange.pages.length;
@@ -499,7 +505,7 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
         questionSha256,
         schemeSha256,
         pageRanges: { question: request.questionPageRange, scheme: request.schemePageRange },
-        extractionVersion: sameInputs && manifest ? extractionVersionOf(manifest) : 4,
+        extractionVersion: resumeExisting && manifest ? extractionVersionOf(manifest) : 4,
         ...(deps.visionPagesPerCall ? { visionPagesPerCall: deps.visionPagesPerCall() } : {}),
         ...(deps.visionConcurrency ? { visionConcurrency: deps.visionConcurrency() } : {}),
         pageCounts: { question: questionCount.pages, scheme: schemeCount.pages },
@@ -522,7 +528,8 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       })
       .catch((error: unknown) => {
         log.error("analysis.run.failed", "Analysis run failed", error, { subjectId, sessionId, runId });
-        clerk.notify("Analysis failed", "The analysis run stopped unexpectedly.", "error");
+        const detail = error instanceof Error && error.message ? error.message : "The analysis run stopped unexpectedly.";
+        clerk.notify("Analysis failed", detail, "error");
       })
       .finally(() => releaseIfDetached(subjectId, sessionId));
 

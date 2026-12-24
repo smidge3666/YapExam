@@ -1989,15 +1989,18 @@ export class SessionAnalysisService {
     const manifest = await harness.snapshot(AnalysisManifestDoc, context);
     if (manifest?.runId !== progress.runId || !manifest.structure) throw new Error("Missing current paper structure admission.");
     const prior = manifest.structure;
-    if (progress.status === "stopped" || progress.pagesDone !== progress.pagesTotal) {
+    const allVisionFailed = progress.pagesTotal > 0 && progress.pagesFailed >= progress.pagesTotal;
+    if (progress.status === "stopped" || progress.pagesDone !== progress.pagesTotal || allVisionFailed) {
+      const nextState = allVisionFailed ? "review" : "interrupted";
+      const nextCode = allVisionFailed ? "vision_failed" : "interrupted";
       await harness.commit(async tx => {
         const target = await tx.doc(AnalysisManifestDoc);
         if (target.runId !== progress.runId || !target.structure) return;
-        target.structure = { ...target.structure, state: "interrupted", code: "interrupted", canRetry: false };
+        target.structure = { ...target.structure, state: nextState, code: nextCode, canRetry: false };
         target.status = progress.status;
         (await tx.doc(RunStateDocToken, conversationId)).status = progress.status;
       }, context);
-      return { ...progress, structureState: "interrupted" };
+      return { ...progress, structureState: nextState };
     }
     session.runner.publishStructuring(progress);
     const pages = (await Promise.all(manifest.pageKeys.map(key =>
