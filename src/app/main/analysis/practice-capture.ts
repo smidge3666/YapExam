@@ -237,11 +237,12 @@ export function captureEvidence(unit: GradableUnit, pages: readonly PageDoc[], q
     const question = questionVisualLinks(unit,pages);
     let gradingBlock: string | null = null;
     const maximum = unit.marks?.status === "resolved" ? unit.marks.maximum : null;
+    const verifiedChoice = eligibleLocalChoice(unit);
     if (!unit.manualQuestion.contextComplete) gradingBlock = "Review context: the manually selected question may be incomplete.";
-    if (!gradingBlock && (!schemeComplete && !unit.manualScheme || unit.rubric?.completeness !== "complete" || !unit.rubric?.schemeText.trim() || typeof maximum !== "number" || !Number.isFinite(maximum) || maximum <= 0 || unit.driftFlags.includes("rubric_undercoverage") || unit.driftFlags.includes("question_only"))) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
+    if (!gradingBlock && (!schemeComplete && !unit.manualScheme || unit.rubric?.completeness !== "complete" || !unit.rubric?.schemeText.trim() || (!verifiedChoice && (typeof maximum !== "number" || !Number.isFinite(maximum) || maximum <= 0)) || unit.driftFlags.includes("rubric_undercoverage") || unit.driftFlags.includes("question_only"))) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
     if (!gradingBlock) try { assertGradeReview(unit); } catch { gradingBlock = "The marking scheme or question identity requires review."; }
     if (!gradingBlock && typeof unit.requiresVisualGrading !== "boolean") gradingBlock = "Visual grading classification is missing. Fix the question and update this card.";
-    const visual = !gradingBlock && (unit.requiresVisualGrading || schemaVisionGrading || unit.answerSpaces?.some(s => s.requiresVisualGrading));
+    const visual = !gradingBlock && !verifiedChoice && (unit.requiresVisualGrading || schemaVisionGrading || unit.answerSpaces?.some(s => s.requiresVisualGrading));
     const links = visual ? linksForVisual(unit,pages) : question;
     check(links.length > 0 && links.length <= MAX_REGIONS, incomplete);
     const assets = links.map(l => {
