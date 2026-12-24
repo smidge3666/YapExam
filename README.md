@@ -11,43 +11,41 @@
 
   <p><strong>Practise past papers. Answer naturally. Learn from your mistakes.</strong></p>
 
-  <p><em>A desktop AI harness for working through real exam papers—without juggling PDFs, notebooks, and chat tabs.</em></p>
+  <p><em>A local-first desktop AI harness for working through real exam papers—without juggling PDFs, notebooks, and chat tabs.</em></p>
 
   <p><strong>In development</strong></p>
 </div>
 
 ---
 
-Practising past papers with AI usually means bouncing between a question PDF, a marking scheme, a scratchpad, and a chat window. **YapExam** is a desktop harness built specifically around that loop.
+Drop in a question paper and its official marking scheme. **YapExam** scans and maps interactive question boxes directly onto the original PDF, lets you answer by typing, speaking, or writing by hand, and grades your work against the real marking scheme using your own models.
 
-Drop in a question paper and its official marking scheme. YapExam maps detected questions onto the original PDF, lets you answer however you think best—typing, speaking, or writing by hand—and feeds your work to your chosen models using the real marking scheme as evidence.
+### Scan & Map Questions onto the PDF
 
-<!-- Uncomment once a screenshot or demo GIF is available.
 <p align="center">
-  <img src="docs/assets/preview.png" alt="YapExam workspace preview" width="850" />
+  <img src="docs/assets/demo-scan.gif" alt="Scanning an exam paper and mapping question boxes onto the PDF in YapExam" width="880" />
 </p>
--->
+
+### Speak, Write & Grade Against the Marking Scheme
+
+<p align="center">
+  <img src="docs/assets/demo-answering.gif" alt="Voice dictation, direct-on-PDF handwriting, mark-scheme grading, and side-by-side rubric in YapExam" width="880" />
+</p>
+
+### Multiple Choice with Instant Local Scoring
+
+<p align="center">
+  <img src="docs/assets/demo-mcq.gif" alt="Answering multiple-choice questions with keyboard shortcuts and instant local scoring in YapExam" width="880" />
+</p>
 
 ## Features
 
-- **Direct-on-PDF Paper Analysis** — Import a question paper alongside its marking scheme. YapExam identifies individual questions, links them to their marking criteria, and places interactive answer boxes directly over the original PDF.
-
-- **Answer Your Way**
-  - **Type** using the built-in answer composer.
-  - **Speak** your answers with integrated speech recognition.
-  - **Write or draw** directly onto the question paper with a mouse or stylus.
-
-- **Mark-Scheme-Grounded Grading** — Get marks and explanations tied to the original marking scheme. When questions, diagrams, or handwritten working require it, YapExam uses visual grading. Missing or conflicting required evidence blocks grading rather than guessing.
-
-- **Practice Collection** — Save difficult questions from any session to your personal Practice collection. Revisit them later, reveal marking schemes on demand, and re-attempt questions independently of the original paper.
-
-- **Bring Your Own Models (BYOK)** — Connect supported AI providers using your own API keys or supported account connections. Assign different models to paper analysis, answer formatting, and grading. No single-provider lock-in.
-
-- **Configurable Setup** — Adjust themes, question overlays, PDF appearance, writing tools, model assignments, agent instructions, and examination schemas to fit how you study.
-
-## Local-First Storage
-
-Your papers, sessions, and saved Practice questions are stored **locally on your machine**. AI-assisted features send the necessary inputs to your configured providers when requested; their own data-handling policies apply.
+- **Direct-on-PDF Paper Analysis** — Scans question papers and marking schemes in parallel, links questions to their marking criteria, and places interactive overlays directly on the original PDF.
+- **Answer Your Way** — **Type** in the floating composer, **speak** with live streaming dictation and auto-formatting, **write and draw** directly onto the paper (or a side-by-side Answer sheet), or step through **multiple-choice (A–E)** papers with keyboard shortcuts and optional instant local scoring.
+- **Mark-Scheme-Grounded Grading** — Point-by-point marks, highlighted answer phrases, and side-by-side marking schemes. Uses visual grading for diagrams and handwritten workings, and blocks grading instead of guessing when required evidence is missing.
+- **Practice Collection** — Save missed or tricky questions as self-contained snapshots (with figures and rubrics) to revisit, reveal schemes, or re-attempt independently later.
+- **Bring Your Own Models (BYOK)** — Connect your preferred AI providers with your own API keys or supported account connections, and route Vision, Formatting, and Grading models independently.
+- **Local-First & Configurable** — Papers, drawings, answers, and Practice cards stay locally on your device. Customise themes, PDF filters, shortcuts, agent prompts, exam schemas, and optional core plugins (570EX scientific calculator & Anki export).
 
 ## Download
 
@@ -63,55 +61,29 @@ Pre-release binaries are published on the [GitHub Releases](https://github.com/s
   ./YapExam-*-linux-x86_64.AppImage
   ```
 - **Android (`.apk`, debug build)**
-  Download `YapExam-*-android-debug.apk` on your Android device and allow installing from your browser or file manager. Because this is currently a debug APK, switching to a release-signed APK in the future will require a one-time reinstall.
+  Download `YapExam-*-android-debug.apk` and install from your browser or file manager. Switching to a future release-signed APK will require a one-time reinstall.
 
 ## Getting Started
 
-1. **Create a subject** to organise your papers.
-2. **Connect a supported AI provider** and assign your preferred models.
-3. **Import a question paper** and its marking scheme.
-4. **Analyse the paper** to map questions and overlays.
-5. **Start answering questions.**
+1. **Create a subject** and connect a supported AI provider in **Settings**.
+2. **Import a question paper** and its marking scheme.
+3. **Start analysis** to map questions onto the PDF, then answer by typing, speaking, or writing.
 
 ## Development
 
-Built with **Electron**, **React**, **TypeScript**, **PDF.js**, and **Pi**.
-
-### Prerequisites
-
-- **Node.js `22.19+`**
-
-### Run Locally
+Built with **Electron**, **React**, **TypeScript**, **PDF.js**, and **Pi**. Requires **Node.js `22.19+`**.
 
 ```bash
-# Install dependencies
-npm ci
-
-# Start in development mode
-npm run dev
+npm ci               # Install dependencies
+npm run dev          # Start in development mode
+npm run build        # Build production bundle
+npm start            # Preview production build
+npm test             # Run unit tests
+npm run typecheck    # Typecheck main, renderer, and mobile targets
+npm run dist:linux   # Package Linux .deb and .AppImage into dist/
 ```
 
-### Build Locally
-
-```bash
-npm run build
-npm start
-```
-
-To package Linux binaries (`.deb` and `.AppImage`) into `dist/`:
-
-```bash
-npm run dist:linux
-```
-
-To publish a new GitHub Release automatically, bump the version in `package.json` and `android/app/build.gradle`, push a `v*` tag (e.g. `git tag v0.1.1 && git push origin v0.1.1`), or trigger the **Release Binaries** workflow manually in GitHub Actions.
-
-### Tests & Typechecking
-
-```bash
-npm test
-npm run typecheck
-```
+To publish a new GitHub Release, bump the version in `package.json` and `android/app/build.gradle`, push a `v*` tag (e.g. `git tag v0.1.1 && git push origin v0.1.1`), or trigger the **Release Binaries** workflow manually in GitHub Actions.
 
 ## Documentation
 
@@ -129,4 +101,4 @@ npm run typecheck
 
 YapExam is **in development**. Pre-release builds for Linux (`.deb`, `.AppImage`) and Android (debug `.apk`) are available on [GitHub Releases](https://github.com/smidge3666/YapExam/releases). Broader examination coverage, live grading validation, release-signed Android builds, and Windows/macOS installers remain in progress.
 
-> **Note:** AI-generated marks are intended to support learning and should not be treated as official examination results.
+> **Note:** AI-assisted features send only the inputs needed for the requested action to your configured providers (whose data-handling policies apply). AI-generated marks are intended to support learning and should not be treated as official examination results.
