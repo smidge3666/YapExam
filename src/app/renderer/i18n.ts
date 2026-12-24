@@ -212,6 +212,9 @@ export interface AppStrings {
   readonly "session.markDone": string;
   readonly "session.unmarkDone": string;
   readonly "session.status.done": string;
+  readonly "session.status.red": string;
+  readonly "session.status.grey": string;
+  readonly "session.status.cycle": string;
   readonly "session.close.deleteWarning": string;
   readonly "session.close.deleteBody": string;
   readonly "session.close.stopDelete": string;
@@ -376,6 +379,9 @@ const EN: AppStrings = {
   "session.markDone": "Mark as done",
   "session.unmarkDone": "Mark as not done",
   "session.status.done": "Done",
+  "session.status.red": "Needs attention",
+  "session.status.grey": "Unmarked",
+  "session.status.cycle": "Click to cycle status",
   "session.close.deleteWarning": "Stop analysis and delete session?",
   "session.close.deleteBody": "Analysis is still running. Deleting will stop it and remove this session and its saved progress. Your original PDFs are not affected.",
   "session.close.stopDelete": "Stop and delete",
@@ -540,6 +546,9 @@ const MS: AppStrings = {
   "session.markDone": "Tandakan selesai",
   "session.unmarkDone": "Tanda belum selesai",
   "session.status.done": "Selesai",
+  "session.status.red": "Perlu perhatian",
+  "session.status.grey": "Tidak ditanda",
+  "session.status.cycle": "Klik untuk tukar status",
   "session.close.deleteWarning": "Hentikan analisis dan padam sesi?",
   "session.close.deleteBody": "Analisis masih berjalan. Pemadaman akan menghentikan analisis dan membuang sesi serta kemajuannya. PDF asal anda tidak terjejas.",
   "session.close.stopDelete": "Henti dan padam",

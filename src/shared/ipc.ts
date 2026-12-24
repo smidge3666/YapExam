@@ -30,6 +30,7 @@ import type {
   SchemaRef,
   AgentPromptRef,
   RoleRoutingTable, PluginRoleRoutingTable,
+  SessionStatusDot,
   SessionSummary,
   Subject,
   SubjectSettings,
@@ -151,6 +152,7 @@ export interface IpcContract extends PluginsIpc, BackupIpc {
   "session:create": { request: CreateSessionInput; response: SessionSummary };
   "session:rename": { request: { subjectId: string; sessionId: string; name: string }; response: SessionSummary };
   "session:setDone": { request: { subjectId: string; sessionId: string; done: boolean }; response: SessionSummary };
+  "session:setStatusDot": { request: { subjectId: string; sessionId: string; statusDot: SessionStatusDot | null }; response: SessionSummary };
   "session:getCoverPreview": { request: CoverAddress; response: CoverPreview };
   "session:saveCoverInk": { request: CoverInkSave; response: CoverInk };
   "session:saveCoverThumb": { request: CoverThumbSave; response: boolean };
@@ -517,6 +519,7 @@ export const INVOKABLE_CHANNELS = [
   "session:create",
   "session:rename",
   "session:setDone",
+  "session:setStatusDot",
   "session:getCoverPreview",
   "session:saveCoverInk",
   "session:saveCoverThumb",
