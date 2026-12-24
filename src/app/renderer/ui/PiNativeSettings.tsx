@@ -180,7 +180,8 @@ function NativeConnection({ factory, providers, language, onChanged, onLocked, d
       return automatic && next.state === "connected" && !providers.some(row =>
         row.kind === "pi-native" && row.id === next.providerId && row.connectionState === "connected");
     }
-    return (prev.state !== next.state || prev.providerId !== next.providerId || prev.authType !== next.authType) && next.state !== "connecting";
+    return (prev.state !== next.state || prev.providerId !== next.providerId || prev.authType !== next.authType ||
+      (prev.accountEmail ?? null) !== (next.accountEmail ?? null)) && next.state !== "connecting";
   }
 
   function statusFailure() {

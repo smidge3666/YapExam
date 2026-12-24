@@ -23,9 +23,9 @@
 .practice-card-choice{text-align:left;width:100%;min-width:0;overflow-wrap:anywhere}
 .practice-deck-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
 .practice-counter{font-size:13px;color:var(--muted);min-width:48px;text-align:center}
-.practice-card-meta{display:flex;align-items:center;gap:8px;min-width:0}
-.practice-card-source{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.practice-card-menu{position:relative}
+.practice-card-meta{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%}
+.practice-card-source{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.practice-card-menu{position:relative;flex:none}
 .practice-card-menu-options{
   position:absolute;right:0;top:calc(100% + 4px);z-index:10;min-width:170px;
   padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;

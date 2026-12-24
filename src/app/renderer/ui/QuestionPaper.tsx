@@ -279,7 +279,8 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
     runId: overlay.runId, structure: overlay.structure,
     hidden: overlayHiddenReason({ slot: "question", status: overlay.status, hasRun: !!overlay.runId }),
   }) : new Map<number, readonly import("../pdf/overlay-evidence.js").OverlayBox[]>(), [overlay?.units, overlay?.runId, overlay?.structure, overlay?.status]);
-  const targets = useMemo(() => overlay ? questionTargets(overlayPages) : [], [overlay, overlayPages]);
+  const hasOverlay = !!overlay;
+  const targets = useMemo(() => hasOverlay ? questionTargets(overlayPages) : [], [hasOverlay, overlayPages]);
   const navigationEnabled = hasQuestion && !!overlay?.onSelect && !practiceSelection && !questionRepair.active && !repairTarget;
   const sheetOpen = activePanel === "sheet" && writingEnabled && !!writingUnit;
   const targetDrawing = sheetOpen ? handwriting : coverDrawing;

@@ -201,6 +201,9 @@ export class PiNativeCredentialStore implements CredentialStore {
   readonly #chains = new Map<string, Promise<unknown>>();
   readonly #generation = new Map<string, number>();
   readonly #allowed = new Set<string>();
+  readonly #freshLogin = new Set<string>();
+  readonly #emailBackfillChecked = new Map<string, string>();
+  readonly #emailBackfillInFlight = new Map<string, Promise<string | null>>();
   #initialized = false;
   constructor(readonly paths: AppPaths, readonly storage: PiNativeStorageAdapter) {}
 
@@ -256,6 +259,11 @@ export class PiNativeCredentialStore implements CredentialStore {
   }
   #epoch(id: string): number { return this.#generation.get(id) ?? 0; }
   invalidate(id: string): void { this.#assertProvider(id); this.#generation.set(id, this.#epoch(id) + 1); }
+  /** Mark an explicit new login so a different account without an email claim does not inherit a prior account's email. */
+  markFreshLogin(id: string, active: boolean): void {
+    if (active) this.#freshLogin.add(id);
+    else this.#freshLogin.delete(id);
+  }
   #check(id: string, epoch: number, signal?: AbortSignal): void {
     abort(signal);
     if (this.#epoch(id) !== epoch) throw new PiNativeFault("interrupted");
@@ -337,7 +345,10 @@ export class PiNativeCredentialStore implements CredentialStore {
       if (value === undefined) return current;
       const credential = validateCredential(value);
       const at = new Date(Math.max(Date.now(), row ? Date.parse(row.updatedAt) + 1 : 0)).toISOString();
-      const extractedEmail = credential.type === "oauth" ? (extractOAuthAccountEmail(credential) ?? (row?.credential?.type === "oauth" ? row.accountEmail ?? null : null)) : null;
+      const inheritPriorEmail = !this.#freshLogin.has(id) && row?.credential?.type === "oauth";
+      const extractedEmail = credential.type === "oauth"
+        ? (extractOAuthAccountEmail(credential) ?? (inheritPriorEmail ? row?.accountEmail ?? null : null))
+        : null;
       const metadata: Metadata = row
         ? { id: row.id, upstreamId: id, createdAt: row.createdAt, updatedAt: at, ...(extractedEmail ? { accountEmail: extractedEmail } : {}) }
         : { id: newId(), upstreamId: id, createdAt: at, updatedAt: at, ...(extractedEmail ? { accountEmail: extractedEmail } : {}) };
@@ -347,6 +358,8 @@ export class PiNativeCredentialStore implements CredentialStore {
       check();
       await this.#write({ ...metadata, credential: { type: credential.type, encrypted: encrypted.toString("base64"),
         ...(credential.type === "oauth" ? { expires: credential.expires } : {}) } }, check);
+      this.#freshLogin.delete(id);
+      this.#emailBackfillChecked.delete(id);
       return credential;
     });
   }
@@ -356,23 +369,38 @@ export class PiNativeCredentialStore implements CredentialStore {
     const row = this.#records.get(id);
     if (!row?.credential || row.credential.type !== "oauth") return null;
     if (row.accountEmail) return row.accountEmail;
-    try {
-      const credential = await this.read(id);
-      if (!credential || credential.type !== "oauth") return null;
-      const email = extractOAuthAccountEmail(credential);
-      if (!email) return null;
-      const epoch = this.#epoch(id);
-      const check = () => this.#check(id, epoch);
-      await this.#enqueue(id, async () => {
-        check();
-        const latest = this.#records.get(id);
-        if (!latest?.credential || latest.credential.type !== "oauth" || latest.accountEmail) return;
-        await this.#write({ ...latest, accountEmail: email }, check);
-      });
-      return email;
-    } catch {
-      return null;
-    }
+    if (this.#emailBackfillChecked.get(id) === row.updatedAt) return null;
+    const existing = this.#emailBackfillInFlight.get(id);
+    if (existing) return existing;
+    const updatedAt = row.updatedAt;
+    let task!: Promise<string | null>;
+    task = (async () => {
+      try {
+        const credential = await this.read(id);
+        if (!credential || credential.type !== "oauth") return null;
+        const email = extractOAuthAccountEmail(credential);
+        if (!email) {
+          this.#emailBackfillChecked.set(id, updatedAt);
+          return null;
+        }
+        const epoch = this.#epoch(id);
+        const check = () => this.#check(id, epoch);
+        await this.#enqueue(id, async () => {
+          check();
+          const latest = this.#records.get(id);
+          if (!latest?.credential || latest.credential.type !== "oauth" || latest.accountEmail) return;
+          await this.#write({ ...latest, accountEmail: email }, check);
+        });
+        this.#emailBackfillChecked.set(id, updatedAt);
+        return email;
+      } catch {
+        return null;
+      } finally {
+        if (this.#emailBackfillInFlight.get(id) === task) this.#emailBackfillInFlight.delete(id);
+      }
+    })();
+    this.#emailBackfillInFlight.set(id, task);
+    return task;
   }
 
   async delete(id: string, options?: AuthOperationOptions): Promise<void> {
@@ -381,6 +409,8 @@ export class PiNativeCredentialStore implements CredentialStore {
     return this.#enqueue(id, async () => {
       check();
       const row = this.#records.get(id);
+      this.#emailBackfillChecked.delete(id);
+      this.#freshLogin.delete(id);
       if (row?.credential) {
         const { accountEmail: _removed, ...rest } = row;
         await this.#write({ ...rest, updatedAt: new Date().toISOString(), credential: null }, check);

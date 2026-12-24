@@ -20,7 +20,7 @@ import { assertId } from "./paths.js";
 import { PluginAgentCaller } from "./plugin-agent-caller.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
 import { preparePaperStructureCaller } from "./analysis/paper-structure-caller.js";
-import { availableChoices, choiceAnswerRevision, isChoice, isUnitKey } from "@shared/gradable-unit.js";
+import { availableChoices, choiceAnswerRevision, eligibleLocalChoice, isChoice, isUnitKey } from "@shared/gradable-unit.js";
 import type { VoiceFaultContext } from "@shared/voice.js";
 import { createVoiceIpc, VOICE_INVOKES } from "./voice/voice-ipc.js";
 import { decodeHandwritingImage } from "./voice/handwriting.js";
@@ -868,9 +868,12 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     }
     const choice = card.unit.choice;
     if (choice) {
+      if (practiceGrades.size || practiceFormats.size || practiceVoice.busy) throw new GradeFault(E.GRADE_BUSY);
       const options = availableChoices(choice);
       if (!choice.key || !isChoice(choice.key.id) || !options.includes(choice.key.id))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "This multiple-choice question does not have a verified answer key.");
+      if (!eligibleLocalChoice(card.unit))
+        throw new GradeFault(E.GRADE_REVIEW, undefined, "This multiple-choice question requires review before grading.");
       const selected = request.answer.trim().toUpperCase();
       if (!isChoice(selected) || !options.includes(selected))
         throw new GradeFault(E.GRADE_REVIEW, undefined, "Choose one of the available answer options.");

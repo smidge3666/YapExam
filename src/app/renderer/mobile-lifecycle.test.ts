@@ -97,6 +97,7 @@ describe("mobile lifecycle", () => {
     ".plugin-tool-menu-toggle[aria-expanded='true']",
     ".subject-session-menu-toggle[aria-expanded='true']",
     ".mobile-pdf-menu-toggle[aria-expanded='true']",
+    ".practice-card-menu-toggle[aria-expanded='true']",
     ".model-picker-trigger[aria-expanded='true']",
   ])("dismisses an open %s before leaving the current view", selector => {
     const p = fakePlatform();

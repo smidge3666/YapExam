@@ -52,7 +52,7 @@ export function createDesktopAntigravity() {
       digest,
       launch: instructions => () => launchAntigravity(exe, instructions, undefined, digest),
       launchLogin: () => launchAntigravityLogin(exe),
-      readAccountEmail: signal => readAntigravityAccountEmail(exe, signal),
+      readAccountEmail: signal => readAntigravityAccountEmail(exe, signal, undefined, digest),
     };
   });
 }

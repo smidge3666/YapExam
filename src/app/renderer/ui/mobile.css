@@ -20,8 +20,7 @@
 :root[data-mobile="true"] .page { padding-bottom: 0; }
 :root[data-mobile="true"] .window-control.sidebar-toggle { width: 44px; height: 44px; }
 :root[data-mobile="true"] .mobile-drawer-backdrop,
-:root[data-mobile="true"] .mobile-sheet-peek,
-:root[data-mobile="true"] .mobile-practice-back { display: none; }
+:root[data-mobile="true"] .mobile-sheet-peek { display: none; }
 :root[data-mobile="true"] .pdf-bottom-bar { bottom: calc(16px + var(--mobile-keyboard-inset)); }
 :root[data-mobile="true"] .question-pane { --mobile-paper-dock-right: 16px; }
 :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane {
@@ -298,7 +297,7 @@
   :root[data-mobile="true"] .icon-button { min-width: 44px; min-height: 44px; }
   /* Round the interactive chrome, while preserving rectangular document and
    * drawing surfaces. All selectors remain scoped to the mobile entry. */
-  :root[data-mobile="true"] :is(.primary-button, .secondary-button, .icon-button, .window-control, .close-button, .folder-toggle, .session-status-action, .nav-item, .search-field, .model-picker-trigger, .provider-add-options button, .paper-session-options button) {
+  :root[data-mobile="true"] :is(.primary-button, .secondary-button, .icon-button, .window-control, .close-button, .folder-toggle, .session-status-action, .nav-item, .search-field, .model-picker-trigger, .provider-add-options button, .paper-session-options button, .practice-card-menu-options button) {
     border-radius: var(--mobile-pill-radius);
   }
   :root[data-mobile="true"] :is(.primary-button, .secondary-button, .danger-link) {
@@ -311,7 +310,7 @@
     border-radius: var(--mobile-card-radius);
     min-width: 0;
   }
-  :root[data-mobile="true"] :is(.provider-add-options, .paper-session-options) {
+  :root[data-mobile="true"] :is(.provider-add-options, .paper-session-options, .practice-card-menu-options) {
     border-radius: var(--mobile-card-radius);
     box-sizing: border-box;
     width: min(224px, calc(100vw - 64px));
@@ -597,10 +596,9 @@
   :root[data-mobile="true"] .question-paper[data-sheet-peek="true"] .answer-sheet-pane .mobile-sheet-peek { pointer-events: auto; margin: 0; }
   :root[data-mobile="true"] .question-paper[data-sheet-peek="true"] .answer-sheet-header,
   :root[data-mobile="true"] .question-paper[data-sheet-peek="true"] .answer-sheet-scroll { display: none; }
-  :root[data-mobile="true"] .practice-layout { grid-template-columns: minmax(0, 1fr); }
-  :root[data-mobile="true"] .practice-layout[data-detail="true"] .practice-list,
-  :root[data-mobile="true"] .practice-layout:not([data-detail="true"]) .practice-review { display: none; }
-  :root[data-mobile="true"] .mobile-practice-back { display: inline-flex; align-self: flex-start; align-items: center; }
+  :root[data-mobile="true"] .practice-folder-chip,
+  :root[data-mobile="true"] .practice-choice-btn,
+  :root[data-mobile="true"] .practice-card-menu-options button { min-height: 44px; }
 }
 
 @media (max-width: 959px) and (prefers-reduced-motion: reduce) {

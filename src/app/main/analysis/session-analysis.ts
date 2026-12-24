@@ -61,7 +61,7 @@ import { BitmapBroker, BitmapRejected, type BitmapAcceptance, type PageBitmap } 
 import { computeStaleness, extractionVersionOf, pageDocKey, pageKeyFor, parsePageKey, usesObjectiveSchemePrompt } from "./run-manifest.js";
 import { deriveAnalysis } from "./pairing.js";
 import { projectCommittedUnits } from "./structure-projection.js";
-import { availableChoices, correctnessOnly, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
+import { availableChoices, correctnessOnly, eligibleLocalChoice, isChoice, isUnitKey, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PairingCoverage, PairingReason, PairingResult, PairingStatus } from "@shared/pairing.js";
 import { sameSchema } from "./schema-context.js";
 import type { ParsedSchema } from "./schema-parser.js";
@@ -506,7 +506,7 @@ export class SessionAnalysisService {
         if ((saved?.current?.revision ?? null) !== item.revision) throw new ChangedCapture();
       }
       ensureVisit();
-      const verifiedChoice = !!unit.choice?.key && availableChoices(unit.choice).includes(unit.choice.key.id);
+      const verifiedChoice = eligibleLocalChoice(unit);
       const originalGrade = (matchingSchema || verifiedChoice) && gradeRow && gradeRow.revision === answer?.revision ? originalGradeSeed(gradeRow.grade) : null;
       const snapshot: Omit<PracticeSnapshot,"digest"> = {
         ...(manifest.extractionVersion === 4 ? {snapshotVersion:4 as const} : {}),

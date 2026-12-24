@@ -133,6 +133,31 @@ describe("main-owned failed-page retry IPC", () => {
       expect(await ipc.invoke("analysis:state", ids)).toMatchObject({ runId: started.runId, status: "complete", pagesDone: 6, pagesTotal: 6, pagesFailed: 0 });
     } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
   });
+
+  it("Continue preserves the run when a failed page recorded an uncertain plan_interrupted receipt", async () => {
+    const endpoint = await startCountingEndpoint();
+    const f = await openSession();
+    try {
+      await seedPartialRun(f, true);
+      const harness = await f.service.harnessForTest(SUBJECT, SESSION);
+      const conversationId = await f.service.conversationIdForTest(SUBJECT, SESSION);
+      await harness.commit(async tx => {
+        const q1 = await tx.doc(PageAnalysisDoc, pageDocKey(RUN, "q:01"), "q:01");
+        q1.status = "failed";
+        q1.error = { code: "plan_interrupted", message: "Interrupted dispatch" };
+        const run = await tx.doc(RunStateDocToken, conversationId);
+        run.pagesDone = 3;
+        run.pagesFailed = 3;
+      }, BACKGROUND_CONTEXT);
+      const ipc = installHandlers(f.service, f.paths, endpoint);
+      const requested: string[] = [];
+      blankRaster(f, requested);
+      const started = await ipc.invoke<{ runId: string }>("analysis:start", { ...ids, questionPageRange: null, schemePageRange: null, questionPageCount: 3, schemePageCount: 3 });
+      expect(started.runId).toBe(RUN);
+      await f.service.runnerForTest(SUBJECT, SESSION)?.waitForIdle();
+      expect(requested.sort()).toEqual(["q:03", "s:02", "s:03"]);
+    } finally { await f.service.close(SUBJECT, SESSION); await endpoint.close(); }
+  });
 });
 
 describe("Gate 5 — recovered idle state is resumable without changing durable evidence", () => {

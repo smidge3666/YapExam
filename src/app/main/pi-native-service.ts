@@ -163,6 +163,7 @@ export class PiNativeService {
       await this.#store.assertProtected();
       this.#storageOkay = true;
       check();
+      this.#store.markFreshLogin(upstreamId, true);
       const credential = await this.#models.login(upstreamId, type, { ...interaction, signal }, {
         getDeviceId: () => nativeDeviceId(this.paths), agentName: "YapExam",
       });
@@ -189,7 +190,10 @@ export class PiNativeService {
         throw cause;
       }
       throw new PiNativeFault("permission");
-    } finally { if (this.#attempts.get(upstreamId) === attempt) this.#attempts.delete(upstreamId); }
+    } finally {
+      this.#store.markFreshLogin(upstreamId, false);
+      if (this.#attempts.get(upstreamId) === attempt) this.#attempts.delete(upstreamId);
+    }
   }
 
   cancel(upstreamId: string): void {

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Box, PageAnalysis, PageUnit, StoredGrade } from "@shared/analysis.js";
-import { availableChoices, isChoice, type GradableUnit } from "@shared/gradable-unit.js";
+import { eligibleLocalChoice, type GradableUnit } from "@shared/gradable-unit.js";
 import type { PracticeAsset, PracticeRegion, PracticeSnapshot } from "@shared/practice.js";
 import { ankiSource } from "@shared/anki.js";
 import { isFullPageEvidence, type PracticeDetail, practiceVisualEvidenceReady } from "@shared/practice.js";
@@ -203,9 +203,10 @@ function captureV4Evidence(unit: GradableUnit, pages: readonly PageDoc[], questi
       seen.add(id);
     }
   }
-  const verifiedChoice = !!unit.choice?.key && isChoice(unit.choice.key.id) && availableChoices(unit.choice).includes(unit.choice.key.id);
+  const verifiedChoice = eligibleLocalChoice(unit);
   let gradingBlock: string | null = null;
   if (!verifiedChoice && !(unit.marks!.maximum! > 0)) gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
+  if (!gradingBlock && unit.marks?.status === "conflict") gradingBlock = "The marking scheme or positive maximum is missing or incomplete.";
   if (!gradingBlock) try { assertGradeReview(unit); } catch { gradingBlock = "The marking scheme or question identity requires review."; }
   // Keep the same matched full pages as session grading. The verified
   // fragments above remain the source of the unit's text and rubric.

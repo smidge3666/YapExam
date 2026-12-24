@@ -8,7 +8,7 @@ import type { PracticeAsset, PracticeCard, PracticeDetail, PracticePreview } fro
 import { isFullPageEvidence, practiceVisualEvidenceReady } from "@shared/practice.js";
 import type { PracticeRegion } from "@shared/practice.js";
 import type { AnswerAddress } from "@shared/voice.js";
-import { availableChoices, CHOICES, isChoice, type Choice } from "@shared/gradable-unit.js";
+import { availableChoices, CHOICES, eligibleLocalChoice, isChoice, type Choice } from "@shared/gradable-unit.js";
 import { questionPdfUrl } from "@shared/pdf-viewer.js";
 import { AnalysisRasteriser } from "../analysis-rasteriser.js";
 import { RENDERER_ANALYSIS_CONFIG } from "../analysis-renderer-config.js";
@@ -58,9 +58,10 @@ function assetSrc(asset: PracticeAsset): string {
   return url;
 }
 
-/** Collect merged per-page question regions (stimuli + prompt + options) in original order. */
+/** Collect ordered question PDF crop regions, coalescing only adjacent same-column fragments. */
 export function practicePdfRegions(unit: PracticeCard["unit"]): { pageNumber: number; pageKey: string; box: Box }[] {
-  const byPage = new Map<number, { pageKey: string; left: number; top: number; right: number; bottom: number }>();
+  const raw: { pageNumber: number; pageKey: string; left: number; top: number; right: number; bottom: number }[] = [];
+  const seen = new Set<string>();
   const refs = [...(unit.stimulusSources ?? []), ...unit.fragments];
   for (const ref of refs) {
     if (!/^q:\d+$/.test(ref.pageKey) || !ref.box) continue;
@@ -68,25 +69,42 @@ export function practicePdfRegions(unit: PracticeCard["unit"]): { pageNumber: nu
     if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > 1.001 || y + h > 1.001) continue;
     const pageNumber = Number(ref.pageKey.slice(2));
     if (!Number.isInteger(pageNumber) || pageNumber < 1) continue;
-    const existing = byPage.get(pageNumber);
     const right = Math.min(1, x + w);
     const bottom = Math.min(1, y + h);
-    if (existing) {
-      existing.left = Math.min(existing.left, x);
-      existing.top = Math.min(existing.top, y);
-      existing.right = Math.max(existing.right, right);
-      existing.bottom = Math.max(existing.bottom, bottom);
-    } else {
-      byPage.set(pageNumber, { pageKey: ref.pageKey, left: x, top: y, right, bottom });
+    const dedupeKey = `${pageNumber}:${x.toFixed(4)}:${y.toFixed(4)}:${right.toFixed(4)}:${bottom.toFixed(4)}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    raw.push({ pageNumber, pageKey: ref.pageKey, left: x, top: y, right, bottom });
+  }
+  const merged: typeof raw = [];
+  for (const item of raw) {
+    const prev = merged.at(-1);
+    if (prev && prev.pageNumber === item.pageNumber) {
+      const prevW = prev.right - prev.left;
+      const itemW = item.right - item.left;
+      const overlapX = Math.min(prev.right, item.right) - Math.max(prev.left, item.left);
+      const unionLeft = Math.min(prev.left, item.left);
+      const unionRight = Math.max(prev.right, item.right);
+      const sameCol = overlapX > 0 && overlapX >= Math.min(prevW, itemW) * 0.25 &&
+        (unionRight - unionLeft) <= Math.max(prevW, itemW) + 0.12;
+      const contiguousY = item.top >= prev.top - 0.01 && item.top - prev.bottom <= 0.08;
+      if (sameCol && contiguousY) {
+        prev.left = unionLeft;
+        prev.top = Math.min(prev.top, item.top);
+        prev.right = unionRight;
+        prev.bottom = Math.max(prev.bottom, item.bottom);
+        continue;
+      }
     }
+    merged.push({ ...item });
   }
   const pad = 0.012;
-  return [...byPage.entries()].sort(([a], [b]) => a - b).map(([pageNumber, r]) => {
+  return merged.map(r => {
     const left = Math.max(0, r.left - pad);
     const top = Math.max(0, r.top - pad);
     const right = Math.min(1, r.right + pad);
     const bottom = Math.min(1, r.bottom + pad);
-    return { pageNumber, pageKey: r.pageKey, box: [left, top, Math.max(0.01, right - left), Math.max(0.01, bottom - top)] as Box };
+    return { pageNumber: r.pageNumber, pageKey: r.pageKey, box: [left, top, Math.max(0.01, right - left), Math.max(0.01, bottom - top)] as Box };
   });
 }
 
@@ -140,8 +158,8 @@ function PracticePdfSheet({ source, unit, filterCss, fallback }: {
 
   if (failed || rendered?.key !== renderKey) return <>{fallback}</>;
   return <div className="practice-prompt practice-sheet practice-pdf-sheet" style={filterCss !== "none" ? { filter: filterCss } : undefined}>
-    {rendered.urls.map(item => (
-      <figure key={item.pageKey} className="practice-pdf-crop">
+    {rendered.urls.map((item, i) => (
+      <figure key={`${item.pageKey}-${i}`} className="practice-pdf-crop">
         <img src={item.url} alt={`${t.figure} · ${item.pageKey}`} />
       </figure>
     ))}
@@ -368,17 +386,13 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
   const previews = useMemo(() => visible.map(card =>
     card.unit.questionText.replace(/<figure[^>]*\/>/g, "").replace(/\*\*|\*/g, "").slice(0, 120)), [visible]);
 
-  // Auto-open the first card in the current folder/queue so you can start practicing immediately.
+  // Auto-open the first card when entering Practice or changing folder/filter,
+  // without yanking the student off a card they just answered in Wrong/Unpractised.
   useEffect(() => {
     if (loading) return;
-    if (!visible.length) {
-      if (selected !== null) setSelected(null);
-      return;
-    }
-    if (!selected || !visible.some(card => card.id === selected)) {
-      setSelected(visible[0]!.id);
-    }
-  }, [loading, visible, selected]);
+    if (selected && cards.some(card => card.id === selected)) return;
+    setSelected(visible[0]?.id ?? null);
+  }, [loading, cards, visible, selected]);
 
   useEffect(() => {
     let alive = true;
@@ -489,11 +503,11 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
     });
   };
   const choiceOptions = useMemo(() => detail?.unit.choice ? availableChoices(detail.unit.choice) : [], [detail?.unit.choice]);
-  const hasVerifiedChoiceKey = !!detail?.unit.choice?.key && choiceOptions.includes(detail.unit.choice.key.id);
+  const canGradeChoiceLocally = !!detail && eligibleLocalChoice(detail.unit);
   const chooseOption = (letter: Choice) => {
     if (!detail || controlsBusy) return;
     playSound(`choice${letter}`);
-    if (hasVerifiedChoiceKey) {
+    if (canGradeChoiceLocally) {
       review("grade", letter);
     } else {
       setDraft(letter);
@@ -565,7 +579,10 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
     ? (latestChoiceGrade.choiceResult.selected === latestChoiceGrade.choiceResult.correct ? "correct" : "incorrect")
     : undefined;
   const textPrompt = detail ? <PracticePrompt card={detail} images={detail.images} /> : null;
-  const hasPdfView = !!source?.questionPdf && !!detail && practicePdfRegions(detail.unit).length > 0;
+  const hasPdfView = !!source?.questionPdf && !!detail &&
+    source.questionPdf.sha256 === detail.source.questionSha256 &&
+    practicePdfRegions(detail.unit).length > 0;
+  const shuffleCandidates = useMemo(() => visible.filter(card => card.id !== selected), [visible, selected]);
 
   return <div className="page practice-page" ref={pageRef}>
     <header className="practice-top-header">
@@ -621,20 +638,22 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
       )}
 
       <section className="practice-review" aria-label={t.review}>
-        {loading ? <p className="hint" role="status">{t.loading}</p> : !visible.length ? (
-          <PracticeEmpty hasCards={cards.length > 0} query={query} filter={filter} busy={controlsBusy} reset={() => { setQuery(""); changeFilter("all"); }} />
+        {loading ? <p className="hint" role="status">{t.loading}</p> : !selected ? (
+          !visible.length
+            ? <PracticeEmpty hasCards={cards.length > 0} query={query} filter={filter} busy={controlsBusy} reset={() => { setQuery(""); changeFilter("all"); }} />
+            : <p className="hint" role="status">{t.loading}</p>
         ) : !detail ? <p className="hint" role="status">{t.loading}</p> : <>
           <div className="practice-deck-bar">
             <div className="practice-actions">
               <button type="button" className="secondary-button" disabled={controlsBusy || index <= 0} onClick={() => navigate(visible[index - 1]!.id)}>{t.previous}{hint("←")}</button>
               <span className="practice-counter">{index < 0 ? "–" : index + 1} / {visible.length}</span>
               <button type="button" className="secondary-button" disabled={controlsBusy || index >= visible.length - 1} onClick={() => navigate(visible[index + 1]!.id)}>{t.next}{hint("→")}</button>
-              <button type="button" className="secondary-button" disabled={controlsBusy || visible.length < 2} onClick={() => { const others = visible.filter(card => card.id !== selected); const other = others[Math.floor(Math.random() * others.length)]; if (other) navigate(other.id); }}>{t.shuffle}</button>
+              <button type="button" className="secondary-button" disabled={controlsBusy || !shuffleCandidates.length} onClick={() => { const other = shuffleCandidates[Math.floor(Math.random() * shuffleCandidates.length)]; if (other) navigate(other.id); }}>{t.shuffle}</button>
             </div>
             <div className="practice-card-meta">
               <span className="practice-card-source">{detail.source.sessionLabel} · Q{detail.unit.printedUnitId ?? detail.unit.unitId}{marks !== null ? ` (${marks} ${t.marks})` : ""}</span>
               <div className="practice-card-menu" ref={cardMenuRef}>
-                <button type="button" className="icon-button" aria-label={ms ? "Tetapan kad" : "Card options"} title={ms ? "Tetapan kad" : "Card options"} aria-expanded={cardMenuOpen} disabled={controlsBusy} onClick={() => setCardMenuOpen(open => !open)}>
+                <button type="button" className="icon-button practice-card-menu-toggle" aria-label={ms ? "Tetapan kad" : "Card options"} title={ms ? "Tetapan kad" : "Card options"} aria-expanded={cardMenuOpen} disabled={controlsBusy} onClick={() => setCardMenuOpen(open => !open)}>
                   <MoreHorizontalIcon size={16} />
                 </button>
                 {cardMenuOpen && <div className="practice-card-menu-options" role="menu">
@@ -691,11 +710,14 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
                   {` · ${ms ? "Skema" : "Key"} ${latestChoiceGrade.choiceResult.correct}`}
                 </small>
               )}
-              {!hasVerifiedChoiceKey && (
+              {!canGradeChoiceLocally && (
                 <small role="status" className="hint">{t.selfReviewOnly}</small>
               )}
             </section>
           ) : <>
+            {(detail.gradingBlock || !schemaAvailable || !evidenceAvailable) && (
+              <p className="banner" role="status">{t.selfReviewOnly} {detail.gradingBlock ?? t.noPolicy}</p>
+            )}
             <label className="practice-answer"><span className="sr-only">{t.answer}</span>
               <textarea value={draft} placeholder={t.answer} onChange={event => setDraft(event.target.value)} disabled={controlsBusy} rows={4} maxLength={20000} />
             </label>
@@ -715,27 +737,37 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
 
           {revealed && <PracticeRubric unit={detail.unit} images={detail.images} />}
 
-          {(!isChoiceCard || !hasVerifiedChoiceKey) && (
+          {(!isChoiceCard || !canGradeChoiceLocally) && (
             <div className="practice-actions practice-outcome-bar">
               <button type="button" className="secondary-button practice-known" disabled={controlsBusy} onClick={() => review("known")}>{t.known}{!isChoiceCard && hint("2")}</button>
               <button type="button" className="secondary-button practice-again" disabled={controlsBusy} onClick={() => review("again")}>{t.again}{!isChoiceCard && hint("1")}</button>
             </div>
           )}
 
-          {detail.latest && (
+          {(detail.latest || detail.originalGrade) && (
             <div className="practice-result" aria-live="polite">
               <div className="practice-result-head">
                 <strong>{t.statuses[detail.status]}</strong>
-                <small>{t.attempts}: {detail.attemptCount}{detail.best ? ` · ${t.best}: ${detail.best.score}/${detail.best.max}` : ""}</small>
+                <small>
+                  {t.attempts}: {detail.attemptCount}
+                  {detail.best ? ` · ${t.best}: ${detail.best.score}/${detail.best.max}` : ""}
+                  {detail.originalGrade ? ` · ${t.original}: ${detail.originalGrade.score}/${detail.originalGrade.max}` : ""}
+                </small>
               </div>
-              <p>{t.recent}: {detail.latest.grade
-                ? (detail.latest.grade.choiceResult
-                    ? `${choiceVerdict(detail.latest.grade.choiceResult, currentAppLanguage())}${detail.latest.grade.finalMarks !== null ? ` · ${savedScore(detail.latest.grade)}` : ""}`
-                    : `${detail.latest.grade.finalMarks} / ${savedMaximum(detail.latest.grade) ?? "?"}`)
-                : detail.latest.kind === "known" ? t.known : t.again}</p>
-              {!isChoiceCard && detail.latest.answer && <p className="practice-submitted-answer"><small>{t.answer}:</small> {detail.latest.answer}</p>}
-              {detail.latest.grade && !detail.latest.grade.choiceResult && <GradeItems items={detail.latest.grade.items} language={currentAppLanguage()} />}
+              {detail.latest && <>
+                <p>{t.recent}: {detail.latest.grade
+                  ? (detail.latest.grade.choiceResult
+                      ? `${choiceVerdict(detail.latest.grade.choiceResult, currentAppLanguage())}${detail.latest.grade.finalMarks !== null ? ` · ${savedScore(detail.latest.grade)}` : ""}`
+                      : `${detail.latest.grade.finalMarks} / ${savedMaximum(detail.latest.grade) ?? "?"}`)
+                  : detail.latest.kind === "known" ? t.known : t.again}</p>
+                {!isChoiceCard && detail.latest.answer && <p className="practice-submitted-answer"><small>{t.answer}:</small> {detail.latest.answer}</p>}
+                {detail.latest.grade && !detail.latest.grade.choiceResult && <GradeItems items={detail.latest.grade.items} language={currentAppLanguage()} />}
+              </>}
             </div>
+          )}
+
+          {!visible.length && !query.trim() && filter !== "all" && (
+            <PracticeEmpty hasCards={cards.length > 0} query={query} filter={filter} busy={controlsBusy} reset={() => { setQuery(""); changeFilter("all"); }} />
           )}
 
           {remove && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={t.remove}>

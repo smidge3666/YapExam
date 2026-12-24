@@ -212,4 +212,34 @@ describe("Native credentials and catalog", () => {
     await store.delete("openai");
     expect(store.metadata()[0]?.accountEmail).toBeUndefined();
   });
+
+  it("memoizes OAuth email backfill across status polls and clears prior email on fresh login without an email claim", async () => {
+    const jwt = (payload: Record<string, unknown>) =>
+      `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}.sig`;
+    const paths = appPaths(await trackTempDir("pi-native-email-cache-"));
+    const { storage } = storageFixture();
+    const decryptSpy = vi.spyOn(storage, "decrypt");
+    const store = new PiNativeCredentialStore(paths, storage);
+    await store.initialize(["openai"]);
+    await store.modify("openai", async () => ({ type: "oauth", access: "opaque-no-email-token", refresh: "r", expires: Date.now() + 60_000 }));
+    decryptSpy.mockClear();
+
+    expect(await store.backfillAccountEmail("openai")).toBeNull();
+    expect(await store.backfillAccountEmail("openai")).toBeNull();
+    expect(await store.backfillAccountEmail("openai")).toBeNull();
+    expect(decryptSpy).toHaveBeenCalledTimes(1);
+
+    const withEmail = jwt({ email: "first@example.com" });
+    await store.modify("openai", async () => ({ type: "oauth", access: withEmail, refresh: "r", expires: Date.now() + 60_000 }));
+    expect(store.metadata()[0]?.accountEmail).toBe("first@example.com");
+
+    // Routine refresh without an email claim retains the signed-in account's email.
+    await store.modify("openai", async () => ({ type: "oauth", access: "refreshed-opaque", refresh: "r2", expires: Date.now() + 120_000 }));
+    expect(store.metadata()[0]?.accountEmail).toBe("first@example.com");
+
+    // A fresh login to another account without an email claim must not inherit the old account's email.
+    store.markFreshLogin("openai", true);
+    await store.modify("openai", async () => ({ type: "oauth", access: "new-account-opaque", refresh: "r3", expires: Date.now() + 180_000 }));
+    expect(store.metadata()[0]?.accountEmail).toBeUndefined();
+  });
 });

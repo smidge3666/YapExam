@@ -231,19 +231,29 @@ export function resolveQuestionReveal(
     item.unitId === target.unitId && !item.isAnswerSpace && !item.reviewRegion &&
     !item.stimulusUnitIds && isValidUnitBox(item.box));
 
+  // Only merge horizontal bounds across pages when both spans share the same column;
+  // a right-column -> left-column page wrap must keep its primary column width for Focus zoom.
+  const crossPageHorizontal = (
+    primary: { left: number; right: number },
+    secondary: { left: number; right: number },
+  ) => sameColumn([primary.left, 0, Math.max(0, primary.right - primary.left), 1],
+    [secondary.left, 0, Math.max(0, secondary.right - secondary.left), 1])
+    ? { left: Math.min(primary.left, secondary.left), right: Math.max(primary.right, secondary.right) }
+    : { left: primary.left, right: primary.right };
+
   const region = target.optionRegion;
   if (region) {
     if (region.continuesNextPage) {
       const nextBoxes = promptBoxesOnPage(region.page + 1);
       if (nextBoxes.length) {
         const nextBounds = regionBounds(pickFirstColumnCluster(nextBoxes).cluster);
+        const horizontal = crossPageHorizontal(region, nextBounds);
         return {
           page: region.page,
           top: region.top,
           endPage: region.page + 1,
           endBottom: nextBounds.bottom,
-          left: Math.min(region.left, nextBounds.left),
-          right: Math.max(region.right, nextBounds.right),
+          ...horizontal,
           overflow: "top",
           useWritingTopOffset: true,
         };
@@ -260,13 +270,13 @@ export function resolveQuestionReveal(
       };
     }
     if (target.page + 1 === region.page) {
+      const horizontal = crossPageHorizontal(region, target);
       return {
         page: target.page,
         top: target.top,
         endPage: region.page,
         endBottom: region.bottom,
-        left: Math.min(target.left, region.left),
-        right: Math.max(target.right, region.right),
+        ...horizontal,
         overflow: "bottom",
         useWritingTopOffset: true,
       };
@@ -285,13 +295,13 @@ export function resolveQuestionReveal(
   const nextBoxes = promptBoxesOnPage(target.page + 1);
   if (nextBoxes.length) {
     const nextBounds = regionBounds(pickFirstColumnCluster(nextBoxes).cluster);
+    const horizontal = crossPageHorizontal(target, nextBounds);
     return {
       page: target.page,
       top: target.top,
       endPage: target.page + 1,
       endBottom: nextBounds.bottom,
-      left: Math.min(target.left, nextBounds.left),
-      right: Math.max(target.right, nextBounds.right),
+      ...horizontal,
       overflow: "top",
       useWritingTopOffset: true,
     };

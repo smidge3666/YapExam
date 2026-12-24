@@ -169,7 +169,8 @@ export async function launchAntigravityLogin(executable: string, tempRoot = tmpd
 }
 
 export function extractStatusEmail(text: string): string | null {
-  const match = text.match(/[^\s"'<>()[\]]+@[^\s"'<>()[\]]+\.[^\s"'<>()[\].,;:]+/);
+  const clean = text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
+  const match = clean.match(/[^\s"'<>()[\]]+@[^\s"'<>()[\]]+\.[^\s"'<>()[\].,;:]+/);
   return match && validAccountEmail(match[0]) ? match[0] : null;
 }
 
@@ -177,20 +178,25 @@ export function extractStatusEmail(text: string): string | null {
  * Query `agy login --status` in an isolated temp HOME sharing only the OS keyring
  * to surface the non-secret signed-in email after explicit discovery.
  */
-export async function readAntigravityAccountEmail(executable: string, callerSignal: AbortSignal, tempRoot = tmpdir()): Promise<string | null> {
+export async function readAntigravityAccountEmail(executable: string, callerSignal: AbortSignal, tempRoot = tmpdir(), expectedDigest?: string): Promise<string | null> {
   if (process.platform === "win32" || !isAbsolute(executable) || basename(executable) !== "agy") return null;
+  if (callerSignal.aborted) return null;
+  if (expectedDigest && (await executableDigest(executable).catch(() => null)) !== expectedDigest) return null;
   if (callerSignal.aborted) return null;
   const root = await mkdtemp(join(tempRoot, "yapexam-acp-status-"));
   const home = join(root, "home"), tmp = join(root, "tmp"), gemini = join(home, ".gemini");
   try {
     await Promise.all([mkdir(gemini, { recursive: true }), mkdir(tmp)]);
     await writeFile(join(gemini, "antigravity-unified-session"), "", { mode: 0o600 });
-    const env = keyringEnv(home, tmp);
+    const env = { ...keyringEnv(home, tmp), NO_COLOR: "1" };
     const child = spawn(executable, ["login", "--status"], {
       cwd: tmp, env, shell: false, detached: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
     });
-    const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
-    const close = makeCloser(child, closed, root);
+    const closed = new Promise<number | null>(resolve => {
+      child.once("close", exitCode => resolve(exitCode));
+      child.once("error", () => resolve(null));
+    });
+    const close = makeCloser(child, closed.then(() => undefined), root);
     const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(5_000)]);
     let output = "";
     const collect = (chunk: Buffer | string) => {
@@ -202,10 +208,7 @@ export async function readAntigravityAccountEmail(executable: string, callerSign
     const onAbort = () => { void close().catch(() => {}); };
     signal.addEventListener("abort", onAbort, { once: true });
     try {
-      const code = await new Promise<number | null>(resolve => {
-        child.once("exit", exitCode => resolve(exitCode));
-        child.once("error", () => resolve(null));
-      });
+      const code = await closed;
       if (code !== 0 || signal.aborted) return null;
       return extractStatusEmail(output);
     } finally {

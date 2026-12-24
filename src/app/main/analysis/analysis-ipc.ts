@@ -35,7 +35,7 @@ import { extractionVersionOf, newRunId } from "./run-manifest.js";
 import { isUnitKey } from "@shared/gradable-unit.js";
 import { StructureCallFault, type PaperStructureCaller } from "./paper-structure-caller.js";
 import type { PageLogEvent, PageTaskDeps } from "./page-task.js";
-import { log } from "../logger.js";
+import { log, redactString } from "../logger.js";
 import type { AppPaths } from "../paths.js";
 import { sessionDir } from "../paths.js";
 import { exists, sha256File } from "../fs.js";
@@ -470,11 +470,15 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       manifest.pageRanges.question === request.questionPageRange &&
       manifest.pageRanges.scheme === request.schemePageRange &&
       (manifest.status === "stopped" || manifest.status === "running" || manifest.status === "stopping" || manifest.status === "complete_with_failures");
-    // If every attempted page in the prior run failed (zero committed pages),
-    // continuing should start a fresh run so all pages are re-attempted cleanly
-    // instead of skipping every failed page or stalling on prior failed state.
-    const priorState = sameInputs ? await sessionService.state(subjectId, sessionId) : null;
-    const allPriorVisionFailed = priorState !== null && priorState.pagesFailed > 0 && priorState.pagesDone === priorState.pagesFailed;
+    // If every attempted page in a settled prior run failed with no uncertain dispatch
+    // receipts (zero committed pages), continuing starts a fresh run cleanly instead of
+    // skipping every failed page. Never bypass recovery for crashed runs or uncertain pages.
+    const priorSettled = manifest !== null && (manifest.status === "stopped" || manifest.status === "complete_with_failures");
+    const priorState = sameInputs && priorSettled ? await sessionService.state(subjectId, sessionId) : null;
+    const allPriorVisionFailed = priorState !== null &&
+      priorState.pagesFailed > 0 &&
+      priorState.pagesDone === priorState.pagesFailed &&
+      !priorState.failedPages.some(page => page.error === "plan_interrupted");
     const resumeExisting = sameInputs && !allPriorVisionFailed;
 
     // Record the selection the user asked for, so a LATER change is detectable as staleness.
@@ -528,12 +532,12 @@ export function registerAnalysisIpc(handle: Invoke, deps: AnalysisHandlerDeps): 
       })
       .catch((error: unknown) => {
         log.error("analysis.run.failed", "Analysis run failed", error, { subjectId, sessionId, runId });
-        const detail = error instanceof Error && error.message ? error.message : "The analysis run stopped unexpectedly.";
-        clerk.notify("Analysis failed", detail, "error");
+        const raw = error instanceof Error && error.message.trim() ? redactString(error.message.trim()).slice(0, 240) : "";
+        clerk.notify("Analysis failed", raw || "The analysis run stopped unexpectedly.", "error");
       })
       .finally(() => releaseIfDetached(subjectId, sessionId));
 
-    log.info("analysis.run.start", sameInputs ? "Resuming the analysis run" : "Starting a new analysis run", {
+    log.info("analysis.run.start", resumeExisting ? "Resuming the analysis run" : "Starting a new analysis run", {
       subjectId,
       sessionId,
       runId,

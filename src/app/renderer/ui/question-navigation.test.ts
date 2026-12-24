@@ -414,5 +414,16 @@ describe("question navigation", () => {
     expect(resolveQuestionReveal(t3!, multiWritten)).toEqual({
       page: 1, top: 0.65, endPage: 2, endBottom: 0.28, left: 0.1, right: 0.75, overflow: "top", useWritingTopOffset: true,
     });
+
+    // Two-column cross-page wrap (right column of page 1 -> left column of page 2)
+    // must keep the primary column width instead of widening across the entire page.
+    const twoColWrap = new Map<number, readonly OverlayBox[]>([
+      [1, [box("c1", 0.72, { box: [0.55, 0.72, 0.4, 0.2] })]],
+      [2, [box("c1", 0.06, { box: [0.05, 0.06, 0.4, 0.2] })]],
+    ]);
+    const [t4] = questionTargets(twoColWrap);
+    expect(resolveQuestionReveal(t4!, twoColWrap)).toEqual({
+      page: 1, top: 0.72, endPage: 2, endBottom: 0.26, left: 0.55, right: 0.55 + 0.4, overflow: "top", useWritingTopOffset: true,
+    });
   });
 });

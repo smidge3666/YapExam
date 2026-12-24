@@ -225,4 +225,32 @@ describe("Practice review loop", () => {
     expect(regions[0]!.box[1]).toBeCloseTo(0.2 - 0.012);
     expect(regions[0]!.box[1] + regions[0]!.box[3]).toBeCloseTo(0.55 + 0.012);
   });
+
+  it("keeps two-column wraps and distant shared stimuli as separate ordered crops", () => {
+    const twoCol = card({
+      unit: {
+        ...emptyUnit("15"),
+        fragments: [
+          { pageKey: "q:03", fragmentId: "col1", box: [0.05, 0.80, 0.42, 0.15] },
+          { pageKey: "q:03", fragmentId: "col2", box: [0.52, 0.08, 0.42, 0.20] },
+        ],
+      },
+    });
+    const colRegions = practicePdfRegions(twoCol.unit);
+    expect(colRegions).toHaveLength(2);
+    expect(colRegions[0]!.box[0]).toBeCloseTo(0.05 - 0.012);
+    expect(colRegions[1]!.box[0]).toBeCloseTo(0.52 - 0.012);
+
+    const sharedStimulus = card({
+      unit: {
+        ...emptyUnit("16"),
+        stimulusSources: [{ pageKey: "q:04", partIndex: 0, box: [0.08, 0.05, 0.84, 0.15] }],
+        fragments: [{ pageKey: "q:04", fragmentId: "q4", box: [0.08, 0.75, 0.84, 0.15] }],
+      },
+    });
+    const stimRegions = practicePdfRegions(sharedStimulus.unit);
+    expect(stimRegions).toHaveLength(2);
+    expect(stimRegions[0]!.box[1]).toBeCloseTo(0.05 - 0.012);
+    expect(stimRegions[1]!.box[1]).toBeCloseTo(0.75 - 0.012);
+  });
 });

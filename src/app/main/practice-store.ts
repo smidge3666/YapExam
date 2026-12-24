@@ -1,4 +1,4 @@
-import { availableChoices, isChoice, isDirectScheme } from "@shared/gradable-unit.js";
+import { availableChoices, eligibleLocalChoice, isChoice, isDirectScheme } from "@shared/gradable-unit.js";
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import type { SqlDatabase } from "./sql-database.js";
@@ -82,14 +82,10 @@ function validSchemaSnapshot(s: Pick<PracticeSnapshot, "settings" | "schemaDiges
   try { return new Intl.Locale(s.schemaLanguage).toString() === s.schemaLanguage; }
   catch { return false; }
 }
-function isVerifiedChoiceUnit(unit: PracticeCard["unit"]): boolean {
-  const choice = unit.choice;
-  return !!choice?.key && isChoice(choice.key.id) && availableChoices(choice).includes(choice.key.id);
-}
 function validRubric(s: Pick<PracticeSnapshot, "unit" | "gradingBlock" | "snapshotVersion">): boolean {
   const { rubric, marks } = s.unit;
   const v4 = s.snapshotVersion === 4;
-  const verifiedChoice = isVerifiedChoiceUnit(s.unit);
+  const verifiedChoice = eligibleLocalChoice(s.unit);
   if (s.snapshotVersion !== undefined && !v4 || v4 !== (rubric?.contractVersion === 4) ||
       v4 !== (s.unit.structureRevision !== undefined) || s.unit.structureReview ||
       v4 && (!SHA.test(s.unit.structureRevision!) || rubric?.completeness !== "complete" ||
@@ -140,7 +136,7 @@ function validatedSnapshot(s: PracticeSnapshot, r: PracticeSaveRequest): Practic
       !s.assets.every(validAsset) || new Set(s.assets.map(a => a.id)).size !== s.assets.length ||
       s.schemaVisionGrading !== undefined && typeof s.schemaVisionGrading !== "boolean" ||
       s.assets.some(a => a.evidenceKind === "scheme") && !s.source.schemeSha256 ||
-      !s.gradingBlock && !isVerifiedChoiceUnit(s.unit) && !practiceVisualEvidenceReady(s) ||
+      !s.gradingBlock && !eligibleLocalChoice(s.unit) && !practiceVisualEvidenceReady(s) ||
       s.assets.reduce((sum, a) => sum + a.bytes.byteLength, 0) > MAX_TOTAL_BYTES)
     return fail("Invalid or incomplete practice snapshot.");
   if (s.originalGrade && !numericScore(s.originalGrade.score, s.originalGrade.max)) return fail("Invalid original grade.");
@@ -467,8 +463,7 @@ export class PracticeStore {
     if (count >= MAX_RECEIPTS) fail("Practice assessment receipt limit reached.");
   }
   private isVerifiedLocalChoice(card: PracticeCard): boolean {
-    const choice = card.unit.choice;
-    return !!choice?.key && isChoice(choice.key.id) && availableChoices(choice).includes(choice.key.id);
+    return eligibleLocalChoice(card.unit);
   }
 
   /** Reserve the exact submission before provider dispatch. An uncertain/failed
