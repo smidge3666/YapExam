@@ -189,6 +189,24 @@ it("coalesces identical pending selections without weakening a bulk check and is
   expect(await f.queue.status({ kind: "dismiss", ids: [second.id] })).toEqual({ pending: 0, failed: 0, retryable: 0, failedIds: [] });
 });
 
+it("admits and captures a grade-free flag-all batch without reading grades", async () => {
+  const f = await setup();
+  const units = await f.service.readUnits(ids.subjectId, ids.sessionId);
+  const requests = raster(f.service);
+  const match = vi.spyOn(GradeService.prototype, "matchesCapture");
+  expect(await f.enqueue({ ...ids, rows: units.map(({ unitId }) => ({ unitId })) })).toBe(units.length);
+  const first = await f.next();
+  expect(first.expectedGrade).toBeUndefined();
+  expect(await f.service.consumeAnki(first, allow, project)).toMatchObject({ scheme: "B" });
+  expect(await f.queue.finish(first.id, "saved")).toBeNull();
+  const second = await f.next();
+  expect(second.expectedGrade).toBeUndefined();
+  expect(await f.service.consumeAnki(second, allow, project)).toMatchObject({ question: expect.any(String) });
+  expect(await f.queue.finish(second.id, "saved")).toEqual({ saved: 2, existing: 0, failed: 0 });
+  expect(requests).toEqual(["q:01", "s:01"]);
+  expect(match).not.toHaveBeenCalled();
+});
+
 it.each(["disable", "shutdown", "delete"])("interrupts a blocked capture on %s without dispatching", async action => {
   const f = await setup();
   await f.enqueue(f.address);

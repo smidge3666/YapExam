@@ -164,9 +164,14 @@
 .practice-criterion{display:flex;justify-content:space-between;align-items:start;gap:12px}
 .practice-group{display:grid;gap:7px;border:1px solid var(--line);padding:10px;border-radius:5px}
 .practice-preview{max-height:85vh;overflow:auto;max-width:850px;width:min(850px,90vw)}
-.practice-overlay-bookmark{transform:translateY(-100%);font-size:14px;line-height:1.2;padding:1px 5px}
+.pdf-overlay-quick-actions{position:absolute;z-index:3;display:inline-flex;align-items:center;gap:3px;transform:translate(-100%,-100%);pointer-events:none}
+.pdf-overlay-quick-actions[hidden]{display:none}
+.pdf-overlay-quick-actions .pdf-overlay-disclosure{position:static;transform:none;display:inline-flex;align-items:center;justify-content:center;height:22px;min-width:24px;padding:1px 5px}
+.practice-overlay-bookmark{font-size:14px;line-height:1}
 .practice-overlay-bookmark[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
-.practice-overlay-bookmark:disabled{cursor:not-allowed;opacity:.65}
+.practice-overlay-bookmark:disabled,.anki-overlay-flag:disabled{cursor:not-allowed;opacity:.65}
+.anki-overlay-flag{padding:1px 4px}
+.anki-overlay-flag svg{display:block}
 .practice-context{display:flex;gap:8px;flex-wrap:wrap;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);align-items:center}
 .practice-context p{margin:0;flex-basis:100%}
 .practice-choice-composer{gap:10px;padding:14px 16px}

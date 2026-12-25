@@ -69,6 +69,7 @@ export interface ViewerOverlayInput {
   readonly onSchemeRepair?: (unitId: string) => void;
   readonly onRemoveQuestion?: (unitId: string) => void;
   readonly practiceBookmark?: { unitId: string; saved: boolean; disabled: boolean; label: string; onClick: () => void };
+  readonly ankiBookmark?: { unitId: string; disabled: boolean; label: string };
 }
 
 interface PdfViewerProps {
@@ -255,7 +256,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   }, [documentKey, url, onFocusChange]);
 
   const strings = APP_STRINGS[currentAppLanguage()];
-  const { units, gradeRows, savedAnswer, runId, status, structure, onSelect, onDrawSelect, selectedUnitId, onAnki, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark } = overlay ?? {};
+  const { units, gradeRows, savedAnswer, runId, status, structure, onSelect, onDrawSelect, selectedUnitId, onAnki, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark, ankiBookmark } = overlay ?? {};
   // The inline letter and save state already identify the current choice.
   const currentSaved = savedAnswer && savedAnswer.inputBasis !== "choice" && savedAnswer.address.subjectId === session.subjectId && savedAnswer.address.sessionId === session.id &&
     savedAnswer.address.runId === runId && savedAnswer.address.unitId === selectedUnitId ? savedAnswer : null;
@@ -334,11 +335,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
           schemeRepairLabel: onSchemeRepair ? schemeStrings(currentAppLanguage()).open : undefined,
           removeQuestionLabel: onRemoveQuestion && !unitById.get(box.unitId)?.manualQuestion ? (currentAppLanguage() === "ms" ? "Buang soalan" : "Remove question") : undefined,
           practiceBookmark: isPrimary && practiceBookmark?.unitId === box.unitId ? {saved: practiceBookmark.saved, disabled: practiceBookmark.disabled, label: practiceBookmark.label} : undefined,
+          ankiBookmark: isPrimary && ankiBookmark?.unitId === box.unitId ? {disabled: ankiBookmark.disabled, label: ankiBookmark.label} : undefined,
         };
       });
       controller.setOverlay(page.pageNumber, viewBoxes);
     }
-  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, structure, pages, currentSaved, voice, onAnki, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark]);
+  }, [documentKey, url, session.id, onError, units, gradeRows, strings, runId, status, structure, pages, currentSaved, voice, onAnki, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark, ankiBookmark]);
 
   useLayoutEffect(() => {
     controllerRef.current?.setSelectedUnit(selectedUnitId ?? null);

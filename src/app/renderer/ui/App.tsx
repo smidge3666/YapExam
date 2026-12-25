@@ -1,4 +1,4 @@
-import { refreshAnkiCaptures, startAnki, submitAnki, flagGradesForAnki } from "../plugins/anki.js";
+import { refreshAnkiCaptures, startAnki, submitAnki, flagGradesForAnki, flagUnitsForAnki } from "../plugins/anki.js";
 import { manifest as ankiManifest } from "../../../plugins/core/anki/manifest.js";
 import { playSound } from "./sound-effects.js";
 import { analysisCompletedSuccessfully, feedback } from "./study-feedback.js";
@@ -2450,6 +2450,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
   const [contextReview, setContextReview] = useState<{ address: AnswerAddress; regions: PracticeRegion[] } | null>(null);
   const [contextPreview, setContextPreview] = useState(false);
   const [practiceMenu, setPracticeMenu] = useState<{ card: PracticeCard; address: AnswerAddress } | null>(null);
+  const [practiceLookupVersion, setPracticeLookupVersion] = useState(0);
   useEffect(() => {
     let alive = true;
     if (!answerAddress || visionActive || selected?.structureReview) return;
@@ -2459,7 +2460,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
       else setPracticeError(result.error.message);
     }).catch(() => { if (alive) setPracticeError(practiceT.failed); });
     return () => { alive = false; };
-  }, [answerAddress, visionActive, selected, practiceT]);
+  }, [answerAddress, visionActive, selected, practiceT, practiceLookupVersion]);
   const practiceLoaded = !!answerAddress && practiceLookup?.address === answerAddress;
   const existingPractice = practiceLoaded ? practiceLookup.card : null;
   const captureReady = !!answerAddress && !!selected?.questionText.trim() && !selected.structureReview && !!selected.fragments.length && !selected.driftFlags.includes("family_uncertain") && !selected.childCollisions?.length && !visionActive &&
@@ -2952,6 +2953,11 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         label: !practiceReady ? practiceT.notReady : existingPractice ? practiceT.saved : practiceT.bookmark,
         onClick: togglePractice,
       } : undefined,
+      ankiBookmark: anki && selectedUnit && !selected?.structureReview ? {
+        unitId: selectedUnit,
+        disabled: !captureReady || practiceBusy || answerBusy || gradingView.running,
+        label: currentAppLanguage() === "ms" ? "Simpan ke Anki" : "Flag for Anki",
+      } : undefined,
       onAnki: anki && answerAddress && captureReady && !practiceBusy && !answerBusy && !gradingView.running ? unitId => {
         if (unitId !== answerAddress.unitId || currentAnswerAddress.current !== answerAddress || practiceLock.current) return;
         practiceLock.current = true;
@@ -3176,12 +3182,27 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
             </div>
             <div className="session-tab-panel" role="tabpanel" id="session-panel-grading" aria-labelledby="session-tab-grading" hidden={sideTab !== "grading"}>
               <GradingControls onSelectUnit={jumpToUnit} grading={grading} busy={gradeBusy || !!preparingInk}
-                onFlagAnki={anki && gradingAddress && status !== "stopped" ? async rows => {
+                onFlagAnki={anki && gradingAddress && status !== "stopped" ? async batch => {
                   if (practiceLock.current) return;
                   practiceLock.current = true;
                   setPracticeBusy(true);
-                  try { await flagGradesForAnki(anki, gradingAddress, rows); }
-                  finally { practiceLock.current = false; setPracticeBusy(false); }
+                  try {
+                    if (batch.kind === "all") await flagUnitsForAnki(anki, gradingAddress, batch.unitIds);
+                    else await flagGradesForAnki(anki, gradingAddress, batch.rows);
+                  } finally { practiceLock.current = false; setPracticeBusy(false); }
+                } : undefined}
+                onSavePractice={gradingAddress && status !== "stopped" ? async unitIds => {
+                  if (practiceLock.current) return null;
+                  practiceLock.current = true;
+                  setPracticeBusy(true);
+                  try {
+                    const result = await window.harness["practice:saveBatch"]({ ...gradingAddress, unitIds });
+                    if (!result.ok) return null;
+                    setPracticeLookupVersion(version => version + 1);
+                    return result.value;
+                  } catch {
+                    return null;
+                  } finally { practiceLock.current = false; setPracticeBusy(false); }
                 } : undefined}
                 detectedInkUnitIds={detectedInkUnitIds} preparingInk={preparingInk} prepareError={prepareError}
                 onGradeAll={gradeWithDetectedInk} onCancelPrepare={() => preparing.current?.abort()} units={analysis.units} selectedUnitId={selectedUnit} runId={runId} analysisPending={visionActive || pendingStage === "extracting" || pendingStage === "structuring" ||

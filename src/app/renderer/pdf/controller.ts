@@ -119,6 +119,7 @@ export interface ViewOverlayBox {
   readonly manualLabel?: string;
   readonly removeQuestionLabel?: string;
   readonly practiceBookmark?: {saved: boolean; disabled: boolean; label: string};
+  readonly ankiBookmark?: {disabled: boolean; label: string};
 }
 
 interface PageRecord {
@@ -412,6 +413,9 @@ export class PdfViewerController {
         node.setAttribute("aria-pressed", String(selected));
         // Switching between a static mark and the interactive verdict must not replay the pop.
         if (node.parentElement?.dataset.gradeArrived) delete node.parentElement.dataset.gradeArrived;
+        for (const el of node.parentElement?.querySelectorAll<HTMLElement>(".pdf-overlay-quick-actions") ?? []) {
+          el.hidden = !selected;
+        }
         for (const button of node.parentElement?.querySelectorAll<HTMLButtonElement>(".pdf-overlay-disclosure") ?? []) {
           button.hidden = !selected;
           if (!selected && button.classList.contains("pdf-scheme-menu")) {
@@ -563,23 +567,44 @@ export class PdfViewerController {
         entry.dataset.saved = "true";
         addDisclosure("saved", item.savedRevision, "", item.savedLabel, item.savedButtonText);
       }
-      if (item.practiceBookmark) {
-        const bookmark = document.createElement("button");
-        bookmark.type = "button";
-        bookmark.className = "pdf-overlay-disclosure practice-overlay-bookmark";
-        bookmark.dataset.boxId = item.id;
-        bookmark.dataset.disclosureKind = "practice-bookmark";
-        bookmark.hidden = item.unitId !== this.#selectedUnitId;
-        bookmark.style.left = `${(x + width) * record.viewportWidth}px`;
-        bookmark.style.top = entry.style.top;
-        bookmark.textContent = item.practiceBookmark.saved ? "★" : "☆";
-        bookmark.title = item.practiceBookmark.label;
-        bookmark.setAttribute("aria-label", item.practiceBookmark.label);
-        bookmark.setAttribute("aria-pressed", String(item.practiceBookmark.saved));
-        bookmark.disabled = item.practiceBookmark.disabled;
-        bookmark.addEventListener("click", () => this.#callbacks.onPracticeBookmark?.(item.unitId));
-        fragment.append(bookmark);
-        if (focusedKind === "practice-bookmark" && item.id === focusedId && !bookmark.hidden && !bookmark.disabled) restoreFocus = bookmark;
+      if (item.practiceBookmark || item.ankiBookmark) {
+        const quickActions = document.createElement("div");
+        quickActions.className = "pdf-overlay-quick-actions";
+        quickActions.hidden = item.unitId !== this.#selectedUnitId;
+        quickActions.style.left = `${(x + width) * record.viewportWidth}px`;
+        quickActions.style.top = entry.style.top;
+        if (item.practiceBookmark) {
+          const bookmark = document.createElement("button");
+          bookmark.type = "button";
+          bookmark.className = "pdf-overlay-disclosure practice-overlay-bookmark";
+          bookmark.dataset.boxId = item.id;
+          bookmark.dataset.disclosureKind = "practice-bookmark";
+          bookmark.hidden = item.unitId !== this.#selectedUnitId;
+          bookmark.textContent = item.practiceBookmark.saved ? "★" : "☆";
+          bookmark.title = item.practiceBookmark.label;
+          bookmark.setAttribute("aria-label", item.practiceBookmark.label);
+          bookmark.setAttribute("aria-pressed", String(item.practiceBookmark.saved));
+          bookmark.disabled = item.practiceBookmark.disabled;
+          bookmark.addEventListener("click", () => this.#callbacks.onPracticeBookmark?.(item.unitId));
+          quickActions.append(bookmark);
+          if (focusedKind === "practice-bookmark" && item.id === focusedId && !bookmark.hidden && !bookmark.disabled) restoreFocus = bookmark;
+        }
+        if (item.ankiBookmark) {
+          const ankiButton = document.createElement("button");
+          ankiButton.type = "button";
+          ankiButton.className = "pdf-overlay-disclosure anki-overlay-flag";
+          ankiButton.dataset.boxId = item.id;
+          ankiButton.dataset.disclosureKind = "anki-flag";
+          ankiButton.hidden = item.unitId !== this.#selectedUnitId;
+          ankiButton.title = item.ankiBookmark.label;
+          ankiButton.setAttribute("aria-label", item.ankiBookmark.label);
+          ankiButton.disabled = item.ankiBookmark.disabled;
+          ankiButton.append(createAnkiIconSvg());
+          ankiButton.addEventListener("click", () => this.#callbacks.onAnki?.(item.unitId));
+          quickActions.append(ankiButton);
+          if (focusedKind === "anki-flag" && item.id === focusedId && !ankiButton.hidden && !ankiButton.disabled) restoreFocus = ankiButton;
+        }
+        fragment.append(quickActions);
       }
       if (item.schemeMenuLabel && (item.ankiLabel || item.schemeRepairLabel || item.removeQuestionLabel || item.questionRepairLabel || item.questionRestoreLabel)) {
         const menu = document.createElement("button");
@@ -1533,6 +1558,34 @@ export class PdfViewerController {
     this.#maybeReportCancellation();
     return this.#disposePromise;
   }
+}
+
+function createAnkiIconSvg(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const rect = document.createElementNS(ns, "rect");
+  rect.setAttribute("x", "2.5");
+  rect.setAttribute("y", "2.5");
+  rect.setAttribute("width", "19");
+  rect.setAttribute("height", "19");
+  rect.setAttribute("rx", "4.5");
+  rect.setAttribute("fill", "#2a2d34");
+  rect.setAttribute("stroke", "currentColor");
+  rect.setAttribute("stroke-width", "1.4");
+  rect.setAttribute("stroke-opacity", "0.65");
+  const star = document.createElementNS(ns, "path");
+  star.setAttribute("d", "M12.9 5.8 14.7 9.6l4.1.6-3 2.9.7 4.1-3.6-1.9-3.7 1.9.7-4.1-3-2.9 4.1-.6 1.9-3.8Z");
+  star.setAttribute("fill", "#39a0ff");
+  star.setAttribute("stroke", "#8fd0ff");
+  star.setAttribute("stroke-width", "0.9");
+  star.setAttribute("stroke-linejoin", "round");
+  svg.append(rect, star);
+  return svg;
 }
 
 function messageOf(error: unknown): string {

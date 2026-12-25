@@ -34,7 +34,7 @@ export function ankiSource(card: PracticeSnapshot | PracticeDetail, answer: stri
 
 export type ExpectedGrade = { revision: number; digest: string; committedAt: number };
 export type AnkiSelection = import("./voice.js").AnswerRun & (
-  { unitId: string } | { rows: { unitId: string; expectedGrade: ExpectedGrade }[] }
+  { unitId: string } | { rows: { unitId: string; expectedGrade?: ExpectedGrade }[] }
 );
 export type CaptureAction = { kind: "retry" | "dismiss"; ids: string[] };
 export type CaptureStatus = {

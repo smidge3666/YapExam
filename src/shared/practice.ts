@@ -81,6 +81,8 @@ export type PracticeDetail = PracticeCard & { images: PracticeAsset[] };
 export type PracticePreview = Pick<PracticeDetail, 'unit' | 'stimuli' | 'schemaDigest' | 'schemaLanguage' | 'gradingBlock' | 'images'>;
 export type PracticeSaveRequest = AnswerAddress & { expected?: { id: string; revision: number }; regions?: PracticeRegion[]; distinct?: boolean };
 export type PracticeSaveResult = { kind: 'saved' | 'unchanged'; card: PracticeCard } | { kind: 'update'; card: PracticeCard; preview: PracticePreview } | { kind: 'conflict'; card: PracticeCard; candidates: PracticeCard[]; preview: PracticePreview };
+export type PracticeSaveBatchRequest = import("./voice.js").AnswerRun & { unitIds: string[] };
+export type PracticeSaveBatchResult = { saved: number; existing: number; failed: number };
 export type PracticeDeleteChoice = 'keep' | 'delete';
 export type PracticeReviewRequest = { id: string; revision: number; attemptId: string; answer: string; kind: 'known' | 'again' };
 
