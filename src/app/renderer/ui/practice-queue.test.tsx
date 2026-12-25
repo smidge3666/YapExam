@@ -40,6 +40,7 @@ function mcqCard(
       ...emptyUnit(id),
       printedUnitId: label,
       questionText: `Question ${label}`,
+      fragments: [{ pageKey: "q:01", fragmentId: `f-${id}`, box: [0.1, 0.1, 0.8, 0.2] }],
       marks: { ...unknown, children: [], shared: false },
       rubric: { contractVersion: 4, unitId: id, schemeText: `Key ${keyId}`, fragments: [], completeness: "complete", marks: unknown },
       choice: {
@@ -64,14 +65,21 @@ function mcqCard(
   };
 }
 
-function mockHarness(cards: Map<string, PracticeCard>) {
+function mockHarness(cards: Map<string, PracticeCard>, sourceSession?: SessionSummary) {
   return {
     "practice:list": vi.fn(async () => ({ ok: true as const, value: [...cards.values()] })),
     "practice:detail": vi.fn(async ({ id }: { id: string }) => {
       const card = cards.get(id);
       return { ok: true as const, value: card ? { ...card, images: [] } as PracticeDetail : null };
     }),
-    "practice:source": vi.fn(async () => ({ ok: true as const, value: null })),
+    "practice:source": vi.fn(async () => ({
+      ok: true as const,
+      value: sourceSession ? { subjectId: sourceSession.subjectId, sessionId: sourceSession.id } : null,
+    })),
+    "session:list": vi.fn(async () => ({
+      ok: true as const,
+      value: sourceSession ? [sourceSession] : [],
+    })),
     "practice:remove": vi.fn(async ({ id }: { id: string; revision: number }) => {
       cards.delete(id);
       return { ok: true as const, value: undefined };
@@ -117,20 +125,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Practice deck browser, session skip, and post-session removal", () => {
-  it("lands in the deck browser first, then keeps MCQ feedback visible until Next, supports Skip, and allows removing cards after a session", async () => {
+describe("Practice subject lobby, collapsible browser, showcase modal, and sessions", () => {
+  it("opens on centered subject pills with a single Start session button, collapsed browser, click-to-preview showcase, Skip, and summary removal", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const first = mcqCard("c1", "1", "C", { sessionId: "s1".repeat(16), sessionLabel: "MRSM 2026", sha: "1".repeat(64) });
-    const second = mcqCard("c2", "2", "B", { sessionId: "s1".repeat(16), sessionLabel: "MRSM 2026", sha: "1".repeat(64) });
-    const third = mcqCard("c3", "3", "D", { sessionId: "s2".repeat(16), sessionLabel: "SBP 2026", sha: "2".repeat(64) });
+    const bioId = "a".repeat(32);
+    const chemId = "c".repeat(32);
+    const first = mcqCard("c1", "1", "C", { subjectId: bioId, subjectLabel: "Biology", sessionLabel: "MRSM 2026" });
+    const second = mcqCard("c2", "2", "B", { subjectId: bioId, subjectLabel: "Biology", sessionLabel: "SBP 2026" });
+    const third = mcqCard("c3", "3", "D", { subjectId: chemId, subjectLabel: "Chemistry", sessionLabel: "Chem 2026" });
     const cards = new Map<string, PracticeCard>([[first.id, first], [second.id, second], [third.id, third]]);
-    const harness = mockHarness(cards);
+    const liveSource: SessionSummary = {
+      id: "b".repeat(32),
+      subjectId: bioId,
+      name: "MRSM 2026",
+      createdAt: "2026-01-01T00:00:00Z",
+      questionPdf: { fileName: "q.pdf", bytes: 100, sha256: "e".repeat(64) },
+      schemePdf: null,
+      pairing: "paired",
+      pairingNote: null,
+      paperType: "auto",
+      done: false,
+    };
+    const harness = mockHarness(cards, liveSource);
     Object.defineProperty(window, "harness", { value: harness, configurable: true });
 
     const el = document.createElement("div");
     document.body.appendChild(el);
     const root = createRoot(el);
-    const subjects: Subject[] = [{ id: "a".repeat(32), name: "Biology", createdAt: "2026-01-01T00:00:00Z", settings: { schemaId: null, roleOverrides: {}, customModels: [] }, sessionCount: 2 }];
+    const subjects: Subject[] = [
+      { id: bioId, name: "Biology", createdAt: "2026-01-01T00:00:00Z", settings: { schemaId: null, roleOverrides: {}, customModels: [] }, sessionCount: 2 },
+      { id: chemId, name: "Chemistry", createdAt: "2026-01-01T00:00:00Z", settings: { schemaId: null, roleOverrides: {}, customModels: [] }, sessionCount: 1 },
+    ];
     const departure = { current: null };
 
     try {
@@ -139,54 +164,73 @@ describe("Practice deck browser, session skip, and post-session removal", () => 
       });
       await act(async () => { await Promise.resolve(); });
 
-      // Lands in lobby/browser — NOT directly in answering mode (no choice buttons yet)
-      expect(el.querySelector('button[data-choice="C"]')).toBeNull();
-      expect(el.textContent).toContain("MRSM 2026");
-      expect(el.textContent).toContain("SBP 2026");
+      // Single Start session button, no Sessions grid, no Unpractised tab, collapsed browser, no showcase modal
+      const startButtons = [...el.querySelectorAll("button")].filter(b => b.textContent?.includes("Start session"));
+      expect(startButtons).toHaveLength(1);
+      expect(startButtons[0]!.textContent).toContain("(3)");
+      expect(el.querySelector(".practice-session-card")).toBeNull();
+      expect(el.querySelector('[role="tab"]')).toBeNull();
+      expect(el.querySelector(".practice-browser-row")).toBeNull();
+      expect(el.querySelector(".practice-showcase-modal")).toBeNull();
+      expect(harness["practice:detail"]).not.toHaveBeenCalled();
 
-      // Click the MRSM 2026 session card box to scope the browser to its 2 cards
-      const mrsmCard = [...el.querySelectorAll("button.practice-session-card")].find(b => b.textContent?.includes("MRSM 2026")) as HTMLButtonElement;
-      expect(mrsmCard).toBeTruthy();
-      await act(async () => { mrsmCard.click(); });
-      await act(async () => { await Promise.resolve(); });
+      // Select Biology subject chip -> updates single Start session CTA to (2)
+      const bioChip = [...el.querySelectorAll("button.practice-folder-chip")].find(b => b.textContent?.includes("Biology")) as HTMLButtonElement;
+      expect(bioChip).toBeTruthy();
+      await act(async () => { bioChip.click(); });
+      expect(startButtons[0]!.textContent).toContain("(2)");
 
+      // Expand collapsed Browse cards section -> lists Biology's 2 cards, still no showcase modal
+      const browseToggle = el.querySelector("button.practice-browser-toggle") as HTMLButtonElement;
+      expect(browseToggle.getAttribute("aria-expanded")).toBe("false");
+      await act(async () => { browseToggle.click(); });
+      expect(browseToggle.getAttribute("aria-expanded")).toBe("true");
       expect(el.querySelectorAll(".practice-browser-row")).toHaveLength(2);
+      expect(el.querySelector(".practice-showcase-modal")).toBeNull();
 
-      // Switch to Unpractised tab inside the browser
-      const unpractisedTab = [...el.querySelectorAll('[role="tab"]')].find(b => b.textContent?.includes("Unpractised")) as HTMLButtonElement;
-      expect(unpractisedTab).toBeTruthy();
-      await act(async () => { unpractisedTab.click(); });
+      // Click Question 1 row -> opens Question Showcase modal in Text view by default with Page view toggle
+      const rowOpen = el.querySelector(".practice-browser-row-open") as HTMLButtonElement;
+      await act(async () => { rowOpen.click(); });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      const modal = el.querySelector(".practice-showcase-modal");
+      expect(modal).toBeTruthy();
+      expect(modal?.textContent).toContain("Question 1");
+      expect(modal?.querySelector(".practice-pdf-sheet")).toBeNull();
+      expect([...modal!.querySelectorAll("button")].some(b => b.textContent?.trim() === "Page view")).toBe(true);
+
+      // Click outside on backdrop -> closes showcase modal completely
+      const backdrop = el.querySelector(".practice-showcase-backdrop") as HTMLElement;
+      await act(async () => { backdrop.click(); });
+      expect(el.querySelector(".practice-showcase-modal")).toBeNull();
+
+      // Reopen showcase modal and press Escape -> closes showcase modal
+      await act(async () => { rowOpen.click(); });
       await act(async () => { await Promise.resolve(); });
+      expect(el.querySelector(".practice-showcase-modal")).toBeTruthy();
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      expect(el.querySelector(".practice-showcase-modal")).toBeNull();
 
-      // Click Start session
-      const startBtn = [...el.querySelectorAll("button.primary-button")].find(b => b.textContent?.includes("Start session")) as HTMLButtonElement;
-      expect(startBtn).toBeTruthy();
-      await act(async () => { startBtn.click(); });
-      await act(async () => { await Promise.resolve(); });
+      // Click the single Start session button -> active session opens in Text view by default
+      await act(async () => { startButtons[0]!.click(); });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-      // Now inside active session on Question 1
       expect(el.textContent).toContain("Question 1");
+      expect(el.querySelector(".practice-pdf-sheet")).toBeNull();
       const choiceC = el.querySelector('button[data-choice="C"]') as HTMLButtonElement;
       expect(choiceC).toBeTruthy();
       await act(async () => { choiceC.click(); });
       await act(async () => { await Promise.resolve(); });
 
-      // Card 1 & feedback stay visible until advancing
-      expect(el.textContent).toContain("Question 1");
       expect(el.textContent).toContain("Correct");
       expect(el.textContent).toContain("Key C");
 
-      // Click Next -> advances to Question 2
+      // Advance to Question 2 and Skip -> enters Session complete summary
       const nextBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Next")) as HTMLButtonElement;
-      expect(nextBtn.disabled).toBe(false);
       await act(async () => { nextBtn.click(); });
       await act(async () => { await Promise.resolve(); });
-
       expect(el.textContent).toContain("Question 2");
 
-      // Click Skip on Question 2 (last card) -> enters Session complete summary
       const skipBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Skip") as HTMLButtonElement;
-      expect(skipBtn).toBeTruthy();
       await act(async () => { skipBtn.click(); });
       await act(async () => { await Promise.resolve(); });
 
@@ -195,10 +239,8 @@ describe("Practice deck browser, session skip, and post-session removal", () => 
 
       // Remove Question 1 right from the post-session summary
       const removeBtn = el.querySelector('button[aria-label="Remove saved question Q1"]') as HTMLButtonElement;
-      expect(removeBtn).toBeTruthy();
       await act(async () => { removeBtn.click(); });
       const confirmBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Confirm remove") as HTMLButtonElement;
-      expect(confirmBtn).toBeTruthy();
       await act(async () => { confirmBtn.click(); });
       await act(async () => { await Promise.resolve(); });
 
@@ -209,12 +251,19 @@ describe("Practice deck browser, session skip, and post-session removal", () => 
     }
   });
 
-  it("supports selecting and batch-deleting cards in the pre-session browser", async () => {
+  it("supports selecting and batch-deleting cards in the collapsible browser, retaining partial removals on error", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const first = mcqCard("c1", "1", "C");
     const second = mcqCard("c2", "2", "B");
     const cards = new Map<string, PracticeCard>([[first.id, first], [second.id, second]]);
     const harness = mockHarness(cards);
+    let removeCalls = 0;
+    harness["practice:remove"] = vi.fn(async ({ id }: { id: string; revision: number }) => {
+      removeCalls++;
+      if (removeCalls === 2) throw new Error("disk failure");
+      cards.delete(id);
+      return { ok: true as const, value: undefined };
+    });
     Object.defineProperty(window, "harness", { value: harness, configurable: true });
 
     const el = document.createElement("div");
@@ -229,21 +278,22 @@ describe("Practice deck browser, session skip, and post-session removal", () => 
       });
       await act(async () => { await Promise.resolve(); });
 
+      const browseToggle = el.querySelector("button.practice-browser-toggle") as HTMLButtonElement;
+      await act(async () => { browseToggle.click(); });
+
       const selectAll = el.querySelector('input[aria-label="Select all"]') as HTMLInputElement;
-      expect(selectAll).toBeTruthy();
       await act(async () => { selectAll.click(); });
 
       const deleteSelected = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Delete selected")) as HTMLButtonElement;
-      expect(deleteSelected).toBeTruthy();
       await act(async () => { deleteSelected.click(); });
 
       const confirmDelete = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Confirm delete")) as HTMLButtonElement;
-      expect(confirmDelete).toBeTruthy();
       await act(async () => { confirmDelete.click(); });
-      await act(async () => { await Promise.resolve(); });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-      expect(harness["practice:remove"]).toHaveBeenCalledTimes(2);
-      expect(cards.size).toBe(0);
+      expect(el.querySelectorAll(".practice-browser-row")).toHaveLength(1);
+      expect(el.querySelector('[role="alert"]')?.textContent).toContain("Practice operation failed.");
+      expect([...el.querySelectorAll("button")].find(b => b.textContent?.includes("Confirm delete"))).toBeUndefined();
     } finally {
       await act(async () => { root.unmount(); });
     }
@@ -268,8 +318,7 @@ describe("Practice deck browser, session skip, and post-session removal", () => 
       });
       await act(async () => { await Promise.resolve(); });
 
-      // Start session on card 1 (which is also the previewed lobby card)
-      const startBtn = [...el.querySelectorAll("button.primary-button")].find(b => b.textContent?.includes("Start session")) as HTMLButtonElement;
+      const startBtn = el.querySelector("button.practice-start-cta") as HTMLButtonElement;
       await act(async () => { startBtn.click(); });
       await act(async () => { await Promise.resolve(); });
 
@@ -280,12 +329,12 @@ describe("Practice deck browser, session skip, and post-session removal", () => 
       expect(el.querySelector(".practice-choice-feedback")?.textContent).toContain("Key C");
       expect(el.querySelector(".practice-rubric")).not.toBeNull();
 
-      // Exit to lobby and start a fresh session on the exact same card -> must NOT stay revealed or spoil Key C
+      // Exit to lobby and start a fresh session on the same card -> must NOT stay revealed or spoil Key C
       const backBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Back to Practice")) as HTMLButtonElement;
       await act(async () => { backBtn.click(); });
       await act(async () => { await Promise.resolve(); });
 
-      const restartBtn = [...el.querySelectorAll("button.primary-button")].find(b => b.textContent?.includes("Start session")) as HTMLButtonElement;
+      const restartBtn = el.querySelector("button.practice-start-cta") as HTMLButtonElement;
       await act(async () => { restartBtn.click(); });
       await act(async () => { await Promise.resolve(); });
 
@@ -313,66 +362,6 @@ describe("Practice deck browser, session skip, and post-session removal", () => 
       await act(async () => { await Promise.resolve(); });
       expect(el.querySelector(".practice-choice-feedback")?.textContent).toContain("Correct");
       expect(el.querySelector(".practice-choice-feedback")?.textContent).toContain("Key C");
-    } finally {
-      await act(async () => { root.unmount(); });
-    }
-  });
-
-  it("clears optimistic cached source when practice:source reports null and retains partial batch deletions after a mid-batch throw", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const first = mcqCard("c1", "1", "C");
-    const second = mcqCard("c2", "2", "B");
-    const cards = new Map<string, PracticeCard>([[first.id, first], [second.id, second]]);
-    const harness = mockHarness(cards);
-    let removeCalls = 0;
-    harness["practice:remove"] = vi.fn(async ({ id }: { id: string; revision: number }) => {
-      removeCalls++;
-      if (removeCalls === 2) throw new Error("disk failure");
-      cards.delete(id);
-      return { ok: true as const, value: undefined };
-    });
-    Object.defineProperty(window, "harness", { value: harness, configurable: true });
-
-    const el = document.createElement("div");
-    document.body.appendChild(el);
-    const root = createRoot(el);
-    const subjects: Subject[] = [{ id: "a".repeat(32), name: "Biology", createdAt: "2026-01-01T00:00:00Z", settings: { schemaId: null, roleOverrides: {}, customModels: [] }, sessionCount: 1 }];
-    const staleSession: SessionSummary = {
-      id: "b".repeat(32),
-      subjectId: "a".repeat(32),
-      name: "Paper 1",
-      createdAt: "2026-01-01T00:00:00Z",
-      questionPdf: { fileName: "q.pdf", bytes: 100, sha256: "e".repeat(64) },
-      schemePdf: null,
-      pairing: "paired",
-      pairingNote: null,
-      paperType: "auto",
-      done: false,
-    };
-    const departure = { current: null };
-
-    try {
-      await act(async () => {
-        root.render(<Practice subjects={subjects} sessions={[staleSession]} openSource={vi.fn()} departure={departure} />);
-      });
-      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-
-      // practice:source returned null, so optimistic cachedSource must be cleared (no Open original button)
-      const openOriginal = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Open original"));
-      expect(openOriginal).toBeUndefined();
-
-      // Batch delete 2 cards where the 2nd rejects -> 1st card must still be removed from UI
-      const selectAll = el.querySelector('input[aria-label="Select all"]') as HTMLInputElement;
-      await act(async () => { selectAll.click(); });
-      const deleteSelected = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Delete selected")) as HTMLButtonElement;
-      await act(async () => { deleteSelected.click(); });
-      const confirmDelete = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Confirm delete")) as HTMLButtonElement;
-      await act(async () => { confirmDelete.click(); });
-      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-
-      expect(el.querySelectorAll(".practice-browser-row")).toHaveLength(1);
-      expect(el.querySelector('[role="alert"]')?.textContent).toContain("Practice operation failed.");
-      expect([...el.querySelectorAll("button")].find(b => b.textContent?.includes("Confirm delete"))).toBeUndefined();
     } finally {
       await act(async () => { root.unmount(); });
     }

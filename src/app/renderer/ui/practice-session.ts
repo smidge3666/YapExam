@@ -3,18 +3,6 @@ import type { PracticeCard } from "@shared/practice.js";
 export type PracticeFilter = "all" | "wrong" | "unpractised";
 export type PracticeSessionOutcome = "correct" | "known" | "again" | "skipped";
 
-export type PracticeSessionGroup = {
-  key: string;
-  subjectKey: string;
-  subjectLabel: string;
-  sessionId: string;
-  questionSha256: string;
-  label: string;
-  count: number;
-  unpractised: number;
-  needsPractice: number;
-};
-
 /**
  * Ephemeral practice-session queue state.
  * Keeping deck selection, ordering and outcomes isolated here makes it
@@ -24,17 +12,11 @@ export type PracticeSessionGroup = {
 export type PracticeSessionState = {
   label: string;
   subjectKey: string;
-  sessionKey: string;
-  filter: PracticeFilter;
   queue: string[];
   index: number;
   outcomes: Record<string, PracticeSessionOutcome>;
   phase: "active" | "summary";
 };
-
-export function practiceSessionKey(card: Pick<PracticeCard, "practiceSubjectKey" | "source">): string {
-  return `${card.practiceSubjectKey}:${card.source.sessionId}:${card.source.questionSha256}`;
-}
 
 export function cardSnippet(card: Pick<PracticeCard, "unit">, maxLength = 120): string {
   return card.unit.questionText
@@ -45,44 +27,15 @@ export function cardSnippet(card: Pick<PracticeCard, "unit">, maxLength = 120): 
     .slice(0, maxLength);
 }
 
-export function practiceSessionGroups(cards: readonly PracticeCard[], subjectKey: string): PracticeSessionGroup[] {
-  const groups = new Map<string, PracticeSessionGroup>();
-  for (const card of cards) {
-    if (subjectKey && card.practiceSubjectKey !== subjectKey) continue;
-    const key = practiceSessionKey(card);
-    const existing = groups.get(key);
-    if (existing) {
-      existing.count++;
-      if (!card.latest) existing.unpractised++;
-      if (card.status === "needs-practice") existing.needsPractice++;
-    } else {
-      groups.set(key, {
-        key,
-        subjectKey: card.practiceSubjectKey,
-        subjectLabel: card.subjectLabel,
-        sessionId: card.source.sessionId,
-        questionSha256: card.source.questionSha256,
-        label: card.source.sessionLabel,
-        count: 1,
-        unpractised: card.latest ? 0 : 1,
-        needsPractice: card.status === "needs-practice" ? 1 : 0,
-      });
-    }
-  }
-  return [...groups.values()];
-}
-
 export function filterPracticeDeck(
   cards: readonly PracticeCard[],
   subjectKey: string,
-  sessionKey: string,
   query: string,
-  filter: PracticeFilter,
+  filter: PracticeFilter = "all",
 ): PracticeCard[] {
   const needle = query.trim().toLocaleLowerCase();
   return cards.filter(card =>
     (!subjectKey || card.practiceSubjectKey === subjectKey) &&
-    (!sessionKey || practiceSessionKey(card) === sessionKey) &&
     (filter === "all" || (filter === "wrong" ? card.status === "needs-practice" : !card.latest)) &&
     (!needle || [
       card.subjectLabel,
@@ -96,7 +49,7 @@ export function filterPracticeDeck(
 
 export function createPracticeSession(
   cards: readonly PracticeCard[],
-  options: { label: string; subjectKey: string; sessionKey: string; filter: PracticeFilter; shuffle?: boolean },
+  options: { label: string; subjectKey: string; shuffle?: boolean },
 ): PracticeSessionState | null {
   if (!cards.length) return null;
   const queue = cards.map(card => card.id);
@@ -109,8 +62,6 @@ export function createPracticeSession(
   return {
     label: options.label,
     subjectKey: options.subjectKey,
-    sessionKey: options.sessionKey,
-    filter: options.filter,
     queue,
     index: 0,
     outcomes: {},

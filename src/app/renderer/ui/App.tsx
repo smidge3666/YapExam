@@ -645,8 +645,6 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     return () => window.removeEventListener("resize", update);
   }, [plugins, view, theme, selectedSubject, selectedSession, sidebarCollapsed, settingsOpen]);
 
-  const practiceSessions = useMemo(() => sessions.map(row => row.session), [sessions]);
-
   return <AnswerPreferencesContext.Provider value={answerPreferences}><PluginHostProvider host={plugins}><AnswerActionsContext.Provider value={setVoiceActions}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""} ${paperOpen ? "paper-view" : ""}`} inert={nativeClosing}>
       <div className="app-shell" inert={settingsOpen || checkingClose || departurePrompt !== null || leaving}>
@@ -684,7 +682,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           <main className="main-content">
             {activeView && <PluginMount item={activeView} />}
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={session => openSession(session, "welcome")} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
-            {view === "practice" && <Practice anki={sidebarViews.find(item => item.ctx.manifest.id === ankiManifest.id)?.ctx} subjects={subjects} sessions={practiceSessions} openSource={openPracticeSource} departure={practiceDeparture} />}
+            {view === "practice" && <Practice anki={sidebarViews.find(item => item.ctx.manifest.id === ankiManifest.id)?.ctx} subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
             {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} lastSessionUpdate={lastSessionUpdate} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => leaveSession(returnFromPaper)}
               fromPractice={paperOrigin === "practice"} initialUnitId={initialPracticeUnitId} consumeInitialUnit={() => setInitialPracticeUnitId(null)}
               onOpenSubject={() => selectedSession && openSubject(selectedSession.subjectId)} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}

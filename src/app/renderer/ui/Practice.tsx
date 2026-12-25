@@ -23,7 +23,6 @@ import {
   cardSnippet,
   createPracticeSession,
   filterPracticeDeck,
-  practiceSessionGroups,
   recordSessionOutcome,
   removeCardFromSession,
   sessionSummaryStats,
@@ -38,7 +37,6 @@ import { SchemeMarkdown, UnitScheme } from "./SchemeMarkdown.js";
 import { GradeItems } from "./AnswerPanel.js";
 import { choiceVerdict, savedMaximum, savedScore } from "./mark-display.js";
 import { pdfDisplayFilterCss, usePdfDisplayPreferences } from "./pdf-display-filter.js";
-import { SessionCoverPreview } from "./SessionCoverPreview.js";
 import { MoreHorizontalIcon } from "./icons.js";
 import { registerMobilePractice } from "../mobile-lifecycle.js";
 import "./practice.css";
@@ -46,7 +44,7 @@ import "./practice.css";
 export type PracticeDeparture = MutableRefObject<((after: () => void) => void) | null>;
 export type { PracticeFilter };
 export function filterPractice(cards: readonly PracticeCard[], key: string, query: string, filter: PracticeFilter) {
-  return filterPracticeDeck(cards, key, "", query, filter);
+  return filterPracticeDeck(cards, key, query, filter);
 }
 
 export function practiceSubjects(cards: readonly PracticeCard[], subjects: readonly Subject[]) {
@@ -346,10 +344,9 @@ function cardCountText(count: number, t: typeof PRACTICE_STRINGS["en" | "ms"]): 
   return `${count} ${count === 1 ? t.card : t.cards}`;
 }
 
-export function Practice({ subjects, sessions = [], openSource, departure, anki }: {
+export function Practice({ subjects, openSource, departure, anki }: {
   anki?: PluginContext;
   subjects: readonly Subject[];
-  sessions?: readonly SessionSummary[];
   openSource: (session: SessionSummary, unitId: string) => void;
   departure: PracticeDeparture;
 }) {
@@ -360,11 +357,10 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Lobby / browser state
+  // Lobby / collapsible browser state
   const [subjectKey, setSubjectKey] = useState("");
-  const [sessionKey, setSessionKey] = useState("");
+  const [browserOpen, setBrowserOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<PracticeFilter>("all");
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [browserConfirm, setBrowserConfirm] = useState<string | null>(null);
@@ -375,7 +371,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
 
   const [cardMenuOpen, setCardMenuOpen] = useState(false);
   const cardMenuRef = useRef<HTMLDivElement>(null);
-  const [preferTextView, setPreferTextView] = useState(false);
+  const [preferPageView, setPreferPageView] = useState(false);
   const mobile = typeof document !== "undefined" && document.documentElement.dataset.mobile === "true";
   const hint = (k: string) => !mobile && <kbd aria-hidden="true" data-key={k} />;
   const pageRef = useRef<HTMLDivElement>(null);
@@ -420,48 +416,24 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
   useEffect(() => { void refresh(); }, [refresh]);
 
   const cardsById = useMemo(() => new Map(cards.map(card => [card.id, card])), [cards]);
-  const liveSessionsByKey = useMemo(() => {
-    const map = new Map<string, SessionSummary>();
-    for (const item of sessions) {
-      if (item.questionPdf?.sha256) {
-        map.set(`${item.subjectId}:${item.id}:${item.questionPdf.sha256}`, item);
-      }
-    }
-    return map;
-  }, [sessions]);
-  const cardsByIdRef = useRef(cardsById);
-  cardsByIdRef.current = cardsById;
-  const liveSessionsByKeyRef = useRef(liveSessionsByKey);
-  liveSessionsByKeyRef.current = liveSessionsByKey;
 
   // Folders reflect saved practice cards (including archived/deleted subjects that still have cards).
   const folders = useMemo(() => practiceSubjects(cards, subjects).filter(g => g.count > 0), [cards, subjects]);
   const activeFolder = useMemo(() => folders.find(f => f.key === subjectKey) ?? null, [folders, subjectKey]);
 
-  // Reset stale subject/session selection if its last card was deleted.
+  // Reset stale subject selection if its last card was deleted.
   useEffect(() => {
     if (subjectKey && !folders.some(f => f.key === subjectKey)) {
       setSubjectKey("");
-      setSessionKey("");
     }
   }, [folders, subjectKey]);
 
-  const sessionGroups = useMemo(() => practiceSessionGroups(cards, subjectKey), [cards, subjectKey]);
-  const activeSessionGroup = useMemo(() => sessionGroups.find(g => g.key === sessionKey) ?? null, [sessionGroups, sessionKey]);
-  useEffect(() => {
-    if (sessionKey && !sessionGroups.some(g => g.key === sessionKey)) {
-      setSessionKey("");
-    }
-  }, [sessionGroups, sessionKey]);
-
-  const deckAllCards = useMemo(() => filterPracticeDeck(cards, subjectKey, sessionKey, "", "all"), [cards, subjectKey, sessionKey]);
-  const deckWrongCount = useMemo(() => deckAllCards.filter(c => c.status === "needs-practice").length, [deckAllCards]);
-  const deckUnpractisedCount = useMemo(() => deckAllCards.filter(c => !c.latest).length, [deckAllCards]);
-  const browserCards = useMemo(() => filterPracticeDeck(cards, subjectKey, sessionKey, query, filter), [cards, subjectKey, sessionKey, query, filter]);
+  const subjectCards = useMemo(() => filterPracticeDeck(cards, subjectKey, ""), [cards, subjectKey]);
+  const browserCards = useMemo(() => filterPracticeDeck(cards, subjectKey, query), [cards, subjectKey, query]);
 
   const activePreviewCard = useMemo(
-    () => browserCards.find(card => card.id === previewId) ?? browserCards[0] ?? null,
-    [browserCards, previewId],
+    () => (previewId ? subjectCards.find(card => card.id === previewId) ?? null : null),
+    [subjectCards, previewId],
   );
 
   const selectedInView = useMemo(() => browserCards.filter(card => checked.has(card.id)), [browserCards, checked]);
@@ -480,11 +452,6 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
       if (result.ok && result.value) { setDetail(result.value); setDraft(result.value.draft); }
       else setError(result.ok ? t.missing : result.error.message);
     }).catch(() => { if (alive) setError(t.failed); });
-    const cardSummary = cardsByIdRef.current.get(activeDetailId);
-    const cachedSource = cardSummary?.liveSubjectId
-      ? liveSessionsByKeyRef.current.get(`${cardSummary.liveSubjectId}:${cardSummary.source.sessionId}:${cardSummary.source.questionSha256}`) ?? null
-      : null;
-    if (cachedSource) setSource(cachedSource);
     void window.harness["practice:source"]({ id: activeDetailId }).then(async result => {
       if (!alive) return;
       if (!result.ok || !result.value) { setSource(null); return; }
@@ -571,15 +538,25 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
     }
   });
 
-  const activeDeckLabel = activeSessionGroup
-    ? activeSessionGroup.label
-    : activeFolder
-      ? activeFolder.label
-      : t.allSubjects;
+  const activeDeckLabel = activeFolder ? activeFolder.label : t.allSubjects;
 
-  const startSessionFor = (deckCards: readonly PracticeCard[], options: { label: string; subjectKey: string; sessionKey: string; filter: PracticeFilter; shuffle?: boolean }) => {
+  useEffect(() => {
+    if (session || !activePreviewCard) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !controlsBusy) {
+        event.stopPropagation();
+        setPreviewId(null);
+        setBrowserConfirm(null);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [session, activePreviewCard, controlsBusy]);
+
+  const startSessionFor = (deckCards: readonly PracticeCard[], options: { label: string; subjectKey: string; shuffle?: boolean }) => {
     const next = createPracticeSession(deckCards, options);
     if (!next) return;
+    setPreviewId(null);
     setBrowserConfirm(null);
     resetSessionUi();
     setError(null);
@@ -794,9 +771,6 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
     source.questionPdf.sha256 === detail.source.questionSha256 &&
     practicePdfRegions(detail.unit).length > 0;
 
-  const totalUnpractised = useMemo(() => cards.filter(c => !c.latest).length, [cards]);
-  const totalNeedsPractice = useMemo(() => cards.filter(c => c.status === "needs-practice").length, [cards]);
-
   // ── Post-session summary view ───────────────────────────────────────────────
   if (session?.phase === "summary") {
     const summaryStats = sessionSummaryStats(session);
@@ -866,8 +840,6 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
           <button type="button" className="primary-button" disabled={controlsBusy} onClick={() => startSessionFor(missedOrSkipped, {
             label: session.label,
             subjectKey: session.subjectKey,
-            sessionKey: session.sessionKey,
-            filter: session.filter,
           })}>
             {t.retryMissed} ({missedOrSkipped.length})
           </button>
@@ -876,8 +848,6 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
           <button type="button" className={missedOrSkipped.length ? "secondary-button" : "primary-button"} disabled={controlsBusy} onClick={() => startSessionFor(sessionCards, {
             label: session.label,
             subjectKey: session.subjectKey,
-            sessionKey: session.sessionKey,
-            filter: session.filter,
           })}>
             {t.practiceAgain} ({sessionCards.length})
           </button>
@@ -936,8 +906,8 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
                   <MoreHorizontalIcon size={16} />
                 </button>
                 {cardMenuOpen && <div className="practice-card-menu-options" role="menu">
-                  {hasPdfView && <button type="button" role="menuitem" onClick={() => { setCardMenuOpen(false); setPreferTextView(v => !v); }}>
-                    {preferTextView ? t.pageView : t.textView}
+                  {hasPdfView && <button type="button" role="menuitem" onClick={() => { setCardMenuOpen(false); setPreferPageView(v => !v); }}>
+                    {preferPageView ? t.textView : t.pageView}
                   </button>}
                   {anki && <button type="button" role="menuitem" onClick={() => { setCardMenuOpen(false); void flagForAnki(anki, detail); }}>
                     {t.flagForAnki}
@@ -953,7 +923,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
             </div>
           </div>
 
-          {hasPdfView && !preferTextView && source
+          {hasPdfView && preferPageView && source
             ? <PracticePdfSheet source={source} unit={detail.unit} filterCss={pdfFilterCss} fallback={textPrompt} />
             : textPrompt}
 
@@ -1053,277 +1023,209 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
     </div>;
   }
 
-  // ── Lobby / Deck folders + Session cards + Anki-style browser ───────────────
-  const subjectCardsCount = subjectKey ? cards.filter(c => c.practiceSubjectKey === subjectKey).length : cards.length;
-  const subjectUnpractisedCount = subjectKey ? cards.filter(c => c.practiceSubjectKey === subjectKey && !c.latest).length : totalUnpractised;
-  const subjectNeedsCount = subjectKey ? cards.filter(c => c.practiceSubjectKey === subjectKey && c.status === "needs-practice").length : totalNeedsPractice;
-
-  return <div className="page practice-page" ref={pageRef}>
-    <header className="practice-top-header">
-      <div>
-        <h1>{t.title}</h1>
-        {cards.length > 0 && (
-          <small className="practice-session-stats">
-            {cardCountText(cards.length, t)}
-            {totalUnpractised > 0 ? ` · ${totalUnpractised} ${t.filters.unpractised.toLocaleLowerCase()}` : ""}
-            {totalNeedsPractice > 0 ? ` · ${totalNeedsPractice} ${t.statuses["needs-practice"].toLocaleLowerCase()}` : ""}
-          </small>
-        )}
-      </div>
-      {cards.length > 0 && (
-        <div className="practice-actions">
-          <button
-            type="button"
-            className="primary-button"
-            disabled={controlsBusy || !browserCards.length}
-            onClick={() => startSessionFor(browserCards, { label: activeDeckLabel, subjectKey, sessionKey, filter })}
-          >
-            {t.startSession} ({browserCards.length})
-          </button>
-        </div>
-      )}
-    </header>
-
+  // ── Centered subject-based flashcard lobby + collapsible browser ───────────
+  return <div className="page practice-page practice-lobby-page" ref={pageRef}>
     {error && <div className="banner error" role="alert">{error}</div>}
 
-    {loading ? <p className="hint" role="status">{t.loading}</p> : !cards.length ? (
-      <p className="hint">{t.empty}</p>
-    ) : <>
-      {/* Subject folder pills (Anki-style: select folder or start session directly) */}
-      <nav className="practice-folders" aria-label={t.subject}>
-        <button
-          type="button"
-          className="practice-folder-all"
-          disabled={controlsBusy}
-          aria-pressed={subjectKey === ""}
-          onClick={() => { setSubjectKey(""); setSessionKey(""); setBrowserConfirm(null); }}
-        >
-          <span>{t.allSubjects}</span>
-          <small>{cards.length}</small>
-        </button>
-        {folders.map(group => {
-          const folderCards = cards.filter(c => c.practiceSubjectKey === group.key);
-          return <div key={group.key} className="practice-folder-pill" data-active={subjectKey === group.key}>
+    <section className="practice-lobby-hero">
+      <div className="practice-lobby-title">
+        <h1>{t.title}</h1>
+        {!loading && cards.length > 0 && (
+          <small className="practice-session-stats">{cardCountText(subjectCards.length, t)}</small>
+        )}
+      </div>
+
+      {loading ? <p className="hint" role="status">{t.loading}</p> : !cards.length ? (
+        <p className="hint">{t.empty}</p>
+      ) : <>
+        <nav className="practice-folders practice-folders-centered" aria-label={t.subject}>
+          <button
+            type="button"
+            className="practice-folder-chip"
+            disabled={controlsBusy}
+            aria-pressed={subjectKey === ""}
+            onClick={() => { setSubjectKey(""); setPreviewId(null); setBrowserConfirm(null); }}
+          >
+            <span>{t.allSubjects}</span>
+            <small>{cards.length}</small>
+          </button>
+          {folders.map(group => (
             <button
+              key={group.key}
               type="button"
-              className="practice-folder-select"
+              className="practice-folder-chip"
               disabled={controlsBusy}
               aria-pressed={subjectKey === group.key}
-              onClick={() => { setSubjectKey(group.key); setSessionKey(""); setBrowserConfirm(null); }}
+              onClick={() => { setSubjectKey(group.key); setPreviewId(null); setBrowserConfirm(null); }}
             >
               <span>{group.label}{group.archived ? ` · ${t.archived}` : ""}</span>
               <small>{group.count}</small>
             </button>
-            <button
-              type="button"
-              className="practice-folder-start"
-              disabled={controlsBusy || !folderCards.length}
-              aria-label={`${t.startSession} ${group.label}`}
-              onClick={() => {
-                setSubjectKey(group.key);
-                setSessionKey("");
-                startSessionFor(folderCards, { label: group.label, subjectKey: group.key, sessionKey: "", filter: "all" });
-              }}
-            >
-              {t.startSession}
-            </button>
-          </div>;
-        })}
-      </nav>
+          ))}
+        </nav>
 
-      {/* Master "All" box + Session card boxes (Subjects-screen style) */}
-      <section className="practice-sessions-section" aria-label={t.sessions}>
-        <div className="practice-session-grid">
-          <button
-            type="button"
-            className="practice-session-card practice-session-all"
-            disabled={controlsBusy}
-            aria-pressed={sessionKey === ""}
-            onClick={() => { setSessionKey(""); setBrowserConfirm(null); }}
-          >
-            <span className="practice-session-preview practice-session-all-preview" aria-hidden="true">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
-                <rect x="4" y="6" width="13" height="15" rx="2" />
-                <path d="M8 6V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-2" />
-              </svg>
-              <strong>{subjectCardsCount}</strong>
-            </span>
-            <span className="practice-session-card-title">{activeFolder ? `${t.allDeck} · ${activeFolder.label}` : t.allDeck}</span>
-            <span className="practice-session-card-meta">
-              {cardCountText(subjectCardsCount, t)}
-              {subjectNeedsCount > 0 ? ` · ${subjectNeedsCount} ${t.filters.wrong.toLocaleLowerCase()}` : subjectUnpractisedCount > 0 ? ` · ${subjectUnpractisedCount} ${t.filters.unpractised.toLocaleLowerCase()}` : ""}
-            </span>
-          </button>
+        <button
+          type="button"
+          className="primary-button practice-start-cta"
+          disabled={controlsBusy || !subjectCards.length}
+          onClick={() => startSessionFor(subjectCards, { label: activeDeckLabel, subjectKey })}
+        >
+          {t.startSession} ({subjectCards.length})
+        </button>
+      </>}
+    </section>
 
-          {sessionGroups.map(group => {
-            const liveSession = liveSessionsByKey.get(group.key);
-            return <button
-              key={group.key}
-              type="button"
-              className="practice-session-card"
-              disabled={controlsBusy}
-              aria-pressed={sessionKey === group.key}
-              title={group.label}
-              onClick={() => { setSessionKey(group.key); setBrowserConfirm(null); }}
-            >
-              <span className="practice-session-preview">
-                {liveSession ? (
-                  <SessionCoverPreview session={liveSession} />
-                ) : (
-                  <span className="practice-session-fallback-cover" aria-hidden="true">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6" strokeLinejoin="round" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                )}
-              </span>
-              <span className="practice-session-card-title">{group.label}</span>
-              <span className="practice-session-card-meta">
-                {cardCountText(group.count, t)}
-                {!subjectKey ? ` · ${group.subjectLabel}` : ""}
-              </span>
-            </button>;
-          })}
-        </div>
-      </section>
+    {!loading && cards.length > 0 && (
+      <section className="practice-browser-panel" aria-label={t.browseCards}>
+        <button
+          type="button"
+          className="practice-browser-toggle"
+          aria-expanded={browserOpen}
+          disabled={controlsBusy}
+          onClick={() => { setBrowserOpen(open => !open); setBrowserConfirm(null); }}
+        >
+          <span className="practice-browser-chevron" aria-hidden="true">{browserOpen ? "▾" : "▸"}</span>
+          <span>{t.browseCards}</span>
+          <small>{subjectCards.length}</small>
+        </button>
 
-      {/* Anki-style pre-session card browser */}
-      <div className="practice-browser-wrap">
-      <div className="practice-browser">
-        <section className="practice-browser-index" aria-label={t.review}>
-          <div className="practice-browser-tabs" role="tablist" aria-label={t.filter}>
-            {(["all", "wrong", "unpractised"] as const).map(value => {
-              const count = value === "all" ? deckAllCards.length : value === "wrong" ? deckWrongCount : deckUnpractisedCount;
-              return <button
-                key={value}
-                type="button"
-                role="tab"
-                className="practice-browser-tab"
-                aria-selected={filter === value}
-                disabled={controlsBusy}
-                onClick={() => { setFilter(value); setBrowserConfirm(null); }}
-              >
-                <span>{t.filters[value]}</span>
-                <span className="practice-browser-tab-count">{count}</span>
-              </button>;
-            })}
-          </div>
-
-          <div className="practice-browser-search">
-            <label className="practice-search">
-              <span className="sr-only">{t.search}</span>
-              <input value={query} disabled={controlsBusy} placeholder={t.search} onChange={event => { setQuery(event.target.value); setBrowserConfirm(null); }} />
-            </label>
-          </div>
-
-          <div className="practice-browser-selection">
-            <label>
-              <input
-                type="checkbox"
-                aria-label={t.selectAll}
-                disabled={controlsBusy || !browserCards.length}
-                checked={!!browserCards.length && selectedInView.length === browserCards.length}
-                ref={node => { if (node) node.indeterminate = selectedInView.length > 0 && selectedInView.length < browserCards.length; }}
-                onChange={event => {
-                  setBrowserConfirm(null);
-                  setChecked(previous => {
-                    const next = new Set(previous);
-                    if (event.target.checked) {
-                      for (const card of browserCards) next.add(card.id);
-                    } else {
-                      for (const card of browserCards) next.delete(card.id);
-                    }
-                    return next;
-                  });
-                }}
-              />
-              <span>{t.selectAll}</span>
-            </label>
-            <small>{selectedInView.length} {t.selectedCount}</small>
-            {selectedInView.length > 0 && (browserConfirm === "batch" ? <>
-              <button type="button" className="danger-link" disabled={controlsBusy} onClick={removeSelectedCards}>
-                {t.confirmDelete} ({selectedInView.length})
-              </button>
-              <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => setBrowserConfirm(null)}>
-                {t.cancel}
-              </button>
-            </> : (
-              <button type="button" className="danger-link" disabled={controlsBusy} onClick={() => setBrowserConfirm("batch")}>
-                {t.deleteSelected}
-              </button>
-            ))}
-          </div>
-
-          <div className="practice-browser-rows">
-            {!browserCards.length ? (
-              <div className="practice-browser-empty">
-                <PracticeEmpty
-                  hasCards={deckAllCards.length > 0}
-                  query={query}
-                  filter={filter}
-                  busy={controlsBusy}
-                  reset={() => { setQuery(""); setFilter("all"); }}
+        {browserOpen && (
+          <div className="practice-browser-body">
+            <div className="practice-browser-search">
+              <label className="practice-search">
+                <span className="sr-only">{t.search}</span>
+                <input
+                  value={query}
+                  disabled={controlsBusy}
+                  placeholder={t.search}
+                  onChange={event => { setQuery(event.target.value); setBrowserConfirm(null); }}
                 />
-              </div>
-            ) : browserCards.map(card => {
-              const label = `Q${card.unit.printedUnitId ?? card.unit.unitId}`;
-              const isActive = activePreviewCard?.id === card.id;
-              return <div className="practice-browser-row" key={card.id} data-active={isActive}>
+              </label>
+            </div>
+
+            <div className="practice-browser-selection">
+              <label>
                 <input
                   type="checkbox"
-                  aria-label={`${t.selectCard} ${label}`}
-                  disabled={controlsBusy}
-                  checked={checked.has(card.id)}
+                  aria-label={t.selectAll}
+                  disabled={controlsBusy || !browserCards.length}
+                  checked={!!browserCards.length && selectedInView.length === browserCards.length}
+                  ref={node => { if (node) node.indeterminate = selectedInView.length > 0 && selectedInView.length < browserCards.length; }}
                   onChange={event => {
                     setBrowserConfirm(null);
                     setChecked(previous => {
                       const next = new Set(previous);
-                      if (event.target.checked) next.add(card.id);
-                      else next.delete(card.id);
+                      if (event.target.checked) {
+                        for (const card of browserCards) next.add(card.id);
+                      } else {
+                        for (const card of browserCards) next.delete(card.id);
+                      }
                       return next;
                     });
                   }}
                 />
-                <button
-                  type="button"
-                  className="practice-browser-row-open"
-                  disabled={controlsBusy}
-                  aria-pressed={isActive}
-                  onClick={() => { setBrowserConfirm(null); setPreviewId(card.id); }}
-                >
-                  <span className="practice-browser-row-text">
-                    <strong>{label}{!sessionKey ? ` · ${card.source.sessionLabel}` : ""}</strong>
-                    <small>{cardSnippet(card)}</small>
-                  </span>
-                  <span className="practice-status" data-status={card.status}>
-                    {card.latest?.kind === "known" ? t.known : t.statuses[card.status]}
-                  </span>
+                <span>{t.selectAll}</span>
+              </label>
+              <small>{selectedInView.length} {t.selectedCount}</small>
+              {selectedInView.length > 0 && (browserConfirm === "batch" ? <>
+                <button type="button" className="danger-link" disabled={controlsBusy} onClick={removeSelectedCards}>
+                  {t.confirmDelete} ({selectedInView.length})
                 </button>
-              </div>;
-            })}
-          </div>
-        </section>
+                <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => setBrowserConfirm(null)}>
+                  {t.cancel}
+                </button>
+              </> : (
+                <button type="button" className="danger-link" disabled={controlsBusy} onClick={() => setBrowserConfirm("batch")}>
+                  {t.deleteSelected}
+                </button>
+              ))}
+            </div>
 
-        <article className="practice-browser-detail" aria-label={t.choose}>
-          <div className="practice-browser-detail-head">
-            <strong className="practice-browser-detail-title">
-              {activePreviewCard
-                ? `Q${activePreviewCard.unit.printedUnitId ?? activePreviewCard.unit.unitId} · ${activePreviewCard.source.sessionLabel}${marks !== null ? ` (${marks} ${t.marks})` : ""}`
-                : activeDeckLabel}
-            </strong>
-            <div className="practice-actions">
-              <button
-                type="button"
-                className="primary-button"
-                disabled={controlsBusy || !browserCards.length}
-                onClick={() => startSessionFor(browserCards, { label: activeDeckLabel, subjectKey, sessionKey, filter })}
-              >
-                {t.startSession}
-              </button>
-              {activePreviewCard && detail?.id === activePreviewCard.id && <>
+            <div className="practice-browser-rows">
+              {!browserCards.length ? (
+                <div className="practice-browser-empty">
+                  <p className="hint">{t.empty}</p>
+                </div>
+              ) : browserCards.map(card => {
+                const label = `Q${card.unit.printedUnitId ?? card.unit.unitId}`;
+                const isActive = activePreviewCard?.id === card.id;
+                return <div className="practice-browser-row" key={card.id} data-active={isActive}>
+                  <input
+                    type="checkbox"
+                    aria-label={`${t.selectCard} ${label}`}
+                    disabled={controlsBusy}
+                    checked={checked.has(card.id)}
+                    onChange={event => {
+                      setBrowserConfirm(null);
+                      setChecked(previous => {
+                        const next = new Set(previous);
+                        if (event.target.checked) next.add(card.id);
+                        else next.delete(card.id);
+                        return next;
+                      });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="practice-browser-row-open"
+                    disabled={controlsBusy}
+                    aria-pressed={isActive}
+                    onClick={() => { setBrowserConfirm(null); setPreviewId(card.id); }}
+                  >
+                    <span className="practice-browser-row-text">
+                      <strong>
+                        {label} · {card.source.sessionLabel}
+                        {!subjectKey ? ` · ${card.subjectLabel}` : ""}
+                      </strong>
+                      <small>{cardSnippet(card)}</small>
+                    </span>
+                    <span className="practice-status" data-status={card.status}>
+                      {card.latest?.kind === "known" ? t.known : t.statuses[card.status]}
+                    </span>
+                  </button>
+                </div>;
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+    )}
+
+    {activePreviewCard && (
+      <div
+        className="modal-backdrop practice-showcase-backdrop"
+        onClick={event => {
+          if (event.target === event.currentTarget && !controlsBusy) {
+            setPreviewId(null);
+            setBrowserConfirm(null);
+          }
+        }}
+      >
+        <div className="modal practice-showcase-modal" role="dialog" aria-modal="true" aria-labelledby="practice-showcase-title">
+          <div className="modal-header practice-showcase-header">
+            <h2 id="practice-showcase-title">
+              Q{activePreviewCard.unit.printedUnitId ?? activePreviewCard.unit.unitId} · {activePreviewCard.source.sessionLabel}{marks !== null ? ` (${marks} ${t.marks})` : ""}
+            </h2>
+            <button
+              type="button"
+              className="close-button"
+              data-mobile-back
+              aria-label={t.close}
+              disabled={controlsBusy}
+              onClick={() => { setPreviewId(null); setBrowserConfirm(null); }}
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="practice-showcase-body">
+            {!detail || detail.id !== activePreviewCard.id ? (
+              <p className="hint" role="status">{t.loading}</p>
+            ) : <>
+              <div className="practice-actions">
                 {hasPdfView && (
-                  <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => setPreferTextView(v => !v)}>
-                    {preferTextView ? t.pageView : t.textView}
+                  <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => setPreferPageView(v => !v)}>
+                    {preferPageView ? t.textView : t.pageView}
                   </button>
                 )}
                 {anki && (
@@ -1337,7 +1239,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
                   </button>
                 )}
                 {browserConfirm === `remove:${activePreviewCard.id}` ? <>
-                  <button type="button" className="danger-link" disabled={controlsBusy} onClick={() => removeSingleCard(activePreviewCard, () => setBrowserConfirm(null))}>
+                  <button type="button" className="danger-link" disabled={controlsBusy} onClick={() => removeSingleCard(activePreviewCard, () => { setBrowserConfirm(null); setPreviewId(null); })}>
                     {t.confirmRemove}
                   </button>
                   <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => setBrowserConfirm(null)}>
@@ -1348,40 +1250,33 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
                     {t.removeShort}
                   </button>
                 )}
-              </>}
-            </div>
-          </div>
-
-          {!activePreviewCard ? (
-            <p className="hint">{t.choose}</p>
-          ) : !detail || detail.id !== activePreviewCard.id ? (
-            <p className="hint" role="status">{t.loading}</p>
-          ) : <>
-            {hasPdfView && !preferTextView && source
-              ? <PracticePdfSheet source={source} unit={detail.unit} filterCss={pdfFilterCss} fallback={textPrompt} />
-              : textPrompt}
-
-            <details className="practice-browser-scheme" key={detail.id}>
-              <summary>{t.scheme}</summary>
-              <PracticeRubric unit={detail.unit} images={detail.images} />
-            </details>
-
-            {(detail.latest || detail.originalGrade) && (
-              <div className="practice-result">
-                <div className="practice-result-head">
-                  <strong>{detail.latest?.kind === "known" ? t.known : t.statuses[detail.status]}</strong>
-                  <small>
-                    {t.attempts}: {detail.attemptCount}
-                    {detail.best ? ` · ${t.best}: ${detail.best.score}/${detail.best.max}` : ""}
-                    {detail.originalGrade ? ` · ${t.original}: ${detail.originalGrade.score}/${detail.originalGrade.max}` : ""}
-                  </small>
-                </div>
               </div>
-            )}
-          </>}
-        </article>
+
+              {hasPdfView && preferPageView && source
+                ? <PracticePdfSheet source={source} unit={detail.unit} filterCss={pdfFilterCss} fallback={textPrompt} />
+                : textPrompt}
+
+              <details className="practice-browser-scheme" key={detail.id}>
+                <summary>{t.scheme}</summary>
+                <PracticeRubric unit={detail.unit} images={detail.images} />
+              </details>
+
+              {(detail.latest || detail.originalGrade) && (
+                <div className="practice-result">
+                  <div className="practice-result-head">
+                    <strong>{detail.latest?.kind === "known" ? t.known : t.statuses[detail.status]}</strong>
+                    <small>
+                      {t.attempts}: {detail.attemptCount}
+                      {detail.best ? ` · ${t.best}: ${detail.best.score}/${detail.best.max}` : ""}
+                      {detail.originalGrade ? ` · ${t.original}: ${detail.originalGrade.score}/${detail.originalGrade.max}` : ""}
+                    </small>
+                  </div>
+                </div>
+              )}
+            </>}
+          </div>
+        </div>
       </div>
-      </div>
-    </>}
+    )}
   </div>;
 }

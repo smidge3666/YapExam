@@ -4,8 +4,6 @@ import type { PracticeCard } from "@shared/practice.js";
 import {
   createPracticeSession,
   filterPracticeDeck,
-  practiceSessionGroups,
-  practiceSessionKey,
   recordSessionOutcome,
   removeCardFromSession,
   sessionSummaryStats,
@@ -53,17 +51,13 @@ function makeCard(id: string, overrides: Partial<PracticeCard> = {}): PracticeCa
 }
 
 describe("Practice session state", () => {
-  it("groups cards into per-session decks and filters by subject and session", () => {
+  it("filters cards by subject and search query", () => {
     const c1 = makeCard("1");
-    const c2 = makeCard("2", { status: "needs-practice" });
-    const c3 = makeCard("3", {
-      source: { ...c1.source, sessionId: "s2", sessionLabel: "MRSM 2026", questionSha256: "c".repeat(64) },
-    });
-    const groups = practiceSessionGroups([c1, c2, c3], "bio");
-    expect(groups).toHaveLength(2);
-    expect(groups[0]).toMatchObject({ label: "Johor 2026", count: 2, unpractised: 2, needsPractice: 1 });
-    expect(groups[1]).toMatchObject({ label: "MRSM 2026", count: 1, unpractised: 1, needsPractice: 0 });
-    expect(filterPracticeDeck([c1, c2, c3], "bio", practiceSessionKey(c3), "", "all")).toEqual([c3]);
+    const c2 = makeCard("2", { unit: { ...emptyUnit("2"), printedUnitId: "2", questionText: "Describe mitosis" } });
+    const c3 = makeCard("3", { practiceSubjectKey: "chem", liveSubjectId: "chem", subjectLabel: "Chemistry" });
+    expect(filterPracticeDeck([c1, c2, c3], "bio", "")).toEqual([c1, c2]);
+    expect(filterPracticeDeck([c1, c2, c3], "bio", "MITOSIS")).toEqual([c2]);
+    expect(filterPracticeDeck([c1, c2, c3], "", "chem")).toEqual([c3]);
   });
 
   it("supports skipping cards, advancing into summary, and removing cards from a session", () => {
@@ -73,8 +67,6 @@ describe("Practice session state", () => {
     let session = createPracticeSession([c1, c2, c3], {
       label: "Biology",
       subjectKey: "bio",
-      sessionKey: "",
-      filter: "all",
     })!;
     expect(session.phase).toBe("active");
     expect(session.index).toBe(0);
@@ -116,8 +108,6 @@ describe("Practice session state", () => {
     let single = createPracticeSession([c1], {
       label: "Biology",
       subjectKey: "bio",
-      sessionKey: "",
-      filter: "all",
     })!;
     single = recordSessionOutcome(single, "1", "correct");
     expect(removeCardFromSession(single, "1")).toBeNull();
