@@ -182,7 +182,7 @@ Review and the saved side of a comparison check page references and sizes, retai
 
 For v4 manual questions, Practice keys capture to the durable source unit, not its printed number or first page. Historical manual cards are found by their exact source address; a conflicting older locator must be resolved by comparing cards or explicitly saving a separate card. Bookmarks never collapse two current units solely because they share a printed label.
 
-Each Practice assessment has its own persisted attempt identity; uncertain/interrupted dispatches are not automatically replayed. Source session answers and grades are never modified.
+Each Practice assessment has its own persisted attempt identity; uncertain/interrupted dispatches are not automatically replayed. Source session answers and grades are never modified. Committed Practice reviews and grades update the card's FSRS-5 scheduling state (`fsrs`) transactionally inside `PracticeStore` using validated preferences (stored locally under `STORAGE_KEYS.practiceFsrs` and included in Android UI preference backups); material content replacements reset `fsrs` alongside `latest` and `status`.
 
 ## Runtime resources
 

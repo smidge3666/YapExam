@@ -32,6 +32,25 @@
 .practice-start-cta{
   min-height:44px;padding:10px 28px;font-size:15px;font-weight:600;border-radius:10px;
 }
+.practice-lobby-cta-group{
+  display:flex;flex-direction:column;align-items:center;gap:10px;
+}
+.practice-caught-up{
+  display:grid;justify-items:center;gap:6px;
+}
+.practice-caught-up strong{color:var(--ok,#22c55e);font-size:16px}
+.practice-caught-up small{color:var(--muted);font-size:13px}
+.practice-browser-row-badges{display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px;flex-shrink:0}
+.practice-due-badge{
+  flex-shrink:0;padding:3px 8px;font-size:11px;border-radius:99px;
+  background:var(--panel);border:1px solid var(--line);color:var(--muted);
+}
+.practice-due-badge[data-tone="due"]{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
+.practice-due-badge[data-tone="new"]{color:var(--text)}
+.practice-interval-hint{
+  margin-left:6px;font-size:11px;font-weight:500;color:var(--muted);
+}
+.practice-fsrs-meta{margin:0;font-size:12px;color:var(--muted)}
 
 /* Collapsible card browser at bottom of lobby */
 .practice-browser-panel{
@@ -79,6 +98,10 @@
 }
 .practice-browser-row-text small{
   font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+@media (max-width:520px){
+  .practice-browser-row-open{flex-direction:column;align-items:stretch;gap:6px}
+  .practice-browser-row-badges{justify-content:flex-start}
 }
 
 /* Click-to-preview question showcase modal */

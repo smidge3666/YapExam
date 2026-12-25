@@ -4,11 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AnalysisPreferencesForm,
   GeneralSettings,
+  PracticeFsrsSettings,
   analysisPreferencesDraftFrom,
   defaultAnalysisPreferencesDraft,
   evaluateAnalysisPreferencesDraft,
   saveAnalysisPreferences,
 } from "./GeneralSettings.js";
+import { createFsrsPreferencesStore } from "./practice-fsrs-preferences.js";
 import { AnswerPreferencesContext, useAnswerPreferences } from "./AnswerPreferences.js";
 import { STORAGE_KEYS } from "../storage.js";
 import { DEFAULT_HOLD_SHORTCUT } from "../voice/shortcut.js";
@@ -264,5 +266,52 @@ describe("GeneralSettings analysis preferences", () => {
     );
     expect(failed).toEqual({ ok: false, message: "Invalid setting" });
     expect(notified).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders Practice (FSRS) controls and persists validated FSRS preferences with reset", () => {
+    const html = renderToStaticMarkup(createElement(PracticeFsrsSettings));
+    expect(html).toContain("Practice (FSRS)");
+    expect(html).toContain("Desired retention (%)");
+    expect(html).toContain("Daily new cards");
+    expect(html).toContain("Learning steps (min)");
+    expect(html).toContain("Relearning steps (min)");
+    expect(html).toContain("AI grade · Full marks");
+    expect(html).toContain("AI grade · Partial marks");
+    expect(html).toContain("AI grade · Zero marks");
+
+    let stored: string | null = null;
+    const store = createFsrsPreferencesStore(() => stored, v => { stored = v; });
+    const listener = vi.fn();
+    const unsub = store.subscribe(listener);
+
+    expect(store.getSnapshot().aiGradeMapping).toEqual({
+      fullMarks: "good",
+      partialMarks: "hard",
+      zeroMarks: "again",
+    });
+
+    store.update({
+      desiredRetention: 0.85,
+      dailyNewLimit: 12,
+      learningStepsMinutes: [1, 10],
+      aiGradeMapping: { fullMarks: "easy", partialMarks: "again", zeroMarks: "again" },
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot()).toEqual({
+      desiredRetention: 0.85,
+      dailyNewLimit: 12,
+      learningStepsMinutes: [1, 10],
+      relearningStepsMinutes: [10],
+      aiGradeMapping: { fullMarks: "easy", partialMarks: "again", zeroMarks: "again" },
+    });
+
+    // Reloading from stored JSON preserves values
+    const reopened = createFsrsPreferencesStore(() => stored, v => { stored = v; });
+    expect(reopened.getSnapshot()).toEqual(store.getSnapshot());
+
+    store.reset();
+    expect(store.getSnapshot().aiGradeMapping.partialMarks).toBe("hard");
+    expect(store.getSnapshot().dailyNewLimit).toBe(20);
+    unsub();
   });
 });

@@ -112,7 +112,11 @@ export const PRACTICE_STRINGS = {
     bookmark: "Save to Practice", saved: "Saved in Practice", update: "Update saved card", keepVersion: "Keep existing version", resetWarning: "Changing the question or scheme may reset the card's current review results.", oldVersion: "Saved version", newVersion: "New version", notReady: "Wait for settled question context before saving.", subjectDelete: "Delete subject?", keepCards: "Keep in Practice", deleteCards: "Delete practice cards too", subjectDeleteBody: "This subject has saved questions. Keep an independent archived copy in Practice or delete its cards too.", conflict: "Confirm whether this is the same saved question.",
     context: "Review context", contextBody: "Select all required source regions, including shared stimuli, and confirm they are complete.", contextSave: "Confirm and save", region: "Region", addRegion: "Add region", removeRegion: "Remove region", moveUp: "Move up", moveDown: "Move down", noRegions: "Select a rectangular region on the question paper.",
     record: "Record answer", stopRecording: "Stop recording", normalize: "Format answer", recording: "Recording…", distinct: "Save as distinct question", formatting: "Formatting…", noPolicy: "A compatible live subject and schema are required for automatic grading.",
-    chooseMatch: "Choose a matching saved card", previewRegions: "Preview selected regions", contextFailed: "Could not preview these regions. Choose smaller, valid areas from the original question paper."
+    chooseMatch: "Choose a matching saved card", previewRegions: "Preview selected regions", contextFailed: "Could not preview these regions. Choose smaller, valid areas from the original question paper.",
+    due: "due", newLabel: "new", dueNow: "Due now", newCard: "New", inTime: "In", allCaughtUp: "All caught up", nextReviewIn: "Next review in", practiceAll: "Practice all", dailyNewCapReached: "Daily new card limit reached", requeuedHint: "Will reappear in this session",
+    fsrsRatings: { again: "Again", hard: "Hard", good: "Good", easy: "Easy" },
+    fsrsStates: { new: "New", learning: "Learning", review: "Review", relearning: "Relearning" },
+    scheduledNext: "Next review", rated: "Scheduled as"
   },
   ms: {
     nav: "LATIHAN", title: "Latihan", description: "Ulang kaji soalan yang disimpan mengikut keselesaan anda.", subject: "Subjek", allSubjects: "Semua subjek", archived: "Diarkib", search: "Cari soalan", filter: "Tapis soalan",
@@ -127,7 +131,11 @@ export const PRACTICE_STRINGS = {
     bookmark: "Simpan ke Latihan", saved: "Disimpan dalam Latihan", update: "Kemas kini kad", keepVersion: "Kekalkan versi sedia ada", resetWarning: "Perubahan soalan atau skema mungkin menetapkan semula keputusan latihan semasa.", oldVersion: "Versi disimpan", newVersion: "Versi baharu", notReady: "Tunggu konteks soalan lengkap sebelum menyimpan.", subjectDelete: "Padam subjek?", keepCards: "Kekalkan dalam Latihan", deleteCards: "Padam kad latihan juga", subjectDeleteBody: "Subjek ini mempunyai soalan disimpan. Kekalkan salinan arkib bebas dalam Latihan atau padam kadnya juga.", conflict: "Sahkan sama ada ini soalan disimpan yang sama.",
     context: "Semak konteks", contextBody: "Pilih semua kawasan sumber yang diperlukan, termasuk rangsangan bersama, dan sahkan ia lengkap.", contextSave: "Sahkan dan simpan", region: "Kawasan", addRegion: "Tambah kawasan", removeRegion: "Buang kawasan", moveUp: "Ke atas", moveDown: "Ke bawah", noRegions: "Pilih kawasan segi empat pada kertas soalan.",
     record: "Rakam jawapan", stopRecording: "Hentikan rakaman", normalize: "Format jawapan", recording: "Merakam…", distinct: "Simpan sebagai soalan berasingan", formatting: "Memformat…", noPolicy: "Subjek aktif dan skema yang serasi diperlukan untuk pemarkahan automatik.",
-    chooseMatch: "Pilih kad simpanan yang sepadan", previewRegions: "Pratonton kawasan dipilih", contextFailed: "Kawasan tidak dapat dipratonton. Pilih kawasan yang lebih kecil dan sah daripada kertas soalan asal."
+    chooseMatch: "Pilih kad simpanan yang sepadan", previewRegions: "Pratonton kawasan dipilih", contextFailed: "Kawasan tidak dapat dipratonton. Pilih kawasan yang lebih kecil dan sah daripada kertas soalan asal.",
+    due: "perlu diulang", newLabel: "baharu", dueNow: "Perlu diulang", newCard: "Baharu", inTime: "Dalam", allCaughtUp: "Semua selesai", nextReviewIn: "Ulang kaji seterusnya dalam", practiceAll: "Latih semua", dailyNewCapReached: "Had kad baharu harian dicapai", requeuedHint: "Akan muncul semula dalam sesi ini",
+    fsrsRatings: { again: "Ulang", hard: "Sukar", good: "Baik", easy: "Mudah" },
+    fsrsStates: { new: "Baharu", learning: "Belajar", review: "Ulang kaji", relearning: "Belajar semula" },
+    scheduledNext: "Ulang kaji seterusnya", rated: "Dijadualkan sebagai"
   }
 } as const;
 

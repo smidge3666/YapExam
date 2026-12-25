@@ -1,21 +1,45 @@
+import {
+  DEFAULT_FSRS_PREFERENCES,
+  isFsrsCardDue,
+  isFsrsCardLearning,
+  isFsrsCardNew,
+  localDayStart,
+  type FsrsPreferences,
+  type PracticeFsrsState,
+} from "@shared/fsrs.js";
 import type { PracticeCard } from "@shared/practice.js";
 
 export type PracticeFilter = "all" | "wrong" | "unpractised";
 export type PracticeSessionOutcome = "correct" | "known" | "again" | "skipped";
+export type PracticeSessionMode = "fsrs" | "all";
 
 /**
- * Ephemeral practice-session queue state.
- * Keeping deck selection, ordering and outcomes isolated here makes it
- * straightforward to plug FSRS due-card selection and scheduling into
- * `createPracticeSession` and `recordSessionOutcome` later.
+ * Ephemeral practice-session queue state with FSRS due-card selection and
+ * in-session re-queuing of short intraday learning/relearning steps.
  */
 export type PracticeSessionState = {
   label: string;
   subjectKey: string;
+  mode: PracticeSessionMode;
   queue: string[];
   index: number;
+  /** Latest outcome per card ID (deduplicated for post-session summary). */
   outcomes: Record<string, PracticeSessionOutcome>;
+  /** Outcome recorded at each queue position so re-queued cards start fresh. */
+  stepOutcomes: Record<number, PracticeSessionOutcome>;
   phase: "active" | "summary";
+};
+
+export type PracticeDeckPartition = {
+  dueLearning: PracticeCard[];
+  dueReview: PracticeCard[];
+  newCards: PracticeCard[];
+  availableNewCards: PracticeCard[];
+  dueCards: PracticeCard[];
+  upcomingCount: number;
+  nextDueAt: number | null;
+  newStudiedToday: number;
+  remainingNewLimit: number;
 };
 
 export function cardSnippet(card: Pick<PracticeCard, "unit">, maxLength = 120): string {
@@ -47,9 +71,67 @@ export function filterPracticeDeck(
   );
 }
 
+/**
+ * Partition cards into FSRS queues:
+ * 1) due learning/relearning cards (earliest due first),
+ * 2) due review cards (earliest due first),
+ * 3) new cards capped by daily new limit (counting cards introduced today).
+ */
+export function partitionPracticeDeck(
+  cards: readonly PracticeCard[],
+  now: number,
+  preferences: FsrsPreferences = DEFAULT_FSRS_PREFERENCES,
+  allCardsForDailyCap: readonly PracticeCard[] = cards,
+): PracticeDeckPartition {
+  const dayStart = localDayStart(now);
+  let newStudiedToday = 0;
+  for (const card of allCardsForDailyCap) {
+    if (card.fsrs?.firstReviewAt != null && card.fsrs.firstReviewAt >= dayStart) {
+      newStudiedToday++;
+    }
+  }
+  const remainingNewLimit = Math.max(0, preferences.dailyNewLimit - newStudiedToday);
+
+  const dueLearning: PracticeCard[] = [];
+  const dueReview: PracticeCard[] = [];
+  const newCards: PracticeCard[] = [];
+  let upcomingCount = 0;
+  let nextDueAt: number | null = null;
+
+  for (const card of cards) {
+    const fsrs = card.fsrs;
+    if (isFsrsCardNew(fsrs)) {
+      newCards.push(card);
+    } else if (isFsrsCardDue(fsrs, now)) {
+      if (isFsrsCardLearning(fsrs)) dueLearning.push(card);
+      else dueReview.push(card);
+    } else if (fsrs) {
+      upcomingCount++;
+      if (nextDueAt === null || fsrs.due < nextDueAt) nextDueAt = fsrs.due;
+    }
+  }
+
+  dueLearning.sort((a, b) => (a.fsrs?.due ?? 0) - (b.fsrs?.due ?? 0));
+  dueReview.sort((a, b) => (a.fsrs?.due ?? 0) - (b.fsrs?.due ?? 0));
+  const availableNewCards = newCards.slice(0, remainingNewLimit);
+  const dueCards = [...dueLearning, ...dueReview, ...availableNewCards];
+
+  return {
+    dueLearning,
+    dueReview,
+    newCards,
+    availableNewCards,
+    dueCards,
+    upcomingCount,
+    nextDueAt,
+    newStudiedToday,
+    remainingNewLimit,
+  };
+}
+
 export function createPracticeSession(
   cards: readonly PracticeCard[],
-  options: { label: string; subjectKey: string; shuffle?: boolean },
+  options: { label: string; subjectKey: string; shuffle?: boolean; mode?: PracticeSessionMode },
 ): PracticeSessionState | null {
   if (!cards.length) return null;
   const queue = cards.map(card => card.id);
@@ -62,9 +144,11 @@ export function createPracticeSession(
   return {
     label: options.label,
     subjectKey: options.subjectKey,
+    mode: options.mode ?? "fsrs",
     queue,
     index: 0,
     outcomes: {},
+    stepOutcomes: {},
     phase: "active",
   };
 }
@@ -73,14 +157,46 @@ export function recordSessionOutcome(
   session: PracticeSessionState,
   cardId: string,
   outcome: PracticeSessionOutcome,
+  updatedFsrs?: PracticeFsrsState | null,
 ): PracticeSessionState {
-  return { ...session, outcomes: { ...session.outcomes, [cardId]: outcome } };
+  const outcomes = { ...session.outcomes, [cardId]: outcome };
+  let stepOutcomes = session.queue[session.index] === cardId
+    ? { ...session.stepOutcomes, [session.index]: outcome }
+    : { ...session.stepOutcomes };
+
+  // In FSRS mode, re-queue cards that remain in short intraday learning/relearning
+  // steps, and prune stale unanswered re-queues if the card graduated instead.
+  let queue = session.queue;
+  if (session.mode === "fsrs" && updatedFsrs) {
+    if (isFsrsCardLearning(updatedFsrs)) {
+      const alreadyUpcoming = queue.slice(session.index + 1).includes(cardId);
+      if (!alreadyUpcoming) {
+        queue = [...queue, cardId];
+      }
+    } else {
+      const prunedQueue: string[] = [];
+      const prunedStepOutcomes: Record<number, PracticeSessionOutcome> = {};
+      for (let i = 0; i < queue.length; i++) {
+        const id = queue[i]!;
+        if (i > session.index && id === cardId && !stepOutcomes[i]) continue;
+        const nextIdx = prunedQueue.length;
+        prunedQueue.push(id);
+        if (stepOutcomes[i]) prunedStepOutcomes[nextIdx] = stepOutcomes[i]!;
+      }
+      queue = prunedQueue;
+      stepOutcomes = prunedStepOutcomes;
+    }
+  }
+  return { ...session, queue, outcomes, stepOutcomes };
 }
 
 export function skipCurrentCard(session: PracticeSessionState): PracticeSessionState {
   if (session.phase !== "active") return session;
   const currentId = session.queue[session.index];
   if (!currentId) return { ...session, phase: "summary" };
+  const nextStepOutcomes = session.stepOutcomes[session.index]
+    ? session.stepOutcomes
+    : { ...session.stepOutcomes, [session.index]: "skipped" as const };
   const nextOutcomes = session.outcomes[currentId]
     ? session.outcomes
     : { ...session.outcomes, [currentId]: "skipped" as const };
@@ -88,6 +204,7 @@ export function skipCurrentCard(session: PracticeSessionState): PracticeSessionS
   return {
     ...session,
     outcomes: nextOutcomes,
+    stepOutcomes: nextStepOutcomes,
     index: atEnd ? session.index : session.index + 1,
     phase: atEnd ? "summary" : "active",
   };
@@ -105,54 +222,95 @@ export function stepSession(session: PracticeSessionState, delta: -1 | 1): Pract
 }
 
 export function shuffleSessionOrder(session: PracticeSessionState): PracticeSessionState {
-  if (session.phase !== "active" || session.queue.length <= 1) return session;
+  if (session.phase !== "active" || uniqueSessionCardIds(session).length <= 1) return session;
   const currentId = session.queue[session.index];
-  const remaining = session.queue.slice(session.index);
-  if (remaining.length > 1) {
-    const shuffled = [...remaining];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+  const currentAnswered = session.stepOutcomes[session.index] !== undefined;
+  const start = currentAnswered ? session.index + 1 : session.index;
+  const remaining = session.queue.slice(start);
+  if (remaining.length > 0 && (currentAnswered || remaining.length > 1)) {
+    if (remaining.length === 1) {
+      if (currentAnswered) return { ...session, index: start };
+    } else if (new Set(remaining).size > 1) {
+      const shuffled = [...remaining];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+      }
+      if (shuffled[0] === currentId) {
+        const swap = shuffled.findIndex((id, idx) => idx > 0 && id !== currentId);
+        if (swap > 0) [shuffled[0], shuffled[swap]] = [shuffled[swap]!, shuffled[0]!];
+      }
+      const nextStepOutcomes: Record<number, PracticeSessionOutcome> = {};
+      for (const [key, value] of Object.entries(session.stepOutcomes)) {
+        const idx = Number(key);
+        if (idx < start) nextStepOutcomes[idx] = value;
+      }
+      return {
+        ...session,
+        queue: [...session.queue.slice(0, start), ...shuffled],
+        index: start,
+        stepOutcomes: nextStepOutcomes,
+      };
+    } else if (currentAnswered) {
+      return { ...session, index: start };
     }
-    if (shuffled[0] === currentId) {
-      const swap = 1 + Math.floor(Math.random() * (shuffled.length - 1));
-      [shuffled[0], shuffled[swap]] = [shuffled[swap]!, shuffled[0]!];
-    }
-    return { ...session, queue: [...session.queue.slice(0, session.index), ...shuffled] };
   }
-  const otherIndices = session.queue.map((_, i) => i).filter(i => i !== session.index);
+  const differentIndices = session.queue.map((id, i) => ({ id, i })).filter(({ id, i }) => i !== session.index && id !== currentId).map(({ i }) => i);
+  const otherIndices = differentIndices.length ? differentIndices : session.queue.map((_, i) => i).filter(i => i !== session.index);
   const nextIndex = otherIndices[Math.floor(Math.random() * otherIndices.length)] ?? session.index;
   return { ...session, index: nextIndex };
 }
 
 export function removeCardFromSession(session: PracticeSessionState, cardId: string): PracticeSessionState | null {
-  const removedIndex = session.queue.indexOf(cardId);
-  if (removedIndex < 0) return session;
-  const queue = session.queue.filter(id => id !== cardId);
+  if (!session.queue.includes(cardId)) return session;
+  const queue: string[] = [];
+  const stepOutcomes: Record<number, PracticeSessionOutcome> = {};
+  let removedBeforeIndex = 0;
+  for (let i = 0; i < session.queue.length; i++) {
+    const id = session.queue[i]!;
+    if (id === cardId) {
+      if (i < session.index) removedBeforeIndex++;
+      continue;
+    }
+    const nextIdx = queue.length;
+    queue.push(id);
+    if (session.stepOutcomes[i]) stepOutcomes[nextIdx] = session.stepOutcomes[i]!;
+  }
   const outcomes = { ...session.outcomes };
   delete outcomes[cardId];
   if (session.phase === "summary") {
-    return { ...session, queue, outcomes, index: 0 };
+    return { ...session, queue, outcomes, stepOutcomes, index: 0 };
   }
   if (!queue.length) {
     return null;
   }
-  const nextIndex = removedIndex < session.index
-    ? session.index - 1
-    : Math.min(session.index, queue.length - 1);
-  return { ...session, queue, outcomes, index: nextIndex };
+  const nextIndex = Math.min(Math.max(0, session.index - removedBeforeIndex), queue.length - 1);
+  return { ...session, queue, outcomes, stepOutcomes, index: nextIndex };
+}
+
+export function uniqueSessionCardIds(session: Pick<PracticeSessionState, "queue">): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const id of session.queue) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      unique.push(id);
+    }
+  }
+  return unique;
 }
 
 export function sessionSummaryStats(session: PracticeSessionState) {
+  const uniqueIds = uniqueSessionCardIds(session);
   let known = 0;
   let needsPractice = 0;
   let skipped = 0;
-  for (const id of session.queue) {
+  for (const id of uniqueIds) {
     const outcome = session.outcomes[id];
     if (outcome === "correct" || outcome === "known") known++;
     else if (outcome === "again") needsPractice++;
     else if (outcome === "skipped") skipped++;
   }
   const reviewed = known + needsPractice;
-  return { total: session.queue.length, reviewed, known, needsPractice, skipped };
+  return { total: uniqueIds.length, reviewed, known, needsPractice, skipped };
 }

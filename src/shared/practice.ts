@@ -1,5 +1,6 @@
 import { isDirectScheme } from "./gradable-unit.js";
 import type { Box, StoredGrade } from './analysis.js';
+import type { FsrsPreferences, FsrsRatingName, PracticeFsrsState } from './fsrs.js';
 import type { GradableUnit } from './gradable-unit.js';
 import type { SubjectSettings } from './types.js';
 import type { AnswerAddress } from './voice.js';
@@ -70,10 +71,11 @@ export function practiceVisualEvidenceReady(card: {
       schemes[i]?.pageKey === `s:${String(r.pageNumber).padStart(2,"0")}` &&
       JSON.stringify(schemes[i]?.box) === JSON.stringify(r.box));
 }
-export type PracticeAssessment = { attemptId: string; revision: number; answer: string; at: number; kind: 'known' | 'again' | 'grade'; grade: StoredGrade | null };
+export type PracticeAssessment = { attemptId: string; revision: number; answer: string; at: number; kind: 'known' | 'again' | 'grade'; grade: StoredGrade | null; fsrsRating?: FsrsRatingName };
 export type PracticeCard = Omit<PracticeSnapshot, 'assets'> & {
   id: string; revision: number; assessmentRevision: number; createdAt: number; updatedAt: number;
   status: PracticeStatus; latest: PracticeAssessment | null; attemptCount: number; best: { score: number; max: number; policy: string } | null; draft: string;
+  fsrs?: PracticeFsrsState;
   assets: Omit<PracticeAsset, 'bytes'>[];
 };
 export type PracticeDetail = PracticeCard & { images: PracticeAsset[] };
@@ -84,7 +86,7 @@ export type PracticeSaveResult = { kind: 'saved' | 'unchanged'; card: PracticeCa
 export type PracticeSaveBatchRequest = import("./voice.js").AnswerRun & { unitIds: string[] };
 export type PracticeSaveBatchResult = { saved: number; existing: number; failed: number };
 export type PracticeDeleteChoice = 'keep' | 'delete';
-export type PracticeReviewRequest = { id: string; revision: number; attemptId: string; answer: string; kind: 'known' | 'again' };
+export type PracticeReviewRequest = { id: string; revision: number; attemptId: string; answer: string; kind: 'known' | 'again'; fsrsConfig?: FsrsPreferences };
 
 export type PracticeVoiceAddress = { id: string; revision: number; captureId: string };
 export type PracticeVoiceEvent = PracticeVoiceAddress & { draftId: string; eventSeq: number };

@@ -130,7 +130,7 @@ export interface IpcContract extends PluginsIpc, BackupIpc {
   "practice:draft": { request: { id: string; revision: number; text: string }; response: P.PracticeCard };
   "practice:subjectCount": { request: { subjectId: string }; response: number };
   "practice:source": { request: { id: string }; response: {subjectId:string;sessionId:string} | null };
-  "practice:grade": { request: { id: string; revision: number; attemptId: string; answer: string }; response: P.PracticeCard };
+  "practice:grade": { request: { id: string; revision: number; attemptId: string; answer: string; fsrsConfig?: import("./fsrs.js").FsrsPreferences }; response: P.PracticeCard };
   "practice:cancelGrade": { request: { id: string }; response: void };
   "practice:voiceStart": { request: P.PracticeVoiceAddress; response: V.VoiceStart };
   "practice:voiceChunk": { request: P.PracticeVoiceAddress & { seq: number; pcm: ArrayBuffer }; response: { ackSeq: number } };

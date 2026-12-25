@@ -1,4 +1,5 @@
 import { availableChoices, eligibleLocalChoice, isChoice, isDirectScheme } from "@shared/gradable-unit.js";
+import { DEFAULT_FSRS_PREFERENCES, fsrsRatingForAiMarks, isFsrsRatingName, isValidFsrsPreferences, isValidPracticeFsrsState, scheduleFsrs, type FsrsPreferences, type FsrsRatingName } from "@shared/fsrs.js";
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import type { SqlDatabase } from "./sql-database.js";
@@ -153,7 +154,7 @@ export type PracticeLocator = { practiceSubjectKey: string; questionSha256: stri
 const displacedLocator = (locator: string) => "anchor-v4:" + hash(locator);
 type CardRow = { id: string; data: string };
 type AssetRow = { assetId: string; bytes: Uint8Array | null; size?: number; checksum?: string | null };
-type AttemptRequest = { id: string; revision: number; attemptId: string; answer: string };
+type AttemptRequest = { id: string; revision: number; attemptId: string; answer: string; fsrsConfig?: FsrsPreferences };
 
 /** Main-only store. Image bytes and card metadata share one transaction and
  * foreign-key cascade; the database reserves its connection across awaits. */
@@ -226,7 +227,8 @@ export class PracticeStore {
         !Number.isSafeInteger(card.assessmentRevision) || card.assessmentRevision < 1 ||
         !Number.isSafeInteger(card.attemptCount) || card.attemptCount < 0 ||
         !bounded(card.draft, MAX_ANSWER_BYTES) || !SHA.test(card.digest) ||
-        card.latest !== null && (!card.latest || card.latest.revision !== card.assessmentRevision || !bounded(card.latest.answer, MAX_ANSWER_BYTES)))
+        (card.fsrs !== undefined && !isValidPracticeFsrsState(card.fsrs)) ||
+        card.latest !== null && (!card.latest || card.latest.revision !== card.assessmentRevision || !bounded(card.latest.answer, MAX_ANSWER_BYTES) || (card.latest.fsrsRating !== undefined && !isFsrsRatingName(card.latest.fsrsRating))))
       return fail("Invalid stored practice card.", E.INTERNAL);
     if (card.snapshotVersion === 4 && (card.digest !== practiceContentDigest(card) ||
         card.stimuli.map(p=>p.text).join("\n") !== card.unit.questionText ||
@@ -409,6 +411,7 @@ export class PracticeStore {
           status: material ? "unpractised" : old.status,
           latest: material ? null : old.latest, best: material ? null : old.best,
           draft: material ? "" : old.draft,
+          fsrs: material ? undefined : old.fsrs,
         };
         await this.write(card);
         await this.insertAssets(card.id, s.assets);
@@ -494,6 +497,8 @@ export class PracticeStore {
   }
   private async complete(r: AttemptRequest, kind: PracticeAssessment["kind"], grade: StoredGrade | null, policy: string | null): Promise<PracticeCard> {
     if (!opaque(r.attemptId) || !bounded(r.answer, MAX_ANSWER_BYTES)) return fail("Invalid practice attempt.");
+    if (r.fsrsConfig !== undefined && !isValidFsrsPreferences(r.fsrsConfig)) return fail("Invalid FSRS preferences.");
+    const fsrsPrefs = r.fsrsConfig ?? DEFAULT_FSRS_PREFERENCES;
     return this.db.transaction(async () => {
       const card = await this.required(r.id);
       await this.checkDeletion(card.practiceSubjectKey);
@@ -503,6 +508,7 @@ export class PracticeStore {
       if (kind === "grade" && !admitted || kind !== "grade" && admitted)
         return fail("Invalid practice attempt admission.", E.CONFLICT);
       if (!admitted) await this.checkReceiptCapacity(r.id, r.revision);
+      let fsrsRating: FsrsRatingName;
       if (kind === "grade") {
         const localChoice = this.isVerifiedLocalChoice(card) && !!grade?.choiceResult;
         if (localChoice) {
@@ -516,6 +522,7 @@ export class PracticeStore {
               (expected === null ? grade!.finalMarks !== null : grade!.finalMarks === null || !numericScore(grade!.finalMarks, expected)))
             return fail("Grade is incompatible with the saved question.", E.CONFLICT);
           card.status = result.selected === result.correct ? "correct" : "needs-practice";
+          fsrsRating = result.selected === result.correct ? "good" : "again";
           if (expected !== null && grade!.finalMarks !== null && (!card.best || card.best.policy !== policy || card.best.max !== expected || grade!.finalMarks > card.best.score))
             card.best = { score: grade!.finalMarks, max: expected, policy: policy! };
         } else {
@@ -524,13 +531,17 @@ export class PracticeStore {
           if (card.gradingBlock || !practiceVisualEvidenceReady(card) || !card.settings.schemaId || !card.schemaDigest || !card.schemaLanguage || !card.liveSubjectId || !await this.subjectExists(card.liveSubjectId) || max === null || grade!.finalMarks === null || expected !== max || !numericScore(grade!.finalMarks, max))
             return fail("Grade is incompatible with the saved question.", E.CONFLICT);
           card.status = grade!.finalMarks === max ? "correct" : "needs-practice";
+          fsrsRating = fsrsRatingForAiMarks(grade!.finalMarks, max, fsrsPrefs.aiGradeMapping);
           if (!card.best || card.best.policy !== policy || card.best.max !== max || grade!.finalMarks > card.best.score)
             card.best = { score: grade!.finalMarks, max, policy: policy! };
         }
       } else {
         card.status = kind === "known" ? "correct" : "needs-practice";
+        fsrsRating = kind === "known" ? "good" : "again";
       }
-      card.latest = { attemptId: r.attemptId, revision: r.revision, answer: r.answer, at: Date.now(), kind, grade };
+      const now = Date.now();
+      card.fsrs = scheduleFsrs(card.fsrs, fsrsRating, now, fsrsPrefs);
+      card.latest = { attemptId: r.attemptId, revision: r.revision, answer: r.answer, at: now, kind, grade, fsrsRating };
       card.attemptCount++;
       // A completed older answer must not discard a newer edit.
       if (card.draft === r.answer) card.draft = "";
