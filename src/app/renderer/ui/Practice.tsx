@@ -130,7 +130,7 @@ function PracticePdfSheet({ source, unit, filterCss, fallback }: {
   const regions = useMemo(() => practicePdfRegions(unit), [unit]);
   const [rendered, setRendered] = useState<{ key: string; urls: { pageKey: string; url: string }[] } | null>(null);
   const [failed, setFailed] = useState(false);
-  const renderKey = `${source.subjectId}/${source.id}/${source.questionPdf?.sha256 ?? ""}/${unit.unitId}`;
+  const renderKey = `${source.subjectId}/${source.id}/${source.questionPdf?.sha256 ?? ""}/${unit.runId}/${unit.unitId}`;
 
   useEffect(() => {
     let alive = true;
@@ -486,11 +486,12 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
       : null;
     if (cachedSource) setSource(cachedSource);
     void window.harness["practice:source"]({ id: activeDetailId }).then(async result => {
-      if (!alive || !result.ok || !result.value) return;
+      if (!alive) return;
+      if (!result.ok || !result.value) { setSource(null); return; }
       const address = result.value;
       const list = await window.harness["session:list"]({ subjectId: address.subjectId });
-      if (alive && list.ok) setSource(list.value.find(item => item.id === address.sessionId) ?? null);
-    }).catch(() => {});
+      if (alive) setSource(list.ok ? list.value.find(item => item.id === address.sessionId) ?? null : null);
+    }).catch(() => { if (alive) setSource(null); });
     return () => { alive = false; };
   }, [activeDetailId, t]);
 
@@ -535,9 +536,16 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
       else setError(result.error.message);
     });
   };
-  useLayoutEffect(() => {
-    departure.current = after => {
-      if (recording) void Promise.resolve(capture.current?.cancel("leave")).then(() => {
+  const resetSessionUi = () => {
+    setRevealed(false);
+    setCardMenuOpen(false);
+    setRemoveModal(false);
+    setSummaryConfirmId(null);
+  };
+  const leaveWithFlush = (after: () => void) => {
+    if (locked.current) return;
+    if (recording) {
+      void Promise.resolve(capture.current?.cancel("leave")).then(() => {
         if (!inActiveSession || !detail || draft === detail.draft) { after(); return; }
         void run(async () => {
           const result = await window.harness["practice:draft"]({ id: detail.id, revision: detail.revision, text: draft });
@@ -545,16 +553,20 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
           else setError(result.error.message);
         });
       });
-      else void saveDraft(after);
-    };
+      return;
+    }
+    void saveDraft(after);
+  };
+  useLayoutEffect(() => {
+    departure.current = after => leaveWithFlush(after);
     return () => { departure.current = null; };
   });
 
   useLayoutEffect(() => {
     if (session) {
       return registerMobilePractice(() => {
-        if (session.phase === "active") void saveDraft(() => setSession(null));
-        else setSession(null);
+        if (session.phase === "active") leaveWithFlush(() => { resetSessionUi(); setSession(null); });
+        else { resetSessionUi(); setSession(null); }
       });
     }
   });
@@ -569,21 +581,22 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
     const next = createPracticeSession(deckCards, options);
     if (!next) return;
     setBrowserConfirm(null);
-    setSummaryConfirmId(null);
+    resetSessionUi();
     setError(null);
+    if (detail && detail.id === next.queue[0]) setDraft(detail.draft);
     setSession(next);
   };
 
   const exitSession = () => {
     void saveDraft(() => {
+      resetSessionUi();
       setSession(null);
-      setSummaryConfirmId(null);
     });
   };
 
   const finishSession = () => {
     void saveDraft(() => {
-      setSummaryConfirmId(null);
+      resetSessionUi();
       setSession(previous => previous ? { ...previous, phase: "summary" } : null);
     });
   };
@@ -627,23 +640,26 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
     const targets = [...selectedInView];
     void run(async () => {
       const removedIds = new Set<string>();
-      for (const card of targets) {
-        const result = await window.harness["practice:remove"]({ id: card.id, revision: card.revision });
-        if (!result.ok) {
-          setError(result.error.message);
-          break;
+      try {
+        for (const card of targets) {
+          const result = await window.harness["practice:remove"]({ id: card.id, revision: card.revision });
+          if (!result.ok) {
+            setError(result.error.message);
+            break;
+          }
+          removedIds.add(card.id);
         }
-        removedIds.add(card.id);
+      } finally {
+        if (removedIds.size) {
+          setCards(previous => previous.filter(card => !removedIds.has(card.id)));
+          setChecked(previous => {
+            const next = new Set(previous);
+            for (const id of removedIds) next.delete(id);
+            return next;
+          });
+        }
+        setBrowserConfirm(null);
       }
-      if (removedIds.size) {
-        setCards(previous => previous.filter(card => !removedIds.has(card.id)));
-        setChecked(previous => {
-          const next = new Set(previous);
-          for (const id of removedIds) next.delete(id);
-          return next;
-        });
-      }
-      setBrowserConfirm(null);
     });
   };
 
@@ -761,14 +777,17 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
     });
   };
 
+  const currentSessionOutcome = inActiveSession && detail && session ? session.outcomes[detail.id] : undefined;
+  const answeredInSession = currentSessionOutcome === "correct" || currentSessionOutcome === "known" || currentSessionOutcome === "again";
   const latestChoiceGrade = detail?.latest?.grade?.choiceResult ? detail.latest.grade : null;
+  const sessionChoiceGrade = !inActiveSession || answeredInSession ? latestChoiceGrade : null;
   const draftUpper = draft.trim().toUpperCase();
-  const latestSelected = latestChoiceGrade?.choiceResult?.selected;
+  const latestSelected = sessionChoiceGrade?.choiceResult?.selected;
   const activeChoice: Choice | null = isChoice(draftUpper)
     ? draftUpper
     : isChoice(latestSelected) ? latestSelected : null;
-  const choiceResultState = latestChoiceGrade?.choiceResult
-    ? (latestChoiceGrade.choiceResult.selected === latestChoiceGrade.choiceResult.correct ? "correct" : "incorrect")
+  const choiceResultState = sessionChoiceGrade?.choiceResult
+    ? (sessionChoiceGrade.choiceResult.selected === sessionChoiceGrade.choiceResult.correct ? "correct" : "incorrect")
     : undefined;
   const textPrompt = detail ? <PracticePrompt card={detail} images={detail.images} /> : null;
   const hasPdfView = !!source?.questionPdf && !!detail &&
@@ -945,7 +964,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
                   {choiceOptions.map(id => {
                     const keyNum = String(CHOICES.indexOf(id) + 1);
                     const isSelected = activeChoice === id;
-                    const isCorrectKey = revealed && detail.unit.choice?.key?.id === id;
+                    const isCorrectKey = (revealed || answeredInSession) && detail.unit.choice?.key?.id === id;
                     return <button key={id} type="button" className="practice-choice-btn"
                       data-choice={id}
                       data-correct={isCorrectKey ? "true" : undefined}
@@ -961,13 +980,13 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
                   {revealed ? t.hide : t.reveal}{hint(ms ? "Ruang" : "Space")}
                 </button>
               </div>
-              {latestChoiceGrade?.choiceResult && (
+              {sessionChoiceGrade?.choiceResult && (
                 <small role="status" className="practice-choice-feedback">
-                  {latestChoiceGrade.choiceResult.selected === latestChoiceGrade.choiceResult.correct
+                  {sessionChoiceGrade.choiceResult.selected === sessionChoiceGrade.choiceResult.correct
                     ? (ms ? "Betul" : "Correct")
                     : (ms ? "Salah" : "Incorrect")}
-                  {latestChoiceGrade.finalMarks !== null && ` · ${savedScore(latestChoiceGrade)}`}
-                  {` · ${ms ? "Skema" : "Key"} ${latestChoiceGrade.choiceResult.correct}`}
+                  {sessionChoiceGrade.finalMarks !== null && ` · ${savedScore(sessionChoiceGrade)}`}
+                  {` · ${ms ? "Skema" : "Key"} ${sessionChoiceGrade.choiceResult.correct}`}
                 </small>
               )}
               {!canGradeChoiceLocally && (
@@ -1014,7 +1033,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
                   {detail.originalGrade ? ` · ${t.original}: ${detail.originalGrade.score}/${detail.originalGrade.max}` : ""}
                 </small>
               </div>
-              {detail.latest && <>
+              {detail.latest && (answeredInSession || revealed) && <>
                 <p>{t.recent}: {detail.latest.grade
                   ? (detail.latest.grade.choiceResult
                       ? `${choiceVerdict(detail.latest.grade.choiceResult, currentAppLanguage())}${detail.latest.grade.finalMarks !== null ? ` · ${savedScore(detail.latest.grade)}` : ""}`
@@ -1026,7 +1045,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
             </div>
           )}
 
-          {removeModal && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={t.remove}>
+          {removeModal && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={t.remove} onKeyDown={event => { if (event.key === "Escape" && !busy) setRemoveModal(false); }}>
             <p>{t.removeWarning}</p><div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus disabled={busy} onClick={() => setRemoveModal(false)}>{t.cancel}</button><button type="button" className="danger-link" disabled={busy} onClick={() => removeSingleCard(detail, () => setRemoveModal(false))}>{t.remove}</button></div>
           </div></div>}
         </>}
@@ -1169,6 +1188,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
       </section>
 
       {/* Anki-style pre-session card browser */}
+      <div className="practice-browser-wrap">
       <div className="practice-browser">
         <section className="practice-browser-index" aria-label={t.review}>
           <div className="practice-browser-tabs" role="tablist" aria-label={t.filter}>
@@ -1192,7 +1212,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
           <div className="practice-browser-search">
             <label className="practice-search">
               <span className="sr-only">{t.search}</span>
-              <input value={query} disabled={controlsBusy} placeholder={t.search} onChange={event => setQuery(event.target.value)} />
+              <input value={query} disabled={controlsBusy} placeholder={t.search} onChange={event => { setQuery(event.target.value); setBrowserConfirm(null); }} />
             </label>
           </div>
 
@@ -1251,7 +1271,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
               return <div className="practice-browser-row" key={card.id} data-active={isActive}>
                 <input
                   type="checkbox"
-                  aria-label={`Select ${label}`}
+                  aria-label={`${t.selectCard} ${label}`}
                   disabled={controlsBusy}
                   checked={checked.has(card.id)}
                   onChange={event => {
@@ -1349,7 +1369,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
             {(detail.latest || detail.originalGrade) && (
               <div className="practice-result">
                 <div className="practice-result-head">
-                  <strong>{t.statuses[detail.status]}</strong>
+                  <strong>{detail.latest?.kind === "known" ? t.known : t.statuses[detail.status]}</strong>
                   <small>
                     {t.attempts}: {detail.attemptCount}
                     {detail.best ? ` · ${t.best}: ${detail.best.score}/${detail.best.max}` : ""}
@@ -1360,6 +1380,7 @@ export function Practice({ subjects, sessions = [], openSource, departure, anki 
             )}
           </>}
         </article>
+      </div>
       </div>
     </>}
   </div>;

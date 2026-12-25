@@ -600,6 +600,7 @@
   :root[data-mobile="true"] .practice-folder-select,
   :root[data-mobile="true"] .practice-folder-start,
   :root[data-mobile="true"] .practice-browser-tab,
+  :root[data-mobile="true"] .practice-browser-row-open,
   :root[data-mobile="true"] .practice-choice-btn,
   :root[data-mobile="true"] .practice-card-menu-options button { min-height: 44px; }
   :root[data-mobile="true"] .practice-session-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr)); gap: 8px; }

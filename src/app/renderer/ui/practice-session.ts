@@ -184,7 +184,7 @@ export function removeCardFromSession(session: PracticeSessionState, cardId: str
     return { ...session, queue, outcomes, index: 0 };
   }
   if (!queue.length) {
-    return Object.keys(outcomes).length ? { ...session, queue, outcomes, index: 0, phase: "summary" } : null;
+    return null;
   }
   const nextIndex = removedIndex < session.index
     ? session.index - 1

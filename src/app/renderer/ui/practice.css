@@ -1,8 +1,9 @@
 .practice-page{max-width:1180px;display:flex;flex-direction:column;gap:16px}
 .practice-top-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
-.practice-top-header h1{margin:0;font-size:24px}
+.practice-top-header > div,.practice-session-heading > div{min-width:0}
+.practice-top-header h1{margin:0;font-size:24px;overflow-wrap:anywhere}
 .practice-session-heading{display:flex;align-items:center;flex-wrap:wrap;gap:12px;min-width:0}
-.practice-session-heading h1{font-size:20px}
+.practice-session-heading h1{font-size:20px;overflow-wrap:anywhere}
 .practice-session-stats{color:var(--muted);font-size:12px}
 
 /* Subject folder pills (Anki-style) */
@@ -83,18 +84,20 @@
 }
 
 /* Anki-style pre-session browser */
+.practice-browser-wrap{container-type:inline-size;min-width:0}
 .practice-browser{display:grid;grid-template-columns:minmax(240px,2fr) minmax(0,3fr);gap:16px;align-items:start}
 .practice-browser-index{
-  min-width:0;position:sticky;top:0;background:var(--panel);border:1px solid var(--line);
+  min-width:0;position:sticky;top:0;max-height:calc(100vh - 120px);background:var(--panel);border:1px solid var(--line);
   border-radius:10px;overflow:hidden;display:flex;flex-direction:column;
 }
 .practice-browser-tabs{
-  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  display:flex;flex-wrap:wrap;
   border-bottom:1px solid var(--line);background:var(--app-bg,var(--panel));
 }
 .practice-browser-tab{
+  flex:1 1 auto;min-width:0;
   display:inline-flex;align-items:center;justify-content:center;gap:5px;
-  padding:9px 6px;border:0;border-bottom:2px solid transparent;background:transparent;
+  padding:9px 8px;border:0;border-bottom:2px solid transparent;background:transparent;
   color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;
 }
 .practice-browser-tab:hover:not(:disabled){color:var(--text);background:var(--raised)}
@@ -112,7 +115,7 @@
 .practice-browser-selection input[type="checkbox"],
 .practice-browser-row input[type="checkbox"]{accent-color:var(--accent);width:16px;height:16px;margin:0;cursor:pointer}
 .practice-browser-selection small{color:var(--muted);font-size:12px;margin-right:auto}
-.practice-browser-rows{max-height:60vh;overflow-y:auto}
+.practice-browser-rows{flex:1;min-height:0;max-height:60vh;overflow-y:auto}
 .practice-browser-empty{padding:18px 12px;text-align:center}
 .practice-browser-row{
   display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:center;padding:0 10px;
@@ -165,7 +168,7 @@
   padding:12px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line);
 }
 .practice-summary-row-main{display:grid;gap:3px;min-width:0;flex:1 1 240px}
-.practice-summary-title{font-size:14px;font-weight:600}
+.practice-summary-title{font-size:14px;font-weight:600;overflow-wrap:anywhere}
 .practice-summary-snippet{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .practice-summary-row-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 
@@ -261,8 +264,13 @@
 .practice-actions kbd { margin-left: 6px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; font-size: 11px; }
 .practice-actions kbd::before { content: attr(data-key); }
 
+@container (max-width:700px){
+  .practice-browser{grid-template-columns:minmax(0,1fr)}
+  .practice-browser-index{position:static;max-height:none}
+  .practice-browser-rows{max-height:36vh}
+}
 @media(max-width:780px){
   .practice-browser{grid-template-columns:minmax(0,1fr)}
-  .practice-browser-index{position:static}
+  .practice-browser-index{position:static;max-height:none}
   .practice-browser-rows{max-height:36vh}
 }

@@ -111,5 +111,15 @@ describe("Practice session state", () => {
       needsPractice: 0,
       skipped: 2,
     });
+
+    // Removing the only card from an active session returns null even after an outcome
+    let single = createPracticeSession([c1], {
+      label: "Biology",
+      subjectKey: "bio",
+      sessionKey: "",
+      filter: "all",
+    })!;
+    single = recordSessionOutcome(single, "1", "correct");
+    expect(removeCardFromSession(single, "1")).toBeNull();
   });
 });
