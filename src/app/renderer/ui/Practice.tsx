@@ -19,6 +19,20 @@ import { currentAppLanguage, PRACTICE_STRINGS } from "../i18n.js";
 import { VoiceCapture, type CaptureView } from "../voice/capture.js";
 import { practiceVoiceAdapter } from "./practice-voice.js";
 import { practiceMaximum } from "./practice-marks.js";
+import {
+  cardSnippet,
+  createPracticeSession,
+  filterPracticeDeck,
+  recordSessionOutcome,
+  removeCardFromSession,
+  sessionSummaryStats,
+  shuffleSessionOrder,
+  skipCurrentCard,
+  stepSession,
+  type PracticeFilter,
+  type PracticeSessionOutcome,
+  type PracticeSessionState,
+} from "./practice-session.js";
 import { SchemeMarkdown, UnitScheme } from "./SchemeMarkdown.js";
 import { GradeItems } from "./AnswerPanel.js";
 import { choiceVerdict, savedMaximum, savedScore } from "./mark-display.js";
@@ -28,13 +42,9 @@ import { registerMobilePractice } from "../mobile-lifecycle.js";
 import "./practice.css";
 
 export type PracticeDeparture = MutableRefObject<((after: () => void) => void) | null>;
-export type PracticeFilter = "all" | "wrong" | "unpractised";
+export type { PracticeFilter };
 export function filterPractice(cards: readonly PracticeCard[], key: string, query: string, filter: PracticeFilter) {
-  const needle = query.trim().toLocaleLowerCase();
-  return cards.filter(card => (!key || card.practiceSubjectKey === key) &&
-    (filter === "all" || (filter === "wrong" ? card.status === "needs-practice" : !card.latest)) &&
-    (!needle || [card.subjectLabel, card.source.sessionLabel, card.unit.printedUnitId ?? card.unit.unitId,
-      card.unit.questionText, ...card.stimuli.map(s => s.text)].some(s => s.toLocaleLowerCase().includes(needle))));
+  return filterPracticeDeck(cards, key, query, filter);
 }
 
 export function practiceSubjects(cards: readonly PracticeCard[], subjects: readonly Subject[]) {
@@ -118,7 +128,7 @@ function PracticePdfSheet({ source, unit, filterCss, fallback }: {
   const regions = useMemo(() => practicePdfRegions(unit), [unit]);
   const [rendered, setRendered] = useState<{ key: string; urls: { pageKey: string; url: string }[] } | null>(null);
   const [failed, setFailed] = useState(false);
-  const renderKey = `${source.subjectId}/${source.id}/${source.questionPdf?.sha256 ?? ""}/${unit.unitId}`;
+  const renderKey = `${source.subjectId}/${source.id}/${source.questionPdf?.sha256 ?? ""}/${unit.runId}/${unit.unitId}`;
 
   useEffect(() => {
     let alive = true;
@@ -320,22 +330,48 @@ export function PracticeEmpty({ hasCards, query, filter, busy, reset }: {
   </div>;
 }
 
-export function Practice({ subjects, openSource, departure, anki }: { anki?: PluginContext; subjects: readonly Subject[]; openSource: (session: SessionSummary, unitId: string) => void; departure: PracticeDeparture }) {
+function outcomeLabel(outcome: PracticeSessionOutcome | undefined, t: typeof PRACTICE_STRINGS["en" | "ms"]): string {
+  switch (outcome) {
+    case "correct": return t.statuses.correct;
+    case "known": return t.known;
+    case "again": return t.again;
+    case "skipped": return t.skipped;
+    default: return t.unanswered;
+  }
+}
+
+function cardCountText(count: number, t: typeof PRACTICE_STRINGS["en" | "ms"]): string {
+  return `${count} ${count === 1 ? t.card : t.cards}`;
+}
+
+export function Practice({ subjects, openSource, departure, anki }: {
+  anki?: PluginContext;
+  subjects: readonly Subject[];
+  openSource: (session: SessionSummary, unitId: string) => void;
+  departure: PracticeDeparture;
+}) {
   const t = PRACTICE_STRINGS[currentAppLanguage()];
-  const pdfFilterCss = pdfDisplayFilterCss(usePdfDisplayPreferences());
-  const [stats, setStats] = useState({ reviewed: 0, known: 0 });
   const ms = currentAppLanguage() === "ms";
+  const pdfFilterCss = pdfDisplayFilterCss(usePdfDisplayPreferences());
   const [cards, setCards] = useState<PracticeCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [key, setKey] = useState("");
+
+  // Lobby / collapsible browser state
+  const [subjectKey, setSubjectKey] = useState("");
+  const [browserOpen, setBrowserOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<PracticeFilter>("all");
-  const [selected, setSelected] = useState<string | null>(null);
-  const [showList, setShowList] = useState(false);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
+  const [browserConfirm, setBrowserConfirm] = useState<string | null>(null);
+
+  // Active study session & post-session summary state
+  const [session, setSession] = useState<PracticeSessionState | null>(null);
+  const [summaryConfirmId, setSummaryConfirmId] = useState<string | null>(null);
+
   const [cardMenuOpen, setCardMenuOpen] = useState(false);
   const cardMenuRef = useRef<HTMLDivElement>(null);
-  const [preferTextView, setPreferTextView] = useState(false);
+  const [preferPageView, setPreferPageView] = useState(false);
   const mobile = typeof document !== "undefined" && document.documentElement.dataset.mobile === "true";
   const hint = (k: string) => !mobile && <kbd aria-hidden="true" data-key={k} />;
   const pageRef = useRef<HTMLDivElement>(null);
@@ -364,7 +400,7 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
   const [formatting, setFormatting] = useState(false);
   const [captureView, setCaptureView] = useState<CaptureView>({ phase: "idle", final: "", interim: "" });
   const capture = useRef<VoiceCapture | null>(null);
-  const [remove, setRemove] = useState(false);
+  const [removeModal, setRemoveModal] = useState(false);
   const [source, setSource] = useState<SessionSummary | null>(null);
   const locked = useRef(false);
 
@@ -379,41 +415,56 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
   }, [t]);
   useEffect(() => { void refresh(); }, [refresh]);
 
+  const cardsById = useMemo(() => new Map(cards.map(card => [card.id, card])), [cards]);
+
   // Folders reflect saved practice cards (including archived/deleted subjects that still have cards).
   const folders = useMemo(() => practiceSubjects(cards, subjects).filter(g => g.count > 0), [cards, subjects]);
-  const visible = useMemo(() => filterPractice(cards, key, query, filter), [cards, key, query, filter]);
-  const index = useMemo(() => visible.findIndex(card => card.id === selected), [visible, selected]);
-  const previews = useMemo(() => visible.map(card =>
-    card.unit.questionText.replace(/<figure[^>]*\/>/g, "").replace(/\*\*|\*/g, "").slice(0, 120)), [visible]);
+  const activeFolder = useMemo(() => folders.find(f => f.key === subjectKey) ?? null, [folders, subjectKey]);
 
-  // Auto-open the first card when entering Practice or changing folder/filter,
-  // without yanking the student off a card they just answered in Wrong/Unpractised.
+  // Reset stale subject selection if its last card was deleted.
   useEffect(() => {
-    if (loading) return;
-    if (selected && cards.some(card => card.id === selected)) return;
-    setSelected(visible[0]?.id ?? null);
-  }, [loading, cards, visible, selected]);
+    if (subjectKey && !folders.some(f => f.key === subjectKey)) {
+      setSubjectKey("");
+    }
+  }, [folders, subjectKey]);
+
+  const subjectCards = useMemo(() => filterPracticeDeck(cards, subjectKey, ""), [cards, subjectKey]);
+  const browserCards = useMemo(() => filterPracticeDeck(cards, subjectKey, query), [cards, subjectKey, query]);
+
+  const activePreviewCard = useMemo(
+    () => (previewId ? subjectCards.find(card => card.id === previewId) ?? null : null),
+    [subjectCards, previewId],
+  );
+
+  const selectedInView = useMemo(() => browserCards.filter(card => checked.has(card.id)), [browserCards, checked]);
+
+  const activeSessionCardId = session?.phase === "active" ? (session.queue[session.index] ?? null) : null;
+  const activeDetailId = session
+    ? activeSessionCardId
+    : activePreviewCard?.id ?? null;
 
   useEffect(() => {
     let alive = true;
-    setDetail(null); setSource(null); setDraft(""); setRevealed(false); setRemove(false); setCardMenuOpen(false);
-    if (!selected) return;
-    void window.harness["practice:detail"]({ id: selected, displayOnly: true }).then(result => {
+    setDetail(null); setSource(null); setDraft(""); setRevealed(false); setRemoveModal(false); setCardMenuOpen(false);
+    if (!activeDetailId) return;
+    void window.harness["practice:detail"]({ id: activeDetailId, displayOnly: true }).then(result => {
       if (!alive) return;
       if (result.ok && result.value) { setDetail(result.value); setDraft(result.value.draft); }
       else setError(result.ok ? t.missing : result.error.message);
     }).catch(() => { if (alive) setError(t.failed); });
-    void window.harness["practice:source"]({ id: selected }).then(async result => {
-      if (!alive || !result.ok || !result.value) return;
+    void window.harness["practice:source"]({ id: activeDetailId }).then(async result => {
+      if (!alive) return;
+      if (!result.ok || !result.value) { setSource(null); return; }
       const address = result.value;
       const list = await window.harness["session:list"]({ subjectId: address.subjectId });
-      if (alive && list.ok) setSource(list.value.find(session => session.id === address.sessionId) ?? null);
-    }).catch(() => {});
+      if (alive) setSource(list.ok ? list.value.find(item => item.id === address.sessionId) ?? null : null);
+    }).catch(() => { if (alive) setSource(null); });
     return () => { alive = false; };
-  }, [selected, t]);
+  }, [activeDetailId, t]);
 
-  const voiceId = detail?.id;
-  const voiceRevision = detail?.assessmentRevision;
+  const inActiveSession = session?.phase === "active";
+  const voiceId = inActiveSession ? detail?.id : undefined;
+  const voiceRevision = inActiveSession ? detail?.assessmentRevision : undefined;
   useEffect(() => {
     if (!voiceId || voiceRevision === undefined) return;
     const adapter = practiceVoiceAdapter(window.harness, voiceId, voiceRevision);
@@ -445,31 +496,150 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
   };
   const saveDraft = async (after?: () => void) => {
     if (locked.current || recording) return;
-    if (!detail || draft === detail.draft) { after?.(); return; }
+    if (!inActiveSession || !detail || draft === detail.draft) { after?.(); return; }
     await run(async () => {
       const result = await window.harness["practice:draft"]({ id: detail.id, revision: detail.revision, text: draft });
       if (result.ok) { accept(result.value); after?.(); }
       else setError(result.error.message);
     });
   };
-  useLayoutEffect(() => {
-    departure.current = after => {
-      if (recording) void Promise.resolve(capture.current?.cancel("leave")).then(() => {
-        if (!detail || draft === detail.draft) { after(); return; }
+  const resetSessionUi = () => {
+    setRevealed(false);
+    setCardMenuOpen(false);
+    setRemoveModal(false);
+    setSummaryConfirmId(null);
+  };
+  const leaveWithFlush = (after: () => void) => {
+    if (locked.current) return;
+    if (recording) {
+      void Promise.resolve(capture.current?.cancel("leave")).then(() => {
+        if (!inActiveSession || !detail || draft === detail.draft) { after(); return; }
         void run(async () => {
           const result = await window.harness["practice:draft"]({ id: detail.id, revision: detail.revision, text: draft });
           if (result.ok) { accept(result.value); after(); }
           else setError(result.error.message);
         });
       });
-      else void saveDraft(after);
-    };
+      return;
+    }
+    void saveDraft(after);
+  };
+  useLayoutEffect(() => {
+    departure.current = after => leaveWithFlush(after);
     return () => { departure.current = null; };
   });
-  const navigate = (id: string | null) => { if (id !== selected) void saveDraft(() => setSelected(id)); };
+
   useLayoutEffect(() => {
-    if (showList) return registerMobilePractice(() => setShowList(false));
+    if (session) {
+      return registerMobilePractice(() => {
+        if (session.phase === "active") leaveWithFlush(() => { resetSessionUi(); setSession(null); });
+        else { resetSessionUi(); setSession(null); }
+      });
+    }
   });
+
+  const activeDeckLabel = activeFolder ? activeFolder.label : t.allSubjects;
+
+  useEffect(() => {
+    if (session || !activePreviewCard) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !controlsBusy) {
+        event.stopPropagation();
+        setPreviewId(null);
+        setBrowserConfirm(null);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [session, activePreviewCard, controlsBusy]);
+
+  const startSessionFor = (deckCards: readonly PracticeCard[], options: { label: string; subjectKey: string; shuffle?: boolean }) => {
+    const next = createPracticeSession(deckCards, options);
+    if (!next) return;
+    setPreviewId(null);
+    setBrowserConfirm(null);
+    resetSessionUi();
+    setError(null);
+    if (detail && detail.id === next.queue[0]) setDraft(detail.draft);
+    setSession(next);
+  };
+
+  const exitSession = () => {
+    void saveDraft(() => {
+      resetSessionUi();
+      setSession(null);
+    });
+  };
+
+  const finishSession = () => {
+    void saveDraft(() => {
+      resetSessionUi();
+      setSession(previous => previous ? { ...previous, phase: "summary" } : null);
+    });
+  };
+
+  const moveInSession = (delta: -1 | 1) => {
+    void saveDraft(() => {
+      setSession(previous => previous ? stepSession(previous, delta) : null);
+    });
+  };
+
+  const skipInSession = () => {
+    void saveDraft(() => {
+      setSession(previous => previous ? skipCurrentCard(previous) : null);
+    });
+  };
+
+  const shuffleInSession = () => {
+    void saveDraft(() => {
+      setSession(previous => previous ? shuffleSessionOrder(previous) : null);
+    });
+  };
+
+  const removeSingleCard = (card: PracticeCard, onRemoved?: () => void) => {
+    void run(async () => {
+      const result = await window.harness["practice:remove"]({ id: card.id, revision: card.revision });
+      if (!result.ok) { setError(result.error.message); return; }
+      setCards(previous => previous.filter(item => item.id !== card.id));
+      setChecked(previous => {
+        if (!previous.has(card.id)) return previous;
+        const next = new Set(previous);
+        next.delete(card.id);
+        return next;
+      });
+      setSession(previous => previous ? removeCardFromSession(previous, card.id) : null);
+      onRemoved?.();
+    });
+  };
+
+  const removeSelectedCards = () => {
+    if (!selectedInView.length) return;
+    const targets = [...selectedInView];
+    void run(async () => {
+      const removedIds = new Set<string>();
+      try {
+        for (const card of targets) {
+          const result = await window.harness["practice:remove"]({ id: card.id, revision: card.revision });
+          if (!result.ok) {
+            setError(result.error.message);
+            break;
+          }
+          removedIds.add(card.id);
+        }
+      } finally {
+        if (removedIds.size) {
+          setCards(previous => previous.filter(card => !removedIds.has(card.id)));
+          setChecked(previous => {
+            const next = new Set(previous);
+            for (const id of removedIds) next.delete(id);
+            return next;
+          });
+        }
+        setBrowserConfirm(null);
+      }
+    });
+  };
+
   const toggleReveal = () => {
     if (!revealed) playSound("reveal");
     setRevealed(!revealed);
@@ -492,8 +662,12 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
           accept(result.value);
           setDraft(result.value.draft);
           setRevealed(true);
-          const countedKnown = kind === "known" || (kind === "grade" && result.value.status === "correct");
-          setStats(previous => ({ reviewed: previous.reviewed + 1, known: previous.known + Number(countedKnown) }));
+          const sessionOutcome: PracticeSessionOutcome = kind === "known"
+            ? "known"
+            : kind === "again"
+              ? "again"
+              : result.value.status === "correct" ? "correct" : "again";
+          setSession(previous => previous ? recordSessionOutcome(previous, detail.id, sessionOutcome) : null);
           if (kind === "known") feedback("known", "success");
           else if (kind === "again") feedback("again", "tick");
           else if (result.value.latest?.grade) gradeFeedback(result.value.latest.grade);
@@ -502,6 +676,7 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
       } finally { setGrading(false); }
     });
   };
+
   const choiceOptions = useMemo(() => detail?.unit.choice ? availableChoices(detail.unit.choice) : [], [detail?.unit.choice]);
   const canGradeChoiceLocally = !!detail && eligibleLocalChoice(detail.unit);
   const chooseOption = (letter: Choice) => {
@@ -513,19 +688,25 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
       setDraft(letter);
     }
   };
+
   useEffect(() => {
-    if (mobile || !detail || detail.id !== selected || controlsBusy || remove) return;
+    if (mobile || !inActiveSession || !detail || detail.id !== activeSessionCardId || controlsBusy || removeModal) return;
     const keydown = (event: KeyboardEvent) => {
       if (pageRef.current?.closest("[inert]")) return;
       const action = practiceShortcut(event, mobile, controlsBusy || locked.current,
         !!document.querySelector('dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]'),
         choiceOptions);
       if (!action) return;
-      if (action === "previous" || action === "next") {
-        const target = visible[index + (action === "previous" ? -1 : 1)];
-        if (!target) return;
+      if (action === "previous") {
+        if (!session || session.index <= 0) return;
         event.preventDefault();
-        navigate(target.id);
+        moveInSession(-1);
+        return;
+      }
+      if (action === "next") {
+        if (!session) return;
+        event.preventDefault();
+        moveInSession(1);
         return;
       }
       event.preventDefault();
@@ -546,18 +727,21 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
   const schemaAvailable = !!detail?.liveSubjectId && !!detail.settings.schemaId && !!detail.schemaDigest && !!detail.schemaLanguage &&
     subjects.some(subject => subject.id === detail.liveSubjectId && subject.settings.schemaId === detail.settings.schemaId);
   const evidenceAvailable = !!detail && practiceVisualEvidenceReady(detail);
-  const changeFolder = (nextKey: string) => { void saveDraft(() => { setKey(nextKey); setSelected(null); }); };
-  const changeFilter = (next: PracticeFilter) => { void saveDraft(() => { setFilter(next); setSelected(null); }); };
-  const sourceClick = () => { if (source && detail && !recording) void run(async () => {
-    if (detail.draft !== draft) {
-      const stored = await window.harness["practice:draft"]({ id: detail.id, revision: detail.revision, text: draft });
-      if (!stored.ok) { setError(stored.error.message); return; }
-      accept(stored.value);
-    }
-    const result = await window.harness["practice:source"]({ id: detail.id });
-    if (result.ok && result.value?.sessionId === source.id && result.value.subjectId === source.subjectId) openSource(source, detail.unit.unitId);
-    else { setSource(null); setError(t.sourceMissing); }
-  }); };
+
+  const sourceClick = () => {
+    if (!source || !detail || recording) return;
+    void run(async () => {
+      if (inActiveSession && detail.draft !== draft) {
+        const stored = await window.harness["practice:draft"]({ id: detail.id, revision: detail.revision, text: draft });
+        if (!stored.ok) { setError(stored.error.message); return; }
+        accept(stored.value);
+      }
+      const result = await window.harness["practice:source"]({ id: detail.id });
+      if (result.ok && result.value?.sessionId === source.id && result.value.subjectId === source.subjectId) openSource(source, detail.unit.unitId);
+      else { setSource(null); setError(t.sourceMissing); }
+    });
+  };
+
   const normalize = () => {
     if (!detail || recording || !draft.trim()) return;
     void run(async () => {
@@ -569,104 +753,169 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
       } finally { setFormatting(false); }
     });
   };
+
+  const currentSessionOutcome = inActiveSession && detail && session ? session.outcomes[detail.id] : undefined;
+  const answeredInSession = currentSessionOutcome === "correct" || currentSessionOutcome === "known" || currentSessionOutcome === "again";
   const latestChoiceGrade = detail?.latest?.grade?.choiceResult ? detail.latest.grade : null;
+  const sessionChoiceGrade = !inActiveSession || answeredInSession ? latestChoiceGrade : null;
   const draftUpper = draft.trim().toUpperCase();
-  const latestSelected = latestChoiceGrade?.choiceResult?.selected;
+  const latestSelected = sessionChoiceGrade?.choiceResult?.selected;
   const activeChoice: Choice | null = isChoice(draftUpper)
     ? draftUpper
     : isChoice(latestSelected) ? latestSelected : null;
-  const choiceResultState = latestChoiceGrade?.choiceResult
-    ? (latestChoiceGrade.choiceResult.selected === latestChoiceGrade.choiceResult.correct ? "correct" : "incorrect")
+  const choiceResultState = sessionChoiceGrade?.choiceResult
+    ? (sessionChoiceGrade.choiceResult.selected === sessionChoiceGrade.choiceResult.correct ? "correct" : "incorrect")
     : undefined;
   const textPrompt = detail ? <PracticePrompt card={detail} images={detail.images} /> : null;
   const hasPdfView = !!source?.questionPdf && !!detail &&
     source.questionPdf.sha256 === detail.source.questionSha256 &&
     practicePdfRegions(detail.unit).length > 0;
-  const shuffleCandidates = useMemo(() => visible.filter(card => card.id !== selected), [visible, selected]);
 
-  return <div className="page practice-page" ref={pageRef}>
-    <header className="practice-top-header">
-      <div>
-        <h1>{t.title}</h1>
-        {stats.reviewed > 0 && <small className="practice-session-stats" role="status">{stats.reviewed} {ms ? "disemak" : "reviewed"} · {stats.known} {ms ? t.known : "known"}</small>}
-      </div>
-      <div className="practice-actions">
-        {(["all", "wrong", "unpractised"] as const).map(value => (
-          <button type="button" key={value} disabled={controlsBusy} className="secondary-button" aria-pressed={filter === value} onClick={() => changeFilter(value)}>
-            {t.filters[value]}
+  // ── Post-session summary view ───────────────────────────────────────────────
+  if (session?.phase === "summary") {
+    const summaryStats = sessionSummaryStats(session);
+    const sessionCards = session.queue.map(id => cardsById.get(id)).filter((c): c is PracticeCard => !!c);
+    const missedOrSkipped = sessionCards.filter(c => {
+      const outcome = session.outcomes[c.id];
+      return outcome === "again" || outcome === "skipped" || !outcome;
+    });
+    return <div className="page practice-page" ref={pageRef}>
+      <header className="practice-top-header">
+        <div>
+          <h1>{t.sessionComplete}</h1>
+          <small className="practice-session-stats">{session.label}</small>
+        </div>
+        <div className="practice-actions">
+          <button type="button" className="secondary-button" disabled={controlsBusy} onClick={exitSession}>
+            {t.backToPractice}
           </button>
-        ))}
-        {cards.length > 0 && (
-          <button type="button" className="secondary-button" aria-pressed={showList} disabled={controlsBusy} onClick={() => setShowList(open => !open)}>
-            {ms ? "Senarai kad" : "Browse"} ({visible.length})
+        </div>
+      </header>
+
+      {error && <div className="banner error" role="alert">{error}</div>}
+
+      <div className="practice-summary-stats" role="status">
+        <div className="practice-stat-card"><strong>{summaryStats.reviewed}</strong><span>{t.reviewed}</span></div>
+        <div className="practice-stat-card" data-tone="ok"><strong>{summaryStats.known}</strong><span>{t.known}</span></div>
+        <div className="practice-stat-card" data-tone="warn"><strong>{summaryStats.needsPractice}</strong><span>{t.statuses["needs-practice"]}</span></div>
+        <div className="practice-stat-card"><strong>{summaryStats.skipped}</strong><span>{t.skipped}</span></div>
+      </div>
+
+      <section className="practice-summary-list" aria-label={t.sessionComplete}>
+        {!sessionCards.length ? (
+          <p className="hint">{t.allRemoved}</p>
+        ) : sessionCards.map(card => {
+          const outcome = session.outcomes[card.id];
+          const confirming = summaryConfirmId === card.id;
+          return <div className="practice-summary-row" key={card.id}>
+            <div className="practice-summary-row-main">
+              <span className="practice-summary-title">
+                Q{card.unit.printedUnitId ?? card.unit.unitId} · {card.source.sessionLabel}
+              </span>
+              <span className="practice-summary-snippet">{cardSnippet(card)}</span>
+            </div>
+            <div className="practice-summary-row-actions">
+              <span className="practice-status" data-status={outcome === "correct" || outcome === "known" ? "correct" : outcome === "again" ? "needs-practice" : "unpractised"}>
+                {outcomeLabel(outcome, t)}
+              </span>
+              {confirming ? <>
+                <button type="button" className="danger-link" disabled={controlsBusy} onClick={() => removeSingleCard(card, () => setSummaryConfirmId(null))}>
+                  {t.confirmRemove}
+                </button>
+                <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => setSummaryConfirmId(null)}>
+                  {t.cancel}
+                </button>
+              </> : (
+                <button type="button" className="danger-link" disabled={controlsBusy} aria-label={`${t.remove} Q${card.unit.printedUnitId ?? card.unit.unitId}`} onClick={() => setSummaryConfirmId(card.id)}>
+                  {t.removeShort}
+                </button>
+              )}
+            </div>
+          </div>;
+        })}
+      </section>
+
+      <div className="practice-actions">
+        {missedOrSkipped.length > 0 && (
+          <button type="button" className="primary-button" disabled={controlsBusy} onClick={() => startSessionFor(missedOrSkipped, {
+            label: session.label,
+            subjectKey: session.subjectKey,
+          })}>
+            {t.retryMissed} ({missedOrSkipped.length})
           </button>
         )}
-      </div>
-    </header>
-
-    {error && <div className="banner error" role="alert">{error}</div>}
-
-    {cards.length > 0 && (
-      <nav className="practice-folders" aria-label={t.subject}>
-        <button type="button" className="practice-folder-chip" disabled={controlsBusy} aria-pressed={key === ""} onClick={() => changeFolder("")}>
-          <span>{t.allSubjects}</span><small>{cards.length}</small>
-        </button>
-        {folders.map(group => (
-          <button key={group.key} type="button" className="practice-folder-chip" disabled={controlsBusy} aria-pressed={key === group.key} onClick={() => changeFolder(group.key)}>
-            <span>{group.label}{group.archived ? ` · ${t.archived}` : ""}</span><small>{group.count}</small>
+        {sessionCards.length > 0 && (
+          <button type="button" className={missedOrSkipped.length ? "secondary-button" : "primary-button"} disabled={controlsBusy} onClick={() => startSessionFor(sessionCards, {
+            label: session.label,
+            subjectKey: session.subjectKey,
+          })}>
+            {t.practiceAgain} ({sessionCards.length})
           </button>
-        ))}
-      </nav>
-    )}
+        )}
+        <button type="button" className="secondary-button" disabled={controlsBusy} onClick={exitSession}>
+          {t.backToPractice}
+        </button>
+      </div>
+    </div>;
+  }
 
-    <div className={`practice-workspace${showList ? " with-list" : ""}`}>
-      {showList && (
-        <aside className="practice-list" aria-label={t.review}>
-          <label className="practice-search"><span className="sr-only">{t.search}</span>
-            <input value={query} disabled={controlsBusy} placeholder={t.search} onChange={event => setQuery(event.target.value)} />
-          </label>
-          <div className="practice-list-items">
-            {visible.map((card, i) => (
-              <button type="button" className="card practice-card-choice" key={card.id} disabled={controlsBusy} aria-pressed={selected === card.id} onClick={() => { navigate(card.id); if (mobile) setShowList(false); }}>
-                <span className="card-title">{card.unit.printedUnitId ?? card.unit.unitId} · {card.source.sessionLabel}</span>
-                <span className="card-sub">{previews[i]}</span>
-                <span className="practice-status" data-status={card.status}>{card.latest?.kind === "known" ? t.known : t.statuses[card.status]}</span>
-              </button>
-            ))}
+  // ── Active practice session view ────────────────────────────────────────────
+  if (session?.phase === "active") {
+    const liveStats = sessionSummaryStats(session);
+    const atLast = session.index >= session.queue.length - 1;
+    return <div className="page practice-page" ref={pageRef}>
+      <header className="practice-top-header">
+        <div className="practice-session-heading">
+          <button type="button" className="secondary-button" disabled={controlsBusy} onClick={exitSession}>
+            ← {t.backToPractice}
+          </button>
+          <div>
+            <h1>{session.label}</h1>
+            <small className="practice-session-stats" role="status">
+              {session.index + 1} / {session.queue.length}
+              {liveStats.reviewed > 0 ? ` · ${liveStats.reviewed} ${t.reviewed.toLocaleLowerCase()}` : ""}
+              {liveStats.skipped > 0 ? ` · ${liveStats.skipped} ${t.skipped.toLocaleLowerCase()}` : ""}
+            </small>
           </div>
-        </aside>
-      )}
+        </div>
+        <div className="practice-actions">
+          <button type="button" className="secondary-button" disabled={controlsBusy} onClick={finishSession}>
+            {t.finishSession}
+          </button>
+        </div>
+      </header>
+
+      {error && <div className="banner error" role="alert">{error}</div>}
 
       <section className="practice-review" aria-label={t.review}>
-        {loading ? <p className="hint" role="status">{t.loading}</p> : !selected ? (
-          !visible.length
-            ? <PracticeEmpty hasCards={cards.length > 0} query={query} filter={filter} busy={controlsBusy} reset={() => { setQuery(""); changeFilter("all"); }} />
-            : <p className="hint" role="status">{t.loading}</p>
-        ) : !detail ? <p className="hint" role="status">{t.loading}</p> : <>
+        {!detail || detail.id !== activeSessionCardId ? <p className="hint" role="status">{t.loading}</p> : <>
           <div className="practice-deck-bar">
             <div className="practice-actions">
-              <button type="button" className="secondary-button" disabled={controlsBusy || index <= 0} onClick={() => navigate(visible[index - 1]!.id)}>{t.previous}{hint("←")}</button>
-              <span className="practice-counter">{index < 0 ? "–" : index + 1} / {visible.length}</span>
-              <button type="button" className="secondary-button" disabled={controlsBusy || index >= visible.length - 1} onClick={() => navigate(visible[index + 1]!.id)}>{t.next}{hint("→")}</button>
-              <button type="button" className="secondary-button" disabled={controlsBusy || !shuffleCandidates.length} onClick={() => { const other = shuffleCandidates[Math.floor(Math.random() * shuffleCandidates.length)]; if (other) navigate(other.id); }}>{t.shuffle}</button>
+              <button type="button" className="secondary-button" disabled={controlsBusy || session.index <= 0} onClick={() => moveInSession(-1)}>{t.previous}{hint("←")}</button>
+              <span className="practice-counter">{session.index + 1} / {session.queue.length}</span>
+              <button type="button" className="secondary-button" disabled={controlsBusy} onClick={skipInSession}>{t.skip}</button>
+              <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => moveInSession(1)}>
+                {atLast ? t.finishSession : t.next}{!atLast && hint("→")}
+              </button>
+              <button type="button" className="secondary-button" disabled={controlsBusy || session.queue.length <= 1} onClick={shuffleInSession}>{t.shuffle}</button>
             </div>
             <div className="practice-card-meta">
               <span className="practice-card-source">{detail.source.sessionLabel} · Q{detail.unit.printedUnitId ?? detail.unit.unitId}{marks !== null ? ` (${marks} ${t.marks})` : ""}</span>
               <div className="practice-card-menu" ref={cardMenuRef}>
-                <button type="button" className="icon-button practice-card-menu-toggle" aria-label={ms ? "Tetapan kad" : "Card options"} title={ms ? "Tetapan kad" : "Card options"} aria-expanded={cardMenuOpen} disabled={controlsBusy} onClick={() => setCardMenuOpen(open => !open)}>
+                <button type="button" className="icon-button practice-card-menu-toggle" aria-label={t.cardOptions} title={t.cardOptions} aria-expanded={cardMenuOpen} disabled={controlsBusy} onClick={() => setCardMenuOpen(open => !open)}>
                   <MoreHorizontalIcon size={16} />
                 </button>
                 {cardMenuOpen && <div className="practice-card-menu-options" role="menu">
-                  {hasPdfView && <button type="button" role="menuitem" onClick={() => { setCardMenuOpen(false); setPreferTextView(v => !v); }}>
-                    {preferTextView ? (ms ? "Paparan halaman" : "Page view") : (ms ? "Paparan teks" : "Text view")}
+                  {hasPdfView && <button type="button" role="menuitem" onClick={() => { setCardMenuOpen(false); setPreferPageView(v => !v); }}>
+                    {preferPageView ? t.textView : t.pageView}
                   </button>}
                   {anki && <button type="button" role="menuitem" onClick={() => { setCardMenuOpen(false); void flagForAnki(anki, detail); }}>
-                    {ms ? "Simpan ke Anki" : "Flag for Anki"}
+                    {t.flagForAnki}
                   </button>}
                   {source && <button type="button" role="menuitem" onClick={() => { setCardMenuOpen(false); sourceClick(); }}>
                     {t.openOriginal}
                   </button>}
-                  <button type="button" role="menuitem" className="danger-link" onClick={() => { setCardMenuOpen(false); setRemove(true); }}>
+                  <button type="button" role="menuitem" className="danger-link" onClick={() => { setCardMenuOpen(false); setRemoveModal(true); }}>
                     {t.remove}
                   </button>
                 </div>}
@@ -674,7 +923,7 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
             </div>
           </div>
 
-          {hasPdfView && !preferTextView && source
+          {hasPdfView && preferPageView && source
             ? <PracticePdfSheet source={source} unit={detail.unit} filterCss={pdfFilterCss} fallback={textPrompt} />
             : textPrompt}
 
@@ -685,7 +934,7 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
                   {choiceOptions.map(id => {
                     const keyNum = String(CHOICES.indexOf(id) + 1);
                     const isSelected = activeChoice === id;
-                    const isCorrectKey = revealed && detail.unit.choice?.key?.id === id;
+                    const isCorrectKey = (revealed || answeredInSession) && detail.unit.choice?.key?.id === id;
                     return <button key={id} type="button" className="practice-choice-btn"
                       data-choice={id}
                       data-correct={isCorrectKey ? "true" : undefined}
@@ -701,13 +950,13 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
                   {revealed ? t.hide : t.reveal}{hint(ms ? "Ruang" : "Space")}
                 </button>
               </div>
-              {latestChoiceGrade?.choiceResult && (
+              {sessionChoiceGrade?.choiceResult && (
                 <small role="status" className="practice-choice-feedback">
-                  {latestChoiceGrade.choiceResult.selected === latestChoiceGrade.choiceResult.correct
+                  {sessionChoiceGrade.choiceResult.selected === sessionChoiceGrade.choiceResult.correct
                     ? (ms ? "Betul" : "Correct")
                     : (ms ? "Salah" : "Incorrect")}
-                  {latestChoiceGrade.finalMarks !== null && ` · ${savedScore(latestChoiceGrade)}`}
-                  {` · ${ms ? "Skema" : "Key"} ${latestChoiceGrade.choiceResult.correct}`}
+                  {sessionChoiceGrade.finalMarks !== null && ` · ${savedScore(sessionChoiceGrade)}`}
+                  {` · ${ms ? "Skema" : "Key"} ${sessionChoiceGrade.choiceResult.correct}`}
                 </small>
               )}
               {!canGradeChoiceLocally && (
@@ -754,7 +1003,7 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
                   {detail.originalGrade ? ` · ${t.original}: ${detail.originalGrade.score}/${detail.originalGrade.max}` : ""}
                 </small>
               </div>
-              {detail.latest && <>
+              {detail.latest && (answeredInSession || revealed) && <>
                 <p>{t.recent}: {detail.latest.grade
                   ? (detail.latest.grade.choiceResult
                       ? `${choiceVerdict(detail.latest.grade.choiceResult, currentAppLanguage())}${detail.latest.grade.finalMarks !== null ? ` · ${savedScore(detail.latest.grade)}` : ""}`
@@ -766,19 +1015,268 @@ export function Practice({ subjects, openSource, departure, anki }: { anki?: Plu
             </div>
           )}
 
-          {!visible.length && !query.trim() && filter !== "all" && (
-            <PracticeEmpty hasCards={cards.length > 0} query={query} filter={filter} busy={controlsBusy} reset={() => { setQuery(""); changeFilter("all"); }} />
-          )}
-
-          {remove && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={t.remove}>
-            <p>{t.removeWarning}</p><div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus disabled={busy} onClick={() => setRemove(false)}>{t.cancel}</button><button type="button" className="danger-link" disabled={busy} onClick={() => void run(async () => {
-              const result = await window.harness["practice:remove"]({ id: detail.id, revision: detail.revision });
-              if (!result.ok) { setError(result.error.message); return; }
-              setCards(previous => previous.filter(card => card.id !== detail.id)); setSelected(null); setRemove(false);
-            })}>{t.remove}</button></div>
+          {removeModal && <div className="modal-backdrop"><div className="modal small-modal" role="alertdialog" aria-modal="true" aria-label={t.remove} onKeyDown={event => { if (event.key === "Escape" && !busy) setRemoveModal(false); }}>
+            <p>{t.removeWarning}</p><div className="modal-actions"><button type="button" className="secondary-button" data-mobile-back autoFocus disabled={busy} onClick={() => setRemoveModal(false)}>{t.cancel}</button><button type="button" className="danger-link" disabled={busy} onClick={() => removeSingleCard(detail, () => setRemoveModal(false))}>{t.remove}</button></div>
           </div></div>}
         </>}
       </section>
-    </div>
+    </div>;
+  }
+
+  // ── Centered subject-based flashcard lobby + collapsible browser ───────────
+  return <div className="page practice-page practice-lobby-page" ref={pageRef}>
+    {error && <div className="banner error" role="alert">{error}</div>}
+
+    <section className="practice-lobby-hero">
+      <div className="practice-lobby-title">
+        <h1>{t.title}</h1>
+        {!loading && cards.length > 0 && (
+          <small className="practice-session-stats">{cardCountText(subjectCards.length, t)}</small>
+        )}
+      </div>
+
+      {loading ? <p className="hint" role="status">{t.loading}</p> : !cards.length ? (
+        <p className="hint">{t.empty}</p>
+      ) : <>
+        <nav className="practice-folders practice-folders-centered" aria-label={t.subject}>
+          <button
+            type="button"
+            className="practice-folder-chip"
+            disabled={controlsBusy}
+            aria-pressed={subjectKey === ""}
+            onClick={() => { setSubjectKey(""); setPreviewId(null); setBrowserConfirm(null); }}
+          >
+            <span>{t.allSubjects}</span>
+            <small>{cards.length}</small>
+          </button>
+          {folders.map(group => (
+            <button
+              key={group.key}
+              type="button"
+              className="practice-folder-chip"
+              disabled={controlsBusy}
+              aria-pressed={subjectKey === group.key}
+              onClick={() => { setSubjectKey(group.key); setPreviewId(null); setBrowserConfirm(null); }}
+            >
+              <span>{group.label}{group.archived ? ` · ${t.archived}` : ""}</span>
+              <small>{group.count}</small>
+            </button>
+          ))}
+        </nav>
+
+        <button
+          type="button"
+          className="primary-button practice-start-cta"
+          disabled={controlsBusy || !subjectCards.length}
+          onClick={() => startSessionFor(subjectCards, { label: activeDeckLabel, subjectKey })}
+        >
+          {t.startSession} ({subjectCards.length})
+        </button>
+      </>}
+    </section>
+
+    {!loading && cards.length > 0 && (
+      <section className="practice-browser-panel" aria-label={t.browseCards}>
+        <button
+          type="button"
+          className="practice-browser-toggle"
+          aria-expanded={browserOpen}
+          disabled={controlsBusy}
+          onClick={() => { setBrowserOpen(open => !open); setBrowserConfirm(null); }}
+        >
+          <span className="practice-browser-chevron" aria-hidden="true">{browserOpen ? "▾" : "▸"}</span>
+          <span>{t.browseCards}</span>
+          <small>{subjectCards.length}</small>
+        </button>
+
+        {browserOpen && (
+          <div className="practice-browser-body">
+            <div className="practice-browser-search">
+              <label className="practice-search">
+                <span className="sr-only">{t.search}</span>
+                <input
+                  value={query}
+                  disabled={controlsBusy}
+                  placeholder={t.search}
+                  onChange={event => { setQuery(event.target.value); setBrowserConfirm(null); }}
+                />
+              </label>
+            </div>
+
+            <div className="practice-browser-selection">
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label={t.selectAll}
+                  disabled={controlsBusy || !browserCards.length}
+                  checked={!!browserCards.length && selectedInView.length === browserCards.length}
+                  ref={node => { if (node) node.indeterminate = selectedInView.length > 0 && selectedInView.length < browserCards.length; }}
+                  onChange={event => {
+                    setBrowserConfirm(null);
+                    setChecked(previous => {
+                      const next = new Set(previous);
+                      if (event.target.checked) {
+                        for (const card of browserCards) next.add(card.id);
+                      } else {
+                        for (const card of browserCards) next.delete(card.id);
+                      }
+                      return next;
+                    });
+                  }}
+                />
+                <span>{t.selectAll}</span>
+              </label>
+              <small>{selectedInView.length} {t.selectedCount}</small>
+              {selectedInView.length > 0 && (browserConfirm === "batch" ? <>
+                <button type="button" className="danger-link" disabled={controlsBusy} onClick={removeSelectedCards}>
+                  {t.confirmDelete} ({selectedInView.length})
+                </button>
+                <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => setBrowserConfirm(null)}>
+                  {t.cancel}
+                </button>
+              </> : (
+                <button type="button" className="danger-link" disabled={controlsBusy} onClick={() => setBrowserConfirm("batch")}>
+                  {t.deleteSelected}
+                </button>
+              ))}
+            </div>
+
+            <div className="practice-browser-rows">
+              {!browserCards.length ? (
+                <div className="practice-browser-empty">
+                  <p className="hint">{t.empty}</p>
+                </div>
+              ) : browserCards.map(card => {
+                const label = `Q${card.unit.printedUnitId ?? card.unit.unitId}`;
+                const isActive = activePreviewCard?.id === card.id;
+                return <div className="practice-browser-row" key={card.id} data-active={isActive}>
+                  <input
+                    type="checkbox"
+                    aria-label={`${t.selectCard} ${label}`}
+                    disabled={controlsBusy}
+                    checked={checked.has(card.id)}
+                    onChange={event => {
+                      setBrowserConfirm(null);
+                      setChecked(previous => {
+                        const next = new Set(previous);
+                        if (event.target.checked) next.add(card.id);
+                        else next.delete(card.id);
+                        return next;
+                      });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="practice-browser-row-open"
+                    disabled={controlsBusy}
+                    aria-pressed={isActive}
+                    onClick={() => { setBrowserConfirm(null); setPreviewId(card.id); }}
+                  >
+                    <span className="practice-browser-row-text">
+                      <strong>
+                        {label} · {card.source.sessionLabel}
+                        {!subjectKey ? ` · ${card.subjectLabel}` : ""}
+                      </strong>
+                      <small>{cardSnippet(card)}</small>
+                    </span>
+                    <span className="practice-status" data-status={card.status}>
+                      {card.latest?.kind === "known" ? t.known : t.statuses[card.status]}
+                    </span>
+                  </button>
+                </div>;
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+    )}
+
+    {activePreviewCard && (
+      <div
+        className="modal-backdrop practice-showcase-backdrop"
+        onClick={event => {
+          if (event.target === event.currentTarget && !controlsBusy) {
+            setPreviewId(null);
+            setBrowserConfirm(null);
+          }
+        }}
+      >
+        <div className="modal practice-showcase-modal" role="dialog" aria-modal="true" aria-labelledby="practice-showcase-title">
+          <div className="modal-header practice-showcase-header">
+            <h2 id="practice-showcase-title">
+              Q{activePreviewCard.unit.printedUnitId ?? activePreviewCard.unit.unitId} · {activePreviewCard.source.sessionLabel}{marks !== null ? ` (${marks} ${t.marks})` : ""}
+            </h2>
+            <button
+              type="button"
+              className="close-button"
+              data-mobile-back
+              aria-label={t.close}
+              disabled={controlsBusy}
+              onClick={() => { setPreviewId(null); setBrowserConfirm(null); }}
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="practice-showcase-body">
+            {!detail || detail.id !== activePreviewCard.id ? (
+              <p className="hint" role="status">{t.loading}</p>
+            ) : <>
+              <div className="practice-actions">
+                {hasPdfView && (
+                  <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => setPreferPageView(v => !v)}>
+                    {preferPageView ? t.textView : t.pageView}
+                  </button>
+                )}
+                {anki && (
+                  <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => void flagForAnki(anki, detail)}>
+                    {t.flagForAnki}
+                  </button>
+                )}
+                {source && (
+                  <button type="button" className="secondary-button" disabled={controlsBusy} onClick={sourceClick}>
+                    {t.openOriginal}
+                  </button>
+                )}
+                {browserConfirm === `remove:${activePreviewCard.id}` ? <>
+                  <button type="button" className="danger-link" disabled={controlsBusy} onClick={() => removeSingleCard(activePreviewCard, () => { setBrowserConfirm(null); setPreviewId(null); })}>
+                    {t.confirmRemove}
+                  </button>
+                  <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => setBrowserConfirm(null)}>
+                    {t.cancel}
+                  </button>
+                </> : (
+                  <button type="button" className="danger-link" disabled={controlsBusy} onClick={() => setBrowserConfirm(`remove:${activePreviewCard.id}`)}>
+                    {t.removeShort}
+                  </button>
+                )}
+              </div>
+
+              {hasPdfView && preferPageView && source
+                ? <PracticePdfSheet source={source} unit={detail.unit} filterCss={pdfFilterCss} fallback={textPrompt} />
+                : textPrompt}
+
+              <details className="practice-browser-scheme" key={detail.id}>
+                <summary>{t.scheme}</summary>
+                <PracticeRubric unit={detail.unit} images={detail.images} />
+              </details>
+
+              {(detail.latest || detail.originalGrade) && (
+                <div className="practice-result">
+                  <div className="practice-result-head">
+                    <strong>{detail.latest?.kind === "known" ? t.known : t.statuses[detail.status]}</strong>
+                    <small>
+                      {t.attempts}: {detail.attemptCount}
+                      {detail.best ? ` · ${t.best}: ${detail.best.score}/${detail.best.max}` : ""}
+                      {detail.originalGrade ? ` · ${t.original}: ${detail.originalGrade.score}/${detail.originalGrade.max}` : ""}
+                    </small>
+                  </div>
+                </div>
+              )}
+            </>}
+          </div>
+        </div>
+      </div>
+    )}
   </div>;
 }

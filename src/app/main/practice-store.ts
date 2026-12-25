@@ -230,7 +230,7 @@ export class PracticeStore {
       return fail("Invalid stored practice card.", E.INTERNAL);
     if (card.snapshotVersion === 4 && (card.digest !== practiceContentDigest(card) ||
         card.stimuli.map(p=>p.text).join("\n") !== card.unit.questionText ||
-        !card.gradingBlock && !practiceVisualEvidenceReady(card)))
+        !card.gradingBlock && !eligibleLocalChoice(card.unit) && !practiceVisualEvidenceReady(card)))
       return fail("Invalid stored verified practice card.", E.INTERNAL);
     return card;
   }

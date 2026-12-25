@@ -281,4 +281,61 @@ describe("Practice grading", () => {
     await expect(store.beginGrade(savedDrift.card.id, savedDrift.card.assessmentRevision, "mcq-drift-1"))
       .rejects.toThrow(/no longer eligible/);
   });
+
+  it("reopens, lists, and locally grades v4 visual MCQs without full-page AI grading evidence", async () => {
+    const s = structuredSnapshot();
+    const unknownMarks = { status: "unknown" as const, maximum: null, source: "unknown" as const, questionMaximum: null, schemeMaximum: null, childrenMaximum: null };
+    s.settings = { ...s.settings, schemaId: null };
+    s.schemaDigest = null;
+    s.schemaLanguage = null;
+    s.schemaVisionGrading = false;
+    s.unit = {
+      ...s.unit,
+      requiresVisualGrading: true,
+      marks: { ...unknownMarks, children: [], shared: false },
+      rubric: { ...s.unit.rubric!, marks: unknownMarks, schemeText: "A" },
+      choice: {
+        options: (["A", "B", "C", "D"] as const).map(id => ({ id, sources: ["f1"] })),
+        key: { id: "A" as const, source: "s1" },
+      },
+    };
+    // Only an inline figure asset — no full-page question/scheme grading evidence.
+    s.assets = [{
+      id: "inline-diagram",
+      pageKey: "q:02",
+      figureId: "fig:0",
+      box: [0.1, 0.2, 0.5, 0.3],
+      mimeType: "image/png",
+      bytes: png,
+      checksum: sha(png),
+      visualDigest: sha(Buffer.from("diagram")),
+    }];
+    s.gradingBlock = null;
+    s.digest = practiceContentDigest(s);
+
+    const saved = await store.save(s, request);
+    expect(saved.kind).toBe("saved");
+    await store.close();
+    store = await PracticeStore.open(paths);
+
+    const listed = await store.list();
+    expect(listed.map(c => c.id)).toEqual([saved.card.id]);
+    const detail = await store.detail(saved.card.id);
+    expect(detail?.id).toBe(saved.card.id);
+
+    const attempt = { id: saved.card.id, revision: saved.card.assessmentRevision, attemptId: "v4-visual-mcq-1", answer: "A" };
+    await store.beginGrade(saved.card.id, saved.card.assessmentRevision, attempt.attemptId);
+    const graded = await store.grade(attempt, {
+      ...grade(0),
+      route: { providerId: null, model: null, thinking: null },
+      choiceResult: { selected: "A", correct: "A" },
+      effectiveMaximum: null,
+      schemeMaxMarks: null,
+      finalMarks: null,
+      awardedMarks: null,
+      items: [],
+    }, "choice-v1");
+    expect(graded.status).toBe("correct");
+    expect((await store.list())[0]?.status).toBe("correct");
+  });
 });

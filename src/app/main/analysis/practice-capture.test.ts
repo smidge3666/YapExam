@@ -204,4 +204,44 @@ describe("practice capture evidence",()=>{
     expect(blocked.gradingBlock).toBeTruthy();
     expect(blocked.assets.map(a=>[a.pageKey,a.evidenceKind])).toEqual([["q:02","question"],["q:03","question"]]);
   });
+
+  it("exempts verified visual v4 MCQs (automatic and manual) from full-page AI grading evidence and positive-mark blocks", () => {
+    const rect: Box = [.1,.1,.6,.2];
+    const observation = (markdown:string, patch:Partial<Observation> = {}):Observation =>
+      ({printedLabel:null,markdown,box:rect,kind:"text",marks:null,requiresVisualGrading:false,figureRefs:[],...patch});
+    const v4Page = (slot:PaperSlot,n:number,fragments:Observation[],figures:{id:string;caption:null;box:Box}[] = []) => {
+      const pageKey = `${slot === "question" ? "q" : "s"}:${String(n).padStart(2,"0")}`;
+      return {...initialPage({runId,pageKey,slot,pageNumber:n,extractionVersion:4},1),
+        status:"committed" as const,pageKind:slot,error:null,observation:bindPageObservation({version:4,fragments,figures},{runId,slot,pageNumber:n,attempt:1})};
+    };
+    const q1 = v4Page("question",1,[observation("Identify <figure id=\"fig_1\"/>",{figureRefs:["fig_1"],requiresVisualGrading:true})],[{id:"fig_1",caption:null,box:[.1,.5,.3,.2]}]);
+    const s1 = v4Page("scheme",1,[observation("A")]);
+    const ref = (p:typeof q1,index:number) => ({pageKey:p.pageKey,pageNumber:p.pageNumber,partIndex:index,fragmentId:p.observation.fragments[index]!.fragmentId,box:p.observation.fragments[index]!.box});
+    const unknownMarks = {status:"unknown" as const,maximum:null,source:"unknown" as const,questionMaximum:null,schemeMaximum:null,childrenMaximum:null};
+    const choice = {options:(["A","B","C","D"] as const).map(id => ({id,sources:[ref(q1,0).fragmentId]})),key:{id:"A" as const,source:ref(s1,0).fragmentId}};
+    const id = "unit_"+"c".repeat(64);
+    const autoMcq = {
+      ...emptyUnit(id),runId,printedUnitId:"1",structureRevision:"d".repeat(64),requiresVisualGrading:true,
+      questionText:q1.observation.fragments[0]!.markdown,fragments:[ref(q1,0)],
+      marks:{...unknownMarks,children:[],shared:false},
+      rubric:{contractVersion:4 as const,unitId:id,schemeText:"A",fragments:[ref(s1,0)],completeness:"complete" as const,marks:unknownMarks},
+      schemeRegions:[ref(s1,0)],choice,
+    };
+    const autoCaptured = captureEvidence(autoMcq,[q1,s1],[q1.pageKey],true);
+    expect(autoCaptured.gradingBlock).toBeNull();
+    expect(autoCaptured.assets.some(a => a.evidenceKind)).toBe(false);
+    expect(autoCaptured.assets.map(a => a.figureId)).toEqual([q1.observation.figures[0]!.id]);
+
+    const manualMcq = {
+      ...autoMcq,
+      manualQuestion:{revision:"r2",unitId:id,originalUnitId:null,contextComplete:true,requiresVisualGrading:true,
+        content:{printedUnitId:"1",questionText:"Manual diagram MCQ",questionMarks:null},
+        regions:[{pageNumber:1,box:rect}],stimulusRegions:[]},
+      questionText:"Manual diagram MCQ",
+    };
+    const manualCaptured = captureEvidence(manualMcq,[q1,s1],[q1.pageKey],true);
+    expect(manualCaptured.gradingBlock).toBeNull();
+    expect(manualCaptured.assets.some(a => a.evidenceKind === "scheme")).toBe(false);
+    expect(manualCaptured.assets.every(a => !a.figureId?.startsWith("source-page-"))).toBe(true);
+  });
 });

@@ -597,8 +597,13 @@
   :root[data-mobile="true"] .question-paper[data-sheet-peek="true"] .answer-sheet-header,
   :root[data-mobile="true"] .question-paper[data-sheet-peek="true"] .answer-sheet-scroll { display: none; }
   :root[data-mobile="true"] .practice-folder-chip,
+  :root[data-mobile="true"] .practice-start-cta,
+  :root[data-mobile="true"] .practice-browser-toggle,
+  :root[data-mobile="true"] .practice-browser-row-open,
   :root[data-mobile="true"] .practice-choice-btn,
   :root[data-mobile="true"] .practice-card-menu-options button { min-height: 44px; }
+  :root[data-mobile="true"] .practice-lobby-hero { padding-top: 18px; }
+  :root[data-mobile="true"] .practice-showcase-modal { width: 100%; max-height: 88vh; }
 }
 
 @media (max-width: 959px) and (prefers-reduced-motion: reduce) {
