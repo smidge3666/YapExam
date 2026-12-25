@@ -615,6 +615,8 @@ dialog.modal.provider-form[open] { display: flex; flex-direction: column; overfl
   min-width:32px;min-height:32px;margin-right:6px;padding:0;
 }
 .session-status-action:hover{background:var(--themed-raised, #2a2a2a)}
+.session-status-action.busy{cursor:default}
+.session-status-action.busy:hover{background:transparent}
 .session-status-action:focus-visible{outline:2px solid var(--accent,#9a9a9a);outline-offset:1px}
 
 /* Contract §10.1's icon family: red = needs attention, grey = current complete, busy = in flight.

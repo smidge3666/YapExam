@@ -422,6 +422,9 @@ export function isPaperType(value: unknown): value is PaperType {
   return value === "auto" || value === "objective" || value === "subjective";
 }
 
+/** Manual override for a session's sidebar status dot (`undefined` = auto-colored from analysis). */
+export type SessionStatusDot = "grey" | "red" | "done";
+
 export interface SessionSummary {
   readonly paperType?: PaperType;
   readonly id: string;
@@ -446,6 +449,8 @@ export interface SessionSummary {
   readonly pageRanges?: { readonly question: string | null; readonly scheme: string | null };
   /** Whether the student has explicitly marked this paper as done. */
   readonly done?: boolean;
+  /** Manual sidebar status dot override; when omitted, the dot auto-colors from analysis state. */
+  readonly statusDot?: SessionStatusDot;
 }
 
 export interface CreateSessionInput {

@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { APP_STRINGS, type AppStrings } from "../i18n.js";
-import { advanceSidebarProgress, isLiveAnalysis, presentLiveAnalysis, presentSidebarStatus, overlayBoxLabel, overlayDriftTooltip, presentStatus, type SidebarProgress } from "./session-status.js";
+import { advanceSidebarProgress, isLiveAnalysis, nextStatusDot, presentLiveAnalysis, presentSidebarStatus, overlayBoxLabel, overlayDriftTooltip, presentStatus, type SidebarProgress } from "./session-status.js";
 
 const EN = APP_STRINGS.en;
 const MS = APP_STRINGS.ms;
@@ -113,6 +113,24 @@ describe("explorer status — never colour alone", () => {
     });
     expect(presentStatus({ status: "not_started", pagesDone: 0, pagesFailed: 0, done: true, strings }).tone).toBe("done");
     expect(presentStatus({ status: "running", pagesDone: 2, pagesFailed: 0, done: true, strings }).tone).toBe("busy");
+  });
+
+  it.each(BOTH)("applies manual statusDot overrides across grey, red, and done unless live analysis is running (%s)", (_, strings) => {
+    expect(nextStatusDot("grey")).toBe("red");
+    expect(nextStatusDot("red")).toBe("done");
+    expect(nextStatusDot("done")).toBe("grey");
+
+    expect(presentStatus({ status: "not_started", pagesDone: 0, pagesFailed: 0, statusDot: "grey", strings })).toEqual({
+      tone: "grey", label: strings["session.status.grey"], tooltip: strings["session.status.grey"],
+    });
+    expect(presentStatus({ status: "complete", pagesDone: 5, pagesFailed: 0, statusDot: "red", strings })).toEqual({
+      tone: "red", label: strings["session.status.red"], tooltip: strings["session.status.red"],
+    });
+    expect(presentStatus({ status: "complete", pagesDone: 5, pagesFailed: 0, statusDot: "done", strings })).toEqual({
+      tone: "done", label: strings["session.status.done"], tooltip: strings["session.status.done"],
+    });
+    expect(presentStatus({ status: "running", pagesDone: 2, pagesFailed: 0, statusDot: "red", strings }).tone).toBe("busy");
+    expect(presentStatus({ status: "complete", pagesDone: 5, pagesFailed: 0, structure: { state: "structuring", code: null, canRetry: false, reviewRegions: [], unitCount: 0 }, statusDot: "grey", strings }).tone).toBe("busy");
   });
 });
 

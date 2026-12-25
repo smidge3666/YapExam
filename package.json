@@ -24,6 +24,7 @@
     "fixtures": "node scripts/generate-pdf-fixtures.mjs",
     "build:mobile": "node scripts/copy-pdf-assets.mjs && node scripts/generate-mobile-resources.mjs && vite build --config vite.mobile.config.ts",
     "check:mobile-bundle": "node scripts/check-mobile-bundle.mjs",
+    "clean:worktrees": "node scripts/clean-worktrees.mjs",
     "dist:linux": "npm run build && electron-builder --linux --publish never"
   },
   "dependencies": {
