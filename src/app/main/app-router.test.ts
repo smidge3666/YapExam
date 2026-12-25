@@ -253,6 +253,28 @@ describe("headless app router", () => {
     expect(sink.abort).toHaveBeenCalledOnce();
   });
 
+  it("saves unique practice units in a batch, preserves existing cards, and stops if the foreground visit ends", async () => {
+    const { invoke, analysis } = await fixture();
+    const run = { subjectId: "a".repeat(32), sessionId: "b".repeat(32), runId: "r1" };
+    await expect(invoke("practice:saveBatch", { ...run, unitIds: [] })).rejects.toThrow("Invalid practice batch request");
+    let visitAlive = true;
+    vi.spyOn(analysis, "hasForegroundVisit").mockImplementation(() => visitAlive);
+    const seen: string[] = [];
+    const caches: unknown[] = [];
+    vi.spyOn(analysis, "withPracticeSnapshot").mockImplementation(async (req, _sender, _commit, sharedPixels) => {
+      seen.push(req.unitId);
+      caches.push(sharedPixels);
+      if (req.unitId === "1") return { kind: "saved", card: {} } as never;
+      if (req.unitId === "2") return { kind: "update", card: {}, preview: {} } as never;
+      if (req.unitId === "3") { visitAlive = false; throw new Error("Incomplete"); }
+      return { kind: "saved", card: {} } as never;
+    });
+    const summary = await invoke("practice:saveBatch", { ...run, unitIds: ["1", "1", "2", "3", "4"] });
+    expect(seen).toEqual(["1", "2", "3"]);
+    expect(caches[0]).toBe(caches[1]);
+    expect(summary).toEqual({ saved: 1, existing: 1, failed: 2 });
+  });
+
   it("imports opaque PDF selections and exports logs through desktop and native sinks", async () => {
     const { root, invoke, createSubject, host, peer, handlers } = await fixture();
     const subject = await createSubject();

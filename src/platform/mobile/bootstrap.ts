@@ -16,7 +16,7 @@ import { serializePracticeStore } from "./capacitor-sql-database.js";
 const BACKUP_MUTATIONS = new Set<InvokableChannel>([
   "subject:create", "subject:updateSettings", "subject:rename", "subject:delete", "session:create", "session:rename", "session:setDone", "session:setStatusDot",
   "session:delete", "session:setPdf", "session:removePdf", "session:setPageRanges", "session:saveCoverInk",
-  "practice:save", "practice:remove", "practice:review", "practice:draft", "practice:grade", "practice:normalize",
+  "practice:save", "practice:saveBatch", "practice:remove", "practice:review", "practice:draft", "practice:grade", "practice:normalize",
   "schema:write", "schema:delete", "agent:write", "agent:restore", "deepgram:setProfile",
   "settings:updateAnalysisPreferences", "settings:updatePageTimeout", "answer:draftSave", "answer:normalize",
   "answer:send", "answer:choice", "handwriting:save", "schemeRepair:apply", "schemeRepair:restore",

@@ -124,6 +124,7 @@ export interface IpcContract extends PluginsIpc, BackupIpc {
   "practice:detail": { request: { id: string; displayOnly?: boolean }; response: P.PracticeDetail | null };
   "practice:lookup": { request: V.AnswerAddress; response: P.PracticeCard | null };
   "practice:save": { request: P.PracticeSaveRequest; response: P.PracticeSaveResult };
+  "practice:saveBatch": { request: P.PracticeSaveBatchRequest; response: P.PracticeSaveBatchResult };
   "practice:remove": { request: { id: string; revision: number }; response: void };
   "practice:review": { request: P.PracticeReviewRequest; response: P.PracticeCard };
   "practice:draft": { request: { id: string; revision: number; text: string }; response: P.PracticeCard };
@@ -510,7 +511,7 @@ export const INVOKABLE_CHANNELS = [
   "subject:updateSettings",
   "subject:rename",
   "subject:delete",
-  "practice:list", "practice:detail", "practice:lookup", "practice:save", "practice:remove", "practice:review",
+  "practice:list", "practice:detail", "practice:lookup", "practice:save", "practice:saveBatch", "practice:remove", "practice:review",
   "practice:draft", "practice:subjectCount", "practice:source", "practice:grade", "practice:cancelGrade",
   "practice:voiceStart", "practice:voiceChunk", "practice:voiceStop", "practice:normalize",
   "session:list",

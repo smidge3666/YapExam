@@ -772,6 +772,43 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     const store = getPractice();
     return analysis.withPracticeSnapshot(request, peer.id, snapshot => store.save(snapshot, request));
   });
+  handle("practice:saveBatch", async (request, peer) => {
+    if (!peer) throw appError(E.INVALID, "Request denied.");
+    const subjectId = assertId(request?.subjectId, "subjectId");
+    const sessionId = assertId(request?.sessionId, "sessionId");
+    const runId = request?.runId;
+    if (typeof runId !== "string" || !runId || runId.length > 128) throw appError(E.INVALID, "Invalid practice batch request.");
+    if (!Array.isArray(request?.unitIds) || !request.unitIds.length || request.unitIds.length > 1000) throw appError(E.INVALID, "Invalid practice batch request.");
+    const unitIds: string[] = [];
+    const seen = new Set<string>();
+    for (const unitId of request.unitIds) {
+      if (!isUnitKey(unitId)) throw appError(E.INVALID, "Invalid practice batch request.");
+      if (!seen.has(unitId)) { seen.add(unitId); unitIds.push(unitId); }
+    }
+    const store = getPractice();
+    const sharedPixels: { paper?: string; pixels: Map<string, import("./analysis/bitmap-broker.js").PageBitmap> } = { pixels: new Map() };
+    let saved = 0, existing = 0, failed = 0;
+    try {
+      for (let i = 0; i < unitIds.length; i++) {
+        if (!peer.isLive() || !analysis.hasForegroundVisit(subjectId, sessionId, peer.id)) {
+          failed += unitIds.length - i;
+          break;
+        }
+        const unitId = unitIds[i]!;
+        const single = { subjectId, sessionId, runId, unitId };
+        try {
+          const result = await analysis.withPracticeSnapshot(single, peer.id, snapshot => store.save(snapshot, single), sharedPixels);
+          if (result.kind === "saved") saved++;
+          else existing++;
+        } catch {
+          failed++;
+        }
+      }
+    } finally {
+      sharedPixels.pixels.clear();
+    }
+    return { saved, existing, failed };
+  });
   handle("practice:remove", async ({ id, revision }) => {
     if (practiceGrades.has(id) || practiceFormats.has(id) || practiceVoice.isCard(id)) throw appError(E.GRADE_BUSY, "Finish the current practice operation first.");
     await getPractice().remove(id, revision);

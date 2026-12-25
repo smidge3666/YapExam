@@ -30,8 +30,8 @@ export function selection(input: AnkiSelection) {
   check(Array.isArray(rows) && rows.length && rows.length <= 1000);
   const unique = new Map<string, ExpectedGrade | undefined>();
   for (const row of rows) {
-    check(isUnitKey(row.unitId));
-    const expected = bulk ? grade(row.expectedGrade!) : undefined;
+    check(row && typeof row === "object" && isUnitKey(row.unitId));
+    const expected = bulk && row.expectedGrade !== undefined ? grade(row.expectedGrade) : undefined;
     check(!unique.has(row.unitId) || JSON.stringify(unique.get(row.unitId)) === JSON.stringify(expected));
     unique.set(row.unitId, expected);
   }

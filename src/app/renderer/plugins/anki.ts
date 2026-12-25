@@ -49,6 +49,10 @@ export function flagGradesForAnki(ctx: PluginContext, run: AnswerRun, rows: Grad
   })) });
 }
 
+export function flagUnitsForAnki(ctx: PluginContext, run: AnswerRun, unitIds: readonly string[]) {
+  return submitAnki(ctx, { ...run, rows: unitIds.map(unitId => ({ unitId })) });
+}
+
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export function refreshAnkiCaptures() { capture.wake?.(); }
 

@@ -397,8 +397,17 @@ export class SessionAnalysisService {
     }
   }
 
+  hasForegroundVisit(subjectId: string, sessionId: string, senderId: number): boolean {
+    const key = this.#key(subjectId, sessionId);
+    const visit = this.#logVisit;
+    const extras = this.#sessions.get(key);
+    return !!visit?.ready && visit.key === key && visit.senderId === senderId && !!extras && !extras.closing &&
+      !this.#shuttingDown && !this.#departures.has(key) && !this.#pdfMutations.has(key);
+  }
+
   /** Keep the exact current source alive and idle through the caller's durable commit. */
-  async withPracticeSnapshot<T>(request: PracticeSaveRequest, senderId: number, commit: (snapshot: PracticeSnapshot) => Promise<T> | T): Promise<T> {
+  async withPracticeSnapshot<T>(request: PracticeSaveRequest, senderId: number, commit: (snapshot: PracticeSnapshot) => Promise<T> | T,
+    sharedPixels?: { paper?: string; pixels: Map<string, PageBitmap> }): Promise<T> {
     const initial = this.#repairVisit(request, senderId);
     return this.withLifecycle(request.subjectId, request.sessionId, async () => {
       const ensureVisit = () => {
@@ -409,12 +418,13 @@ export class SessionAnalysisService {
       const { key, extras } = initial;
       if (extras.admissions) throw repairError("Finish the current paper operation before saving a practice card.");
       extras.admissions++; extras.admissionRevision++;
-      return this.#captureSnapshot(request, key, extras, ensureVisit, commit);
+      return this.#captureSnapshot(request, key, extras, ensureVisit, commit, undefined, sharedPixels);
     });
   }
 
   async #captureSnapshot<T>(request: PracticeSaveRequest, key: string, extras: SessionExtras, ensureVisit: () => void,
-    commit: (snapshot: PracticeSnapshot, answer: StoredAnswer | null) => Promise<T> | T, item?: CaptureItem): Promise<T> {
+    commit: (snapshot: PracticeSnapshot, answer: StoredAnswer | null) => Promise<T> | T, item?: CaptureItem,
+    sharedPixels?: { paper?: string; pixels: Map<string, PageBitmap> }): Promise<T> {
     const {subjectId,sessionId,runId,unitId} = request;
     try {
       ensureVisit();
@@ -454,7 +464,11 @@ export class SessionAnalysisService {
       if (!subject || !session || session.id !== sessionId || session.subjectId !== subjectId) throw repairError("The original subject or session is unavailable.");
       const loadCurrentSchema = () => subject.settings.schemaId && this.gradeHost ? this.gradeHost.grader.load(subject.settings.schemaId).then(s => s.schema).catch(() => null) : Promise.resolve(null);
       const loadedSchema = cache && cache.schemaId === subject.settings.schemaId ? cache.schema : await loadCurrentSchema();
-      const pixels = cache?.pixels ?? new Map<string, PageBitmap>();
+      if (sharedPixels) {
+        const paper = paperIdentity(manifest);
+        if (sharedPixels.paper !== paper) { sharedPixels.pixels.clear(); sharedPixels.paper = paper; }
+      }
+      const pixels = cache?.pixels ?? sharedPixels?.pixels ?? new Map<string, PageBitmap>();
       if (item) this.#ankiCache = { key, batch: item.batch, paper: item.paper, pages, pixels, schema: loadedSchema,
         schemaId: subject.settings.schemaId, projection, units };
       const pinned = manifest.schemaSnapshot;

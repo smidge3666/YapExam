@@ -21,7 +21,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function openViewer(reduced = false) {
+async function openViewer(reduced = false, extraCallbacks?: Partial<import("./controller.js").ViewerCallbacks>) {
   const frames = new Map<number, FrameRequestCallback>();
   let id = 0;
   vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { frames.set(++id, fn); return id; });
@@ -35,6 +35,7 @@ async function openViewer(reduced = false) {
   vi.stubGlobal("getComputedStyle", () => ({paddingLeft:"0", paddingRight:"0"}));
   class ElementStub extends EventTarget {
     className = "";
+    classList = { contains: (name: string) => this.className.split(" ").includes(name) };
     style = {};
     dataset: Record<string, string> = {};
     isConnected = true;
@@ -53,7 +54,7 @@ async function openViewer(reduced = false) {
     }
   }
   vi.stubGlobal("document", Object.assign(new EventTarget(), {
-    baseURI:"https://localhost/", createElement: () => new ElementStub(),
+    baseURI:"https://localhost/", createElement: () => new ElementStub(), createElementNS: () => new ElementStub(),
   }));
   const pages: HTMLElement[] = [];
   const stack = { append: (page: HTMLElement) => pages.push(page), replaceChildren: vi.fn() };
@@ -65,6 +66,7 @@ async function openViewer(reduced = false) {
   viewer = new PdfViewerController({ querySelector: () => scroll } as unknown as HTMLDivElement, "test", {
     onPages: vi.fn(), onScale, onError: (_, message) => { throw new Error(message); },
     onMetrics: vi.fn(), onCurrentPage: vi.fn(),
+    ...extraCallbacks,
   });
   viewer.setZoom(2);
   await viewer.open("test.pdf");
@@ -156,6 +158,34 @@ it("opens the question actions below a top-left trigger and above a low trigger 
   menu.dispatchEvent(new Event("click"));
   expect(parseFloat(actions.style.top) + actions.offsetHeight).toBeLessThanOrEqual(360);
   expect(parseFloat(actions.style.left) + actions.offsetWidth).toBeLessThanOrEqual(400);
+});
+
+it("renders the Anki quick-flag icon beside the Practice star and toggles visibility with selection", async () => {
+  const onPracticeBookmark = vi.fn();
+  const onAnki = vi.fn();
+  const { page } = await openViewer(false, { onPracticeBookmark, onAnki });
+  viewer.setOverlay(2, [{
+    id: "q1", unitId: "1", label: "Q1", section: "", warning: null, mark: null,
+    box: [.1, .1, .3, .1],
+    practiceBookmark: { saved: false, disabled: false, label: "Save to Practice" },
+    ankiBookmark: { disabled: false, label: "Flag for Anki" },
+  }]);
+  const container = page.querySelectorAll<HTMLElement>(".pdf-overlay-quick-actions")[0]!;
+  const star = container.querySelectorAll<HTMLButtonElement>(".practice-overlay-bookmark")[0]!;
+  const anki = container.querySelectorAll<HTMLButtonElement>(".anki-overlay-flag")[0]!;
+  expect(container.hidden).toBe(true);
+  expect(star.textContent).toBe("☆");
+  expect((anki.children[0] as unknown as { attributes: Map<string, string> })?.attributes.get("viewBox")).toBe("0 0 24 24");
+  viewer.setSelectedUnit("1");
+  expect(container.hidden).toBe(false);
+  expect(star.hidden).toBe(false);
+  expect(anki.hidden).toBe(false);
+  star.dispatchEvent(new Event("click"));
+  anki.dispatchEvent(new Event("click"));
+  expect(onPracticeBookmark).toHaveBeenCalledWith("1");
+  expect(onAnki).toHaveBeenCalledWith("1");
+  viewer.setSelectedUnit(null);
+  expect(container.hidden).toBe(true);
 });
 
 it("pulses only on selection changes, never on same-unit redraws", async () => {

@@ -260,10 +260,16 @@ function gradeFault(code: string | null, t: typeof GRADING_STRINGS.en) {
   return code && Object.hasOwn(t.faults, code) ? t.faults[code as keyof typeof t.faults] : t.unavailable;
 }
 
-type FlagGrades = (rows: GradeRow[]) => Promise<void>;
+export type AnkiGradeBatch =
+  | { kind: "grades"; rows: GradeRow[] }
+  | { kind: "all"; unitIds: string[] };
+type FlagGrades = (batch: AnkiGradeBatch) => Promise<void>;
+type PracticeBatchResult = import("@shared/practice.js").PracticeSaveBatchResult;
+type SavePracticeBatch = (unitIds: string[]) => Promise<PracticeBatchResult | null>;
 
-function AnkiGradeActions({ groups, disabled, flag }: {
+function AnkiGradeActions({ groups, allUnitIds, disabled, flag }: {
   groups: Record<"zero" | "partial", GradeRow[]>;
+  allUnitIds: string[];
   disabled: boolean;
   flag: FlagGrades;
 }) {
@@ -271,13 +277,14 @@ function AnkiGradeActions({ groups, disabled, flag }: {
   const [open, setOpen] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const run = async (rows: GradeRow[]) => {
+  const run = async (batch: AnkiGradeBatch) => {
     setOpen(false);
     setProgress(ms ? "Menyimpan permintaan…" : "Submitting…");
-    try { await flag(rows); }
+    try { await flag(batch); }
     finally { setProgress(null); }
   };
   if (progress) return <span role="status">Anki · {progress}</span>;
+  const primaryWrong = groups.zero.length > 0;
   return <div className="anki-grade-actions" onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }} onKeyDown={event => {
@@ -287,20 +294,115 @@ function AnkiGradeActions({ groups, disabled, flag }: {
       toggle.current?.focus();
     }
   }}>
-    <button type="button" className="secondary-button" disabled={disabled || !groups.zero.length}
-      onClick={() => void run(groups.zero)}>{ms ? "Anki · Semua salah" : "Anki · Flag all wrong"} ({groups.zero.length})</button>
+    {primaryWrong ? (
+      <button type="button" className="secondary-button" disabled={disabled}
+        onClick={() => void run({ kind: "grades", rows: groups.zero })}>
+        {ms ? "Anki · Semua salah" : "Anki · Flag all wrong"} ({groups.zero.length})
+      </button>
+    ) : (
+      <button type="button" className="secondary-button" disabled={disabled || !allUnitIds.length}
+        onClick={() => void run({ kind: "all", unitIds: allUnitIds })}>
+        {ms ? "Anki · Simpan semua" : "Anki · Flag all"} ({allUnitIds.length})
+      </button>
+    )}
     <button type="button" ref={toggle} className="secondary-button" disabled={disabled}
       aria-label={ms ? "Pilihan Anki lain" : "More Anki options"} aria-expanded={open}
       onClick={() => setOpen(!open)}>▾</button>
+    {open && !primaryWrong && <button type="button" className="secondary-button" disabled
+      onClick={() => void run({ kind: "grades", rows: groups.zero })}>
+      {ms ? "Semua salah" : "Flag all wrong"} (0)
+    </button>}
     {open && <button type="button" className="secondary-button" disabled={disabled || !groups.partial.length}
-      onClick={() => void run(groups.partial)}>
+      onClick={() => void run({ kind: "grades", rows: groups.partial })}>
       {ms ? "Semua markah separa" : "Flag all partial marks"} ({groups.partial.length})
+    </button>}
+    {open && primaryWrong && <button type="button" className="secondary-button" disabled={disabled || !allUnitIds.length}
+      onClick={() => void run({ kind: "all", unitIds: allUnitIds })}>
+      {ms ? "Simpan semua" : "Flag all"} ({allUnitIds.length})
     </button>}
   </div>;
 }
 
-function GradingNavigator({ onFlagAnki, disabled, detectedInkUnitIds, units, rows, selectedUnitId, onSelectUnit }: {
+function PracticeGradeActions({ groups, allUnitIds, disabled, runId, save }: {
+  groups: Record<"zero" | "partial", GradeRow[]>;
+  allUnitIds: string[];
+  disabled: boolean;
+  runId: string | null;
+  save: SavePracticeBatch;
+}) {
+  const ms = currentAppLanguage() === "ms";
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [summary, setSummary] = useState<{ runId: string | null; result: PracticeBatchResult | "error" } | null>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const run = async (unitIds: string[]) => {
+    setOpen(false);
+    setSaving(true);
+    setSummary(null);
+    try {
+      const result = await save(unitIds);
+      setSummary({ runId, result: result ?? "error" });
+    } catch {
+      setSummary({ runId, result: "error" });
+    } finally {
+      setSaving(false);
+    }
+  };
+  const currentSummary = summary && summary.runId === runId ? summary.result : null;
+  if (saving) return <span role="status">{ms ? "Latihan · Menyimpan…" : "Practice · Saving…"}</span>;
+  const primaryWrong = groups.zero.length > 0;
+  return <>
+    <div className="anki-grade-actions practice-grade-actions" onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }} onKeyDown={event => {
+      if (open && event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        toggle.current?.focus();
+      }
+    }}>
+      {primaryWrong ? (
+        <button type="button" className="secondary-button" disabled={disabled}
+          onClick={() => void run(groups.zero.map(row => row.unitId))}>
+          {ms ? "Latihan · Simpan semua salah" : "Practice · Save all wrong"} ({groups.zero.length})
+        </button>
+      ) : (
+        <button type="button" className="secondary-button" disabled={disabled || !allUnitIds.length}
+          onClick={() => void run(allUnitIds)}>
+          {ms ? "Latihan · Simpan semua" : "Practice · Save all"} ({allUnitIds.length})
+        </button>
+      )}
+      <button type="button" ref={toggle} className="secondary-button" disabled={disabled}
+        aria-label={ms ? "Pilihan Latihan lain" : "More Practice options"} aria-expanded={open}
+        onClick={() => setOpen(!open)}>▾</button>
+      {open && !primaryWrong && <button type="button" className="secondary-button" disabled
+        onClick={() => void run([])}>
+        {ms ? "Simpan semua salah" : "Save all wrong"} (0)
+      </button>}
+      {open && <button type="button" className="secondary-button" disabled={disabled || !groups.partial.length}
+        onClick={() => void run(groups.partial.map(row => row.unitId))}>
+        {ms ? "Simpan semua markah separa" : "Save all partial marks"} ({groups.partial.length})
+      </button>}
+      {open && primaryWrong && <button type="button" className="secondary-button" disabled={disabled || !allUnitIds.length}
+        onClick={() => void run(allUnitIds)}>
+        {ms ? "Simpan semua" : "Save all"} ({allUnitIds.length})
+      </button>}
+    </div>
+    {currentSummary === "error" && <span className="field-note" role="alert">
+      {ms ? "Latihan · Soalan gagal disimpan." : "Practice · Could not save questions."}
+    </span>}
+    {currentSummary && currentSummary !== "error" && <span className="field-note" role="status">
+      {ms
+        ? `Latihan · ${currentSummary.saved} disimpan · ${currentSummary.existing} sedia ada · ${currentSummary.failed} gagal`
+        : `Practice · ${currentSummary.saved} saved · ${currentSummary.existing} already saved · ${currentSummary.failed} failed`}
+    </span>}
+  </>;
+}
+
+function GradingNavigator({ onFlagAnki, onSavePractice, runId, disabled, detectedInkUnitIds, units, rows, selectedUnitId, onSelectUnit }: {
   onFlagAnki?: FlagGrades;
+  onSavePractice?: SavePracticeBatch;
+  runId: string | null;
   disabled: boolean;
   detectedInkUnitIds?: ReadonlySet<string>;
   units: readonly GradableUnit[];
@@ -313,8 +415,10 @@ function GradingNavigator({ onFlagAnki, disabled, detectedInkUnitIds, units, row
   const labels = APP_STRINGS[language]["overlay.mark"];
   const byUnit = new Map(rows.map(row => [row.unitId, row]));
   const groups: Record<"zero" | "partial", GradeRow[]> = { zero: [], partial: [] };
+  const allUnitIds: string[] = [];
   const counts = { full: 0, partial: 0, zero: 0, answered: 0, drawn: 0 };
   const questions = units.filter(unit => !unit.structureReview).map(unit => {
+    allUnitIds.push(unit.unitId);
     const row = byUnit.get(unit.unitId);
     const mark = row && savedMark(row, labels);
     const status = structuredGradingNeedsReview(unit) || mark?.kind === "unknownMax" ? "review"
@@ -337,15 +441,17 @@ function GradingNavigator({ onFlagAnki, disabled, detectedInkUnitIds, units, row
     <div className="grading-progress-bar" aria-hidden="true">
       {Object.entries(counts).map(([status, count]) => <span key={status} data-grade={status} style={{ width: count / questions.length * 100 + "%" }} />)}
     </div>
-    {onFlagAnki && counts.zero + counts.partial > 0 && <AnkiGradeActions groups={groups} disabled={disabled} flag={onFlagAnki} />}
+    {onFlagAnki && <AnkiGradeActions groups={groups} allUnitIds={allUnitIds} disabled={disabled} flag={onFlagAnki} />}
+    {onSavePractice && <PracticeGradeActions groups={groups} allUnitIds={allUnitIds} disabled={disabled} runId={runId} save={onSavePractice} />}
     <div className="grading-question-grid">{questions}</div>
   </>;
 }
 
-export function GradingControls({ onFlagAnki, onSelectUnit, grading, busy = false, units = [], selectedUnitId = null, runId = null,
+export function GradingControls({ onFlagAnki, onSavePractice, onSelectUnit, grading, busy = false, units = [], selectedUnitId = null, runId = null,
   analysisPending, detectedInkUnitIds, preparingInk, onGradeAll, onCancelPrepare, prepareError }: {
   onSelectUnit?: (unitId: string) => void;
   onFlagAnki?: FlagGrades;
+  onSavePractice?: SavePracticeBatch;
   analysisPending?: "notStarted" | "active";
   grading: GradingView;
   busy?: boolean;
@@ -410,7 +516,7 @@ export function GradingControls({ onFlagAnki, onSelectUnit, grading, busy = fals
       {practiceScores.length > 0 && <> · {ms ? "Pemarkahan latihan" : "Practice score"} {practiceScores.reduce((sum, g) => sum + g.finalMarks!, 0)}/{practiceScores.length}</>}
       {numeric.length > 0 && <> · {numeric.reduce((sum, g) => sum + g.award, 0)}/{numeric.reduce((sum, g) => sum + g.maximum, 0)} {ms ? "markah dinilai" : "graded marks"}</>}
     </p>}
-    {grading.state && <GradingNavigator onFlagAnki={onFlagAnki} disabled={busy || grading.running || !!preparingInk} detectedInkUnitIds={detectedInkUnitIds} units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />}
+    {grading.state && <GradingNavigator onFlagAnki={onFlagAnki} onSavePractice={onSavePractice} runId={runId} disabled={busy || grading.running || !!preparingInk} detectedInkUnitIds={detectedInkUnitIds} units={units} rows={rows} selectedUnitId={selectedUnitId} onSelectUnit={onSelectUnit} />}
     {selected && <div className="grading-clear" data-testid="grade-clear-selected">
       <span><strong>{t.unit(displayId(selected.unitId))}</strong> · {savedScore(selected.grade!, currentAppLanguage())}</span>
       <button type="button" className="secondary-button" disabled={busy || grading.running} onClick={() => setConfirmation({ row: selected, runId })}>{t.clear}</button>
