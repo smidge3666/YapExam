@@ -223,17 +223,37 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
 
       expect(el.textContent).toContain("Question 1");
       expect(el.querySelector(".practice-pdf-sheet")).toBeNull();
+      // Shuffle is removed; header shows due and total card counts inside the deck
+      expect([...el.querySelectorAll("button")].some(b => b.textContent?.includes("Shuffle"))).toBe(false);
+      const headerStats = el.querySelector(".practice-session-stats")?.textContent ?? "";
+      expect(headerStats).toContain("1 / 2");
+      expect(headerStats).toContain("2 due");
+      expect(headerStats).toContain("2 cards");
+
+      // Top status strip is visible by default with Anki-style next-review timing before answering
+      const preStrip = el.querySelector(".practice-status-strip");
+      const promptEl = el.querySelector(".practice-prompt");
+      expect(preStrip).toBeTruthy();
+      expect(promptEl).toBeTruthy();
+      expect(preStrip!.compareDocumentPosition(promptEl!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(preStrip?.textContent).toContain("New");
+      expect(preStrip?.textContent).toContain("Correct →");
+      expect(preStrip?.textContent).toContain("Incorrect →");
+
       const choiceC = el.querySelector('button[data-choice="C"]') as HTMLButtonElement;
       expect(choiceC).toBeTruthy();
       await act(async () => { choiceC.click(); });
       await act(async () => { await Promise.resolve(); });
 
-      expect(el.textContent).toContain("Correct");
-      expect(el.textContent).toContain("Key C");
+      // Answering keeps marking scheme collapsed by default and shows verdict once in the top strip
+      expect(el.querySelector(".practice-rubric")).toBeNull();
+      const postStrip = el.querySelector(".practice-status-strip")?.textContent ?? "";
+      expect(postStrip).toContain("Correct");
+      expect(postStrip).toContain("Key C");
+      expect(postStrip).not.toContain("Latest review");
 
-      // Advance to Question 2 and Skip -> enters Session complete summary
-      const nextBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Next")) as HTMLButtonElement;
-      await act(async () => { nextBtn.click(); });
+      // Pressing Space auto-advances to Question 2, then Skip enters Session complete summary
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })); });
       await act(async () => { await Promise.resolve(); });
       expect(el.textContent).toContain("Question 2");
 
@@ -329,11 +349,17 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
       await act(async () => { startBtn.click(); });
       await act(async () => { await Promise.resolve(); });
 
-      // Answer incorrectly -> shows Incorrect, Key C, and reveals scheme
+      // Answer incorrectly -> shows Incorrect + Key C in top strip while keeping scheme collapsed by default
       const choiceA = el.querySelector('button[data-choice="A"]') as HTMLButtonElement;
       await act(async () => { choiceA.click(); });
       await act(async () => { await Promise.resolve(); });
-      expect(el.querySelector(".practice-choice-feedback")?.textContent).toContain("Key C");
+      expect(el.querySelector(".practice-status-strip")?.textContent).toContain("Incorrect");
+      expect(el.querySelector(".practice-status-strip")?.textContent).toContain("Key C");
+      expect(el.querySelector(".practice-rubric")).toBeNull();
+
+      // Explicitly expanding Reveal scheme shows the rubric
+      const revealBtn = el.querySelector("button.practice-scheme-toggle") as HTMLButtonElement;
+      await act(async () => { revealBtn.click(); });
       expect(el.querySelector(".practice-rubric")).not.toBeNull();
 
       // Exit to lobby and start a fresh session on the same card -> must NOT stay revealed or spoil Key C
@@ -346,7 +372,7 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
       await act(async () => { await Promise.resolve(); });
 
       expect(el.querySelector(".practice-rubric")).toBeNull();
-      expect(el.querySelector(".practice-choice-feedback")).toBeNull();
+      expect(el.querySelector(".practice-status-strip")?.textContent).not.toContain("Key C");
       expect(el.querySelector('button[data-choice="A"]')?.getAttribute("aria-pressed")).toBe("false");
 
       // Finish session -> Retry missed & skipped -> still must NOT spoil Key C before answering
@@ -360,15 +386,16 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
       await act(async () => { await Promise.resolve(); });
 
       expect(el.querySelector(".practice-rubric")).toBeNull();
-      expect(el.querySelector(".practice-choice-feedback")).toBeNull();
+      expect(el.querySelector(".practice-status-strip")?.textContent).not.toContain("Key C");
       expect(el.querySelector('button[data-choice="A"]')?.getAttribute("aria-pressed")).toBe("false");
 
-      // Answering C now reveals fresh Correct feedback
+      // Answering C now reveals fresh Correct feedback in top strip without auto-expanding the scheme
       const choiceC = el.querySelector('button[data-choice="C"]') as HTMLButtonElement;
       await act(async () => { choiceC.click(); });
       await act(async () => { await Promise.resolve(); });
-      expect(el.querySelector(".practice-choice-feedback")?.textContent).toContain("Correct");
-      expect(el.querySelector(".practice-choice-feedback")?.textContent).toContain("Key C");
+      expect(el.querySelector(".practice-rubric")).toBeNull();
+      expect(el.querySelector(".practice-status-strip")?.textContent).toContain("Correct");
+      expect(el.querySelector(".practice-status-strip")?.textContent).toContain("Key C");
     } finally {
       await act(async () => { root.unmount(); });
     }
@@ -476,31 +503,35 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
       await act(async () => { startBtn.click(); });
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-      // Revealing scheme BEFORE answering an already-due learning card shows "Due now" (not "in 1m") and no requeue hint
-      const revealBtn = [...el2.querySelectorAll("button")].find(b => b.textContent?.includes("Reveal scheme")) as HTMLButtonElement;
-      await act(async () => { revealBtn.click(); });
+      // Top status strip is visible by default BEFORE answering -> shows "Due now" (not "in 1m") and no requeue hint
       const preAnswerMeta = el2.querySelector(".practice-fsrs-meta")?.textContent ?? "";
       expect(preAnswerMeta).toContain("Due now");
       expect(preAnswerMeta).not.toContain("in 1m");
       expect(preAnswerMeta).not.toContain("Will reappear in this session");
+      expect(el2.querySelector(".practice-session-stats")?.textContent).toContain("2 due · 2 cards");
 
-      // Answer wrongly (A instead of C) -> stays in learning, re-queued at end (1 / 3), shows requeue hint
+      // Answer wrongly (A instead of C) -> stays in learning, re-queued at end (1 / 3), shows next review & requeue hint
       const wrongChoice = el2.querySelector('button[data-choice="A"]') as HTMLButtonElement;
       await act(async () => { wrongChoice.click(); });
       await act(async () => { await Promise.resolve(); });
       expect(el2.querySelector(".practice-counter")?.textContent).toBe("1 / 3");
+      expect(el2.querySelector(".practice-rubric")).toBeNull();
+      expect(el2.querySelector(".practice-fsrs-meta")?.textContent).toContain("Next review:");
       expect(el2.querySelector(".practice-fsrs-meta")?.textContent).toContain("Will reappear in this session");
+      expect(el2.querySelector(".practice-session-stats")?.textContent).toContain("2 due · 2 cards");
 
-      // Immediately answer correctly (C) at the same step -> graduates, stale re-queue pruned back to 1 / 2
+      // Immediately answer correctly (C) at the same step -> graduates, stale re-queue pruned back to 1 / 2 and due drops to 1
       const rightChoice = el2.querySelector('button[data-choice="C"]') as HTMLButtonElement;
       await act(async () => { rightChoice.click(); });
       await act(async () => { await Promise.resolve(); });
       expect(el2.querySelector(".practice-counter")?.textContent).toBe("1 / 2");
+      expect(el2.querySelector(".practice-rubric")).toBeNull();
+      expect(el2.querySelector(".practice-fsrs-meta")?.textContent).toContain("Next review:");
       expect(el2.querySelector(".practice-fsrs-meta")?.textContent).not.toContain("Will reappear in this session");
+      expect(el2.querySelector(".practice-session-stats")?.textContent).toContain("1 due · 2 cards");
 
-      // Advance to card 2, miss it (re-queued as 2 / 3), then advance to retry without spoilers and graduate it
-      const nextBtn = [...el2.querySelectorAll("button")].find(b => b.textContent?.includes("Next")) as HTMLButtonElement;
-      await act(async () => { nextBtn.click(); });
+      // Advance to card 2 via Space, miss it (re-queued as 2 / 3), then advance to retry without spoilers and graduate it
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })); });
       await act(async () => { await Promise.resolve(); });
       expect(el2.textContent).toContain("Question 2");
 
@@ -508,17 +539,18 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
       await act(async () => { await Promise.resolve(); });
       expect(el2.querySelector(".practice-counter")?.textContent).toBe("2 / 3");
 
-      const nextToRetry = [...el2.querySelectorAll("button")].find(b => b.textContent?.includes("Next")) as HTMLButtonElement;
-      await act(async () => { nextToRetry.click(); });
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })); });
       await act(async () => { await Promise.resolve(); });
       expect(el2.querySelector(".practice-counter")?.textContent).toBe("3 / 3");
       expect(el2.querySelector(".practice-rubric")).toBeNull();
-      expect(el2.querySelector(".practice-choice-feedback")).toBeNull();
+      expect(el2.querySelector(".practice-status-strip")?.textContent).not.toContain("Key B");
 
       await act(async () => { (el2.querySelector('button[data-choice="B"]') as HTMLButtonElement).click(); });
       await act(async () => { await Promise.resolve(); });
       expect(el2.querySelector(".practice-counter")?.textContent).toBe("3 / 3");
-      expect(el2.querySelector(".practice-choice-feedback")?.textContent).toContain("Correct");
+      expect(el2.querySelector(".practice-status-strip")?.textContent).toContain("Correct");
+      expect(el2.querySelector(".practice-status-strip")?.textContent).toContain("Next review:");
+      expect(el2.querySelector(".practice-session-stats")?.textContent).toContain("0 due · 2 cards");
     } finally {
       await act(async () => { root2.unmount(); });
     }

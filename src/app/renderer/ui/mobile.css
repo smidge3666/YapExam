@@ -602,6 +602,7 @@
   :root[data-mobile="true"] .practice-browser-row-open,
   :root[data-mobile="true"] .practice-choice-btn,
   :root[data-mobile="true"] .practice-outcome-bar button,
+  :root[data-mobile="true"] .practice-scheme-toggle,
   :root[data-mobile="true"] .practice-card-menu-options button { min-height: 44px; }
   :root[data-mobile="true"] .practice-lobby-hero { padding-top: 18px; }
   :root[data-mobile="true"] .practice-showcase-modal { width: 100%; max-height: 88vh; }
