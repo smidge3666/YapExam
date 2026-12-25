@@ -28,6 +28,8 @@ export const STORAGE_KEYS = {
   soundEffects: "yapexam-sound-effects",
   suppressNotifications: "yapexam-suppress-notifications",
   pdfMetrics: "yapexam-pdf-metrics",
+  /** Practice FSRS scheduling preferences (JSON). */
+  practiceFsrs: "yapexam-practice-fsrs",
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];

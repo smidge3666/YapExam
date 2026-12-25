@@ -336,6 +336,61 @@ describe("Practice grading", () => {
       items: [],
     }, "choice-v1");
     expect(graded.status).toBe("correct");
+    expect(graded.fsrs?.state).toBe("review");
+    expect(graded.latest?.fsrsRating).toBe("good");
     expect((await store.list())[0]?.status).toBe("correct");
+  });
+
+  it("schedules FSRS on self-review, MCQ, and AI grades with configurable AI mappings, and resets on material update", async () => {
+    const card = await save();
+    expect(card.fsrs).toBeUndefined();
+
+    // Known -> Good -> graduates to review
+    const afterKnown = await review(card.id, 1, "fsrs-1", "known");
+    expect(afterKnown.latest?.fsrsRating).toBe("good");
+    expect(afterKnown.fsrs?.state).toBe("review");
+    expect(afterKnown.fsrs?.reps).toBe(1);
+    expect(afterKnown.fsrs?.scheduledDays).toBeGreaterThanOrEqual(1);
+
+    // Again -> lapse into relearning
+    const afterAgain = await review(card.id, 1, "fsrs-2", "again");
+    expect(afterAgain.latest?.fsrsRating).toBe("again");
+    expect(afterAgain.fsrs?.state).toBe("relearning");
+    expect(afterAgain.fsrs?.lapses).toBe(1);
+
+    // AI grade partial marks -> Hard by default; custom config overrides it
+    await store.beginGrade(card.id, 1, "fsrs-ai-partial");
+    const partialDefault = await store.grade({ id: card.id, revision: 1, attemptId: "fsrs-ai-partial", answer: "partial" }, grade(1), "policy");
+    expect(partialDefault.latest?.fsrsRating).toBe("hard");
+    expect(partialDefault.fsrs?.state).toBe("relearning");
+
+    await store.beginGrade(card.id, 1, "fsrs-ai-full-custom");
+    const fullCustom = await store.grade({
+      id: card.id, revision: 1, attemptId: "fsrs-ai-full-custom", answer: "full",
+      fsrsConfig: {
+        desiredRetention: 0.9,
+        dailyNewLimit: 20,
+        learningStepsMinutes: [10],
+        relearningStepsMinutes: [10],
+        aiGradeMapping: { fullMarks: "easy", partialMarks: "again", zeroMarks: "again" },
+      },
+    }, grade(2), "policy");
+    expect(fullCustom.latest?.fsrsRating).toBe("easy");
+    expect(fullCustom.fsrs?.state).toBe("review");
+
+    // Invalid fsrsConfig fails closed
+    await expect(store.review({
+      id: card.id, revision: 1, attemptId: "bad-fsrs", kind: "known", answer: "",
+      fsrsConfig: { desiredRetention: 0.2, dailyNewLimit: 20, learningStepsMinutes: [10], relearningStepsMinutes: [10], aiGradeMapping: { fullMarks: "good", partialMarks: "hard", zeroMarks: "again" } },
+    })).rejects.toThrow(/Invalid FSRS preferences/);
+
+    // Material card replacement resets FSRS state cleanly
+    const updated = snapshot();
+    updated.unit.questionText = "Updated question text";
+    updated.stimuli = [{ pageKey: "q:01", text: "Updated question text" }];
+    updated.digest = practiceContentDigest(updated);
+    const saved = await store.save(updated, { ...request, expected: { id: card.id, revision: fullCustom.revision } });
+    expect(saved.kind).toBe("saved");
+    expect(saved.card.fsrs).toBeUndefined();
   });
 });

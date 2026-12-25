@@ -366,4 +366,52 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
       await act(async () => { root.unmount(); });
     }
   });
+
+  it("shows All caught up with Practice all when no cards are due, and re-queues missed FSRS MCQs cleanly", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const now = Date.now();
+    const bioId = "a".repeat(32);
+    const scheduledCard: PracticeCard = {
+      ...mcqCard("sched1", "1", "B", { subjectId: bioId }),
+      status: "correct",
+      attemptCount: 1,
+      fsrs: {
+        state: "review",
+        step: 0,
+        due: now + 3 * 86_400_000,
+        stability: 3.17,
+        difficulty: 5,
+        elapsedDays: 0,
+        scheduledDays: 3,
+        reps: 1,
+        lapses: 0,
+        lastReview: now - 60_000,
+        firstReviewAt: now - 60_000,
+      },
+    };
+    const cards = new Map<string, PracticeCard>([[scheduledCard.id, scheduledCard]]);
+    const harness = mockHarness(cards);
+    Object.defineProperty(window, "harness", { value: harness, configurable: true });
+
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    const subjects: Subject[] = [
+      { id: bioId, name: "Biology", createdAt: "2026-01-01T00:00:00Z", settings: { schemaId: null, roleOverrides: {}, customModels: [] }, sessionCount: 1 },
+    ];
+    try {
+      await act(async () => {
+        root.render(<Practice subjects={subjects} openSource={vi.fn()} departure={{ current: null }} />);
+      });
+      await act(async () => { await Promise.resolve(); });
+
+      expect(el.textContent).toContain("All caught up");
+      expect(el.textContent).toContain("Next review in 3d");
+      const practiceAllBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Practice all")) as HTMLButtonElement;
+      expect(practiceAllBtn).toBeTruthy();
+      expect(practiceAllBtn.textContent).toContain("(1)");
+    } finally {
+      await act(async () => { root.unmount(); });
+    }
+  });
 });

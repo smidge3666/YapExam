@@ -21,6 +21,7 @@ import { PluginAgentCaller } from "./plugin-agent-caller.js";
 import { createFormatterCaller } from "./voice/formatter-caller.js";
 import { preparePaperStructureCaller } from "./analysis/paper-structure-caller.js";
 import { availableChoices, choiceAnswerRevision, eligibleLocalChoice, isChoice, isUnitKey } from "@shared/gradable-unit.js";
+import { isValidFsrsPreferences } from "@shared/fsrs.js";
 import type { VoiceFaultContext } from "@shared/voice.js";
 import { createVoiceIpc, VOICE_INVOKES } from "./voice/voice-ipc.js";
 import { decodeHandwritingImage } from "./voice/handwriting.js";
@@ -893,7 +894,8 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     const store = getPractice();
     if (!request || typeof request.id !== "string" || typeof request.attemptId !== "string" ||
       !/^[a-f0-9-]{32,36}$/i.test(request.attemptId) || !Number.isSafeInteger(request.revision) ||
-      typeof request.answer !== "string" || !request.answer.trim() || Buffer.byteLength(request.answer) > 128 * 1024)
+      typeof request.answer !== "string" || !request.answer.trim() || Buffer.byteLength(request.answer) > 128 * 1024 ||
+      (request.fsrsConfig !== undefined && !isValidFsrsPreferences(request.fsrsConfig)))
       throw appError(E.INVALID, "A valid answer and review revision are required.");
     const card = await store.detail(request.id);
     if (!card || card.assessmentRevision !== request.revision) throw new GradeFault(E.GRADE_STALE);

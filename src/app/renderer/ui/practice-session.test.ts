@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_FSRS_PREFERENCES, scheduleFsrs } from "@shared/fsrs.js";
 import { emptyUnit } from "@shared/gradable-unit.js";
 import type { PracticeCard } from "@shared/practice.js";
 import {
   createPracticeSession,
   filterPracticeDeck,
+  partitionPracticeDeck,
   recordSessionOutcome,
   removeCardFromSession,
   sessionSummaryStats,
   skipCurrentCard,
   stepSession,
+  uniqueSessionCardIds,
 } from "./practice-session.js";
 
 function makeCard(id: string, overrides: Partial<PracticeCard> = {}): PracticeCard {
@@ -111,5 +114,75 @@ describe("Practice session state", () => {
     })!;
     single = recordSessionOutcome(single, "1", "correct");
     expect(removeCardFromSession(single, "1")).toBeNull();
+  });
+
+  it("partitions cards into due learning, due review, capped new cards, and upcoming", () => {
+    const now = Date.UTC(2026, 4, 10, 12, 0, 0);
+    const day = 86_400_000;
+    const dueLearn = makeCard("learn", {
+      fsrs: { state: "learning", step: 0, due: now - 60_000, stability: 0.4, difficulty: 7, elapsedDays: 0, scheduledDays: 0, reps: 1, lapses: 0, lastReview: now - 660_000, firstReviewAt: now - day },
+    });
+    const dueReviewOld = makeCard("rev-old", {
+      fsrs: { state: "review", step: 0, due: now - 2 * day, stability: 3, difficulty: 5, elapsedDays: 0, scheduledDays: 3, reps: 1, lapses: 0, lastReview: now - 5 * day, firstReviewAt: now - 5 * day },
+    });
+    const dueReviewNewer = makeCard("rev-new", {
+      fsrs: { state: "review", step: 0, due: now - 1000, stability: 3, difficulty: 5, elapsedDays: 0, scheduledDays: 3, reps: 1, lapses: 0, lastReview: now - 3 * day, firstReviewAt: now - 3 * day },
+    });
+    const introducedToday = makeCard("today-done", {
+      fsrs: { state: "review", step: 0, due: now + 3 * day, stability: 3.17, difficulty: 5, elapsedDays: 0, scheduledDays: 3, reps: 1, lapses: 0, lastReview: now - 60_000, firstReviewAt: now - 60_000 },
+    });
+    const fresh1 = makeCard("new-1");
+    const fresh2 = makeCard("new-2");
+
+    const part = partitionPracticeDeck(
+      [dueReviewNewer, fresh1, introducedToday, dueLearn, dueReviewOld, fresh2],
+      now,
+      { ...DEFAULT_FSRS_PREFERENCES, dailyNewLimit: 2 },
+    );
+    expect(part.newStudiedToday).toBe(1);
+    expect(part.remainingNewLimit).toBe(1);
+    expect(part.dueCards.map(c => c.id)).toEqual(["learn", "rev-old", "rev-new", "new-1"]);
+    expect(part.upcomingCount).toBe(1);
+    expect(part.nextDueAt).toBe(now + 3 * day);
+  });
+
+  it("re-queues intraday learning cards in FSRS sessions and deduplicates summary stats", () => {
+    const now = Date.UTC(2026, 4, 10, 12, 0, 0);
+    const c1 = makeCard("1");
+    const c2 = makeCard("2");
+    let session = createPracticeSession([c1, c2], { label: "Biology", subjectKey: "bio", mode: "fsrs" })!;
+
+    // Miss card 1 -> enters learning -> re-queued at end of session
+    const missedFsrs = scheduleFsrs(undefined, "again", now);
+    session = recordSessionOutcome(session, "1", "again", missedFsrs);
+    expect(session.queue).toEqual(["1", "2", "1"]);
+    expect(session.stepOutcomes[0]).toBe("again");
+    expect(session.stepOutcomes[2]).toBeUndefined();
+
+    // Advance to card 2 and pass it -> graduates, not re-queued
+    session = stepSession(session, 1);
+    const passed2 = scheduleFsrs(undefined, "good", now);
+    session = recordSessionOutcome(session, "2", "known", passed2);
+    expect(session.queue).toEqual(["1", "2", "1"]);
+
+    // Advance to re-queued card 1 -> stepOutcomes[2] is fresh; passing graduates it
+    session = stepSession(session, 1);
+    expect(session.index).toBe(2);
+    expect(session.stepOutcomes[2]).toBeUndefined();
+    const graduated1 = scheduleFsrs(missedFsrs, "good", now + 60_000);
+    session = recordSessionOutcome(session, "1", "known", graduated1);
+    expect(session.queue).toEqual(["1", "2", "1"]);
+
+    // Advance to summary -> unique cards counted once with final outcome
+    session = stepSession(session, 1);
+    expect(session.phase).toBe("summary");
+    expect(uniqueSessionCardIds(session)).toEqual(["1", "2"]);
+    expect(sessionSummaryStats(session)).toEqual({
+      total: 2,
+      reviewed: 2,
+      known: 2,
+      needsPractice: 0,
+      skipped: 0,
+    });
   });
 });

@@ -28,6 +28,19 @@ import {
 } from "@shared/analysis-preferences.js";
 import { AnswerPreferencesContext, AnswerPreferenceControls, DrawingPreferenceControls, QuestionPreferenceControls } from "./AnswerPreferences.js";
 import { SettingsHelpLabel } from "./SettingsHelp.js";
+import {
+  DEFAULT_FSRS_PREFERENCES,
+  FSRS_DAILY_NEW_MAX,
+  FSRS_DAILY_NEW_MIN,
+  FSRS_RATING_NAMES,
+  FSRS_RETENTION_MAX,
+  FSRS_RETENTION_MIN,
+  formatFsrsStepsInput,
+  isFsrsRatingName,
+  parseFsrsStepsInput,
+  type FsrsRatingName,
+} from "@shared/fsrs.js";
+import { resetFsrsPreferences, updateFsrsPreferences, useFsrsPreferences } from "./practice-fsrs-preferences.js";
 
 export interface AnalysisPreferencesDraft {
   readonly timeoutDraft: string;
@@ -194,6 +207,132 @@ function SoundSettings() {
   </div>;
 }
 
+function ratingOptionLabel(rating: FsrsRatingName, defaultRating: FsrsRatingName): string {
+  const name = rating === "again" ? "Again" : rating === "hard" ? "Hard" : rating === "good" ? "Good" : "Easy";
+  return rating === defaultRating ? `${name} (default)` : name;
+}
+
+export function PracticeFsrsSettings() {
+  const prefs = useFsrsPreferences();
+  const [retentionDraft, setRetentionDraft] = useState(() => String(Math.round(prefs.desiredRetention * 100)));
+  const [newLimitDraft, setNewLimitDraft] = useState(() => String(prefs.dailyNewLimit));
+  const [learnStepsDraft, setLearnStepsDraft] = useState(() => formatFsrsStepsInput(prefs.learningStepsMinutes));
+  const [relearnStepsDraft, setRelearnStepsDraft] = useState(() => formatFsrsStepsInput(prefs.relearningStepsMinutes));
+  const [stepsError, setStepsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRetentionDraft(String(Math.round(prefs.desiredRetention * 100)));
+    setNewLimitDraft(String(prefs.dailyNewLimit));
+    setLearnStepsDraft(formatFsrsStepsInput(prefs.learningStepsMinutes));
+    setRelearnStepsDraft(formatFsrsStepsInput(prefs.relearningStepsMinutes));
+    setStepsError(null);
+  }, [prefs]);
+
+  const isDefault = JSON.stringify(prefs) === JSON.stringify(DEFAULT_FSRS_PREFERENCES);
+
+  const commitRetention = (raw: string) => {
+    setRetentionDraft(raw);
+    const n = Number(raw);
+    if (Number.isSafeInteger(n) && n >= Math.round(FSRS_RETENTION_MIN * 100) && n <= Math.round(FSRS_RETENTION_MAX * 100)) {
+      updateFsrsPreferences({ desiredRetention: n / 100 });
+    }
+  };
+
+  const commitDailyNewLimit = (raw: string) => {
+    setNewLimitDraft(raw);
+    const n = Number(raw);
+    if (Number.isSafeInteger(n) && n >= FSRS_DAILY_NEW_MIN && n <= FSRS_DAILY_NEW_MAX) {
+      updateFsrsPreferences({ dailyNewLimit: n });
+    }
+  };
+
+  const commitSteps = (kind: "learning" | "relearning", raw: string) => {
+    if (kind === "learning") setLearnStepsDraft(raw);
+    else setRelearnStepsDraft(raw);
+    const parsed = parseFsrsStepsInput(raw);
+    if (!parsed) {
+      setStepsError("Use up to 5 whole-minute values from 1 to 1440 (for example, 10 or 1, 10).");
+      return;
+    }
+    setStepsError(null);
+    updateFsrsPreferences(kind === "learning" ? { learningStepsMinutes: parsed } : { relearningStepsMinutes: parsed });
+  };
+
+  return <div className="settings-card practice-fsrs-settings">
+    <div className="sound-setting-row">
+      <h3 className="settings-card-title">Practice (FSRS)</h3>
+      <button type="button" className="secondary-button" disabled={isDefault} onClick={resetFsrsPreferences}>Reset</button>
+    </div>
+    <div className="settings-form">
+      <div className="settings-form-row">
+        <div className="field settings-compact-field">
+          <SettingsHelpLabel htmlFor="fsrs-retention-setting" label="Desired retention (%)"
+            help="Target probability of recalling a Practice card when it becomes due (70–97%). Higher values schedule shorter intervals. Default: 90%." />
+          <input id="fsrs-retention-setting" type="number"
+            min={Math.round(FSRS_RETENTION_MIN * 100)} max={Math.round(FSRS_RETENTION_MAX * 100)} step={1}
+            value={retentionDraft}
+            onChange={event => commitRetention(event.target.value)}
+            onBlur={() => setRetentionDraft(String(Math.round(prefs.desiredRetention * 100)))} />
+        </div>
+        <div className="field settings-compact-field">
+          <SettingsHelpLabel htmlFor="fsrs-daily-new-setting" label="Daily new cards"
+            help="Maximum number of new Practice cards introduced per day (0–500). Default: 20." />
+          <input id="fsrs-daily-new-setting" type="number"
+            min={FSRS_DAILY_NEW_MIN} max={FSRS_DAILY_NEW_MAX} step={1}
+            value={newLimitDraft}
+            onChange={event => commitDailyNewLimit(event.target.value)}
+            onBlur={() => setNewLimitDraft(String(prefs.dailyNewLimit))} />
+        </div>
+      </div>
+      <div className="settings-form-row">
+        <div className="field settings-compact-field">
+          <SettingsHelpLabel htmlFor="fsrs-learning-steps-setting" label="Learning steps (min)"
+            help="Short intraday intervals for missed or hard new cards before graduation, separated by commas (for example, 10 or 1, 10). Leave empty to graduate immediately." />
+          <input id="fsrs-learning-steps-setting" type="text"
+            value={learnStepsDraft}
+            onChange={event => commitSteps("learning", event.target.value)}
+            onBlur={() => { setLearnStepsDraft(formatFsrsStepsInput(prefs.learningStepsMinutes)); setStepsError(null); }} />
+        </div>
+        <div className="field settings-compact-field">
+          <SettingsHelpLabel htmlFor="fsrs-relearning-steps-setting" label="Relearning steps (min)"
+            help="Short intraday intervals when a reviewed card is missed again, separated by commas. Default: 10." />
+          <input id="fsrs-relearning-steps-setting" type="text"
+            value={relearnStepsDraft}
+            onChange={event => commitSteps("relearning", event.target.value)}
+            onBlur={() => { setRelearnStepsDraft(formatFsrsStepsInput(prefs.relearningStepsMinutes)); setStepsError(null); }} />
+        </div>
+      </div>
+      {stepsError && <p className="inline-error settings-inline-error" role="alert">{stepsError}</p>}
+      <div className="settings-form-row">
+        <div className="field settings-compact-field">
+          <SettingsHelpLabel htmlFor="fsrs-ai-full-setting" label="AI grade · Full marks"
+            help="FSRS rating applied automatically when AI-graded written or voice answers receive full marks." />
+          <SettingsSelect id="fsrs-ai-full-setting" label="AI grade · Full marks" value={prefs.aiGradeMapping.fullMarks}
+            onValueChange={value => { if (isFsrsRatingName(value)) updateFsrsPreferences({ aiGradeMapping: { ...prefs.aiGradeMapping, fullMarks: value } }); }}>
+            {FSRS_RATING_NAMES.map(r => <option key={r} value={r}>{ratingOptionLabel(r, DEFAULT_FSRS_PREFERENCES.aiGradeMapping.fullMarks)}</option>)}
+          </SettingsSelect>
+        </div>
+        <div className="field settings-compact-field">
+          <SettingsHelpLabel htmlFor="fsrs-ai-partial-setting" label="AI grade · Partial marks"
+            help="FSRS rating applied automatically when AI-graded written or voice answers receive partial marks." />
+          <SettingsSelect id="fsrs-ai-partial-setting" label="AI grade · Partial marks" value={prefs.aiGradeMapping.partialMarks}
+            onValueChange={value => { if (isFsrsRatingName(value)) updateFsrsPreferences({ aiGradeMapping: { ...prefs.aiGradeMapping, partialMarks: value } }); }}>
+            {FSRS_RATING_NAMES.map(r => <option key={r} value={r}>{ratingOptionLabel(r, DEFAULT_FSRS_PREFERENCES.aiGradeMapping.partialMarks)}</option>)}
+          </SettingsSelect>
+        </div>
+        <div className="field settings-compact-field">
+          <SettingsHelpLabel htmlFor="fsrs-ai-zero-setting" label="AI grade · Zero marks"
+            help="FSRS rating applied automatically when AI-graded written or voice answers receive zero marks." />
+          <SettingsSelect id="fsrs-ai-zero-setting" label="AI grade · Zero marks" value={prefs.aiGradeMapping.zeroMarks}
+            onValueChange={value => { if (isFsrsRatingName(value)) updateFsrsPreferences({ aiGradeMapping: { ...prefs.aiGradeMapping, zeroMarks: value } }); }}>
+            {FSRS_RATING_NAMES.map(r => <option key={r} value={r}>{ratingOptionLabel(r, DEFAULT_FSRS_PREFERENCES.aiGradeMapping.zeroMarks)}</option>)}
+          </SettingsSelect>
+        </div>
+      </div>
+    </div>
+  </div>;
+}
+
 export function GeneralSettings() {
   const preloadPages = usePdfPreloadPages();
   const [saved, setSaved] = useState<AnalysisPreferences | null>(null);
@@ -279,6 +418,7 @@ export function GeneralSettings() {
         <AnalysisPreferencesForm saved={saved} draft={draft} busy={busy} error={error} onChange={setDraft} onSave={() => void save()} />
       </div>
       <SoundSettings />
+      <PracticeFsrsSettings />
       {isMobile() && <BackupFolderSettings />}
       <AnswerPreferenceControls />
       <QuestionPreferenceControls />
