@@ -18,24 +18,10 @@
 
 ---
 
-Drop in a question paper and its official marking scheme. **YapExam** scans and maps interactive question boxes directly onto the original PDF, lets you answer by typing, speaking, or writing by hand, and grades your work against the real marking scheme using your own models.
-
-### Scan & Map Questions onto the PDF
+Drop in a question paper and its official marking scheme. **YapExam** scans and maps interactive question boxes directly onto the original PDF, lets you answer by typing, speaking, or writing by hand, grades your work against the real marking scheme using your own models, and turns missed questions into reusable Practice decks.
 
 <p align="center">
-  <img src="docs/assets/demo-scan.gif" alt="Scanning an exam paper and mapping question boxes onto the PDF in YapExam" width="880" />
-</p>
-
-### Speak, Write & Grade Against the Marking Scheme
-
-<p align="center">
-  <img src="docs/assets/demo-answering.gif" alt="Voice dictation, direct-on-PDF handwriting, mark-scheme grading, and side-by-side rubric in YapExam" width="880" />
-</p>
-
-### Multiple Choice with Instant Local Scoring
-
-<p align="center">
-  <img src="docs/assets/demo-mcq.gif" alt="Answering multiple-choice questions with keyboard shortcuts and instant local scoring in YapExam" width="880" />
+  <img src="docs/assets/demo.gif" alt="YapExam walkthrough: Home, dark-filtered PDF scanning, typed and handwritten answering, mark-scheme grading, multiple-choice instant scoring, and Practice deck review" width="900" />
 </p>
 
 ## Features
