@@ -446,8 +446,16 @@ export function Practice({ subjects, openSource, departure, anki }: {
 
   useEffect(() => {
     if (session) return;
-    const timer = window.setInterval(() => setClockNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
+    const syncClock = () => setClockNow(Date.now());
+    const timer = window.setInterval(syncClock, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") syncClock();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [session]);
 
   const cardsById = useMemo(() => new Map(cards.map(card => [card.id, card])), [cards]);
@@ -499,6 +507,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
     let alive = true;
     setDetail(null); setSource(null); setDraft(""); setRevealed(false); setRemoveModal(false); setCardMenuOpen(false);
     if (!activeDetailId) return;
+    setClockNow(Date.now());
     void window.harness["practice:detail"]({ id: activeDetailId, displayOnly: true }).then(result => {
       if (!alive) return;
       if (result.ok && result.value) { setDetail(result.value); setDraft(result.value.draft); }
@@ -584,8 +593,8 @@ export function Practice({ subjects, openSource, departure, anki }: {
   useLayoutEffect(() => {
     if (session) {
       return registerMobilePractice(() => {
-        if (session.phase === "active") leaveWithFlush(() => { resetSessionUi(); setSession(null); });
-        else { resetSessionUi(); setSession(null); }
+        if (session.phase === "active") leaveWithFlush(() => { resetSessionUi(); setClockNow(Date.now()); setSession(null); });
+        else { resetSessionUi(); setClockNow(Date.now()); setSession(null); }
       });
     }
   });
@@ -956,7 +965,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
               <button type="button" className="secondary-button" disabled={controlsBusy} onClick={() => moveInSession(1)}>
                 {atLast ? t.finishSession : t.next}{!atLast && hint("→")}
               </button>
-              <button type="button" className="secondary-button" disabled={controlsBusy || session.queue.length <= 1} onClick={shuffleInSession}>{t.shuffle}</button>
+              <button type="button" className="secondary-button" disabled={controlsBusy || uniqueSessionCardIds(session).length <= 1} onClick={shuffleInSession}>{t.shuffle}</button>
             </div>
             <div className="practice-card-meta">
               <span className="practice-card-source">{detail.source.sessionLabel} · Q{detail.unit.printedUnitId ?? detail.unit.unitId}{marks !== null ? ` (${marks} ${t.marks})` : ""}</span>
@@ -1072,13 +1081,18 @@ export function Practice({ subjects, openSource, departure, anki }: {
                       ? `${choiceVerdict(detail.latest.grade.choiceResult, currentAppLanguage())}${detail.latest.grade.finalMarks !== null ? ` · ${savedScore(detail.latest.grade)}` : ""}`
                       : `${detail.latest.grade.finalMarks} / ${savedMaximum(detail.latest.grade) ?? "?"}`)
                   : detail.latest.kind === "known" ? t.known : t.again}</p>
-                {detail.fsrs && (
-                  <p className="practice-fsrs-meta">
-                    {detail.latest.fsrsRating ? `${t.rated} ${t.fsrsRatings[detail.latest.fsrsRating]} · ` : ""}
-                    {t.scheduledNext}: {t.inTime.toLocaleLowerCase()} {scheduleIntervalLabel(detail.fsrs, clockNow, lang)}
-                    {session?.mode === "fsrs" && isFsrsCardLearning(detail.fsrs) ? ` · ${t.requeuedHint}` : ""}
-                  </p>
-                )}
+                {detail.fsrs && (() => {
+                  const dueNow = isFsrsCardDue(detail.fsrs, clockNow);
+                  const requeuedUpcoming = answeredInSession && session?.mode === "fsrs" &&
+                    isFsrsCardLearning(detail.fsrs) && session.queue.slice(session.index + 1).includes(detail.id);
+                  return (
+                    <p className="practice-fsrs-meta">
+                      {detail.latest.fsrsRating ? `${t.rated} ${t.fsrsRatings[detail.latest.fsrsRating]} · ` : ""}
+                      {t.scheduledNext}: {dueNow ? t.dueNow : `${t.inTime.toLocaleLowerCase()} ${scheduleIntervalLabel(detail.fsrs, clockNow, lang)}`}
+                      {requeuedUpcoming ? ` · ${t.requeuedHint}` : ""}
+                    </p>
+                  );
+                })()}
                 {!isChoiceCard && detail.latest.answer && <p className="practice-submitted-answer"><small>{t.answer}:</small> {detail.latest.answer}</p>}
                 {detail.latest.grade && !detail.latest.grade.choiceResult && <GradeItems items={detail.latest.grade.items} language={currentAppLanguage()} />}
               </>}
@@ -1094,6 +1108,21 @@ export function Practice({ subjects, openSource, departure, anki }: {
   }
 
   // ── Centered subject-based flashcard lobby + collapsible browser ───────────
+  const dueReviewCount = deckPartition.dueLearning.length + deckPartition.dueReview.length;
+  const dailyCapHit = deckPartition.newCards.length > 0 && deckPartition.remainingNewLimit === 0;
+  const lobbySummaryParts: string[] = [];
+  if (deckPartition.dueCards.length > 0) {
+    if (dueReviewCount > 0) lobbySummaryParts.push(`${dueReviewCount} ${t.due}`);
+    if (deckPartition.availableNewCards.length > 0) lobbySummaryParts.push(`${deckPartition.availableNewCards.length} ${t.newLabel}`);
+  } else {
+    lobbySummaryParts.push(t.allCaughtUp);
+    if (deckPartition.nextDueAt !== null) {
+      lobbySummaryParts.push(`${t.nextReviewIn} ${formatFsrsInterval(Math.max(60_000, deckPartition.nextDueAt - clockNow), lang)}`);
+    }
+    if (dailyCapHit) lobbySummaryParts.push(t.dailyNewCapReached);
+  }
+  lobbySummaryParts.push(cardCountText(subjectCards.length, t));
+
   return <div className="page practice-page practice-lobby-page" ref={pageRef}>
     {error && <div className="banner error" role="alert">{error}</div>}
 
@@ -1102,9 +1131,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
         <h1>{t.title}</h1>
         {!loading && cards.length > 0 && (
           <small className="practice-session-stats">
-            {deckPartition.dueCards.length > 0
-              ? `${deckPartition.dueCards.length} ${t.due}${deckPartition.availableNewCards.length > 0 ? ` · ${deckPartition.availableNewCards.length} ${t.newLabel}` : ""} · ${cardCountText(subjectCards.length, t)}`
-              : `${t.allCaughtUp}${deckPartition.nextDueAt !== null ? ` · ${t.nextReviewIn} ${formatFsrsInterval(Math.max(60_000, deckPartition.nextDueAt - clockNow), lang)}` : deckPartition.newCards.length > 0 && deckPartition.remainingNewLimit === 0 ? ` · ${t.dailyNewCapReached}` : ""} · ${cardCountText(subjectCards.length, t)}`}
+            {lobbySummaryParts.join(" · ")}
           </small>
         )}
       </div>
@@ -1166,7 +1193,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
               {deckPartition.nextDueAt !== null && (
                 <small>{t.nextReviewIn} {formatFsrsInterval(Math.max(60_000, deckPartition.nextDueAt - clockNow), lang)}</small>
               )}
-              {deckPartition.nextDueAt === null && deckPartition.newCards.length > 0 && deckPartition.remainingNewLimit === 0 && (
+              {dailyCapHit && (
                 <small>{t.dailyNewCapReached}</small>
               )}
               <button
@@ -1257,6 +1284,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
               ) : browserCards.map(card => {
                 const label = `Q${card.unit.printedUnitId ?? card.unit.unitId}`;
                 const isActive = activePreviewCard?.id === card.id;
+                const dueBadge = cardDueBadge(card, clockNow, lang, t);
                 return <div className="practice-browser-row" key={card.id} data-active={isActive}>
                   <input
                     type="checkbox"
@@ -1288,8 +1316,8 @@ export function Practice({ subjects, openSource, departure, anki }: {
                       <small>{cardSnippet(card)}</small>
                     </span>
                     <span className="practice-browser-row-badges">
-                      <span className="practice-due-badge" data-tone={cardDueBadge(card, clockNow, lang, t).tone}>
-                        {cardDueBadge(card, clockNow, lang, t).label}
+                      <span className="practice-due-badge" data-tone={dueBadge.tone}>
+                        {dueBadge.label}
                       </span>
                       <span className="practice-status" data-status={card.status}>
                         {card.latest?.kind === "known" ? t.known : t.statuses[card.status]}

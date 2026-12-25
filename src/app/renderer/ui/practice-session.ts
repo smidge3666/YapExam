@@ -160,17 +160,31 @@ export function recordSessionOutcome(
   updatedFsrs?: PracticeFsrsState | null,
 ): PracticeSessionState {
   const outcomes = { ...session.outcomes, [cardId]: outcome };
-  const stepOutcomes = session.queue[session.index] === cardId
+  let stepOutcomes = session.queue[session.index] === cardId
     ? { ...session.stepOutcomes, [session.index]: outcome }
-    : session.stepOutcomes;
+    : { ...session.stepOutcomes };
 
   // In FSRS mode, re-queue cards that remain in short intraday learning/relearning
-  // steps so the student can complete them before finishing the session.
+  // steps, and prune stale unanswered re-queues if the card graduated instead.
   let queue = session.queue;
-  if (session.mode === "fsrs" && updatedFsrs && isFsrsCardLearning(updatedFsrs)) {
-    const alreadyUpcoming = queue.slice(session.index + 1).includes(cardId);
-    if (!alreadyUpcoming) {
-      queue = [...queue, cardId];
+  if (session.mode === "fsrs" && updatedFsrs) {
+    if (isFsrsCardLearning(updatedFsrs)) {
+      const alreadyUpcoming = queue.slice(session.index + 1).includes(cardId);
+      if (!alreadyUpcoming) {
+        queue = [...queue, cardId];
+      }
+    } else {
+      const prunedQueue: string[] = [];
+      const prunedStepOutcomes: Record<number, PracticeSessionOutcome> = {};
+      for (let i = 0; i < queue.length; i++) {
+        const id = queue[i]!;
+        if (i > session.index && id === cardId && !stepOutcomes[i]) continue;
+        const nextIdx = prunedQueue.length;
+        prunedQueue.push(id);
+        if (stepOutcomes[i]) prunedStepOutcomes[nextIdx] = stepOutcomes[i]!;
+      }
+      queue = prunedQueue;
+      stepOutcomes = prunedStepOutcomes;
     }
   }
   return { ...session, queue, outcomes, stepOutcomes };
@@ -208,31 +222,41 @@ export function stepSession(session: PracticeSessionState, delta: -1 | 1): Pract
 }
 
 export function shuffleSessionOrder(session: PracticeSessionState): PracticeSessionState {
-  if (session.phase !== "active" || session.queue.length <= 1) return session;
+  if (session.phase !== "active" || uniqueSessionCardIds(session).length <= 1) return session;
   const currentId = session.queue[session.index];
-  const remaining = session.queue.slice(session.index);
-  if (remaining.length > 1) {
-    const shuffled = [...remaining];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+  const currentAnswered = session.stepOutcomes[session.index] !== undefined;
+  const start = currentAnswered ? session.index + 1 : session.index;
+  const remaining = session.queue.slice(start);
+  if (remaining.length > 0 && (currentAnswered || remaining.length > 1)) {
+    if (remaining.length === 1) {
+      if (currentAnswered) return { ...session, index: start };
+    } else if (new Set(remaining).size > 1) {
+      const shuffled = [...remaining];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+      }
+      if (shuffled[0] === currentId) {
+        const swap = shuffled.findIndex((id, idx) => idx > 0 && id !== currentId);
+        if (swap > 0) [shuffled[0], shuffled[swap]] = [shuffled[swap]!, shuffled[0]!];
+      }
+      const nextStepOutcomes: Record<number, PracticeSessionOutcome> = {};
+      for (const [key, value] of Object.entries(session.stepOutcomes)) {
+        const idx = Number(key);
+        if (idx < start) nextStepOutcomes[idx] = value;
+      }
+      return {
+        ...session,
+        queue: [...session.queue.slice(0, start), ...shuffled],
+        index: start,
+        stepOutcomes: nextStepOutcomes,
+      };
+    } else if (currentAnswered) {
+      return { ...session, index: start };
     }
-    if (shuffled[0] === currentId && shuffled.some(id => id !== currentId)) {
-      const swap = shuffled.findIndex((id, idx) => idx > 0 && id !== currentId);
-      if (swap > 0) [shuffled[0], shuffled[swap]] = [shuffled[swap]!, shuffled[0]!];
-    }
-    const nextStepOutcomes: Record<number, PracticeSessionOutcome> = {};
-    for (const [key, value] of Object.entries(session.stepOutcomes)) {
-      const idx = Number(key);
-      if (idx < session.index) nextStepOutcomes[idx] = value;
-    }
-    return {
-      ...session,
-      queue: [...session.queue.slice(0, session.index), ...shuffled],
-      stepOutcomes: nextStepOutcomes,
-    };
   }
-  const otherIndices = session.queue.map((_, i) => i).filter(i => i !== session.index);
+  const differentIndices = session.queue.map((id, i) => ({ id, i })).filter(({ id, i }) => i !== session.index && id !== currentId).map(({ i }) => i);
+  const otherIndices = differentIndices.length ? differentIndices : session.queue.map((_, i) => i).filter(i => i !== session.index);
   const nextIndex = otherIndices[Math.floor(Math.random() * otherIndices.length)] ?? session.index;
   return { ...session, index: nextIndex };
 }

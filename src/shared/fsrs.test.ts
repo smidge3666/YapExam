@@ -111,6 +111,8 @@ describe("FSRS-5 scheduler", () => {
     expect(fsrsRatingForAiMarks(4, 4)).toBe("good");
     expect(fsrsRatingForAiMarks(2, 4)).toBe("hard");
     expect(fsrsRatingForAiMarks(0, 4)).toBe("again");
+    expect(fsrsRatingForAiMarks(0, 0)).toBe("again");
+    expect(fsrsRatingForAiMarks(0, -1)).toBe("again");
 
     const custom = { fullMarks: "easy" as const, partialMarks: "again" as const, zeroMarks: "hard" as const };
     expect(fsrsRatingForAiMarks(3, 3, custom)).toBe("easy");
@@ -144,5 +146,16 @@ describe("FSRS-5 scheduler", () => {
     expect(formatFsrsInterval(4 * DAY, "ms")).toBe("4h");
     expect(formatFsrsInterval(60 * DAY, "en")).toBe("2mo");
     expect(formatFsrsInterval(400 * DAY, "en")).toBe("1.1y");
+  });
+
+  it("caps intervals at FSRS_MAX_INTERVAL_DAYS and keeps stability finite across extreme repeated Easy reviews", () => {
+    let state = scheduleFsrs(undefined, "easy", Date.UTC(2026, 0, 1));
+    for (let i = 0; i < 40; i++) {
+      state = scheduleFsrs(state, "easy", state.due);
+      expect(isValidPracticeFsrsState(state)).toBe(true);
+      expect(Number.isFinite(state.stability)).toBe(true);
+      expect(state.scheduledDays).toBeLessThanOrEqual(36500);
+    }
+    expect(state.scheduledDays).toBe(36500);
   });
 });

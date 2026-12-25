@@ -67,6 +67,7 @@ const W = [
 const DECAY = -0.5;
 const FACTOR = 19 / 81;
 const MIN_STABILITY = 0.1;
+const MAX_STABILITY = 1_000_000;
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 
@@ -200,24 +201,24 @@ function nextDifficulty(d: number, g: FsrsRatingNumber): number {
 }
 
 function shortTermStability(s: number, g: FsrsRatingNumber): number {
-  return Math.max(MIN_STABILITY, s * Math.exp(W[17] * (g - 3 + W[18])));
+  return clamp(s * Math.exp(W[17] * (g - 3 + W[18])), MIN_STABILITY, MAX_STABILITY);
 }
 
 function nextRecallStability(d: number, s: number, r: number, g: FsrsRatingNumber): number {
   const hardPenalty = g === 2 ? W[15] : 1;
   const easyBonus = g === 4 ? W[16] : 1;
   const factor = Math.exp(W[8]) * (11 - d) * Math.pow(s, -W[9]) * (Math.exp(W[10] * (1 - r)) - 1) * hardPenalty * easyBonus + 1;
-  return Math.max(MIN_STABILITY, s * factor);
+  return clamp(s * factor, MIN_STABILITY, MAX_STABILITY);
 }
 
 function nextForgetStability(d: number, s: number, r: number): number {
   const next = W[11] * Math.pow(d, -W[12]) * (Math.pow(s + 1, W[13]) - 1) * Math.exp(W[14] * (1 - r));
-  return Math.max(MIN_STABILITY, Math.min(s, next));
+  return clamp(Math.min(s, next), MIN_STABILITY, MAX_STABILITY);
 }
 
 export function fsrsRatingForAiMarks(awarded: number, maximum: number, mapping: FsrsAiGradeMapping = DEFAULT_FSRS_PREFERENCES.aiGradeMapping): FsrsRatingName {
+  if (!Number.isFinite(maximum) || maximum <= 0 || awarded <= 0) return mapping.zeroMarks;
   if (awarded >= maximum) return mapping.fullMarks;
-  if (awarded <= 0) return mapping.zeroMarks;
   return mapping.partialMarks;
 }
 
@@ -371,8 +372,8 @@ export function scheduleFsrs(
   const rawEasy = nextIntervalDays(sEasy, retention);
 
   const hardIvl = Math.min(rawHard, rawGood);
-  const goodIvl = Math.max(rawGood, hardIvl + 1);
-  const easyIvl = Math.max(rawEasy, goodIvl + 1);
+  const goodIvl = Math.min(FSRS_MAX_INTERVAL_DAYS, Math.max(rawGood, hardIvl + 1));
+  const easyIvl = Math.min(FSRS_MAX_INTERVAL_DAYS, Math.max(rawEasy, goodIvl + 1));
 
   const s = rating === "hard" ? sHard : rating === "good" ? sGood : sEasy;
   const days = rating === "hard" ? hardIvl : rating === "good" ? goodIvl : easyIvl;

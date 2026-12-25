@@ -9,6 +9,7 @@ import {
   recordSessionOutcome,
   removeCardFromSession,
   sessionSummaryStats,
+  shuffleSessionOrder,
   skipCurrentCard,
   stepSession,
   uniqueSessionCardIds,
@@ -184,5 +185,42 @@ describe("Practice session state", () => {
       needsPractice: 0,
       skipped: 0,
     });
+  });
+
+  it("prunes stale re-queued copies when a card graduates on immediate correction and keeps Shuffle safe with answered/re-queued steps", () => {
+    const now = Date.UTC(2026, 4, 10, 12, 0, 0);
+    const c1 = makeCard("1");
+    const c2 = makeCard("2");
+    const c3 = makeCard("3");
+
+    // Miss c1 at index 0 -> re-queued at end; immediately graduate c1 at index 0 -> stale re-queue pruned
+    let session = createPracticeSession([c1, c2], { label: "Biology", subjectKey: "bio", mode: "fsrs" })!;
+    const missed = scheduleFsrs(undefined, "again", now);
+    session = recordSessionOutcome(session, "1", "again", missed);
+    expect(session.queue).toEqual(["1", "2", "1"]);
+
+    const graduated = scheduleFsrs(missed, "good", now + 5_000);
+    session = recordSessionOutcome(session, "1", "known", graduated);
+    expect(session.queue).toEqual(["1", "2"]);
+    expect(session.stepOutcomes[0]).toBe("known");
+
+    // Single unique card re-queued -> Shuffle is a no-op and preserves stepOutcomes
+    let single = createPracticeSession([c1], { label: "Biology", subjectKey: "bio", mode: "fsrs" })!;
+    single = recordSessionOutcome(single, "1", "again", missed);
+    expect(single.queue).toEqual(["1", "1"]);
+    const afterSingleShuffle = shuffleSessionOrder(single);
+    expect(afterSingleShuffle).toEqual(single);
+    expect(afterSingleShuffle.stepOutcomes[0]).toBe("again");
+
+    // Multi-card session where index 0 is answered & re-queued -> Shuffle preserves step 0 and avoids repeating c1 immediately
+    let multi = createPracticeSession([c1, c2, c3], { label: "Biology", subjectKey: "bio", mode: "fsrs" })!;
+    multi = recordSessionOutcome(multi, "1", "again", missed);
+    expect(multi.queue).toEqual(["1", "2", "3", "1"]);
+    const shuffled = shuffleSessionOrder(multi);
+    expect(shuffled.stepOutcomes[0]).toBe("again");
+    expect(shuffled.queue[0]).toBe("1");
+    expect(shuffled.index).toBe(1);
+    expect(shuffled.queue[1]).not.toBe("1");
+    expect(shuffled.queue.filter(id => id === "1")).toHaveLength(2);
   });
 });

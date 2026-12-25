@@ -3,9 +3,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyUnit } from "@shared/gradable-unit.js";
+import { scheduleFsrs, type FsrsPreferences } from "@shared/fsrs.js";
 import type { PracticeCard, PracticeDetail } from "@shared/practice.js";
 import type { SessionSummary, Subject } from "@shared/types.js";
 import { Practice } from "./Practice.js";
+import { resetFsrsPreferences, updateFsrsPreferences } from "./practice-fsrs-preferences.js";
 
 function mcqCard(
   id: string,
@@ -65,7 +67,7 @@ function mcqCard(
   };
 }
 
-function mockHarness(cards: Map<string, PracticeCard>, sourceSession?: SessionSummary) {
+function mockHarness(cards: Map<string, PracticeCard>, sourceSession?: SessionSummary, options: { withFsrs?: boolean } = {}) {
   return {
     "practice:list": vi.fn(async () => ({ ok: true as const, value: [...cards.values()] })),
     "practice:detail": vi.fn(async ({ id }: { id: string }) => {
@@ -86,19 +88,23 @@ function mockHarness(cards: Map<string, PracticeCard>, sourceSession?: SessionSu
     }),
     onPracticeTranscript: () => () => {},
     onPracticeState: () => () => {},
-    "practice:grade": vi.fn(async ({ id, revision, attemptId, answer }: { id: string; revision: number; attemptId: string; answer: string }) => {
+    "practice:grade": vi.fn(async ({ id, revision, attemptId, answer, fsrsConfig }: { id: string; revision: number; attemptId: string; answer: string; fsrsConfig?: FsrsPreferences }) => {
       const card = cards.get(id)!;
       const correct = card.unit.choice!.key!.id;
+      const now = Date.now();
+      const rating = answer === correct ? "good" as const : "again" as const;
       const updated: PracticeCard = {
         ...card,
         status: answer === correct ? "correct" : "needs-practice",
         attemptCount: card.attemptCount + 1,
+        ...(options.withFsrs ? { fsrs: scheduleFsrs(card.fsrs, rating, now, fsrsConfig) } : {}),
         latest: {
           attemptId,
           revision,
           answer,
-          at: Date.now(),
+          at: now,
           kind: "grade",
+          ...(options.withFsrs ? { fsrsRating: rating } : {}),
           grade: {
             gradingInputDigest: "g".repeat(64),
             route: { providerId: null, model: null, thinking: null },
@@ -110,7 +116,7 @@ function mockHarness(cards: Map<string, PracticeCard>, sourceSession?: SessionSu
             finalMarks: null,
             awardedMarks: null,
             items: [],
-            committedAt: Date.now(),
+            committedAt: now,
           },
         },
       };
@@ -122,6 +128,7 @@ function mockHarness(cards: Map<string, PracticeCard>, sourceSession?: SessionSu
 
 afterEach(() => {
   document.body.innerHTML = "";
+  resetFsrsPreferences();
   vi.unstubAllGlobals();
 });
 
@@ -367,11 +374,14 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
     }
   });
 
-  it("shows All caught up with Practice all when no cards are due, and re-queues missed FSRS MCQs cleanly", async () => {
+  it("shows All caught up with daily-cap notice alongside next review, non-overlapping due/new counts, accurate Due now reveal, and FSRS MCQ re-queuing", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const now = Date.now();
     const bioId = "a".repeat(32);
-    const scheduledCard: PracticeCard = {
+
+    // 1) Caught up with upcoming review AND remaining new card blocked by daily new limit
+    updateFsrsPreferences({ dailyNewLimit: 1 });
+    const scheduledToday: PracticeCard = {
       ...mcqCard("sched1", "1", "B", { subjectId: bioId }),
       status: "correct",
       attemptCount: 1,
@@ -389,9 +399,9 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
         firstReviewAt: now - 60_000,
       },
     };
-    const cards = new Map<string, PracticeCard>([[scheduledCard.id, scheduledCard]]);
-    const harness = mockHarness(cards);
-    Object.defineProperty(window, "harness", { value: harness, configurable: true });
+    const cappedNew = mcqCard("new-capped", "2", "C", { subjectId: bioId });
+    const caughtUpCards = new Map<string, PracticeCard>([[scheduledToday.id, scheduledToday], [cappedNew.id, cappedNew]]);
+    Object.defineProperty(window, "harness", { value: mockHarness(caughtUpCards, undefined, { withFsrs: true }), configurable: true });
 
     const el = document.createElement("div");
     document.body.appendChild(el);
@@ -407,11 +417,110 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
 
       expect(el.textContent).toContain("All caught up");
       expect(el.textContent).toContain("Next review in 3d");
+      expect(el.textContent).toContain("Daily new card limit reached");
       const practiceAllBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Practice all")) as HTMLButtonElement;
       expect(practiceAllBtn).toBeTruthy();
-      expect(practiceAllBtn.textContent).toContain("(1)");
+      expect(practiceAllBtn.textContent).toContain("(2)");
     } finally {
       await act(async () => { root.unmount(); });
+    }
+
+    // 2) Active FSRS session: due learning card + new card -> non-overlapping lobby counts, Due now on reveal, and re-queue/prune
+    resetFsrsPreferences();
+    const dueLearningCard: PracticeCard = {
+      ...mcqCard("due-learn", "1", "C", { subjectId: bioId }),
+      status: "needs-practice",
+      attemptCount: 1,
+      latest: {
+        attemptId: "prior-1",
+        revision: 1,
+        answer: "A",
+        at: now - 3_600_000,
+        kind: "again",
+        grade: null,
+        fsrsRating: "again",
+      },
+      fsrs: {
+        state: "learning",
+        step: 0,
+        due: now - 600_000,
+        stability: 0.4,
+        difficulty: 7.2,
+        elapsedDays: 0,
+        scheduledDays: 0,
+        reps: 1,
+        lapses: 0,
+        lastReview: now - 3_600_000,
+        firstReviewAt: now - 86_400_000,
+      },
+    };
+    const freshCard = mcqCard("fresh1", "2", "B", { subjectId: bioId });
+    const activeCards = new Map<string, PracticeCard>([[dueLearningCard.id, dueLearningCard], [freshCard.id, freshCard]]);
+    Object.defineProperty(window, "harness", { value: mockHarness(activeCards, undefined, { withFsrs: true }), configurable: true });
+
+    const el2 = document.createElement("div");
+    document.body.appendChild(el2);
+    const root2 = createRoot(el2);
+    try {
+      await act(async () => {
+        root2.render(<Practice subjects={subjects} openSource={vi.fn()} departure={{ current: null }} />);
+      });
+      await act(async () => { await Promise.resolve(); });
+
+      // Non-overlapping lobby counts: 1 due · 1 new · 2 cards (not 2 due · 1 new)
+      const stats = el2.querySelector(".practice-session-stats")?.textContent ?? "";
+      expect(stats).toContain("1 due · 1 new · 2 cards");
+
+      // Start FSRS session -> due-learn opens first
+      const startBtn = el2.querySelector("button.practice-start-cta") as HTMLButtonElement;
+      await act(async () => { startBtn.click(); });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+      // Revealing scheme BEFORE answering an already-due learning card shows "Due now" (not "in 1m") and no requeue hint
+      const revealBtn = [...el2.querySelectorAll("button")].find(b => b.textContent?.includes("Reveal scheme")) as HTMLButtonElement;
+      await act(async () => { revealBtn.click(); });
+      const preAnswerMeta = el2.querySelector(".practice-fsrs-meta")?.textContent ?? "";
+      expect(preAnswerMeta).toContain("Due now");
+      expect(preAnswerMeta).not.toContain("in 1m");
+      expect(preAnswerMeta).not.toContain("Will reappear in this session");
+
+      // Answer wrongly (A instead of C) -> stays in learning, re-queued at end (1 / 3), shows requeue hint
+      const wrongChoice = el2.querySelector('button[data-choice="A"]') as HTMLButtonElement;
+      await act(async () => { wrongChoice.click(); });
+      await act(async () => { await Promise.resolve(); });
+      expect(el2.querySelector(".practice-counter")?.textContent).toBe("1 / 3");
+      expect(el2.querySelector(".practice-fsrs-meta")?.textContent).toContain("Will reappear in this session");
+
+      // Immediately answer correctly (C) at the same step -> graduates, stale re-queue pruned back to 1 / 2
+      const rightChoice = el2.querySelector('button[data-choice="C"]') as HTMLButtonElement;
+      await act(async () => { rightChoice.click(); });
+      await act(async () => { await Promise.resolve(); });
+      expect(el2.querySelector(".practice-counter")?.textContent).toBe("1 / 2");
+      expect(el2.querySelector(".practice-fsrs-meta")?.textContent).not.toContain("Will reappear in this session");
+
+      // Advance to card 2, miss it (re-queued as 2 / 3), then advance to retry without spoilers and graduate it
+      const nextBtn = [...el2.querySelectorAll("button")].find(b => b.textContent?.includes("Next")) as HTMLButtonElement;
+      await act(async () => { nextBtn.click(); });
+      await act(async () => { await Promise.resolve(); });
+      expect(el2.textContent).toContain("Question 2");
+
+      await act(async () => { (el2.querySelector('button[data-choice="A"]') as HTMLButtonElement).click(); });
+      await act(async () => { await Promise.resolve(); });
+      expect(el2.querySelector(".practice-counter")?.textContent).toBe("2 / 3");
+
+      const nextToRetry = [...el2.querySelectorAll("button")].find(b => b.textContent?.includes("Next")) as HTMLButtonElement;
+      await act(async () => { nextToRetry.click(); });
+      await act(async () => { await Promise.resolve(); });
+      expect(el2.querySelector(".practice-counter")?.textContent).toBe("3 / 3");
+      expect(el2.querySelector(".practice-rubric")).toBeNull();
+      expect(el2.querySelector(".practice-choice-feedback")).toBeNull();
+
+      await act(async () => { (el2.querySelector('button[data-choice="B"]') as HTMLButtonElement).click(); });
+      await act(async () => { await Promise.resolve(); });
+      expect(el2.querySelector(".practice-counter")?.textContent).toBe("3 / 3");
+      expect(el2.querySelector(".practice-choice-feedback")?.textContent).toContain("Correct");
+    } finally {
+      await act(async () => { root2.unmount(); });
     }
   });
 });
