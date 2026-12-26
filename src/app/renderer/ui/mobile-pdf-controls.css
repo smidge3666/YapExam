@@ -28,9 +28,7 @@
 }
 :root[data-mobile="true"] .pdf-toolbar[data-compact="true"] .pdf-page-indicator { font-size: 12px; }
 @media (max-width: 959px) {
-  :root[data-mobile="true"] .question-paper .pdf-toolbar[data-compact="true"],
-  :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-viewer > .pdf-toolbar[data-compact="true"],
-  :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-toolbar[data-compact="true"] {
+  :root[data-mobile="true"] .question-paper .pdf-toolbar[data-compact="true"] {
     min-height: 44px;
     padding: 0 4px;
     border-bottom: none;

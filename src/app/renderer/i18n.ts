@@ -128,7 +128,7 @@ export const PRACTICE_STRINGS = {
     due: "due", newLabel: "new", dueNow: "Due now", newCard: "New", inTime: "In", allCaughtUp: "All caught up", nextReviewIn: "Next review in", practiceAll: "Practice all", dailyNewCapReached: "Daily new card limit reached", requeuedHint: "Will reappear in this session",
     fsrsRatings: { again: "Again", hard: "Hard", good: "Good", easy: "Easy" },
     fsrsStates: { new: "New", learning: "Learning", review: "Review", relearning: "Relearning" },
-    scheduledNext: "Next review", rated: "Scheduled as"
+    scheduledNext: "Next review", rated: "Scheduled as", incorrect: "Incorrect", schemeKey: "Key"
   },
   ms: {
     nav: "LATIHAN", title: "Latihan", description: "Ulang kaji soalan yang disimpan mengikut keselesaan anda.", subject: "Subjek", allSubjects: "Semua subjek", archived: "Diarkib", search: "Cari soalan", filter: "Tapis soalan",
@@ -147,7 +147,7 @@ export const PRACTICE_STRINGS = {
     due: "perlu diulang", newLabel: "baharu", dueNow: "Perlu diulang", newCard: "Baharu", inTime: "Dalam", allCaughtUp: "Semua selesai", nextReviewIn: "Ulang kaji seterusnya dalam", practiceAll: "Latih semua", dailyNewCapReached: "Had kad baharu harian dicapai", requeuedHint: "Akan muncul semula dalam sesi ini",
     fsrsRatings: { again: "Ulang", hard: "Sukar", good: "Baik", easy: "Mudah" },
     fsrsStates: { new: "Baharu", learning: "Belajar", review: "Ulang kaji", relearning: "Belajar semula" },
-    scheduledNext: "Ulang kaji seterusnya", rated: "Dijadualkan sebagai"
+    scheduledNext: "Ulang kaji seterusnya", rated: "Dijadualkan sebagai", incorrect: "Salah", schemeKey: "Skema"
   }
 } as const;
 

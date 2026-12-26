@@ -23,9 +23,6 @@
 :root[data-mobile="true"] .mobile-sheet-peek { display: none; }
 :root[data-mobile="true"] .pdf-bottom-bar { bottom: calc(16px + var(--mobile-keyboard-inset)); }
 :root[data-mobile="true"] .question-pane { --mobile-paper-dock-right: 16px; }
-:root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane {
-  --mobile-paper-dock-right: calc(16px + min(var(--scheme-width),calc(100% - 120px)));
-}
 /* Keep the pencil at the right-hand end of the dock. Its center aligns with
    the floating orb's 64px box, including when the composer isn't mounted. */
 :root[data-mobile="true"] .pdf-bottom-center { justify-content: flex-end; }
@@ -351,11 +348,8 @@
   :root[data-mobile="true"] .question-paper-page .page-bar-actions { gap: 4px; flex-shrink: 0; }
   :root[data-mobile="true"] .session-screen-body { padding: 0; }
 
-  :root[data-mobile="true"] .pdf-toolbar,
-  :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-viewer > .pdf-toolbar,
-  :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-toolbar {
+  :root[data-mobile="true"] .pdf-toolbar {
     display: flex;
-    margin-right: 0;
     min-height: 56px;
     padding: 6px 8px;
     overflow-x: auto;
@@ -378,8 +372,7 @@
     gap: 4px;
   }
   :root[data-mobile="true"] .pdf-bottom-left { gap: 6px; }
-  :root[data-mobile="true"] .question-pane,
-  :root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane { --mobile-paper-dock-right: 8px; }
+  :root[data-mobile="true"] .question-pane { --mobile-paper-dock-right: 8px; }
   :root[data-mobile="true"] .pdf-bottom-center,
   :root[data-mobile="true"] .pdf-bottom-center:has(.pdf-composer-island) { justify-content: flex-end; width: 100%; }
   :root[data-mobile="true"] .pdf-bottom-right { display: none; }
@@ -602,6 +595,7 @@
   :root[data-mobile="true"] .practice-browser-row-open,
   :root[data-mobile="true"] .practice-choice-btn,
   :root[data-mobile="true"] .practice-outcome-bar button,
+  :root[data-mobile="true"] .practice-scheme-toggle,
   :root[data-mobile="true"] .practice-card-menu-options button { min-height: 44px; }
   :root[data-mobile="true"] .practice-lobby-hero { padding-top: 18px; }
   :root[data-mobile="true"] .practice-showcase-modal { width: 100%; max-height: 88vh; }

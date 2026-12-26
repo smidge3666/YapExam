@@ -20,13 +20,20 @@
 .answer-sheet-scroll{flex:1;min-height:0;overflow:auto;padding:12px}
 .answer-sheet-canvas{display:block;width:100%;height:auto;aspect-ratio:3/4;background:white;box-shadow:0 1px 3px #0008;cursor:crosshair;touch-action:none;user-select:none}
 .answer-sheet-canvas:focus-visible{outline:2px solid var(--accent)}
-/* Scheme is out of flow: question canvas width, zoom and scroll never change. */
+/* Reserve the panel width once for the whole viewer, including its tools.
+   The phone drawer makes the underlying pane inert and keeps it full width. */
+.question-paper{--panel-width:min(var(--scheme-width),calc(100% - 120px))}
+.question-pane{transition:margin-right var(--panel-motion) var(--motion-ease)}
+.question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) > .question-pane:not([inert]){
+  margin-right:var(--panel-width)
+}
+.question-paper[data-resizing="true"] .question-pane{transition:none}
 .pdf-pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}
 .pdf-pane-actions{display:flex;align-items:center;gap:10px}
 .controls-pane .scheme-pane{flex:1;background:var(--themed-background,#0f0f0f)}
 .controls-pane .scheme-pane[hidden],.controls-pane .controls-scroll[hidden]{display:none}
 .question-paper .paper-overlay{
-  position:absolute;inset:0 0 0 auto;width:min(var(--scheme-width),calc(100% - 120px));min-width:0;
+  position:absolute;inset:0 0 0 auto;width:var(--panel-width);min-width:0;
   z-index:15;transform:translateX(calc(100% + 28px));visibility:hidden;pointer-events:none;
   transition:transform var(--panel-motion) var(--motion-ease),visibility 0s var(--panel-motion);
 }
@@ -61,15 +68,7 @@
 .pdf-question-position{font-variant-numeric:tabular-nums;padding-inline:3px}
 .pdf-toolbar .danger-link{padding:4px 10px;font-size:11px}
 .pdf-review-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
-/* The paper stays full width; only its toolbar avoids the right overlay. */
-.question-pane > .pdf-viewer > .pdf-toolbar,
-.question-pane > .pdf-toolbar{
-  margin-right:0;transition:margin-right var(--panel-motion) var(--motion-ease)
-}
-.question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-viewer > .pdf-toolbar,
-.question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .question-pane > .pdf-toolbar{
-  margin-right:min(var(--scheme-width),calc(100% - 120px));overflow-x:auto;white-space:nowrap;flex-shrink:0
-}
+.question-pane .pdf-toolbar{overflow-x:auto;white-space:nowrap;flex-shrink:0}
 .question-pane .pdf-toolbar > *{flex-shrink:0}
 .pdf-toolbar-start > *,.pdf-toolbar-center > *,.pdf-toolbar-end > *{flex-shrink:0}
 .pdf-page-indicator{font:10px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -94,11 +93,7 @@ html[data-mobile="true"] .answer-sheet-canvas{touch-action:pan-x pan-y}
 html[data-mobile="true"] .answer-sheet-canvas[data-finger-draw="true"],
 html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-action:none}
 .pdf-viewer[data-writing="true"] .pdf-page{cursor:crosshair;user-select:none}
-.pdf-bottom-bar{position:absolute;left:16px;right:16px;bottom:16px;z-index:6;display:flex;align-items:flex-end;gap:12px;pointer-events:none;transition:right var(--panel-motion) var(--motion-ease)}
-.question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) .pdf-bottom-bar{right:calc(16px + min(var(--scheme-width),calc(100% - 120px)))}
-.question-paper[data-resizing="true"] .pdf-bottom-bar,
-.question-paper[data-resizing="true"] .question-pane > .pdf-viewer > .pdf-toolbar,
-.question-paper[data-resizing="true"] .question-pane > .pdf-toolbar{transition:none}
+.pdf-bottom-bar{position:absolute;left:16px;right:16px;bottom:16px;z-index:6;display:flex;align-items:flex-end;gap:12px;pointer-events:none}
 .pdf-bottom-left{flex:1 0 0;display:flex;align-items:flex-end;justify-content:flex-start}
 .pdf-bottom-center{flex:0 1 auto;min-width:0;max-width:100%;display:flex;align-items:flex-end;justify-content:center;gap:10px}
 .pdf-bottom-center:has(.pdf-composer-island){flex:0 1 694px;width:694px}
@@ -109,7 +104,7 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
 .pdf-draw-toggle:hover:not(:disabled){filter:brightness(1.06)}
 .pdf-draw-toggle[aria-pressed="true"]{box-shadow:0 0 0 2px var(--app-bg),0 0 0 4px var(--accent),0 10px 28px #0005}
 .pdf-draw-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-@media(prefers-reduced-motion:reduce){.pdf-draw-toggle,.pdf-bottom-bar,.question-pane > .pdf-viewer > .pdf-toolbar,.question-pane > .pdf-toolbar{transition:none}}
+@media(prefers-reduced-motion:reduce){.pdf-draw-toggle,.question-pane{transition:none}}
 .pdf-toolbar .paper-scheme-close{display:inline-grid;place-items:center;width:28px;height:28px;padding:0;font-size:18px;line-height:1}
 .pdf-writing-toolbar{position:absolute;z-index:12;top:46px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;max-width:calc(100% - 24px);padding:6px 8px;border:1px solid color-mix(in srgb,var(--line) 90%,transparent);background:color-mix(in srgb,var(--panel) 94%,transparent);backdrop-filter:blur(10px);border-radius:12px;box-shadow:0 10px 28px #0006,0 1px 0 #ffffff0a inset;font-size:11px;white-space:nowrap}
 .pdf-writing-toolbar{flex-wrap:wrap;justify-content:center}

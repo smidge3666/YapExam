@@ -152,7 +152,7 @@ describe("Practice review loop", () => {
     vi.stubGlobal("document", { activeElement: active });
     try {
       const key = (key: string) => ({ key } as KeyboardEvent);
-      for (const [input, action] of Object.entries({ ArrowLeft: "previous", ArrowRight: "next", " ": "reveal", "1": "again", "2": "known" })) {
+      for (const [input, action] of Object.entries({ ArrowLeft: "previous", ArrowRight: "next", " ": "next", "1": "again", "2": "known" })) {
         expect(practiceShortcut(key(input), false, false, false)).toBe(action);
         expect(practiceShortcut(key(input), true, false, false)).toBeNull();
         expect(practiceShortcut(key(input), false, true, false)).toBeNull();
@@ -165,7 +165,7 @@ describe("Practice review loop", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("reserves Space for keyboard-focused controls but reveals after pointer selection", () => {
+  it("reserves Space for keyboard-focused controls but advances to next after pointer selection", () => {
     class Button {
       constructor(readonly keyboard: boolean) {}
       closest(selector: string) {
@@ -179,7 +179,7 @@ describe("Practice review loop", () => {
       const space = (target?: Button) => practiceShortcut({ key: " ", target } as unknown as KeyboardEvent, false, false, false);
       expect(space()).toBeNull();
       page.activeElement = new Button(false);
-      expect(space(page.activeElement)).toBe("reveal");
+      expect(space(page.activeElement)).toBe("next");
       expect(space(new Button(true))).toBeNull();
     } finally { vi.unstubAllGlobals(); }
   });
