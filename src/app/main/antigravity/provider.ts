@@ -5,58 +5,18 @@ import {
   type DiscoveredModel,
 } from "@shared/types.js";
 import { AcpFault, runAcp, type AcpLaunch } from "./acp.js";
-import {
-  executableDigest,
-  findAntigravityExecutable,
-  launchAntigravity,
-  launchAntigravityLogin,
-  readAntigravityAccountEmail,
-  type AcpLoginProcess,
-} from "./process.js";
 import { log } from "../logger.js";
 import { NativeTransportFault } from "../pi-native-transport.js";
 import type { DispatchAcp } from "../voice/formatter-caller.js";
 import { qaBudgetEnabled } from "../qa-budget.js";
 
 export type AntigravityRuntime = {
-  exe: string;
-  digest: string;
   launch(instructions: string): AcpLaunch;
-  launchLogin?: () => Promise<AcpLoginProcess>;
+  login?: (signal: AbortSignal, open: (url: string) => void) => Promise<AntigravityLoginStatus["error"]>;
   readAccountEmail?: (signal: AbortSignal) => Promise<string | null>;
 };
 
 const LOGIN_TIMEOUT_MS = 300_000;
-const ALLOWED_LOGIN_HOSTS = new Set(["accounts.google.com", "antigravity.google"]);
-
-function extractLoginUrl(text: string): string | null {
-  const matches = text.match(/https:\/\/[^\s"'<>]+(?=\s)/g);
-  if (!matches) return null;
-  for (const candidate of matches) {
-    try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol === "https:" && ALLOWED_LOGIN_HOSTS.has(parsed.hostname)) return parsed.toString();
-    } catch { /* ignore malformed URLs */ }
-  }
-  return null;
-}
-
-export function createDesktopAntigravity() {
-  const supported = process.platform === "linux" || process.platform === "darwin";
-  return new AntigravityProvider(supported ? "disconnected" : "unavailable", async () => {
-    const exe = await findAntigravityExecutable();
-    if (!exe) throw new AcpFault("unavailable");
-    const digest = await executableDigest(exe);
-    return {
-      exe,
-      digest,
-      launch: instructions => () => launchAntigravity(exe, instructions, undefined, digest),
-      launchLogin: () => launchAntigravityLogin(exe),
-      readAccountEmail: signal => readAntigravityAccountEmail(exe, signal, undefined, digest),
-    };
-  });
-}
-
 type State = AntigravityProviderSummary["connectionState"];
 type CheckedCli = { runtime: AntigravityRuntime; version: string };
 type ActiveLogin = {
@@ -145,65 +105,22 @@ export class AntigravityProvider {
     if (this.activeLogin || this.discovering) return;
     const scope = this.scope;
     this.lastError = null;
-    let runtime: AntigravityRuntime;
-    try {
-      runtime = await this.verify();
-    } catch (error) {
-      if (scope === this.scope) {
-        this.lastError = "unavailable";
-        this.clear("unavailable");
-      }
-      throw error instanceof AcpFault ? error : new AcpFault("unavailable");
-    }
-    if (!runtime.launchLogin) {
-      if (scope === this.scope) {
-        this.lastError = "unavailable";
-        this.clear("unavailable");
-      }
-      throw new AcpFault("unavailable");
-    }
-    const proc = await runtime.launchLogin();
-    if (scope !== this.scope) {
-      await proc.close().catch(() => {});
-      return;
-    }
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, scope.signal, AbortSignal.timeout(LOGIN_TIMEOUT_MS)]);
     this.clear("connecting");
     const login: ActiveLogin = { controller, url: null, done: Promise.resolve() };
     this.activeLogin = login;
 
-    let stdoutBuf = "";
-    let stderrBuf = "";
-    const onAbort = () => { void proc.close().catch(() => {}); };
-    signal.addEventListener("abort", onAbort, { once: true });
-
-    const checkLoginUrl = (buffer: string) => {
-      if (login.url) return;
-      const url = extractLoginUrl(buffer);
-      if (url) {
-        login.url = url;
-        if (this.activeLogin === login && !signal.aborted) void openExternal(url).catch(() => {});
-      }
-    };
-    proc.child.stdout?.on("data", (chunk: Buffer | string) => {
-      if (stdoutBuf.length >= 16_384) return;
-      stdoutBuf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      checkLoginUrl(stdoutBuf);
-    });
-    proc.child.stderr?.on("data", (chunk: Buffer | string) => {
-      if (stderrBuf.length >= 8_192) return;
-      stderrBuf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      checkLoginUrl(stderrBuf);
-    });
-
     login.done = (async () => {
-      const code = await new Promise<number | null>(resolve => {
-        proc.child.once("exit", exitCode => resolve(exitCode));
-        proc.child.once("error", () => resolve(null));
-      });
-      signal.removeEventListener("abort", onAbort);
-      await proc.close().catch(() => {});
+      let failure: AntigravityLoginStatus["error"];
+      try {
+        const runtime = await this.verify();
+        failure = !runtime.login || signal.aborted ? "unavailable" : await runtime.login(signal, url => {
+          if (this.activeLogin !== login || signal.aborted || login.url) return;
+          login.url = url;
+          void openExternal(url).catch(() => {});
+        });
+      } catch { failure = "unavailable"; }
       if (scope !== this.scope || this.activeLogin !== login) return;
       if (controller.signal.aborted || scope.signal.aborted) {
         this.activeLogin = null;
@@ -211,7 +128,7 @@ export class AntigravityProvider {
         this.clear("disconnected");
         return;
       }
-      if (code === 0 && !signal.aborted) {
+      if (!failure && !signal.aborted) {
         // Keep the connecting lock and cancel handle active through post-login discovery,
         // while hiding the now-finished OAuth URL.
         login.url = null;
@@ -224,8 +141,8 @@ export class AntigravityProvider {
         return;
       }
       this.activeLogin = null;
-      this.lastError = /keyring|secret\s*service|keychain/i.test(stderrBuf) ? "keyring" : "login";
-      this.clear("authentication");
+      this.lastError = signal.aborted ? "timeout" : failure;
+      this.clear(failure === "unavailable" ? "unavailable" : "authentication");
     })();
   }
 

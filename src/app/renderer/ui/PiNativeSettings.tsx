@@ -9,7 +9,7 @@ import { ANTIGRAVITY_STRINGS, PROVIDER_STRINGS, PI_NATIVE_STRINGS, currentAppLan
 
 /** Static audited inventory; never infer permission from a catalog or a connection alone. */
 export function nativeRoleAllowed(provider: ProviderSummary, factories: readonly PiNativeFactory[], role?: Role): boolean {
-  if (provider.kind === "antigravity-acp") return !isMobile() && provider.connectionState === "connected";
+  if (provider.kind === "antigravity-acp") return provider.connectionState === "connected";
   if (provider.kind !== "pi-native") return true;
   if (provider.connectionState !== "connected") return false;
   const factory = factories.find(row => row.id === provider.upstreamId);
@@ -85,7 +85,7 @@ export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
     if (isMobile()) element.querySelector("button.close-button")?.setAttribute("autofocus", "");
     element.showModal();
   }, []);
-  const isAntigravity = !isMobile() && selected === ANTIGRAVITY_PROVIDER_ID;
+  const isAntigravity = selected === ANTIGRAVITY_PROVIDER_ID;
   const acpProvider = providers.find(provider => provider.kind === "antigravity-acp");
   const factory = isAntigravity ? undefined : inventory?.find(row => row.id === selected);
   const search = query.trim().toLowerCase();
@@ -101,7 +101,7 @@ export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
         <NativeConnection key={factory.id} factory={factory} providers={providers} language={language} onChanged={onChanged} onLocked={setLocked} dismissConnection={dismissConnection} />
       </> : <>
         {failed ? <p className="banner" role="alert">{s.inventoryError}</p> : !inventory ? <p role="status">{s.loading}</p> : selected && <p className="banner" role="alert">{s.missing}</p>}
-        <NativeInventoryRows inventory={inventory ?? []} providers={providers} language={language} onSelect={setSelected} query={search} includeAntigravity={!isMobile()} />
+        <NativeInventoryRows inventory={inventory ?? []} providers={providers} language={language} onSelect={setSelected} query={search} includeAntigravity={!isMobile() || document.documentElement.dataset.agy === "true"} />
       </>}
     </div>
   </dialog>;
@@ -118,7 +118,7 @@ export function NativeInventoryRows({ inventory, providers, language, onSelect, 
   const acpEntry = includeAntigravity ? {
     id: ANTIGRAVITY_PROVIDER_ID,
     label: "Google Antigravity",
-    searchText: `${ANTIGRAVITY_PROVIDER_ID} google antigravity acp cli sign in with google`,
+    searchText: `${ANTIGRAVITY_PROVIDER_ID} google antigravity agy acp cli sign in with google`,
     status: acpSaved ? acpStrings[acpSaved.connectionState] : states.disconnected,
   } : null;
   const rows = [

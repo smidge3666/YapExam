@@ -11,7 +11,7 @@ import type { ClientPeer, RouterRegistrar, ShellHost } from "./router-host.js";
 import type { SessionAnalysisService } from "./analysis/session-analysis.js";
 import { allowCaptureMedia } from "./voice/voice-ipc.js";
 import { describeSafeStorage, encryptKey, decryptKey } from "./safe-storage.js";
-import { createDesktopAntigravity } from "./antigravity/provider.js";
+import { createDesktopAntigravity } from "./antigravity/desktop.js";
 import { openNodeSqlDatabase } from "./sql-database-node.js";
 
 interface Services extends CoreServices {

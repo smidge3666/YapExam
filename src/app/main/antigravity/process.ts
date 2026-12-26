@@ -1,3 +1,5 @@
+import { Readable, Writable } from "node:stream";
+import { ndJsonStream } from "@agentclientprotocol/sdk";
 import { spawn, type ChildProcess } from "node:child_process";
 import { access, chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createReadStream, constants } from "node:fs";
@@ -127,7 +129,14 @@ export async function launchAntigravity(executable: string, instructions: string
     // Attach before returning to handle ENOENT and early exits.
     const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
     await new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
-    return { child, cwd: workspace, close: makeCloser(child, closed, root) };
+    child.stderr.resume();
+    child.on("error", () => child.stdout.destroy());
+    return {
+      cwd: workspace,
+      stream: maxMessageBytes => ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+        Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>, { maxMessageBytes }),
+      close: makeCloser(child, closed, root),
+    };
   } catch (err) {
     await rm(root, { force: true, recursive: true, maxRetries: 3, retryDelay: 25 });
     throw err instanceof AcpFault ? err : new AcpFault("unavailable");

@@ -1,3 +1,4 @@
+import { monitorLogin } from "../antigravity/desktop.js";
 import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { trackTempDir } from "./temp-dirs.js";
@@ -15,10 +16,8 @@ export async function acpFixture(behavior = "ok", answer = '{"mark":1}') {
   const digest = await executableDigest(exe);
   const launch = (instructions: string) => () => launchAntigravity(exe, instructions, dir, digest);
   const runtime: AntigravityRuntime = {
-    exe,
-    digest,
     launch,
-    launchLogin: () => launchAntigravityLogin(exe, dir),
+    login: async (signal, open) => monitorLogin(await launchAntigravityLogin(exe, dir), signal, open),
   };
   const provider = new AntigravityProvider("disconnected", async () => runtime);
   return {

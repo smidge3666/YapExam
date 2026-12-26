@@ -193,6 +193,24 @@ Analysis timing uses the existing redacted session log. Page task events record 
 
 After the desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs --ux-only`. The disposable Home fixture checks Automatic at 718, 719 and 720 CSS pixels, fixed ranges, preference stability, sidebar changes, phone rotation and tablet sizing. At 719 pixels it measures the keyboard focus outline and rendered label text, including Vietnamese and Hungarian month names near the right edge of the annual grid.
 
+### Android Antigravity ACP
+
+Use JDK 21, the Android SDK and the repository's Node dependencies. For a personal ARM64 build, run the following commands from the repository root.
+
+```sh
+npm run build:mobile
+npm run check:mobile-bundle
+npx cap sync android
+cd android
+./gradlew -Pagy :app:testDebugUnitTest :app:assembleDebug
+```
+
+Gradle verifies the SHA-512 of Google's pinned Android ARM64 CLI archive before atomically caching a new download and again when extracting a cached archive. Failed downloads leave no staging file. The cache lives at `.cache/agy/cli_android_arm64.tar.gz` in the repository. The resulting `android/app/build/outputs/apk/debug/app-debug.apk` includes the CLI as `lib/arm64-v8a/libagy.so` for installation by Android's package manager. Verify that its SHA-256 matches [the runtime pin](../android/app/src/main/java/com/yapexam/app/nativebridge/AgyProfile.kt). Omitting `-Pagy` keeps the normal universal build. The CLI archive and APK stay out of Git.
+
+Run `npx vitest run src/platform/mobile/antigravity.test.ts src/platform/mobile/bootstrap.test.ts src/app/renderer/ui/antigravity-settings.test.tsx src/app/main/antigravity/acp.test.ts` for offline sign-in, cancellation, catalog, settings, routing and transport checks. The JVM tests use synthetic session files and a fake storage adapter. They verify file selection, owner-only permissions, unchanged and stale updates, login and refresh failures, cancelled service startup, clean and faulted ACP teardown, login URL validation, executable rejection and cleanup.
+
+For the [device check](../android/app/src/androidTest/java/com/yapexam/app/nativebridge/AgyDeviceTest.kt), use a fresh ARM64 test device on API 29+ in airplane mode with Wi-Fi off. From `android/` run `./gradlew -Pagy -PoauthFixture -Pandroid.testInstrumentationRunnerArguments.agyOffline=true -Pandroid.testInstrumentationRunnerArguments.class=com.yapexam.app.nativebridge.AgyDeviceTest :app:connectedDebugAndroidTest`. It uses a separate installation, runs discovery without an account, expects authentication to be required, and checks cleanup. It never starts a login or sends a prompt. Browser success, actual Keystore persistence, account catalog and real model turns require separate authorized checks.
+
 ### Antigravity ACP Settings, routing and login (desktop)
 
 Run `npx vitest run src/app/main/antigravity/acp.test.ts` from the repo root. A disposable executable named `agy` speaks real newline-delimited ACP across a subprocess boundary and simulates `agy login`. The fixture verifies catalog-only discovery, server image-capability gating, mid-session binary digest checks, chunked Google OAuth URL extraction and automatic post-login discovery, login cancellation, keyring error classification, explicit non-default selection, one admitted prompt, ordered inputs, bounded answer-only output, existing grading validation, cancellation/cleanup, QA blocking, and no replay after a drop. It uses no provider account, credential or network.

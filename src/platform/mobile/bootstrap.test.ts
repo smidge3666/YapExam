@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { zipSync, strToU8 } from "fflate";
+import { mockAgy } from "./test-support/agy.js";
+import { ANTIGRAVITY_PROVIDER_ID } from "@shared/types.js";
 import { IDBFactory } from "fake-indexeddb";
 import type { HarnessApi } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
@@ -105,6 +107,37 @@ describe("headless mobile boot", () => {
       await writeFile(path, "invalid");
       expect(await api["plugins:importZip"](undefined)).toMatchObject({ ok: false });
       expect(release).toHaveBeenCalledTimes(3);
+    } finally { await boot.dispose(); }
+  });
+
+  it("routes an Android sign-in and a selected plugin model through the local AGY driver", async () => {
+    const native = nativeFixture(), { bridge, methods } = mockAgy();
+    native.agy = bridge;
+    const window = windowFixture();
+    const boot = await bootstrapMobileApp({
+      native, fs: new MemoryMobileFsBackend(), window, indexedDB: new IDBFactory(),
+      openPracticeDb: async () => openNodeSqlDatabase(":memory:"), appVersion: "headless-test",
+    });
+    const api = boot.harness, providerId = ANTIGRAVITY_PROVIDER_ID;
+    try {
+      expect(await api["provider:list"](undefined)).toMatchObject({ ok: true, value: [] });
+      expect(await api["provider:acp-login"](undefined)).toMatchObject({ ok: true });
+      window.dispatchEvent(new Event("blur"));
+      await vi.waitFor(async () => expect(await api["provider:list"](undefined)).toMatchObject({
+        ok: true, value: [{ id: providerId, connectionState: "connected" }],
+      }));
+      expect(methods).not.toContain("session/prompt");
+      const route = { model: { providerId, modelId: "B" }, thinking: { kind: "preset", level: "off" },
+        maxOutputTokens: null, temperature: null } as const;
+      expect(await api["settings:updatePluginRoleRouting"]({ routing: { "plugin:core-anki:cards": route } })).toMatchObject({ ok: true });
+      await api["plugins:setConfig"]({ enabled: { "core-anki": true } });
+      expect(await api["plugins:runAgent"]({ pluginId: "core-anki", roleId: "cards", requestId: "fixture", content: "Synthetic" }))
+        .toMatchObject({ ok: true, value: { result: { text: "Test answer", providerId, model: "B" } } });
+      expect(methods.filter(method => method === "session/prompt")).toHaveLength(1);
+      expect(native.httpOpen).not.toHaveBeenCalled();
+      expect(native.openExternalUrl).not.toHaveBeenCalled();
+      expect(await api["provider:acp-set-added"](false)).toMatchObject({ ok: true });
+      expect(await api["provider:list"](undefined)).toMatchObject({ ok: true, value: [] });
     } finally { await boot.dispose(); }
   });
 

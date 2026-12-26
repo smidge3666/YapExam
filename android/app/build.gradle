@@ -56,6 +56,7 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+apply from: "agy.gradle"
 
 try {
     def servicesJSON = file('google-services.json')

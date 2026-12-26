@@ -33,7 +33,7 @@ export interface LogShareSink {
 }
 
 export interface ShellHost {
-  /** Electron alone supplies this. No process/SDK module enters the shared router. */
+  /** Provided by desktop and AGY-enabled Android builds. */
   readonly antigravity?: {
     reset(): void;
     summary(): import("@shared/types.js").AntigravityProviderSummary;

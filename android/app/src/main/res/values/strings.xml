@@ -6,4 +6,5 @@
     <string name="custom_url_scheme">com.yapexam.app</string>
     <string name="oauth_channel">Browser sign-in</string>
     <string name="oauth_waiting">Waiting for OpenAI sign-in</string>
+    <string name="agy_waiting">Waiting for Google sign-in</string>
 </resources>

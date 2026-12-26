@@ -32,6 +32,12 @@ export type AppLanguage = "en" | "ms";
 export const ANTIGRAVITY_STRINGS = {
   en: {
     unverified: "Not yet verified", disconnected: "Not connected", connecting: "Waiting for sign-in…", authentication: "Sign-in required", unavailable: "CLI unavailable", connected: "Connected",
+    android: {
+      missing: "The bundled Antigravity CLI could not start. Check that you installed the ARM64 build with AGY.",
+      signingIn: "Complete Google sign-in in your browser, then return to YapExam to see your models.",
+      loginFailed: "Google sign-in did not finish. Return to YapExam and try again.",
+      keyringFailed: "Could not save the sign-in with Android Keystore. Unlock your device and try again.",
+    },
     signIn: "Sign in with Google", openBrowser: "Open browser", cancel: "Cancel",
     refresh: "Refresh models", models: "Catalog models",
     remove: "Disconnect", removeHint: "Disconnecting removes Antigravity from YapExam and keeps your CLI sign-in and saved model assignments.",
@@ -52,6 +58,12 @@ export const ANTIGRAVITY_STRINGS = {
   },
   ms: {
     unverified: "Belum disahkan", disconnected: "Tidak disambungkan", connecting: "Menunggu log masuk…", authentication: "Log masuk diperlukan", unavailable: "CLI tidak tersedia", connected: "Disambungkan",
+    android: {
+      missing: "CLI Antigravity tidak dapat dimulakan. Pastikan versi ARM64 dengan AGY telah dipasang.",
+      signingIn: "Lengkapkan log masuk Google dalam pelayar, kemudian kembali ke YapExam untuk melihat model anda.",
+      loginFailed: "Log masuk Google tidak selesai. Kembali ke YapExam dan cuba lagi.",
+      keyringFailed: "Android Keystore tidak dapat menyimpan log masuk. Buka kunci peranti dan cuba lagi.",
+    },
     signIn: "Log masuk dengan Google", openBrowser: "Buka pelayar", cancel: "Batal",
     refresh: "Muat semula model", models: "Model katalog",
     remove: "Putuskan sambungan", removeHint: "Memutuskan sambungan mengalih keluar Antigravity daripada YapExam dan mengekalkan log masuk CLI serta pemilihan model anda.",

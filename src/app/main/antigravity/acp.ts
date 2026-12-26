@@ -1,7 +1,5 @@
-/** Desktop-only ACP v1: discovery opens a session, never a model turn. */
-import { client, methods, ndJsonStream, RequestError, type ContentBlock, type SessionConfigOption } from "@agentclientprotocol/sdk";
-import { Readable, Writable } from "node:stream";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+/** ACP v1: discovery opens a session, never a model turn. */
+import { client, methods, RequestError, type ContentBlock, type Stream, type SessionConfigOption } from "@agentclientprotocol/sdk";
 import { qaBudgetEnabled } from "../qa-budget.js";
 
 type SafeFault = "unavailable" | "authentication" | "model" | "unsupported" | "interrupted" | "timeout" | "response";
@@ -15,7 +13,9 @@ export type AcpTurn = {
   beforeSend?: () => Promise<void>;
 };
 export type AcpProcess = {
-  child: ChildProcessWithoutNullStreams; cwd: string; close(): Promise<void>;
+  cwd: string;
+  stream(maxMessageBytes: number): Stream;
+  close(completed: boolean): Promise<void>;
 };
 export type AcpLaunch = () => Promise<AcpProcess>;
 
@@ -70,6 +70,7 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
   }
   let proc: AcpProcess;
   try { proc = await launch(); } catch { throw new AcpFault("unavailable"); }
+  let completed = false;
   let conn: ReturnType<ReturnType<typeof client>["connect"]> | undefined;
   let session: string | undefined, sending = false, invalid = false, bytes = 0;
   let boundaryError: unknown, boundaryFailed = false;
@@ -79,10 +80,6 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
     conn?.close();
   };
   const fail = () => { invalid = true; conn?.close(); };
-  const childError = () => { conn?.close(); };
-  proc.child.on("error", childError);
-  // npm package handles newline framing and single-message bounds. stderr is never logged.
-  proc.child.stderr.resume();
   try {
     if (signal.aborted) throw cancellation(signal);
     const app = client({ name: "YapExam" })
@@ -103,8 +100,7 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
         if (parts.length >= 65_536) { fail(); return; }
         if (update.content.text) parts.push(update.content.text);
       });
-    conn = app.connect(ndJsonStream(Writable.toWeb(proc.child.stdin) as WritableStream<Uint8Array>,
-      Readable.toWeb(proc.child.stdout) as ReadableStream<Uint8Array>, { maxMessageBytes: (turn?.maxOutputBytes ?? 256 * 1024) * 6 + 64 * 1024 }));
+    conn = app.connect(proc.stream((turn?.maxOutputBytes ?? 256 * 1024) * 6 + 64 * 1024));
     signal.addEventListener("abort", stop, { once: true });
     const peer = conn.agent;
     const ready = await peer.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
@@ -118,7 +114,7 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
       version: ready.agentInfo.version };
     if (signal.aborted) throw cancellation(signal);
     if (invalid || conn.signal.aborted) throw new AcpFault("response");
-    if (!turn) return { catalog: result };
+    if (!turn) { completed = true; return { catalog: result }; }
     if (!reported.models.some(m => m.id === turn.model)) throw new AcpFault("model");
     if (!result.acceptsImages && turn.content.some(part => part.type === "image")) throw new AcpFault("unsupported");
     if (reported.current !== turn.model) {
@@ -136,6 +132,7 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
     if (invalid || reply.stopReason !== "end_turn") throw new AcpFault("response");
     const text = parts.join("").trim();
     if (!text) throw new AcpFault("response");
+    completed = true;
     return { catalog: result, text };
   } catch (err) {
     if (boundaryFailed) throw boundaryError;
@@ -145,7 +142,6 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
   } finally {
     signal.removeEventListener("abort", stop);
     conn?.close();
-    try { await proc.close(); } catch { throw new AcpFault("unavailable"); }
-    finally { proc.child.off("error", childError); }
+    try { await proc.close(completed && !signal.aborted); } catch { throw new AcpFault("unavailable"); }
   }
 }

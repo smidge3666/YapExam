@@ -521,7 +521,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   handle("provider:list", async () => allProviders());
   let acpLoginDetach: (() => void) | undefined;
   handle("provider:acp-set-added", async (added) => {
-    if (!acp || typeof added !== "boolean") throw appError(E.INVALID, "Antigravity setup requires desktop Settings.");
+    if (!acp || typeof added !== "boolean") throw appError(E.INVALID, "Antigravity setup requires a supported build.");
     await settings.setAntigravityAdded(added);
     if (!added) {
       acpLoginDetach?.();
@@ -530,11 +530,11 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     }
   });
   handle("provider:acp-status", async (request, peer) => {
-    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity setup requires desktop Settings.");
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity setup requires a supported build.");
     return acp.loginStatus();
   });
   handle("provider:acp-discover", async (request, peer) => {
-    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity discovery requires desktop Settings.");
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity discovery requires a supported build.");
     const controller = new AbortController();
     const release = peer.onReset(() => controller.abort());
     try {
@@ -542,7 +542,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     } finally { release(); }
   });
   handle("provider:acp-login", async (request, peer) => {
-    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity sign-in requires desktop Settings.");
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity sign-in requires a supported build.");
     acpLoginDetach?.();
     acpLoginDetach = peer.onReset(() => { void acp.cancelLogin(); });
     await acp.startLogin(
@@ -551,13 +551,13 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     );
   });
   handle("provider:acp-open-login", async (request, peer) => {
-    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity sign-in requires desktop Settings.");
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity sign-in requires a supported build.");
     const url = acp.loginUrl();
     if (!url) throw appError(E.INVALID, "No Antigravity sign-in link is currently active.");
     await host.openExternalUrl(url);
   });
   handle("provider:acp-cancel-login", async (request, peer) => {
-    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity sign-in requires desktop Settings.");
+    if (request != null || !acp || !peer?.isLive()) throw appError(E.INVALID, "Antigravity sign-in requires a supported build.");
     acpLoginDetach?.();
     acpLoginDetach = undefined;
     await acp.cancelLogin();

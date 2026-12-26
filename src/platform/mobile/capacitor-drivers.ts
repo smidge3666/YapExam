@@ -16,10 +16,12 @@ export async function createCapacitorMobileDrivers(
   bridge: CapacitorBridge = nativeBridge,
   syncFs?: SyncFs,
 ): Promise<MobileDrivers> {
-  const { version } = await bridge.getAppVersion();
+  const { version, agy } = await bridge.getAppVersion();
   if (typeof version !== "string" || !version) throw new Error("Missing native app version.");
+  const native = createCapacitorNativePlugin(bridge);
+  if (agy === true) native.agy = bridge;
   return {
-    native: createCapacitorNativePlugin(bridge),
+    native,
     fs: createCapacitorFsBackend(bridge, syncFs),
     openPracticeDb: path => openCapacitorSqlDatabase(bridge, path),
     appVersion: version,

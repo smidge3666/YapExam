@@ -36,6 +36,7 @@ export interface NativeSpeechConnection {
 /** JS-facing driver contract. Phase 3 owns the implementation translating these
  * streams and callbacks across the native bridge; no native packages are needed here. */
 export interface YapExamNativePlugin {
+  agy?: import("./antigravity.js").AndroidAgy;
   backup?: import("./backup-native.js").BackupNative;
   credentials: CredentialStorageAdapter;
   pickZipFile?(): Promise<{ path: string; release: () => Promise<void> } | null>;

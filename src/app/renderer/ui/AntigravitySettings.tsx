@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AntigravityLoginStatus, ProviderSummary } from "@shared/types.js";
+import { isMobile } from "../mobile-lifecycle.js";
 import { ANTIGRAVITY_STRINGS, currentAppLanguage } from "../i18n.js";
 
 type AcpAction = "login" | "discover" | "cancel" | "open" | "remove";
@@ -10,7 +11,8 @@ export function AntigravitySettings({ provider, onChanged, onLocked }: {
   onChanged: () => Promise<void>;
   onLocked: (locked: boolean) => void;
 }) {
-  const t = ANTIGRAVITY_STRINGS[currentAppLanguage()];
+  const strings = ANTIGRAVITY_STRINGS[currentAppLanguage()];
+  const t = isMobile() ? { ...strings, ...strings.android } : strings;
   const [status, setStatus] = useState<AntigravityLoginStatus | null>(null);
   const [busy, setBusy] = useState<AcpAction | null>(null);
   const [localError, setLocalError] = useState("");

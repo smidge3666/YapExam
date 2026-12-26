@@ -118,7 +118,10 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
     const settings = new SettingsStore(paths);
     await providers.load();
     await settings.load();
-    const mobile = shell = createMobileShellHost({ ...options, window });
+    const antigravity = options.native.agy
+      ? (await import("./antigravity.js")).createAndroidAntigravity(options.native.agy)
+      : undefined;
+    const mobile = shell = createMobileShellHost({ ...options, window, antigravity });
 
     if (backupNative) {
       const publish = (status: import("@shared/backup-ipc.js").BackupStatus) => mobile.peer.send("backup:statusChanged", status);
