@@ -12,7 +12,9 @@ import com.yapexam.app.R
 
 /** Keep the process serving the loopback socket while Chrome covers the Activity.
  * Never restart a login or put any authorization data in a service intent. */
-class OAuthCallbackService : Service() {
+class AgyCallbackService : OAuthCallbackService()
+
+open class OAuthCallbackService : Service() {
     private val handler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?) = null
@@ -25,9 +27,9 @@ class OAuthCallbackService : Service() {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(channel, getString(R.string.oauth_channel), NotificationManager.IMPORTANCE_LOW)
             )
-            startForeground(1455, Notification.Builder(this, channel)
+            startForeground(if (this is AgyCallbackService) 1456 else 1455, Notification.Builder(this, channel)
                 .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .setContentTitle(getString(R.string.oauth_waiting))
+                .setContentTitle(getString(if (this is AgyCallbackService) R.string.agy_waiting else R.string.oauth_waiting))
                 .setOngoing(true)
                 .build())
             // Independent backstop even if the WebView or Activity disappears.

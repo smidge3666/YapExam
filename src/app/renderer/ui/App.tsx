@@ -1819,7 +1819,7 @@ export function Providers({ providers, models, onModels, onSaved, onDeleted }: {
           <button type="button" onClick={() => { setEditing({ id: null }); setMenuOpen(false); setNotice(""); }}>Custom Provider</button></div>}
       </div></div>
       <div className="panel-body tight">
-        {!isMobile() && acp && <button type="button" className="row native-provider-row" key={acp.id} onClick={() => setNative({ id: acp.id })}>
+        {acp && <button type="button" className="row native-provider-row" key={acp.id} onClick={() => setNative({ id: acp.id })}>
           <span className="row-avatar">G</span>
           <span className="row-text"><strong>{acp.label}</strong><small>{ANTIGRAVITY_STRINGS[currentAppLanguage()][acp.connectionState]}{acp.accountEmail ? ` · ${acp.accountEmail}` : ""}</small></span>
           <span className="row-meta">{acp.models.length} models</span>

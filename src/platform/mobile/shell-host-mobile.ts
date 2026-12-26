@@ -11,6 +11,7 @@ export interface MobileWindow extends EventTarget {
 
 export function createMobileShellHost(options: {
   native: YapExamNativePlugin;
+  antigravity?: ShellHost["antigravity"];
   window: MobileWindow;
   appVersion: string;
   openPracticeDb: ShellHost["openPracticeDb"];
@@ -31,6 +32,7 @@ export function createMobileShellHost(options: {
     if (!live) return;
     live = false;
     reset(false);
+    options.antigravity?.reset();
     resets.clear();
     listeners.clear();
     window.removeEventListener("blur", blur);
@@ -74,6 +76,7 @@ export function createMobileShellHost(options: {
     appVersion,
     resourcesDir: MOBILE_RESOURCES_ROOT,
     credentials: native.credentials,
+    antigravity: options.antigravity,
     fetcher: globalThis.fetch,
     openSpeechSocket: createOpenSpeechSocket(native),
     openPracticeDb,

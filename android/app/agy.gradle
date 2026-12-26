@@ -1,0 +1,42 @@
+// Personal ARM64 builds only. The executable is extracted by Android from the
+// signed APK, never downloaded or made executable in writable app storage.
+if (project.hasProperty("agy")) {
+    def agyDir = layout.buildDirectory.dir("generated/agy")
+    def executable = agyDir.get().file("arm64-v8a/libagy.so").asFile
+    def archive = rootProject.file("../.cache/agy/cli_android_arm64.tar.gz")
+    def expected = "9aa1b708783fe366e88b275c5bcfad0be29860e1b21bdb5e2e785a883f5af02bfed51e62b6fb4e79cd47af617ccbfa8974096efde271b38125ba9bd1d51651fc"
+    def unpack = tasks.register("prepareAgy") {
+        outputs.file(executable)
+        inputs.property("sha512", expected)
+        doLast {
+            if (!archive.exists()) {
+                if (gradle.startParameter.offline) throw new GradleException("AGY archive unavailable offline")
+                archive.parentFile.mkdirs()
+                def url = new URL("https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/android-arm/cli_android_arm64.tar.gz")
+                def staging = new File(archive.parentFile, archive.name + ".part")
+                url.withInputStream { input -> staging.withOutputStream { it << input } }
+                java.nio.file.Files.move(staging.toPath(), archive.toPath())
+            }
+            def digest = java.security.MessageDigest.getInstance("SHA-512")
+            archive.withInputStream { input ->
+                new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+            }
+            if (digest.digest().encodeHex().toString() != expected) {
+                throw new GradleException("AGY checksum mismatch. Remove the cached CLI archive and rebuild.")
+            }
+            copy {
+                from tarTree(resources.gzip(archive))
+                include "antigravity"
+                rename { "libagy.so" }
+                into executable.parentFile
+            }
+            if (!executable.isFile()) throw new GradleException("Missing AGY executable")
+        }
+    }
+    android.sourceSets.main.jniLibs.srcDir(agyDir)
+    android.packagingOptions.jniLibs {
+        useLegacyPackaging = true
+        keepDebugSymbols += ["**/libagy.so"]
+    }
+    tasks.named("preBuild").configure { dependsOn(unpack) }
+}

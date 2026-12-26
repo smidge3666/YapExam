@@ -35,6 +35,10 @@
 
         </activity>
 
+        <service android:name=".nativebridge.AgyCallbackService"
+            android:exported="false" android:stopWithTask="true"
+            android:foregroundServiceType="shortService" />
+
         <service
             android:name=".nativebridge.OAuthCallbackService"
             android:exported="false"

@@ -14,6 +14,7 @@ class YapExamNativePlugin : Plugin() {
     private lateinit var sqlite: SqliteBridge
     private lateinit var keystore: KeystoreBridge
     private lateinit var http: HttpStreamBridge
+    private lateinit var agy: AgyBridge
     private lateinit var oauth: OAuthLoopbackBridge
     private lateinit var speech: SpeechSocketBridge
     private lateinit var pickers: PickersBridge
@@ -28,6 +29,7 @@ class YapExamNativePlugin : Plugin() {
         backup.recoverInterruptedRestore()
         keystore = KeystoreBridge()
         http = HttpStreamBridge(::emit)
+        agy = AgyBridge(activity)
         oauth = OAuthLoopbackBridge(activity, ::emit)
         speech = SpeechSocketBridge(::emit)
         pickers = PickersBridge(context)
@@ -46,8 +48,23 @@ class YapExamNativePlugin : Plugin() {
     fun getAppVersion(call: PluginCall) {
         val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
         if (version == null) call.reject("Application version unavailable")
-        else call.resolve(JSObject().put("version", version))
+        else call.resolve(JSObject().put("version", version).put("agy", agy.available))
     }
+
+    @PluginMethod
+    fun agyLogin(call: PluginCall) = agy.start(call, login = true)
+
+    @PluginMethod
+    fun agyStart(call: PluginCall) = agy.start(call, login = false)
+
+    @PluginMethod
+    fun agyRequest(call: PluginCall) = agy.request(call)
+
+    @PluginMethod
+    fun agyRead(call: PluginCall) = agy.read(call)
+
+    @PluginMethod
+    fun agyClose(call: PluginCall) = agy.close(call)
 
     @PluginMethod
     fun fsStat(call: PluginCall) { fs.fsStat(call) }
@@ -222,10 +239,12 @@ class YapExamNativePlugin : Plugin() {
     internal fun resetDocument() {
         // Discard the old document's writer immediately, and drain any of its
         // already-queued plugin calls before the new document invokes IPC.
+        agy.reset()
         oauth.resetDocument()
         logShare.resetDocument()
         backup.reset()
         bridge.execute {
+            agy.reset()
             oauth.resetDocument()
             logShare.resetDocument()
         }
@@ -272,6 +291,7 @@ class YapExamNativePlugin : Plugin() {
 
     override fun handleOnDestroy() {
         http.destroy()
+        agy.destroy()
         oauth.destroy()
         speech.destroy()
         backup.close()

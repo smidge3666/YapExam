@@ -65,6 +65,11 @@ export function fixture(overrides: Partial<CapacitorBridge> = {}) {
   };
   const unavailable = async (): Promise<never> => { throw new Error("Unexpected backup call"); };
   const bridge: CapacitorBridge = {
+    agyLogin: unavailable,
+    agyStart: unavailable,
+    agyRequest: unavailable,
+    agyRead: unavailable,
+    agyClose: unavailable,
     backupHasPractice: unavailable,
     backupGetStatus: unavailable,
     backupChooseFolder: unavailable,

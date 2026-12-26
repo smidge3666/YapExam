@@ -21,7 +21,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(() => root.unmount()); host.remove();
-  delete document.documentElement.dataset.mobile; vi.unstubAllGlobals();
+  delete document.documentElement.dataset.agy; delete document.documentElement.dataset.mobile; vi.unstubAllGlobals();
 });
 const getButton = (text: string) => Array.from(host.querySelectorAll("button")).find(b => b.textContent === text);
 const trigger = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
@@ -32,7 +32,11 @@ const pick = async (label: string, value: string) => {
   await act(async () => option(label, value)!.click());
 };
 
-it("places Google Antigravity inside Native Providers on desktop, supports Sign in / Discover / Disconnect, and hides it on mobile", async () => {
+it.each(["desktop", "Android"])("offers Antigravity sign-in, discovery and disconnect on %s", async platform => {
+  if (platform === "Android") {
+    document.documentElement.dataset.mobile = "true";
+    document.documentElement.dataset.agy = "true";
+  }
   let added = false;
   let status: AntigravityLoginStatus = { summary: provider("disconnected"), canOpenBrowser: false, error: null };
   const openLogin = vi.fn(async () => ({ ok: true }));
@@ -41,7 +45,7 @@ it("places Google Antigravity inside Native Providers on desktop, supports Sign 
     return { ok: true };
   });
   const login = vi.fn(async () => {
-    status = { summary: provider("connecting"), canOpenBrowser: true, error: null };
+    status = { summary: provider("connecting"), canOpenBrowser: platform === "desktop", error: null };
     return { ok: true };
   });
   const discover = vi.fn(async () => {
@@ -76,7 +80,7 @@ it("places Google Antigravity inside Native Providers on desktop, supports Sign 
   expect(Array.from(choices).map(b => b.textContent)).toEqual(["Native Providers", "Custom Provider"]);
   await act(async () => choices[0]!.click());
 
-  // Inside Native Providers, Google Antigravity is selectable on desktop.
+  // Inside Native Providers, Google Antigravity is selectable when the host supports it.
   const agyRow = host.querySelector<HTMLButtonElement>(`button[data-provider-id="${id}"]`);
   expect(agyRow?.textContent).toContain("Google Antigravity");
   await act(async () => agyRow!.click());
@@ -89,11 +93,15 @@ it("places Google Antigravity inside Native Providers on desktop, supports Sign 
   // Sign in flow shows Open browser + Cancel and locks Close/All providers.
   await act(async () => getButton("Sign in with Google")!.click());
   expect(login).toHaveBeenCalledTimes(1);
-  expect(getButton("Open browser")).toBeDefined();
   expect(getButton("Cancel")).toBeDefined();
   expect(getButton("All providers")?.disabled).toBe(true);
-  await act(async () => getButton("Open browser")!.click());
-  expect(openLogin).toHaveBeenCalledTimes(1);
+  if (platform === "desktop") {
+    await act(async () => getButton("Open browser")!.click());
+    expect(openLogin).toHaveBeenCalledTimes(1);
+  } else {
+    expect(getButton("Open browser")).toBeUndefined();
+    expect(host.textContent).toContain("return to YapExam");
+  }
   await act(async () => getButton("Cancel")!.click());
   expect(cancelLogin).toHaveBeenCalledTimes(1);
   expect(getButton("Sign in with Google")).toBeDefined();
@@ -131,25 +139,26 @@ it("syncs the parent provider list if Antigravity is already connected when open
   expect(host.querySelector(".provider-list .native-provider-row")?.textContent).toContain("Google Antigravity");
 });
 
-it("keeps ACP out of both the add menu, Native Providers list, and rows on Android", async () => {
+it("hides Antigravity in Android builds without the CLI", async () => {
   vi.stubGlobal("harness", {
     "deepgram:status": async () => ({ ok: false }),
     "provider:native-inventory": async () => ({ ok: true, value: [] }),
   });
   document.documentElement.dataset.mobile = "true";
-  const view = (added: boolean) => root.render(<Providers models={{}} providers={added ? [provider("disconnected")] : []}
-    onModels={vi.fn()} onSaved={vi.fn()} onDeleted={vi.fn()} />);
-  await act(() => view(false));
+  await act(() => root.render(<Providers models={{}} providers={[]}
+    onModels={vi.fn()} onSaved={vi.fn()} onDeleted={vi.fn()} />));
   await act(() => trigger("Add provider").click());
   expect(Array.from(host.querySelectorAll(".provider-add-options button")).map(b => b.textContent)).toEqual(["Native Providers", "Custom Provider"]);
   await act(async () => getButton("Native Providers")!.click());
   expect(host.querySelector(`button[data-provider-id="${id}"]`)).toBeNull();
   expect(host.textContent).not.toContain("Antigravity");
-  await act(() => view(true));
-  expect(host.querySelector(".provider-list .native-provider-row")).toBeNull();
 });
 
-it("explicit discovery feeds the real core, plugin and subject model controls; text-only never qualifies for Vision", async () => {
+it.each(["desktop", "Android"])("discovery feeds core, plugin and subject controls on %s and text-only cannot qualify for Vision", async platform => {
+  if (platform === "Android") {
+    document.documentElement.dataset.mobile = "true";
+    document.documentElement.dataset.agy = "true";
+  }
   let current = provider("disconnected"), pluginRoutes: PluginRoleRoutingTable = {};
   let routing: RoleRoutingTable = { grader: { model: { providerId: "previous", modelId: "old" },
     thinking: { kind: "custom", json: "{}" }, temperature: 1, maxOutputTokens: 500 } };
@@ -182,7 +191,8 @@ it("explicit discovery feeds the real core, plugin and subject model controls; t
   expect(option("vision model", value)?.textContent).toContain("Image input not verified");
   await pick("grader model", value);
   expect(routing.grader).toEqual({ model: { providerId: id, modelId }, thinking: { kind: "preset", level: "off" }, temperature: null, maxOutputTokens: null });
-  expect(host.querySelector('select[aria-label="grader thinking level"] option:checked')?.textContent).toBe("CLI default");
+  if (platform === "Android") expect(trigger("grader thinking level").textContent).toContain("CLI default");
+  else expect(host.querySelector('select[aria-label="grader thinking level"] option:checked')?.textContent).toBe("CLI default");
   await pick("formatter model", value); await pick("Anki model", value);
   expect(routing.formatter?.model).toEqual(routing.grader!.model);
   expect(pluginRoutes["plugin:core-anki:cards"]?.model).toEqual(routing.grader!.model);

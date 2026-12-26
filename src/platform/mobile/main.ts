@@ -25,6 +25,7 @@ void (async () => {
   await bootstrapMobileApp(drivers);
   document.documentElement.dataset.platform = Capacitor.getPlatform();
   document.documentElement.dataset.mobile = "true";
+  if (drivers.native.agy) document.documentElement.dataset.agy = "true";
   if (Capacitor.isNativePlatform()) {
     configureOrbHaptics({
       tick: () => Haptics.impact({ style: ImpactStyle.Light }),

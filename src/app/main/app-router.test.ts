@@ -102,7 +102,7 @@ describe("headless app router", () => {
   it("registers every non-window channel and bootstraps without Electron", async () => {
     const { invoke, handlers } = await fixture();
     expect([...handlers.keys()].sort()).toEqual(INVOKABLE_CHANNELS.filter(channel => !channel.startsWith("window:")).sort());
-    await expect(invoke("provider:acp-set-added", true)).rejects.toThrow("desktop Settings");
+    await expect(invoke("provider:acp-set-added", true)).rejects.toThrow("supported build");
     expect(await invoke("backup:status", undefined)).toMatchObject({ supported: false, configured: false });
     await expect(invoke("backup:syncNow", undefined)).rejects.toThrow("not supported");
     const initial = await invoke("app:bootstrap", undefined);

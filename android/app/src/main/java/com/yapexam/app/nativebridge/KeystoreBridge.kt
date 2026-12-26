@@ -64,6 +64,9 @@ class KeystoreBridge internal constructor(private val alias: String) {
         return cipher.doFinal(blob, 1 + IV_BYTES, blob.size - 1 - IV_BYTES)
     }
 
+    internal fun seal(bytes: ByteArray) = synchronized(lock) { encrypt(key(true), bytes) }
+    internal fun unseal(blob: ByteArray) = synchronized(lock) { decrypt(key(false), blob) }
+
     fun keystoreDescribe(call: PluginCall) = synchronized(lock) {
         val available = try {
             val key = key(true)

@@ -22,11 +22,12 @@ export type BridgeEvents = {
   "speech:close": Id & { code: number };
 };
 
+import type { AndroidAgy } from "./antigravity.js";
 import type { BackupNative } from "./backup-native.js";
 
-export interface CapacitorBridge extends BackupNative {
+export interface CapacitorBridge extends BackupNative, AndroidAgy {
   addListener<K extends keyof BridgeEvents>(event: K, listener: (event: BridgeEvents[K]) => void): Promise<PluginListenerHandle>;
-  getAppVersion(): Promise<{ version: string }>;
+  getAppVersion(): Promise<{ version: string; agy?: boolean }>;
   fsStat(options: Path): Promise<MobileFsMetadata>;
   fsReaddir(options: Path): Promise<{ entries: string[] }>;
   fsMkdir(options: Path & { mode: number }): Promise<void>;
