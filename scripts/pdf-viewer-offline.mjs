@@ -346,9 +346,9 @@ await withTestElectron("yapexam-viewer-offline-", async (profile, launch) => {
       assert.equal(await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').checked"), true, "filter survives overlay switching");
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
       await eventually(() => evaluate("document.querySelector('#paper-controls').inert && getComputedStyle(document.querySelector('#paper-controls')).visibility === 'hidden'"), "collapse paper controls");
-      assert.deepEqual(await questionGeometry(), beforeScheme, "controls collapse must leave question geometry unchanged");
+      await eventually(async () => (await questionGeometry()).pageWidth > beforeScheme.pageWidth, "controls collapse widens the paper");
       await evaluate("document.querySelector('.paper-controls-toggle').click()");
-      await eventually(() => evaluate("!document.querySelector('#paper-controls').inert"), "restore paper controls");
+      await eventually(async () => (await questionGeometry()).pageWidth === beforeScheme.pageWidth, "restore paper controls and page width");
       await evaluate("document.querySelector('.pdf-display-filter input[type=checkbox]').click()");
       await evaluate("document.querySelector('.page-map-slot .page-map-cell[data-page=\"2\"]')?.click()");
       await eventually(() => evaluate("document.querySelector('.question-pane .pdf-page-indicator')?.textContent === '2/' + document.querySelectorAll('.question-pane .pdf-page').length"), "page-map navigation");
