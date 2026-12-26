@@ -8,8 +8,9 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
 
 /** Only preserve the CLI's own opaque sign-in files. Each CLI gets a fresh
  * private home. No conversation, agent, hook, settings or paper is restored. */
@@ -25,18 +26,33 @@ internal class AgyProfile(
         "antigravity-unified-session",
     )
     private var revision = 0L
+    private var profileDigest: ByteArray? = null
+
+    private fun writePrivate(target: File, bytes: ByteArray) {
+        val path = target.toPath()
+        if ("posix" in path.fileSystem.supportedFileAttributeViews()) {
+            Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+        } else {
+            Files.createFile(path)
+        }
+        target.writeBytes(bytes)
+    }
 
     @Synchronized
     fun restore(gemini: File): Long {
         if (file.exists()) {
-            val input = DataInputStream(ByteArrayInputStream(unseal(file.readBytes())))
+            val raw = unseal(file.readBytes())
+            val input = DataInputStream(ByteArrayInputStream(raw))
             for (name in names) {
                 val size = input.readInt()
                 if (size == -1) continue
                 require(size in 0..MAX_FILE)
-                File(gemini, name).writeBytes(ByteArray(size).also { input.readFully(it) })
+                writePrivate(File(gemini, name), ByteArray(size).also { input.readFully(it) })
             }
             require(input.read() == -1)
+            profileDigest = MessageDigest.getInstance("SHA-256").digest(raw)
+        } else {
+            profileDigest = null
         }
         return revision
     }
@@ -64,11 +80,15 @@ internal class AgyProfile(
         if (!present && expected != null) return
         check(present)
         val raw = bytes.toByteArray()
-        if (expected != null && file.exists() && raw.contentEquals(unseal(file.readBytes()))) return
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw)
+        if (expected != null && digest.contentEquals(profileDigest)) return
+        file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".new")
         try {
-            tmp.writeBytes(seal(raw))
+            Files.deleteIfExists(tmp.toPath()) // Interrupted previous write.
+            writePrivate(tmp, seal(raw))
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            profileDigest = digest
             revision++
         } finally { tmp.delete() }
     }

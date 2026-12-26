@@ -9,7 +9,7 @@ export interface AndroidAgy {
   agyStart(options: Operation & { instructions: string }): Promise<void>;
   agyRequest(options: Operation & { request: AnyRequest }): Promise<void>;
   agyRead(options: Operation): Promise<{ bytes: string }>;
-  agyClose(options: Operation): Promise<void>;
+  agyClose(options: Operation & { completed?: boolean }): Promise<void>;
 }
 
 /** The CLI owns OAuth, including its callback. No credentials, browser URL,
@@ -55,7 +55,7 @@ export function createAndroidAntigravity(bridge: AndroidAgy) {
             }),
           };
         },
-        close: () => bridge.agyClose(op),
+        close: completed => bridge.agyClose({ ...op, completed }),
       };
     },
   }));

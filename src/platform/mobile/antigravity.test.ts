@@ -29,7 +29,7 @@ it("only installs the Android provider with a packaged CLI and discovers after n
   expect(admit).toHaveBeenCalledOnce();
   expect(bridge.agyRequest.mock.calls.at(-1)?.[0].request.params).toEqual({ sessionId: "test", prompt: input.content });
   expect(bridge.agyStart.mock.calls.map(([op]) => op.instructions)).toEqual(["", input.instructions]);
-  expect(bridge.agyClose).toHaveBeenCalledTimes(2);
+  expect(bridge.agyClose.mock.calls.map(([op]) => op.completed)).toEqual([true, true]);
   expect(replies.size).toBe(0);
 });
 
@@ -58,5 +58,17 @@ it("preserves failed admission and never replays a dropped mobile prompt", async
   expect(methods).not.toContain("session/prompt");
   await expect(provider.dispatch(input)).rejects.toMatchObject({ kind: "response" });
   expect(methods.filter(method => method === "session/prompt")).toHaveLength(1);
+  expect(bridge.agyClose.mock.calls.map(([op]) => op.completed)).toEqual([true, false, false]);
   expect(replies.size).toBe(0);
+});
+
+it("closes a cancelled ACP turn without persisting its CLI files", async () => {
+  const { bridge } = mockAgy();
+  const provider = createAndroidAntigravity(bridge);
+  await provider.discover(input.signal);
+  const controller = new AbortController();
+  await expect(provider.dispatch({ ...input, signal: controller.signal }, async () => {
+    controller.abort();
+  })).rejects.toMatchObject({ kind: "interrupted" });
+  expect(bridge.agyClose).toHaveBeenLastCalledWith({ id: bridge.agyStart.mock.calls[1]![0].id, completed: false });
 });

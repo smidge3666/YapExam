@@ -15,7 +15,7 @@ export type AcpTurn = {
 export type AcpProcess = {
   cwd: string;
   stream(maxMessageBytes: number): Stream;
-  close(): Promise<void>;
+  close(completed: boolean): Promise<void>;
 };
 export type AcpLaunch = () => Promise<AcpProcess>;
 
@@ -70,6 +70,7 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
   }
   let proc: AcpProcess;
   try { proc = await launch(); } catch { throw new AcpFault("unavailable"); }
+  let completed = false;
   let conn: ReturnType<ReturnType<typeof client>["connect"]> | undefined;
   let session: string | undefined, sending = false, invalid = false, bytes = 0;
   let boundaryError: unknown, boundaryFailed = false;
@@ -113,7 +114,7 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
       version: ready.agentInfo.version };
     if (signal.aborted) throw cancellation(signal);
     if (invalid || conn.signal.aborted) throw new AcpFault("response");
-    if (!turn) return { catalog: result };
+    if (!turn) { completed = true; return { catalog: result }; }
     if (!reported.models.some(m => m.id === turn.model)) throw new AcpFault("model");
     if (!result.acceptsImages && turn.content.some(part => part.type === "image")) throw new AcpFault("unsupported");
     if (reported.current !== turn.model) {
@@ -131,6 +132,7 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
     if (invalid || reply.stopReason !== "end_turn") throw new AcpFault("response");
     const text = parts.join("").trim();
     if (!text) throw new AcpFault("response");
+    completed = true;
     return { catalog: result, text };
   } catch (err) {
     if (boundaryFailed) throw boundaryError;
@@ -140,6 +142,6 @@ export async function runAcp(launch: AcpLaunch, callerSignal: AbortSignal, turn?
   } finally {
     signal.removeEventListener("abort", stop);
     conn?.close();
-    try { await proc.close(); } catch { throw new AcpFault("unavailable"); }
+    try { await proc.close(completed && !signal.aborted); } catch { throw new AcpFault("unavailable"); }
   }
 }

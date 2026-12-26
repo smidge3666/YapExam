@@ -1,3 +1,6 @@
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
 // Personal ARM64 builds only. The executable is extracted by Android from the
 // signed APK, never downloaded or made executable in writable app storage.
 if (project.hasProperty("agy")) {
@@ -9,20 +12,30 @@ if (project.hasProperty("agy")) {
         outputs.file(executable)
         inputs.property("sha512", expected)
         doLast {
-            if (!archive.exists()) {
+            def verify = { File candidate ->
+                def digest = java.security.MessageDigest.getInstance("SHA-512")
+                candidate.withInputStream { input ->
+                    new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+                }
+                if (digest.digest().encodeHex().toString() != expected) {
+                    throw new GradleException("AGY checksum mismatch for ${candidate.name}")
+                }
+            }
+            if (archive.exists()) {
+                verify(archive)
+            } else {
                 if (gradle.startParameter.offline) throw new GradleException("AGY archive unavailable offline")
                 archive.parentFile.mkdirs()
                 def url = new URL("https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/android-arm/cli_android_arm64.tar.gz")
-                def staging = new File(archive.parentFile, archive.name + ".part")
-                url.withInputStream { input -> staging.withOutputStream { it << input } }
-                java.nio.file.Files.move(staging.toPath(), archive.toPath())
-            }
-            def digest = java.security.MessageDigest.getInstance("SHA-512")
-            archive.withInputStream { input ->
-                new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
-            }
-            if (digest.digest().encodeHex().toString() != expected) {
-                throw new GradleException("AGY checksum mismatch. Remove the cached CLI archive and rebuild.")
+                def staging = File.createTempFile(archive.name, ".part", archive.parentFile)
+                try {
+                    url.withInputStream { input -> staging.withOutputStream { it << input } }
+                    verify(staging)
+                    Files.move(staging.toPath(), archive.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } finally {
+                    Files.deleteIfExists(staging.toPath())
+                }
             }
             copy {
                 from tarTree(resources.gzip(archive))

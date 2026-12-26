@@ -2,6 +2,7 @@ package com.yapexam.app.nativebridge
 
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -36,6 +37,79 @@ class AgyProfileTest {
         val next = home("next")
         profile.restore(next)
         assertEquals("new login", session(next).readText())
+    }
+
+    @Test fun unchangedCloseUsesTheDigestFromRestoreOrLastSuccessfulSave() {
+        val login = home("login")
+        session(login).writeText("existing")
+        profile.save(login)
+        var seals = 0
+        var unseals = 0
+        val reopened = AgyProfile(file, { seals++; it.reversedArray() }, { unseals++; it.reversedArray() })
+        val turn = home("turn")
+        val revision = reopened.restore(turn)
+        reopened.save(turn, revision)
+        assertEquals(1, unseals)
+        assertEquals(0, seals)
+        session(turn).writeText("refreshed")
+        reopened.save(turn, revision)
+        reopened.save(turn, revision + 1)
+        assertEquals(1, unseals)
+        assertEquals(1, seals)
+    }
+
+    @Test fun sealedAndRestoredFilesAreOwnerOnly() {
+        org.junit.Assume.assumeTrue("posix" in root.toPath().fileSystem.supportedFileAttributeViews())
+        val sealed = File(root, "private/agy.sealed")
+        val store = AgyProfile(sealed, { it.reversedArray() }, { it.reversedArray() })
+        val login = home("login")
+        val names = listOf("antigravity-cli/antigravity-oauth-token",
+            "antigravity-cli/antigravity-oauth-token-unified",
+            "antigravity-cli/antigravity-oauth-token-unified-session", "antigravity-unified-session")
+        names.forEach { File(login, it).writeText("synthetic") }
+        store.save(login)
+        val turn = home("turn")
+        store.restore(turn)
+        for (target in listOf(sealed) + names.map { File(turn, it) }) {
+            assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(target.toPath()))
+        }
+    }
+
+    @Test fun stoppedOrUnsuccessfulAcpCannotOverwriteCredentials() {
+        val login = home("login")
+        session(login).writeText("original")
+        profile.save(login)
+        val previous = file.readBytes()
+        val turn = home("turn")
+        val revision = profile.restore(turn)
+        session(turn).writeText("modified")
+        val stopped = AgyProcess(login = false)
+        stopped.stop()
+        assertFalse(stopped.finishProcess(true) { profile.save(turn, revision) })
+        assertFalse(AgyProcess(login = false).finishProcess(false) { profile.save(turn, revision) })
+        assertArrayEquals(previous, file.readBytes())
+        assertTrue(AgyProcess(login = false).finishProcess(true) { profile.save(turn, revision) })
+        val next = home("next")
+        profile.restore(next)
+        assertEquals("modified", session(next).readText())
+    }
+
+    @Test fun refreshFailurePreservesTheCompletedTurnButLoginRequiresTheKeystore() {
+        val login = home("login")
+        session(login).writeText("original")
+        profile.save(login)
+        val previous = file.readBytes()
+        var attempts = 0
+        val locked = AgyProfile(file, { attempts++; error("locked") }, { it.reversedArray() })
+        val turn = home("turn")
+        val revision = locked.restore(turn)
+        session(turn).writeText("changed")
+        assertTrue(AgyProcess(login = false).finishProcess(true) { locked.save(turn, revision) })
+        assertEquals(1, attempts)
+        assertThrows(IllegalStateException::class.java) {
+            AgyProcess(login = true).finishProcess(true) { locked.save(login) }
+        }
+        assertArrayEquals(previous, file.readBytes())
     }
 
     @Test fun missingSessionOrKeystoreFailurePreservesPreviousSignIn() {

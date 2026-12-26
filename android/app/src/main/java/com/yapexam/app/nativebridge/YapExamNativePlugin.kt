@@ -279,11 +279,13 @@ class YapExamNativePlugin : Plugin() {
 
     override fun handleOnResume() {
         super.handleOnResume()
+        agy.resumed = true
         oauth.setResumed(true)
         logShare.setResumed(true)
     }
 
     override fun handleOnPause() {
+        agy.resumed = false
         oauth.setResumed(false)
         logShare.setResumed(false)
         super.handleOnPause()

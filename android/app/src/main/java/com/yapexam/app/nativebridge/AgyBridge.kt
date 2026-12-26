@@ -10,6 +10,8 @@ import android.os.ResultReceiver
 import android.util.Base64
 import android.util.JsonWriter
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import org.json.JSONObject
@@ -21,9 +23,51 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Callback startup and teardown share a monitor. Cancellation must still be
+ * visible while launch holds that monitor to verify and prepare the CLI. */
+internal open class AgyProcess(val login: Boolean) {
+    val stopped = AtomicBoolean()
+    @Volatile var process: Process? = null
+
+    fun stop() {
+        if (!stopped.getAndSet(true)) process?.destroyForcibly()
+    }
+
+    @Synchronized
+    fun startCallback(start: () -> Unit): Boolean {
+        if (stopped.get()) return false
+        start()
+        return true
+    }
+
+    @Synchronized
+    fun finishProcess(completed: Boolean, persist: () -> Unit): Boolean {
+        val wasStopped = stopped.getAndSet(true)
+        val clean = completed && !wasStopped
+        process?.let { child ->
+            if (clean && !login) {
+                runCatching { child.outputStream.close() }
+                child.destroy()
+                if (!child.waitFor(200, TimeUnit.MILLISECONDS)) child.destroyForcibly()
+            } else if (child.isAlive) {
+                child.destroyForcibly()
+            }
+            check(child.waitFor(5, TimeUnit.SECONDS))
+        }
+        // Login requires durable credentials. A failed token refresh must not
+        // turn a completed model response or discovery into a transport fault.
+        if (clean) {
+            if (login) persist() else runCatching(persist)
+        }
+        return clean
+    }
+}
+
 /** A fixed, APK-owned executable. No shell, caller-supplied paths or argv.
  * Reads, writes and termination must not block Capacitor or each other. */
 internal class AgyBridge(private val activity: Activity) {
+    @Volatile var resumed = (activity as? LifecycleOwner)?.lifecycle?.currentState
+        ?.isAtLeast(Lifecycle.State.RESUMED) == true
     private val binary = File(activity.applicationInfo.nativeLibraryDir, "libagy.so")
     val available get() = binary.isFile && binary.canExecute()
     private val workers = Executors.newFixedThreadPool(18) // eight duplex sessions plus cleanup
@@ -39,15 +83,13 @@ internal class AgyBridge(private val activity: Activity) {
         base.listFiles()?.forEach { runCatching { removeRun(it) } }
     }
 
-    private inner class Operation(val id: String, val login: Boolean) {
-        val stopped = AtomicBoolean()
+    private inner class Operation(val id: String, login: Boolean) : AgyProcess(login) {
         val reading = AtomicBoolean()
         var deadline: ScheduledFuture<*>? = null
         var revision: Long? = null
         var root: File? = null
         val gemini get() = File(checkNotNull(root), "home/.gemini")
         val work get() = File(checkNotNull(root), "work")
-        @Volatile var process: Process? = null
         @Volatile var expired = false
         private val phaseLock = Any()
         private var phase = "initialize"
@@ -91,26 +133,22 @@ internal class AgyBridge(private val activity: Activity) {
             else builder.redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
             check(!stopped.get())
             process = builder.start()
-        }
-
-        fun stop() {
-            stopped.set(true)
-            process?.destroyForcibly()
+            // Cancellation can also arrive inside ProcessBuilder.start().
+            check(!stopped.get())
         }
 
         @Synchronized
         fun finish(save: Boolean): Boolean {
             if (operations[id] !== this) return false
             try {
-                stop()
                 deadline?.cancel(false)
-                process?.let { check(it.waitFor(5, TimeUnit.SECONDS)) }
-                if (save && (login || revision != null)) profile.save(gemini, revision)
+                return finishProcess(save) {
+                    if (login || revision != null) profile.save(gemini, revision)
+                }
             } finally {
                 if (login) runCatching { activity.stopService(service) }
                 try { root?.let(::removeRun) } finally { operations.remove(id, this) }
             }
-            return true
         }
 
         // A browser URL never crosses Capacitor. The unmodified CLI receives
@@ -132,12 +170,20 @@ internal class AgyBridge(private val activity: Activity) {
                         override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
                             if (stopped.get()) return
                             try {
-                                check(resultCode == 1 && activity.hasWindowFocus())
+                                check(resultCode == 1 && resumed && !activity.isFinishing && !activity.isDestroyed)
                                 CustomTabsIntent.Builder().build().launchUrl(activity, Uri.parse(url))
                             } catch (_: Exception) { stop() }
                         }
                     }
-                    checkNotNull(activity.startForegroundService(service.putExtra("ready", receiver)))
+                    try {
+                        val started = startCallback {
+                            checkNotNull(activity.startForegroundService(service.putExtra("ready", receiver)))
+                        }
+                        if (!started) return "login"
+                    } catch (_: Exception) {
+                        stop()
+                        return "login"
+                    }
                 }
             }
             if (!opened || child.waitFor() != 0 || stopped.get()) return "login"
@@ -230,6 +276,7 @@ internal class AgyBridge(private val activity: Activity) {
                 }
                 outcome = op.signIn()
             } catch (_: Exception) {
+                op.stop()
                 if (!login) call.reject("AGY unavailable")
             }
             runCatching { op.finish(false) }
@@ -265,8 +312,10 @@ internal class AgyBridge(private val activity: Activity) {
 
     fun close(call: PluginCall) {
         val op = operations[call.getString("id").orEmpty()] ?: return call.resolve()
+        val completed = !op.login && call.getBoolean("completed") == true
+        if (!completed) op.stop()
         workers.execute {
-            try { op.finish(!op.login); call.resolve() }
+            try { op.finish(completed); call.resolve() }
             catch (_: Exception) { call.reject("AGY cleanup failed") }
         }
     }
