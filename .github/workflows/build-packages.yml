@@ -1,4 +1,4 @@
-name: Build Linux Packages
+name: Build Desktop Packages
 
 on:
   workflow_dispatch:
@@ -73,5 +73,34 @@ jobs:
         with:
           name: yapexam-linux-appimage
           path: dist/*.AppImage
+          retention-days: 14
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows NSIS installer
+        run: npm run dist:win
+
+      - name: Check packaged Windows installer and runtime
+        run: node scripts/check-windows-package.mjs dist
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: yapexam-windows-setup
+          path: dist/YapExam-*-win-*-setup.exe
           retention-days: 14
           if-no-files-found: error

@@ -89,6 +89,25 @@ The [package check](../scripts/check-linux-icons.mjs) extracts both archives int
 
 On Cinnamon, search for YapExam in the menu and check the running window in the panel. Also run the AppImage in a session without the DEB launcher to check the 64-pixel Linux window icon independently.
 
+### Windows package runtime and GitHub Pages download site
+
+On Windows, build and verify the NSIS x64 installer and packaged ACP module graph:
+
+```bash
+npm run dist:win
+node scripts/check-windows-package.mjs dist
+```
+
+The [Windows package check](../scripts/check-windows-package.mjs) checks that a single non-empty `YapExam-*-win-*-setup.exe` with a PE header was produced and runs `dist/win-unpacked/YapExam.exe` with `ELECTRON_RUN_AS_NODE=1` to import `@agentclientprotocol/sdk` from `app.asar`.
+
+To assemble the static GitHub Pages download site locally into `dist-pages/`:
+
+```bash
+npm run build:pages
+```
+
+Set `GITHUB_PAGES_FETCH_RELEASE=1` (as in [Deploy Download Page](../.github/workflows/deploy-pages.yml)) to also bundle a static `latest-release.json` fallback snapshot alongside the live GitHub Releases API loader. Unit tests for release selection, asset classification, URL trust validation, and OS detection live in [pages-releases.test.mjs](../scripts/pages-releases.test.mjs).
+
 ### Browser event listener tests on Node
 
 The focused Escape, touch-ink and pinch suites use a browser-style event target for teardown tests. It normalizes the capture option on Node 22/24 without changing which listeners are removed. Real browser interaction checks still use native events.

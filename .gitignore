@@ -17,6 +17,7 @@ yarn-error.log*
 pnpm-debug.log*
 dist/
 dist-mobile/
+dist-pages/
 build/
 .next/
 out/

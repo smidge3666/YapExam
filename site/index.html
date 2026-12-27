@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Download YapExam</title>
+    <meta name="description" content="Download YapExam for Windows, Linux, and Android." />
+    <meta name="color-scheme" content="dark light" />
+    <meta property="og:title" content="Download YapExam" />
+    <meta property="og:description" content="Download YapExam for Windows, Linux, and Android." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://smidge3666.github.io/YapExam/" />
+    <link rel="icon" type="image/png" href="./assets/icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="topbar">
+        <a class="brand" href="https://github.com/smidge3666/YapExam" aria-label="YapExam on GitHub">
+          <img class="brand-icon" src="./assets/icon.png" alt="" width="26" height="26" />
+          <span class="brand-wordmark">
+            <img class="wordmark wordmark-dark" src="./assets/wordmark-dark.png" alt="YapExam" height="20" />
+            <img class="wordmark wordmark-light" src="./assets/wordmark-light.png" alt="YapExam" height="20" />
+          </span>
+        </a>
+
+        <nav class="topbar-actions" aria-label="Links">
+          <a class="text-link" id="releases-link" href="https://github.com/smidge3666/YapExam/releases">Releases</a>
+          <a class="text-link" href="https://github.com/smidge3666/YapExam">GitHub</a>
+          <button
+            type="button"
+            class="theme-toggle"
+            id="theme-toggle"
+            aria-label="Switch colour theme"
+            title="Switch colour theme"
+          >
+            <svg class="icon-sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </button>
+        </nav>
+      </header>
+
+      <main class="main">
+        <section class="hero" aria-labelledby="page-title">
+          <div class="hero-mark">
+            <img src="./assets/icon.png" alt="YapExam" width="56" height="56" />
+          </div>
+          <h1 id="page-title">Download YapExam</h1>
+          <a class="version-pill" id="version-pill" href="https://github.com/smidge3666/YapExam/releases">
+            <span class="status-dot" id="release-dot" aria-hidden="true"></span>
+            <span id="release-version">Latest release</span>
+          </a>
+        </section>
+
+        <section class="platform-grid" aria-label="Choose a platform">
+          <button type="button" class="platform-tile" data-open-platform="windows">
+            <span class="platform-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
+                <path d="M3 5.55 10.35 4.5v7.1H3V5.55zm0 12.9 7.35 1.05v-7.05H3v6zm8.25 1.18L21 21v-8.55h-9.75v7.18zm0-15.26v7.23H21V3l-9.75 1.37z" />
+              </svg>
+            </span>
+            <span class="platform-name">Windows</span>
+            <span class="platform-hint">.exe</span>
+          </button>
+
+          <button type="button" class="platform-tile" data-open-platform="linux">
+            <span class="platform-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" y1="19" x2="20" y2="19"></line>
+              </svg>
+            </span>
+            <span class="platform-name">Linux</span>
+            <span class="platform-hint">.deb · .AppImage</span>
+          </button>
+
+          <button type="button" class="platform-tile" data-open-platform="android">
+            <span class="platform-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="3" width="12" height="18" rx="2"></rect>
+                <line x1="11" y1="18" x2="13" y2="18"></line>
+              </svg>
+            </span>
+            <span class="platform-name">Android</span>
+            <span class="platform-hint">.apk</span>
+          </button>
+        </section>
+      </main>
+    </div>
+
+    <!-- Windows download window -->
+    <dialog class="platform-dialog" id="dialog-windows" aria-labelledby="dialog-title-windows">
+      <div class="dialog-window">
+        <div class="dialog-head">
+          <div class="dialog-title-group">
+            <span class="dialog-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                <path d="M3 5.55 10.35 4.5v7.1H3V5.55zm0 12.9 7.35 1.05v-7.05H3v6zm8.25 1.18L21 21v-8.55h-9.75v7.18zm0-15.26v7.23H21V3l-9.75 1.37z" />
+              </svg>
+            </span>
+            <h2 id="dialog-title-windows">Windows</h2>
+          </div>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="Close">×</button>
+        </div>
+        <div class="dialog-body" id="downloads-windows"></div>
+      </div>
+    </dialog>
+
+    <!-- Linux download window -->
+    <dialog class="platform-dialog" id="dialog-linux" aria-labelledby="dialog-title-linux">
+      <div class="dialog-window">
+        <div class="dialog-head">
+          <div class="dialog-title-group">
+            <span class="dialog-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" y1="19" x2="20" y2="19"></line>
+              </svg>
+            </span>
+            <h2 id="dialog-title-linux">Linux</h2>
+          </div>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="Close">×</button>
+        </div>
+        <div class="dialog-body" id="downloads-linux"></div>
+      </div>
+    </dialog>
+
+    <!-- Android download window -->
+    <dialog class="platform-dialog" id="dialog-android" aria-labelledby="dialog-title-android">
+      <div class="dialog-window">
+        <div class="dialog-head">
+          <div class="dialog-title-group">
+            <span class="dialog-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="3" width="12" height="18" rx="2"></rect>
+                <line x1="11" y1="18" x2="13" y2="18"></line>
+              </svg>
+            </span>
+            <h2 id="dialog-title-android">Android</h2>
+          </div>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="Close">×</button>
+        </div>
+        <div class="dialog-body" id="downloads-android"></div>
+      </div>
+    </dialog>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
