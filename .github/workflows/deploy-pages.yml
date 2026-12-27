@@ -13,7 +13,7 @@ on:
   release:
     types: [published, edited, deleted]
   workflow_run:
-    workflows: ["Release Binaries"]
+    workflows: ["Release Binaries", "Nightly Build"]
     types: [completed]
   workflow_dispatch:
 

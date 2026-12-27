@@ -107,7 +107,13 @@
           </div>
           <button type="button" class="dialog-close" data-close-dialog aria-label="Close">×</button>
         </div>
-        <div class="dialog-body" id="downloads-windows"></div>
+        <div class="dialog-body">
+          <div class="channel-switch" role="tablist" aria-label="Windows build channel" data-channel-group="windows">
+            <button type="button" class="channel-btn is-active" role="tab" aria-selected="true" data-channel="release">Release</button>
+            <button type="button" class="channel-btn" role="tab" aria-selected="false" data-channel="nightly">Nightly</button>
+          </div>
+          <div class="dialog-options" id="downloads-windows"></div>
+        </div>
       </div>
     </dialog>
 
@@ -126,7 +132,13 @@
           </div>
           <button type="button" class="dialog-close" data-close-dialog aria-label="Close">×</button>
         </div>
-        <div class="dialog-body" id="downloads-linux"></div>
+        <div class="dialog-body">
+          <div class="channel-switch" role="tablist" aria-label="Linux build channel" data-channel-group="linux">
+            <button type="button" class="channel-btn is-active" role="tab" aria-selected="true" data-channel="release">Release</button>
+            <button type="button" class="channel-btn" role="tab" aria-selected="false" data-channel="nightly">Nightly</button>
+          </div>
+          <div class="dialog-options" id="downloads-linux"></div>
+        </div>
       </div>
     </dialog>
 
@@ -145,7 +157,13 @@
           </div>
           <button type="button" class="dialog-close" data-close-dialog aria-label="Close">×</button>
         </div>
-        <div class="dialog-body" id="downloads-android"></div>
+        <div class="dialog-body">
+          <div class="channel-switch" role="tablist" aria-label="Android build channel" data-channel-group="android">
+            <button type="button" class="channel-btn is-active" role="tab" aria-selected="true" data-channel="release">Release</button>
+            <button type="button" class="channel-btn" role="tab" aria-selected="false" data-channel="nightly">Nightly</button>
+          </div>
+          <div class="dialog-options" id="downloads-android"></div>
+        </div>
       </div>
     </dialog>
 

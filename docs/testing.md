@@ -106,7 +106,7 @@ To assemble the static GitHub Pages download site locally into `dist-pages/`:
 npm run build:pages
 ```
 
-Set `GITHUB_PAGES_FETCH_RELEASE=1` (as in [Deploy Download Page](../.github/workflows/deploy-pages.yml)) to also bundle a static `latest-release.json` fallback snapshot alongside the live GitHub Releases API loader. Unit tests for release selection, asset classification, URL trust validation, and OS detection live in [pages-releases.test.mjs](../scripts/pages-releases.test.mjs).
+Set `GITHUB_PAGES_FETCH_RELEASE=1` (as in [Deploy Download Page](../.github/workflows/deploy-pages.yml)) to also bundle a static `latest-release.json` fallback snapshot (`latest` and `nightly`) alongside the live GitHub Releases API loader. Rolling nightly builds for Linux, Windows, and Android are built by [Nightly Build](../.github/workflows/nightly.yml). Unit tests for release selection, nightly separation, asset classification, URL trust validation, and OS detection live in [pages-releases.test.mjs](../scripts/pages-releases.test.mjs).
 
 ### Browser event listener tests on Node
 

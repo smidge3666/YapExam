@@ -5,11 +5,14 @@ import {
   detectPlatform,
   formatBytes,
   formatReleaseDate,
+  isNightlyRelease,
   isTrustedDownloadUrl,
   isTrustedReleasePageUrl,
   normalizeRelease,
+  parseReleasesSnapshot,
   selectRelease,
-  serializeReleaseSnapshot,
+  selectReleases,
+  serializeReleasesSnapshot,
 } from "../site/releases.js";
 
 describe("download page release resolution", () => {
@@ -83,8 +86,12 @@ describe("download page release resolution", () => {
     expect(classified.all).toHaveLength(5);
   });
 
-  it("skips drafts and picks the newest release with downloadable assets", () => {
-    const selected = selectRelease([
+  it("separates latest tagged release and nightly release while skipping drafts", () => {
+    expect(isNightlyRelease("nightly")).toBe(true);
+    expect(isNightlyRelease("nightly-20261227")).toBe(true);
+    expect(isNightlyRelease("v0.2.0")).toBe(false);
+
+    const rawList = [
       {
         tag_name: "v0.2.1-draft",
         draft: true,
@@ -94,6 +101,28 @@ describe("download page release resolution", () => {
             name: "YapExam-0.2.1-win-x64-setup.exe",
             browser_download_url:
               "https://github.com/smidge3666/YapExam/releases/download/v0.2.1-draft/YapExam-0.2.1-win-x64-setup.exe",
+          },
+        ],
+      },
+      {
+        tag_name: "nightly",
+        name: "YapExam Nightly",
+        draft: false,
+        prerelease: true,
+        published_at: "2026-12-28T02:00:00Z",
+        html_url: "https://github.com/smidge3666/YapExam/releases/tag/nightly",
+        assets: [
+          {
+            name: "YapExam-nightly-win-x64-setup.exe",
+            browser_download_url:
+              "https://github.com/smidge3666/YapExam/releases/download/nightly/YapExam-nightly-win-x64-setup.exe",
+            size: 164_000_000,
+          },
+          {
+            name: "YapExam-nightly-linux-amd64.deb",
+            browser_download_url:
+              "https://github.com/smidge3666/YapExam/releases/download/nightly/YapExam-nightly-linux-amd64.deb",
+            size: 150_000_000,
           },
         ],
       },
@@ -131,14 +160,18 @@ describe("download page release resolution", () => {
           },
         ],
       },
-    ]);
+    ];
 
-    expect(selected?.tagName).toBe("v0.2.0");
-    expect(selected?.prerelease).toBe(false);
-    expect(selected?.assets.windows.setup?.name).toBe("YapExam-0.2.0-win-x64-setup.exe");
+    const selected = selectReleases(rawList);
+    expect(selected.latest?.tagName).toBe("v0.2.0");
+    expect(selected.latest?.nightly).toBe(false);
+    expect(selected.nightly?.tagName).toBe("nightly");
+    expect(selected.nightly?.nightly).toBe(true);
+    expect(selected.nightly?.assets.windows.setup?.name).toBe("YapExam-nightly-win-x64-setup.exe");
+    expect(selectRelease(rawList)?.tagName).toBe("v0.2.0");
 
-    const snapshot = serializeReleaseSnapshot(selected);
-    const roundTripped = normalizeRelease(snapshot);
+    const snapshot = serializeReleasesSnapshot(selected);
+    const roundTripped = parseReleasesSnapshot(snapshot);
     expect(roundTripped).toEqual(selected);
   });
 

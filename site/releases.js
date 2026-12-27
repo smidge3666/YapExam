@@ -1,7 +1,7 @@
 export const GITHUB_OWNER = "smidge3666";
 export const GITHUB_REPO = "YapExam";
 export const RELEASES_PAGE_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
-export const RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=10`;
+export const RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=15`;
 
 const TRUSTED_DOWNLOAD_HOSTS = new Set([
   "github.com",
@@ -43,6 +43,21 @@ export function isTrustedReleasePageUrl(rawUrl) {
   if (parsed.protocol !== "https:" || parsed.hostname !== "github.com") return false;
   const prefix = `/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
   return parsed.pathname.toLowerCase().startsWith(prefix.toLowerCase());
+}
+
+/**
+ * Return true if a release object or tag name represents a nightly build.
+ */
+export function isNightlyRelease(rawOrTag) {
+  const tag = typeof rawOrTag === "string"
+    ? rawOrTag
+    : typeof rawOrTag?.tagName === "string"
+      ? rawOrTag.tagName
+      : typeof rawOrTag?.tag_name === "string"
+        ? rawOrTag.tag_name
+        : "";
+  const lower = tag.trim().toLowerCase();
+  return lower === "nightly" || lower.startsWith("nightly-");
 }
 
 function normalizeAsset(raw) {
@@ -99,6 +114,7 @@ export function normalizeRelease(raw) {
     tagName,
     name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : `YapExam ${tagName}`,
     prerelease: raw.prerelease === true,
+    nightly: isNightlyRelease(tagName),
     publishedAt,
     htmlUrl,
     assets: classified,
@@ -106,14 +122,24 @@ export function normalizeRelease(raw) {
 }
 
 /**
- * Pick the newest published (non-draft) release that carries downloadable assets,
- * falling back to the newest published release if none have assets yet.
+ * Pick the newest published non-nightly release and the newest published nightly release.
+ */
+export function selectReleases(releases) {
+  if (!Array.isArray(releases)) return { latest: null, nightly: null };
+  const normalized = releases.map(normalizeRelease).filter(Boolean);
+  const standard = normalized.filter(release => !release.nightly);
+  const nightlies = normalized.filter(release => release.nightly);
+
+  const latest = standard.find(release => release.assets.all.length > 0) ?? standard[0] ?? null;
+  const nightly = nightlies.find(release => release.assets.all.length > 0) ?? nightlies[0] ?? null;
+  return { latest, nightly };
+}
+
+/**
+ * Pick the newest published (non-draft, non-nightly) release with assets.
  */
 export function selectRelease(releases) {
-  if (!Array.isArray(releases)) return null;
-  const normalized = releases.map(normalizeRelease).filter(Boolean);
-  if (normalized.length === 0) return null;
-  return normalized.find(release => release.assets.all.length > 0) ?? normalized[0];
+  return selectReleases(releases).latest;
 }
 
 /**
@@ -134,6 +160,32 @@ export function serializeReleaseSnapshot(release) {
       digest: asset.digest,
     })),
   };
+}
+
+/**
+ * Serialize both latest and nightly channels for the build-time snapshot file.
+ */
+export function serializeReleasesSnapshot({ latest, nightly }) {
+  return {
+    latest: serializeReleaseSnapshot(latest),
+    nightly: serializeReleaseSnapshot(nightly),
+  };
+}
+
+/**
+ * Parse either a `{ latest, nightly }` snapshot or a single-release snapshot.
+ */
+export function parseReleasesSnapshot(raw) {
+  if (!raw || typeof raw !== "object") return { latest: null, nightly: null };
+  if ("latest" in raw || "nightly" in raw) {
+    return {
+      latest: normalizeRelease(raw.latest),
+      nightly: normalizeRelease(raw.nightly),
+    };
+  }
+  const single = normalizeRelease(raw);
+  if (!single) return { latest: null, nightly: null };
+  return single.nightly ? { latest: null, nightly: single } : { latest: single, nightly: null };
 }
 
 /**

@@ -2,7 +2,7 @@
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RELEASES_API_URL, selectRelease, serializeReleaseSnapshot } from "../site/releases.js";
+import { RELEASES_API_URL, selectReleases, serializeReleasesSnapshot } from "../site/releases.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const siteDir = join(root, "site");
@@ -32,11 +32,13 @@ if (process.env.GITHUB_PAGES_FETCH_RELEASE === "1") {
       throw new Error(`HTTP ${response.status}`);
     }
     const releases = await response.json();
-    const selected = selectRelease(releases);
-    const snapshot = serializeReleaseSnapshot(selected);
-    if (snapshot) {
+    const selected = selectReleases(releases);
+    if (selected.latest || selected.nightly) {
+      const snapshot = serializeReleasesSnapshot(selected);
       await writeFile(join(outDir, "latest-release.json"), `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
-      console.log(`Bundled release snapshot for ${snapshot.tag_name} (${snapshot.assets.length} assets).`);
+      console.log(
+        `Bundled release snapshot: latest=${snapshot.latest?.tag_name ?? "none"}, nightly=${snapshot.nightly?.tag_name ?? "none"}.`,
+      );
     }
   } catch (error) {
     console.warn(`Skipping static release snapshot (${error instanceof Error ? error.message : String(error)}).`);

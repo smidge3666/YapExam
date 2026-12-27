@@ -1,0 +1,170 @@
+name: Nightly Build
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-build
+  cancel-in-progress: false
+
+jobs:
+  check-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check whether main changed since last nightly
+        id: check
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          HEAD_SHA="$(git rev-parse HEAD)"
+          NIGHTLY_SHA="$(git rev-parse --verify refs/tags/nightly 2>/dev/null || true)"
+          if [ -n "${NIGHTLY_SHA}" ] && [ "${HEAD_SHA}" = "${NIGHTLY_SHA}" ]; then
+            echo "No new commits on main since nightly (${HEAD_SHA}); skipping build."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-linux:
+    needs: [check-changes]
+    if: needs.check-changes.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Linux .deb and .AppImage
+        run: npm run dist:linux
+
+      - name: Check packaged runtime and Linux launcher icons
+        run: node scripts/check-linux-icons.mjs dist/*.deb dist/*.AppImage
+
+      - name: Rename Linux nightly binaries
+        run: |
+          mkdir -p dist-nightly
+          cp dist/YapExam-*-linux-amd64.deb dist-nightly/YapExam-nightly-linux-amd64.deb
+          cp dist/YapExam-*-linux-x86_64.AppImage dist-nightly/YapExam-nightly-linux-x86_64.AppImage
+
+      - name: Upload Linux nightly binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-linux-binaries
+          path: dist-nightly/*
+          retention-days: 7
+          if-no-files-found: error
+
+  build-windows:
+    needs: [check-changes]
+    if: needs.check-changes.outputs.should_build == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows NSIS installer
+        run: npm run dist:win
+
+      - name: Check packaged Windows installer and runtime
+        run: node scripts/check-windows-package.mjs dist
+
+      - name: Rename Windows nightly installer
+        shell: bash
+        run: |
+          mkdir -p dist-nightly
+          cp dist/YapExam-*-win-x64-setup.exe dist-nightly/YapExam-nightly-win-x64-setup.exe
+
+      - name: Upload Windows nightly installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-windows-binaries
+          path: dist-nightly/YapExam-nightly-win-x64-setup.exe
+          retention-days: 7
+          if-no-files-found: error
+
+  build-android:
+    needs: [check-changes]
+    if: needs.check-changes.outputs.should_build == 'true'
+    uses: ./.github/workflows/build-android.yml
+    with:
+      retention-days: 7
+
+  publish-nightly:
+    needs: [build-linux, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Linux nightly binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: nightly-linux-binaries
+          path: release-assets
+
+      - name: Download Windows nightly installer
+        uses: actions/download-artifact@v4
+        with:
+          name: nightly-windows-binaries
+          path: release-assets
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: yapexam-android-debug-apk
+          path: android-artifact
+
+      - name: Prepare Android nightly APK
+        run: |
+          cp android-artifact/YapExam-*-android-debug.apk release-assets/YapExam-nightly-android-debug.apk
+
+      - name: Update rolling nightly GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          BUILD_DATE="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          NOTES="Automated nightly build from \`main\` (\`${SHORT_SHA}\`) built on ${BUILD_DATE}."
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f nightly HEAD
+          git push origin refs/tags/nightly --force
+
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly release-assets/* --clobber
+            gh release edit nightly --title "YapExam Nightly" --notes "${NOTES}" --prerelease
+          else
+            gh release create nightly release-assets/* --title "YapExam Nightly" --notes "${NOTES}" --prerelease
+          fi
