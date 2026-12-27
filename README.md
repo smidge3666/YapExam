@@ -35,7 +35,9 @@ Drop in a question paper and its official marking scheme. **YapExam** scans and 
 
 ## Download
 
-Pre-release binaries are published on the [GitHub Releases](https://github.com/smidge3666/YapExam/releases) page:
+[Download YapExam](https://smidge3666.github.io/YapExam/) or browse [GitHub Releases](https://github.com/smidge3666/YapExam/releases). Choose **Nightly** for the latest successful GitHub Actions build on `main`. Sign in to GitHub and download the named ZIP under **Artifacts**.
+
+- **Windows (x64)** — Run `YapExam-*-win-x64-setup.exe`.
 
 - **Linux (`.deb`, Debian/Ubuntu x64)**
   ```bash
@@ -71,7 +73,7 @@ npm run typecheck    # Typecheck main, renderer, and mobile targets
 npm run dist:linux   # Package Linux .deb and .AppImage into dist/
 ```
 
-To publish a new GitHub Release, bump the version in `package.json` and `android/app/build.gradle`, push a `v*` tag (e.g. `git tag v0.1.1 && git push origin v0.1.1`), or trigger the **Release Binaries** workflow manually in GitHub Actions.
+Follow the [release checklist](docs/testing.md#release-checklist) to publish a version and verify the download site.
 
 ## Documentation
 
@@ -87,6 +89,6 @@ To publish a new GitHub Release, bump the version in `package.json` and `android
 
 ## Project Status
 
-YapExam is **in development**. Pre-release builds for Linux (`.deb`, `.AppImage`) and Android (debug `.apk`) are available on [GitHub Releases](https://github.com/smidge3666/YapExam/releases). Broader examination coverage, live grading validation, release-signed Android builds, and Windows/macOS installers remain in progress.
+YapExam is **in development**. Builds for Windows (x64 installer), Linux (`.deb`, `.AppImage`) and Android (debug `.apk`) are available on [GitHub Releases](https://github.com/smidge3666/YapExam/releases). Broader examination coverage, live grading validation, release-signed Android builds, and macOS installers remain in progress.
 
 > **Note:** AI-assisted features send only the inputs needed for the requested action to your configured providers (whose data-handling policies apply). AI-generated marks are intended to support learning and should not be treated as official examination results.

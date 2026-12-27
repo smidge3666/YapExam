@@ -13,11 +13,12 @@ on:
   release:
     types: [published, edited, deleted]
   workflow_run:
-    workflows: ["Release Binaries", "Nightly Build"]
+    workflows: ["Release Binaries", "Build Desktop Packages", "YapExam Android", "YapExam Android AGY"]
     types: [completed]
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -28,7 +29,11 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.name == 'Release Binaries' ||
+        (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'pull_request')))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

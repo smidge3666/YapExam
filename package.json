@@ -2,7 +2,7 @@
   "name": "yapexam",
   "productName": "YapExam",
   "desktopName": "yapexam.desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Desktop exam practice with verbal answers and AI-assisted grading",
   "homepage": "https://github.com/smidge3666/YapExam",

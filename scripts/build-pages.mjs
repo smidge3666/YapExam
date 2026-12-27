@@ -2,7 +2,7 @@
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RELEASES_API_URL, selectReleases, serializeReleasesSnapshot } from "../site/releases.js";
+import { BUILD_WORKFLOWS, GITHUB_OWNER, GITHUB_REPO, RELEASES_API_URL, latestBuildId, selectRelease, serializeReleaseSnapshot } from "../site/releases.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const siteDir = join(root, "site");
@@ -26,23 +26,23 @@ if (process.env.GITHUB_PAGES_FETCH_RELEASE === "1") {
   if (process.env.GITHUB_TOKEN) {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
-  try {
-    const response = await fetch(RELEASES_API_URL, { headers });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-    const releases = await response.json();
-    const selected = selectReleases(releases);
-    if (selected.latest || selected.nightly) {
-      const snapshot = serializeReleasesSnapshot(selected);
-      await writeFile(join(outDir, "latest-release.json"), `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
-      console.log(
-        `Bundled release snapshot: latest=${snapshot.latest?.tag_name ?? "none"}, nightly=${snapshot.nightly?.tag_name ?? "none"}.`,
-      );
-    }
-  } catch (error) {
-    console.warn(`Skipping static release snapshot (${error instanceof Error ? error.message : String(error)}).`);
+  async function getJson(url) {
+    const response = await fetch(url, { headers });
+    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status} for ${url}`);
+    return response.json();
   }
+
+  const latest = serializeReleaseSnapshot(selectRelease(await getJson(RELEASES_API_URL)));
+  if (!latest) throw new Error("No published release found");
+  const builds = {};
+  for (const [key, workflow] of Object.entries(BUILD_WORKFLOWS)) {
+    const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/actions/workflows/${workflow}/runs`;
+    const { workflow_runs } = await getJson(`${url}?branch=main&status=success&per_page=20`);
+    builds[key] = latestBuildId(workflow_runs);
+  }
+  const snapshot = JSON.stringify({ latest, builds }, null, 2);
+  await writeFile(join(outDir, "latest-release.json"), `${snapshot}\n`, "utf8");
+  console.log("Bundled release", latest.tag_name, "and Actions runs", builds);
 }
 
 console.log(`Built GitHub Pages download site in ${outDir}`);

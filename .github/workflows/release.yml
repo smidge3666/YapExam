@@ -146,6 +146,8 @@ jobs:
             FLAGS=(--title "YapExam ${TAG}" --generate-notes)
             if [ "${PRERELEASE}" = "true" ]; then
               FLAGS+=(--prerelease)
+            else
+              FLAGS+=(--latest)
             fi
             gh release create "${TAG}" release-assets/* "${FLAGS[@]}"
           fi
