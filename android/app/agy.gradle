@@ -46,6 +46,21 @@ if (project.hasProperty("agy")) {
             if (!executable.isFile()) throw new GradleException("Missing AGY executable")
         }
     }
+    // Keep the debug certificate for local upgrades. Non-debuggable packaging
+    // compresses the CLI more tightly. R8 only shrinks the Android wrapper.
+    android.buildTypes {
+        compact {
+            initWith debug
+            debuggable false
+            matchingFallbacks = ["release"]
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles android.getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+    }
+    // Mobile uses the native launcher icon and never loads the PDF scripting
+    // sandbox. Keep the rendering codecs, fonts and CMaps available offline.
+    android.androidResources.ignoreAssetsPattern += ":icon.png:quickjs-eval.js:quickjs-eval.wasm"
     android.sourceSets.main.jniLibs.srcDir(agyDir)
     android.packagingOptions.jniLibs {
         useLegacyPackaging = true

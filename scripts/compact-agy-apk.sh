@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Optional slower pass for local, debug-signed ARM64 builds.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+apk="$PWD/android/app/build/outputs/apk/compact/app-compact.apk"
+lib=lib/arm64-v8a/libagy.so
+out="$PWD/dist/yapexam-android-agy-compact.apk"
+stage=$(mktemp -d "$PWD/android/app/build/compact.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+
+# Copy all other entries verbatim, including uncompressed Android resources.
+apksigner verify --print-certs "$apk" > "$stage/original.txt"
+zip -q "$apk" --copy '*' -x "$lib" --out "$stage/packed.zip"
+unzip -q "$apk" "$lib" -d "$stage"
+(
+    cd "$stage"
+    7z a -tzip -mm=Deflate -mx=9 -mfb=64 -mpass=2 packed.zip "$lib"
+)
+zipalign 4 "$stage/packed.zip" "$stage/aligned.apk"
+apksigner sign --ks "${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore" \
+    --ks-key-alias androiddebugkey --ks-pass pass:android \
+    --v1-signing-enabled false --v4-signing-enabled false \
+    --out "$stage/signed.apk" "$stage/aligned.apk"
+
+apksigner verify --print-certs "$stage/signed.apk" > "$stage/signed.txt"
+cmp "$stage/original.txt" "$stage/signed.txt"
+zipalign -c 4 "$stage/signed.apk"
+unzip -p "$stage/signed.apk" "$lib" | cmp - "$stage/$lib"
+test "$(wc -c < "$stage/signed.apk")" -lt "$(wc -c < "$apk")"
+mkdir -p "$(dirname "$out")"
+mv "$stage/signed.apk" "$out"
+wc -c "$apk" "$out"

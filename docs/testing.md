@@ -202,10 +202,16 @@ npm run build:mobile
 npm run check:mobile-bundle
 npx cap sync android
 cd android
-./gradlew -Pagy :app:testDebugUnitTest :app:assembleDebug
+./gradlew -Pagy :app:testCompactUnitTest :app:assembleCompact
 ```
 
-Gradle verifies the SHA-512 of Google's pinned Android ARM64 CLI archive before atomically caching a new download and again when extracting a cached archive. Failed downloads leave no staging file. The cache lives at `.cache/agy/cli_android_arm64.tar.gz` in the repository. The resulting `android/app/build/outputs/apk/debug/app-debug.apk` includes the CLI as `lib/arm64-v8a/libagy.so` for installation by Android's package manager. Verify that its SHA-256 matches [the runtime pin](../android/app/src/main/java/com/yapexam/app/nativebridge/AgyProfile.kt). Omitting `-Pagy` keeps the normal universal build. The CLI archive and APK stay out of Git.
+Gradle verifies the SHA-512 of Google's pinned Android ARM64 CLI archive before atomically caching a new download and again when extracting a cached archive. Failed downloads leave no staging file. The cache lives at `.cache/agy/cli_android_arm64.tar.gz` in the repository. The resulting `android/app/build/outputs/apk/compact/app-compact.apk` includes the CLI as `lib/arm64-v8a/libagy.so` for installation by Android's package manager. Verify that its SHA-256 matches [the runtime pin](../android/app/src/main/java/com/yapexam/app/nativebridge/AgyProfile.kt). The CLI archive and APK stay out of Git.
+
+Compact uses the local debug signing certificate, disables debugging, compresses the CLI and shrinks Android code and resources with R8. AGY builds omit the desktop favicon and unused QuickJS scripting files. PDF rendering codecs, fonts and character maps remain local. Use `./gradlew -Pagy :app:assembleDebug` for debugging or `./gradlew :app:assembleDebug` for the universal APK without AGY.
+
+For a smaller local APK, run `bash scripts/compact-agy-apk.sh` from the repository root after assembling Compact. Put Android SDK Build Tools (`zipalign` and `apksigner`), Info-ZIP (`zip` and `unzip`) and `7z` on PATH. The [script](../scripts/compact-agy-apk.sh) uses a slower Deflate pass on the CLI, aligns the APK and signs it with the standard Android debug keystore. It checks the signatures, matching certificates, alignment, CLI bytes and size reduction before writing `dist/yapexam-android-agy-compact.apk`. It leaves the Gradle output intact.
+
+With CLI 1.6.4 the original debug APK measured 106.82 MB and Compact measured 94.61 MB. Further compression brought the APK to about 92 MB. Even with five Deflate passes and a 258-byte match limit (`-mpass=5 -mfb=258`), the CLI alone occupied 86.01 MB. These are download sizes in decimal MB. Android still extracts the 288.10 MB executable on installation.
 
 Run `npx vitest run src/platform/mobile/antigravity.test.ts src/platform/mobile/bootstrap.test.ts src/app/renderer/ui/antigravity-settings.test.tsx src/app/main/antigravity/acp.test.ts` for offline sign-in, cancellation, catalog, settings, routing and transport checks. The JVM tests use synthetic session files and a fake storage adapter. They verify file selection, owner-only permissions, unchanged and stale updates, login and refresh failures, cancelled service startup, clean and faulted ACP teardown, login URL validation, executable rejection and cleanup.
 
