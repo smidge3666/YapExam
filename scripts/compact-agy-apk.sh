@@ -16,8 +16,16 @@ keystore=$(cd android && ./gradlew --offline -q -Pagy :app:signingReport | awk '
 ')
 test -f "$keystore" || { echo "Missing Compact debug keystore" >&2; exit 1; }
 
+# Verification can also print APK-specific warnings. Compare only the actual
+# certificates and reject missing output, even if both reports would be empty.
+verify_certificates() {
+    apksigner verify --print-certs-pem "$1" |
+        sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p' > "$2"
+    grep -q '^-----END CERTIFICATE-----$' "$2"
+}
+verify_certificates "$apk" "$stage/original.pem"
+
 # Copy all other entries verbatim, including uncompressed Android resources.
-apksigner verify --print-certs "$apk" > "$stage/original.txt"
 zip -q "$apk" --copy '*' -x "$lib" --out "$stage/packed.zip"
 unzip -q "$apk" "$lib" -d "$stage"
 (
@@ -30,8 +38,8 @@ apksigner sign --ks "$keystore" \
     --v1-signing-enabled false --v4-signing-enabled false \
     --out "$stage/signed.apk" "$stage/aligned.apk"
 
-apksigner verify --print-certs "$stage/signed.apk" > "$stage/signed.txt"
-cmp "$stage/original.txt" "$stage/signed.txt"
+verify_certificates "$stage/signed.apk" "$stage/signed.pem"
+cmp "$stage/original.pem" "$stage/signed.pem"
 zipalign -c 4 "$stage/signed.apk"
 unzip -p "$stage/signed.apk" "$lib" | cmp - "$stage/$lib"
 test "$(wc -c < "$stage/signed.apk")" -lt "$(wc -c < "$apk")"
