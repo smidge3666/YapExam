@@ -51,13 +51,47 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows NSIS installer
+        run: npm run dist:win
+
+      - name: Check packaged Windows installer and runtime
+        run: node scripts/check-windows-package.mjs dist
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: dist/YapExam-*-win-*-setup.exe
+          retention-days: 7
+          if-no-files-found: error
+
   build-android:
     uses: ./.github/workflows/build-android.yml
     with:
       retention-days: 7
 
+  build-android-agy:
+    uses: ./.github/workflows/build-android-agy.yml
+    with:
+      retention-days: 7
+
   publish-release:
-    needs: [build-linux, build-android]
+    needs: [build-linux, build-windows, build-android, build-android-agy]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -69,10 +103,22 @@ jobs:
           name: linux-binaries
           path: release-assets
 
+      - name: Download Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-binaries
+          path: release-assets
+
       - name: Download Android APK
         uses: actions/download-artifact@v4
         with:
           name: yapexam-android-debug-apk
+          path: release-assets
+
+      - name: Download Android Google (AGY) APK
+        uses: actions/download-artifact@v4
+        with:
+          name: yapexam-android-agy-apk
           path: release-assets
 
       - name: Create or update GitHub Release

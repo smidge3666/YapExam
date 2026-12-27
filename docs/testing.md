@@ -89,6 +89,25 @@ The [package check](../scripts/check-linux-icons.mjs) extracts both archives int
 
 On Cinnamon, search for YapExam in the menu and check the running window in the panel. Also run the AppImage in a session without the DEB launcher to check the 64-pixel Linux window icon independently.
 
+### Windows package runtime and GitHub Pages download site
+
+On Windows, build and verify the NSIS x64 installer and packaged ACP module graph:
+
+```bash
+npm run dist:win
+node scripts/check-windows-package.mjs dist
+```
+
+The [Windows package check](../scripts/check-windows-package.mjs) checks that a single non-empty `YapExam-*-win-*-setup.exe` with a PE header was produced and runs `dist/win-unpacked/YapExam.exe` with `ELECTRON_RUN_AS_NODE=1` to import `@agentclientprotocol/sdk` from `app.asar`.
+
+To assemble the static GitHub Pages download site locally into `dist-pages/`:
+
+```bash
+npm run build:pages
+```
+
+Set `GITHUB_PAGES_FETCH_RELEASE=1` (as in [Deploy Download Page](../.github/workflows/deploy-pages.yml)) to also bundle a static `latest-release.json` fallback snapshot (`latest` and `nightly`) alongside the live GitHub Releases API loader. Rolling nightly builds for Linux, Windows, and Android are built by [Nightly Build](../.github/workflows/nightly.yml). Unit tests for release selection, nightly separation, asset classification, URL trust validation, and OS detection live in [pages-releases.test.mjs](../scripts/pages-releases.test.mjs).
+
 ### Browser event listener tests on Node
 
 The focused Escape, touch-ink and pinch suites use a browser-style event target for teardown tests. It normalizes the capture option on Node 22/24 without changing which listeners are removed. Real browser interaction checks still use native events.
@@ -195,7 +214,7 @@ After the desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs --u
 
 ### Android Antigravity ACP
 
-GitHub Actions runs [YapExam Android](../.github/workflows/build-android.yml) and [YapExam Android AGY](../.github/workflows/build-android-agy.yml) independently on matching pushes to main and pull requests. Each also supports manual dispatch. The standard workflow rejects an APK containing `libagy.so` and uploads `yapexam-android-debug-apk`. [Release Binaries](../.github/workflows/release.yml) calls only this Android workflow. The AGY workflow runs Compact and the extra compression pass, compares the packaged CLI against the extracted executable and uploads `yapexam-android-agy-apk`. Each runner uses its own debug keystore.
+GitHub Actions runs [YapExam Android](../.github/workflows/build-android.yml) and [YapExam Android AGY](../.github/workflows/build-android-agy.yml) independently on matching pushes to main and pull requests. Each also supports manual dispatch. The standard workflow rejects an APK containing `libagy.so` and uploads `yapexam-android-debug-apk`. [Release Binaries](../.github/workflows/release.yml) and [Nightly Build](../.github/workflows/nightly.yml) publish both the standard Android APK and the AGY ARM64 APK alongside desktop packages. The AGY workflow runs Compact and the extra compression pass, compares the packaged CLI against the extracted executable and uploads `yapexam-android-agy-apk`. Each runner uses its own debug keystore.
 
 Use JDK 21, the Android SDK and the repository's Node dependencies. For a personal ARM64 build, run the following commands from the repository root.
 

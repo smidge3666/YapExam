@@ -34,3 +34,16 @@ linux:
 appImage:
   # Keep desktop integration from adding --no-sandbox to the launcher.
   executableArgs: []
+win:
+  icon: src/app/renderer/public/icon.png
+  artifactName: YapExam-${version}-win-${arch}-setup.${ext}
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
