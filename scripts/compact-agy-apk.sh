@@ -8,6 +8,14 @@ out="$PWD/dist/yapexam-android-agy-compact.apk"
 stage=$(mktemp -d "$PWD/android/app/build/compact.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
+# Fresh runners may keep the debug key under Gradle's home. Use the same
+# keystore that signed Compact and check it before the expensive Deflate pass.
+keystore=$(cd android && ./gradlew --offline -q -Pagy :app:signingReport | awk '
+    /^Variant: / { compact = ($2 == "compact") }
+    compact && /^Store: / { sub(/^Store: /, ""); print }
+')
+test -f "$keystore" || { echo "Missing Compact debug keystore" >&2; exit 1; }
+
 # Copy all other entries verbatim, including uncompressed Android resources.
 apksigner verify --print-certs "$apk" > "$stage/original.txt"
 zip -q "$apk" --copy '*' -x "$lib" --out "$stage/packed.zip"
@@ -17,7 +25,7 @@ unzip -q "$apk" "$lib" -d "$stage"
     7z a -tzip -mm=Deflate -mx=9 -mfb=64 -mpass=2 packed.zip "$lib"
 )
 zipalign 4 "$stage/packed.zip" "$stage/aligned.apk"
-apksigner sign --ks "${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore" \
+apksigner sign --ks "$keystore" \
     --ks-key-alias androiddebugkey --ks-pass pass:android \
     --v1-signing-enabled false --v4-signing-enabled false \
     --out "$stage/signed.apk" "$stage/aligned.apk"
