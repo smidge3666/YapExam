@@ -120,8 +120,15 @@ jobs:
     with:
       retention-days: 7
 
+  build-android-agy:
+    needs: [check-changes]
+    if: needs.check-changes.outputs.should_build == 'true'
+    uses: ./.github/workflows/build-android-agy.yml
+    with:
+      retention-days: 7
+
   publish-nightly:
-    needs: [build-linux, build-windows, build-android]
+    needs: [build-linux, build-windows, build-android, build-android-agy]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -145,9 +152,16 @@ jobs:
           name: yapexam-android-debug-apk
           path: android-artifact
 
-      - name: Prepare Android nightly APK
+      - name: Download Android Google (AGY) APK
+        uses: actions/download-artifact@v4
+        with:
+          name: yapexam-android-agy-apk
+          path: android-agy-artifact
+
+      - name: Prepare Android nightly APKs
         run: |
           cp android-artifact/YapExam-*-android-debug.apk release-assets/YapExam-nightly-android-debug.apk
+          cp android-agy-artifact/YapExam-*-android-arm64-agy.apk release-assets/YapExam-nightly-android-arm64-agy.apk
 
       - name: Update rolling nightly GitHub Release
         env:

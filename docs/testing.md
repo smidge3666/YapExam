@@ -214,7 +214,7 @@ After the desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs --u
 
 ### Android Antigravity ACP
 
-GitHub Actions runs [YapExam Android](../.github/workflows/build-android.yml) and [YapExam Android AGY](../.github/workflows/build-android-agy.yml) independently on matching pushes to main and pull requests. Each also supports manual dispatch. The standard workflow rejects an APK containing `libagy.so` and uploads `yapexam-android-debug-apk`. [Release Binaries](../.github/workflows/release.yml) calls only this Android workflow. The AGY workflow runs Compact and the extra compression pass, compares the packaged CLI against the extracted executable and uploads `yapexam-android-agy-apk`. Each runner uses its own debug keystore.
+GitHub Actions runs [YapExam Android](../.github/workflows/build-android.yml) and [YapExam Android AGY](../.github/workflows/build-android-agy.yml) independently on matching pushes to main and pull requests. Each also supports manual dispatch. The standard workflow rejects an APK containing `libagy.so` and uploads `yapexam-android-debug-apk`. [Release Binaries](../.github/workflows/release.yml) and [Nightly Build](../.github/workflows/nightly.yml) publish both the standard Android APK and the AGY ARM64 APK alongside desktop packages. The AGY workflow runs Compact and the extra compression pass, compares the packaged CLI against the extracted executable and uploads `yapexam-android-agy-apk`. Each runner uses its own debug keystore.
 
 Use JDK 21, the Android SDK and the repository's Node dependencies. For a personal ARM64 build, run the following commands from the repository root.
 

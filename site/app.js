@@ -294,16 +294,33 @@ function renderPlatformOptions(platform) {
       );
     }
 
+    const googleGroup = document.createElement("div");
+    googleGroup.className = "option-group";
     if (agyApk) {
-      androidBox.append(
+      googleGroup.append(
         createDownloadButton({
-          label: channel === "nightly" ? "Android ARM64 + AGY Nightly (.apk)" : "Android ARM64 + AGY (.apk)",
+          label: channel === "nightly" ? "Android Google Nightly (.apk)" : "Android Google APK (.apk)",
           detail: formatBytes(agyApk.size),
           url: agyApk.url,
           variant: "secondary",
         }),
       );
+    } else {
+      googleGroup.append(
+        createDownloadButton({
+          label: channel === "nightly" ? "Android Google Nightly (.apk)" : "Android Google APK (.apk)",
+          detail: pendingDetail,
+          url: fallbackUrl,
+          variant: "pending",
+          arrow: "↗",
+        }),
+      );
     }
+    const googleNote = document.createElement("p");
+    googleNote.className = "option-note";
+    googleNote.textContent = "Larger file — use this if you want to sign in with Google.";
+    googleGroup.append(googleNote);
+    androidBox.append(googleGroup);
   }
 }
 

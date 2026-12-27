@@ -85,8 +85,13 @@ jobs:
     with:
       retention-days: 7
 
+  build-android-agy:
+    uses: ./.github/workflows/build-android-agy.yml
+    with:
+      retention-days: 7
+
   publish-release:
-    needs: [build-linux, build-windows, build-android]
+    needs: [build-linux, build-windows, build-android, build-android-agy]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -108,6 +113,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: yapexam-android-debug-apk
+          path: release-assets
+
+      - name: Download Android Google (AGY) APK
+        uses: actions/download-artifact@v4
+        with:
+          name: yapexam-android-agy-apk
           path: release-assets
 
       - name: Create or update GitHub Release
