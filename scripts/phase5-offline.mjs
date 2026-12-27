@@ -385,7 +385,7 @@ async function main(userData, launch, stop, loop) {
       partial: { border: "#854d0e", fill: "#fef08a", borderOpacity: 100, fillOpacity: 15 },
       zero: { border: "#991b1b", fill: "#fee2e2", borderOpacity: 100, fillOpacity: 15 },
       unknownMax: { border: "#525252", fill: "#dddddd", borderOpacity: 100, fillOpacity: 15 },
-      ungraded: { border: "#7f7f7f", fill: "#ffffff", borderOpacity: 100, fillOpacity: 3 },
+      ungraded: { border: "#7f7f7f", fill: "#ffffff", borderOpacity: 10, fillOpacity: 10 },
     };
     const shared = Object.fromEntries(Object.entries(defaults).map(([kind, style]) => [kind, { ...style, borderOpacity: 65, fillOpacity: 37 }]));
     const custom = { ...shared,
@@ -457,9 +457,11 @@ async function main(userData, launch, stop, loop) {
     const original = await actual(defaults);
     await settings();
     await controls(defaults);
+    await state("ungraded");
+    await visual('[data-testid=overlay-style-ungraded] .pdf-overlay-box', defaults.ungraded);
     await state("zero");
     await visual('[data-testid=overlay-style-zero] .pdf-overlay-box', defaults.zero);
-    check("Appearance defaults match computed full, partial and zero colors and opacity", true);
+    check("Appearance defaults match computed ungraded, full, partial and zero colors and opacity", true);
     await edit("full", custom.full);
     await edit("partial", custom.partial);
     assert.deepEqual(await storage(), { ...defaults, full: { ...defaults.full, border: custom.full.border, fill: custom.full.fill }, partial: { ...defaults.partial, border: custom.partial.border, fill: custom.partial.fill } });

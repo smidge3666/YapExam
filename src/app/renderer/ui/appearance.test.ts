@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_THEME, REFERENCE_PALETTE, THEME_PRESETS, resolveTheme, themeMode, resolveCustomPresets, validPresetName } from "./palette.js";
-import { DEFAULT_OVERLAY_PALETTE, OVERLAY_STATES, isOverlayHex, overlayBadgeInk, overlayPaletteVariables, resolveOverlayPalette, sharedOverlayOpacity, changeSharedOverlayOpacity, resetOverlayColors } from "./overlay-palette.js";
+import { DEFAULT_OVERLAY_PALETTE, OVERLAY_STATES, isOverlayHex, overlayBadgeInk, overlayPaletteVariables, readOverlayPalette, resolveOverlayPalette, sharedOverlayOpacity, changeSharedOverlayOpacity, resetOverlayColors } from "./overlay-palette.js";
 
 describe("custom theme presets", () => {
   it("round-trips a named custom palette independently of the active theme", () => {
@@ -56,6 +56,28 @@ describe("LearnHarness theme catalog", () => {
 });
 
 describe("question box appearance", () => {
+  it("uses faint ungraded boxes for fresh, reset and previously saved defaults", () => {
+    const defaults = resolveOverlayPalette(null);
+    expect(defaults.ungraded).toMatchObject({ borderOpacity: 10, fillOpacity: 10 });
+    const legacy = { ...defaults, ungraded: { ...defaults.ungraded, borderOpacity: 100, fillOpacity: 3 } };
+    const getItem = vi.fn<() => string | null>().mockReturnValue(null);
+    vi.stubGlobal("localStorage", { getItem });
+    try {
+      expect(readOverlayPalette()).toEqual(defaults);
+      getItem.mockReturnValue(JSON.stringify(legacy));
+      expect(readOverlayPalette()).toEqual(defaults);
+      for (const custom of [
+        changeSharedOverlayOpacity(legacy, "fillOpacity", 3),
+        changeSharedOverlayOpacity(legacy, "fillOpacity", 40),
+        { ...legacy, ungraded: { ...legacy.ungraded, border: "#123456" } },
+      ]) {
+        getItem.mockReturnValue(JSON.stringify(custom));
+        expect(readOverlayPalette()).toEqual(custom);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("preserves the default palette for absent, corrupt or incomplete settings", () => {
     for (const raw of [null, 3, [], "corrupt", {}]) expect(resolveOverlayPalette(raw)).toEqual(DEFAULT_OVERLAY_PALETTE);
     const resolved = resolveOverlayPalette({ full: { border: "#ABCDEF" } });
