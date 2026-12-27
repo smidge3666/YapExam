@@ -1,0 +1,23 @@
+name: Prepare Android
+description: Set up Node and Java, verify the mobile bundle and sync Capacitor
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+        cache: npm
+
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "21"
+        cache: gradle
+
+    - name: Build and verify mobile assets
+      shell: bash
+      run: |
+        npm ci
+        npm run build:mobile
+        npm run check:mobile-bundle
+        npx cap sync android

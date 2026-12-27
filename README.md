@@ -49,6 +49,8 @@ Pre-release binaries are published on the [GitHub Releases](https://github.com/s
 - **Android (`.apk`, debug build)**
   Download `YapExam-*-android-debug.apk` and install from your browser or file manager. Switching to a future release-signed APK will require a one-time reinstall.
 
+For a fresh Android build, choose [YapExam Android](.github/workflows/build-android.yml) or [YapExam Android AGY](.github/workflows/build-android-agy.yml) in GitHub Actions and select **Run workflow**. Download the APK artifact from the completed run. The standard APK is universal. The AGY APK includes Google Antigravity and requires ARM64. Both use debug signing. Back up your data before switching builds because different signing certificates can require a reinstall.
+
 ## Getting Started
 
 1. **Create a subject** and connect a supported AI provider in **Settings**.

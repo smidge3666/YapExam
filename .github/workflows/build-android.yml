@@ -1,0 +1,82 @@
+name: YapExam Android
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      retention-days:
+        type: number
+        default: 14
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "src/**"
+      - "resources/**"
+      - "scripts/**"
+      - "!scripts/compact-agy-apk.sh"
+      - "capacitor.config.ts"
+      - "vite.mobile.config.ts"
+      - "tsconfig.node.json"
+      - "tsconfig.web.json"
+      - "tsconfig.mobile.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/actions/prepare-android/**"
+      - ".github/workflows/build-android.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "src/**"
+      - "resources/**"
+      - "scripts/**"
+      - "!scripts/compact-agy-apk.sh"
+      - "capacitor.config.ts"
+      - "vite.mobile.config.ts"
+      - "tsconfig.node.json"
+      - "tsconfig.web.json"
+      - "tsconfig.mobile.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/actions/prepare-android/**"
+      - ".github/workflows/build-android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-android
+
+      - name: Test and build the universal APK
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Check and name the standard APK
+        shell: bash
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          entries="$(unzip -Z1 "$apk")"
+          if grep -qE '^lib/[^/]+/libagy\.so$' <<< "$entries"; then
+            echo "Unexpected AGY executable in standard APK" >&2
+            exit 1
+          fi
+          version="$(node -p 'require("./package.json").version')"
+          mkdir -p dist
+          cp "$apk" "dist/YapExam-${version}-android-debug.apk"
+
+      - name: Upload standard APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: yapexam-android-debug-apk
+          path: dist/YapExam-*-android-debug.apk
+          retention-days: ${{ inputs.retention-days || 14 }}
+          if-no-files-found: error

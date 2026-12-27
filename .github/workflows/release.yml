@@ -52,54 +52,9 @@ jobs:
           if-no-files-found: error
 
   build-android:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: gradle
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build and verify mobile web bundle
-        run: |
-          npm run build:mobile
-          npm run check:mobile-bundle
-
-      - name: Sync Capacitor Android project
-        run: npx cap sync android
-
-      - name: Run Android unit tests and build debug APK
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug
-
-      - name: Prepare versioned APK asset
-        run: |
-          VERSION="$(node -p 'require("./package.json").version')"
-          mkdir -p dist-android
-          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-android/YapExam-${VERSION}-android-debug.apk"
-
-      - name: Upload Android APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-apk
-          path: dist-android/*.apk
-          retention-days: 7
-          if-no-files-found: error
+    uses: ./.github/workflows/build-android.yml
+    with:
+      retention-days: 7
 
   publish-release:
     needs: [build-linux, build-android]
@@ -117,7 +72,7 @@ jobs:
       - name: Download Android APK
         uses: actions/download-artifact@v4
         with:
-          name: android-apk
+          name: yapexam-android-debug-apk
           path: release-assets
 
       - name: Create or update GitHub Release
