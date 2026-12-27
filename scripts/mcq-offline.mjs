@@ -466,12 +466,12 @@ try {
       })()`);
       await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[option]});
       assert.ok(await evaluate("window.startedOnOptionWhileSaving"));
-      await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...option,y:option.y+30}]});
+      await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...option,y:option.y-30}]});
       await poll("!window.optionTarget.isConnected && document.querySelector('.choice-composer[data-result=correct]')","grade replaces touched option");
-      await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...option,y:option.y+85}]});
+      await send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{...option,y:option.y-85}]});
       await send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
       await eventually(async()=>await letters()==="ABC","swipe survives delayed grade");
-      await swipe(-80);
+      await swipe(80);
       await poll("document.querySelector('.choice-composer[data-result=correct] button[data-choice=B][aria-pressed=true]')","correct B");
       const checkLayout = async (width,height,feedback) => {
         await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:true});
@@ -525,19 +525,26 @@ try {
       assert.ok(shifted[0][0]<80 && shifted[1][0]>shifted[0][0]+25 && shifted[0][1]<initial[0][1]-40);
       assert.ok(await evaluate("document.querySelector('.pdf-swipe-toggle').getBoundingClientRect().x<50"));
       await layoutSettings();
+      await evaluate("document.querySelector('#mcq-invert-swipe').click()");
+      await closeSettings();
+      await swipe(80);
+      await eventually(async()=>await letters()==="ABC","inverted swipe down for second question");
+      await swipe(-80);
+      await eventually(async()=>await letters()===firstOptions(),"inverted swipe up for first question");
+      await layoutSettings();
       await evaluate("document.querySelector('.choice-layout-settings button').click()");
       await closeSettings();
       assert.deepEqual(await positions(),initial);
-      console.log("PASS X, Y, curve, left-handed controls and reset");
-      await swipe(80,true);
+      console.log("PASS X, Y, curve, left-handed controls, inverted swipes and reset");
+      await swipe(-80,true);
       assert.equal(await letters(),firstOptions());
-      await swipe(80);
-      await eventually(async()=>await letters()==="ABC","swipe down for second question");
+      await swipe(-80);
+      await eventually(async()=>await letters()==="ABC","swipe up for second question");
       await optionsVisible(other,true);
       await tapLetter("B");
       await eventually(async()=> (await answer(other))?.finalText==="B","second answer");
-      await swipe(-80);
-      await eventually(async()=>await letters()===firstOptions(),"swipe up for first question");
+      await swipe(80);
+      await eventually(async()=>await letters()===firstOptions(),"swipe down for first question");
       await poll("document.querySelector('.choice-buttons button[data-choice=B][aria-pressed=true]')","restored B");
       await evaluate("document.querySelector('.pdf-swipe-toggle').click()");
       await eventually(async()=>await letters()==="","hide letters until selection");
@@ -599,7 +606,7 @@ try {
           await evaluate("document.querySelector('.paper-panel-close')?.click()");
           await select(current[0]);
           assert.equal(await letters(),firstOptions());
-          if (mixed) await swipe(80);
+          if (mixed) await swipe(-80);
         }
         if (mixed) {
           assert.deepEqual(current.map(u=>!!u.choice),[true,false]);
