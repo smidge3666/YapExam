@@ -121,25 +121,34 @@ export function normalizeRelease(raw) {
   };
 }
 
-/**
- * Pick the newest published non-nightly release and the newest published nightly release.
- */
-export function selectReleases(releases) {
-  if (!Array.isArray(releases)) return { latest: null, nightly: null };
-  const normalized = releases.map(normalizeRelease).filter(Boolean);
-  const standard = normalized.filter(release => !release.nightly);
-  const nightlies = normalized.filter(release => release.nightly);
-
-  const latest = standard.find(release => release.assets.all.length > 0) ?? standard[0] ?? null;
-  const nightly = nightlies.find(release => release.assets.all.length > 0) ?? nightlies[0] ?? null;
-  return { latest, nightly };
+// Keep prereleases available until the first stable version is published.
+export function selectRelease(releases) {
+  if (!Array.isArray(releases)) return null;
+  const published = releases.map(normalizeRelease).filter(release => release && !release.nightly);
+  const withAssets = published.filter(release => release.assets.all.length);
+  return withAssets.find(release => !release.prerelease) ?? withAssets[0] ?? published[0] ?? null;
 }
 
-/**
- * Pick the newest published (non-draft, non-nightly) release with assets.
- */
-export function selectRelease(releases) {
-  return selectReleases(releases).latest;
+export const BUILD_WORKFLOWS = {
+  desktop: "build-packages.yml",
+  android: "build-android.yml",
+  agy: "build-android-agy.yml",
+};
+
+export function latestBuildId(runs) {
+  // GitHub lists newest first. Never recommend binaries from PRs or other branches.
+  return runs.find(run =>
+    run.head_branch === "main" && run.conclusion === "success" &&
+    ["push", "schedule", "workflow_dispatch"].includes(run.event) &&
+    Number.isSafeInteger(run.id) && run.id > 0
+  )?.id ?? null;
+}
+
+export function buildUrl(workflow, id) {
+  const actions = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/actions`;
+  return Number.isSafeInteger(id) && id > 0
+    ? `${actions}/runs/${id}#artifacts`
+    : `${actions}/workflows/${BUILD_WORKFLOWS[workflow]}?query=branch%3Amain+is%3Asuccess`;
 }
 
 /**
@@ -160,32 +169,6 @@ export function serializeReleaseSnapshot(release) {
       digest: asset.digest,
     })),
   };
-}
-
-/**
- * Serialize both latest and nightly channels for the build-time snapshot file.
- */
-export function serializeReleasesSnapshot({ latest, nightly }) {
-  return {
-    latest: serializeReleaseSnapshot(latest),
-    nightly: serializeReleaseSnapshot(nightly),
-  };
-}
-
-/**
- * Parse either a `{ latest, nightly }` snapshot or a single-release snapshot.
- */
-export function parseReleasesSnapshot(raw) {
-  if (!raw || typeof raw !== "object") return { latest: null, nightly: null };
-  if ("latest" in raw || "nightly" in raw) {
-    return {
-      latest: normalizeRelease(raw.latest),
-      nightly: normalizeRelease(raw.nightly),
-    };
-  }
-  const single = normalizeRelease(raw);
-  if (!single) return { latest: null, nightly: null };
-  return single.nightly ? { latest: null, nightly: single } : { latest: single, nightly: null };
 }
 
 /**

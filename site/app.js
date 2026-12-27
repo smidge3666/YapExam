@@ -3,17 +3,16 @@ import {
   RELEASES_PAGE_URL,
   detectPlatform,
   formatBytes,
-  parseReleasesSnapshot,
-  selectReleases,
-  serializeReleasesSnapshot,
+  buildUrl,
+  normalizeRelease,
+  selectRelease,
 } from "./releases.js";
 
 const THEME_STORAGE_KEY = "yapexam-download-theme";
-const CACHE_STORAGE_KEY = "yapexam-releases-cache-v2";
-const CACHE_TTL_MS = 5 * 60 * 1000;
 
 const state = {
-  releases: { latest: null, nightly: null },
+  latest: null,
+  builds: {},
   channelByPlatform: {
     windows: "release",
     linux: "release",
@@ -95,7 +94,7 @@ function syncChannelButtons(platform) {
     btn.classList.toggle("is-active", isActive);
     btn.setAttribute("aria-selected", String(isActive));
     if (channel === "release") {
-      btn.textContent = state.releases.latest?.tagName ?? "Release";
+      btn.textContent = state.latest?.tagName ?? "Release";
     }
   }
 }
@@ -173,11 +172,39 @@ function renderDetectedPlatform(platform) {
   }
 }
 
+const nightlyOptions = {
+  windows: [["Windows installer", "desktop", "yapexam-windows-setup"]],
+  linux: [
+    ["Debian / Ubuntu", "desktop", "yapexam-linux-deb"],
+    ["AppImage", "desktop", "yapexam-linux-appimage"],
+  ],
+  android: [
+    ["Android APK", "android", "yapexam-android-debug-apk"],
+    ["Android Google APK · ARM64", "agy", "yapexam-android-agy-apk"],
+  ],
+};
+
+function renderNightly(platform) {
+  const box = document.getElementById(`downloads-${platform}`);
+  const note = document.createElement("p");
+  note.className = "option-note";
+  note.textContent = "Sign in to GitHub, open the build and download the named ZIP under Artifacts.";
+  box.replaceChildren(...nightlyOptions[platform].map(([label, workflow, detail], index) =>
+    createDownloadButton({
+      label,
+      detail,
+      url: buildUrl(workflow, state.builds[workflow]),
+      variant: index ? "secondary" : "primary",
+      arrow: "↗",
+    }),
+  ), note);
+}
+
 function renderPlatformOptions(platform) {
-  const channel = state.channelByPlatform[platform];
-  const release = channel === "nightly" ? state.releases.nightly : state.releases.latest;
+  if (state.channelByPlatform[platform] === "nightly") return renderNightly(platform);
+  const release = state.latest;
   const fallbackUrl = release?.htmlUrl ?? RELEASES_PAGE_URL;
-  const pendingDetail = channel === "nightly" ? "Nightly build pending" : "GitHub Releases";
+  const pendingDetail = "GitHub Releases";
 
   if (platform === "windows") {
     const winBox = document.getElementById("downloads-windows");
@@ -187,7 +214,7 @@ function renderPlatformOptions(platform) {
     if (winAsset) {
       winBox.append(
         createDownloadButton({
-          label: channel === "nightly" ? "Windows Nightly (.exe)" : "Windows Installer (.exe)",
+          label: "Windows Installer (.exe)",
           detail: formatBytes(winAsset.size),
           url: winAsset.url,
           variant: "primary",
@@ -196,7 +223,7 @@ function renderPlatformOptions(platform) {
     } else {
       winBox.append(
         createDownloadButton({
-          label: channel === "nightly" ? "Windows Nightly (.exe)" : "Windows Installer (.exe)",
+          label: "Windows Installer (.exe)",
           detail: pendingDetail,
           url: fallbackUrl,
           variant: "pending",
@@ -219,7 +246,7 @@ function renderPlatformOptions(platform) {
     if (deb) {
       debGroup.append(
         createDownloadButton({
-          label: channel === "nightly" ? "Debian / Ubuntu Nightly (.deb)" : "Debian / Ubuntu (.deb)",
+          label: "Debian / Ubuntu (.deb)",
           detail: formatBytes(deb.size),
           url: deb.url,
           variant: "primary",
@@ -229,7 +256,7 @@ function renderPlatformOptions(platform) {
     } else {
       debGroup.append(
         createDownloadButton({
-          label: channel === "nightly" ? "Debian / Ubuntu Nightly (.deb)" : "Debian / Ubuntu (.deb)",
+          label: "Debian / Ubuntu (.deb)",
           detail: pendingDetail,
           url: fallbackUrl,
           variant: "pending",
@@ -244,7 +271,7 @@ function renderPlatformOptions(platform) {
     if (appImage) {
       appImageGroup.append(
         createDownloadButton({
-          label: channel === "nightly" ? "AppImage Nightly (.AppImage)" : "AppImage (.AppImage)",
+          label: "AppImage (.AppImage)",
           detail: formatBytes(appImage.size),
           url: appImage.url,
           variant: "secondary",
@@ -254,7 +281,7 @@ function renderPlatformOptions(platform) {
     } else {
       appImageGroup.append(
         createDownloadButton({
-          label: channel === "nightly" ? "AppImage Nightly (.AppImage)" : "AppImage (.AppImage)",
+          label: "AppImage (.AppImage)",
           detail: pendingDetail,
           url: fallbackUrl,
           variant: "pending",
@@ -276,7 +303,7 @@ function renderPlatformOptions(platform) {
     if (standardApk) {
       androidBox.append(
         createDownloadButton({
-          label: channel === "nightly" ? "Android Nightly (.apk)" : "Android APK (.apk)",
+          label: "Android APK (.apk)",
           detail: formatBytes(standardApk.size),
           url: standardApk.url,
           variant: "primary",
@@ -285,7 +312,7 @@ function renderPlatformOptions(platform) {
     } else {
       androidBox.append(
         createDownloadButton({
-          label: channel === "nightly" ? "Android Nightly (.apk)" : "Android APK (.apk)",
+          label: "Android APK (.apk)",
           detail: pendingDetail,
           url: fallbackUrl,
           variant: "pending",
@@ -299,7 +326,7 @@ function renderPlatformOptions(platform) {
     if (agyApk) {
       googleGroup.append(
         createDownloadButton({
-          label: channel === "nightly" ? "Android Google Nightly (.apk)" : "Android Google APK (.apk)",
+          label: "Android Google APK (.apk)",
           detail: formatBytes(agyApk.size),
           url: agyApk.url,
           variant: "secondary",
@@ -308,7 +335,7 @@ function renderPlatformOptions(platform) {
     } else {
       googleGroup.append(
         createDownloadButton({
-          label: channel === "nightly" ? "Android Google Nightly (.apk)" : "Android Google APK (.apk)",
+          label: "Android Google APK (.apk)",
           detail: pendingDetail,
           url: fallbackUrl,
           variant: "pending",
@@ -324,10 +351,8 @@ function renderPlatformOptions(platform) {
   }
 }
 
-function renderAll(releases) {
-  state.releases = releases;
-
-  const latest = releases.latest;
+function renderAll(latest) {
+  state.latest = latest;
   const dot = document.getElementById("release-dot");
   const versionEl = document.getElementById("release-version");
   const versionPill = document.getElementById("version-pill");
@@ -353,85 +378,32 @@ function renderAll(releases) {
   }
 }
 
-function readCachedReleases() {
-  try {
-    const raw = sessionStorage.getItem(CACHE_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed.savedAt !== "number" || Date.now() - parsed.savedAt > CACHE_TTL_MS) {
-      return null;
-    }
-    const releases = parseReleasesSnapshot(parsed.data);
-    return releases.latest || releases.nightly ? releases : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeCachedReleases(releases) {
-  try {
-    sessionStorage.setItem(
-      CACHE_STORAGE_KEY,
-      JSON.stringify({ savedAt: Date.now(), data: serializeReleasesSnapshot(releases) }),
-    );
-  } catch {
-    // Ignore storage quota / privacy mode errors.
-  }
-}
-
-async function loadStaticSnapshot() {
-  try {
-    const res = await fetch("./latest-release.json", { cache: "no-cache" });
-    if (!res.ok) return null;
-    const json = await res.json();
-    const releases = parseReleasesSnapshot(json);
-    return releases.latest || releases.nightly ? releases : null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchLiveReleases() {
-  const res = await fetch(RELEASES_API_URL, {
-    headers: { Accept: "application/vnd.github+json" },
-  });
-  if (!res.ok) throw new Error(`GitHub API ${res.status}`);
-  const releases = await res.json();
-  const selected = selectReleases(releases);
-  if (selected.latest || selected.nightly) {
-    writeCachedReleases(selected);
-  }
-  return selected;
-}
-
 async function bootstrap() {
   initTheme();
   initDialogs();
   initChannelSwitches();
+  renderDetectedPlatform(detectPlatform(navigator));
+  renderAll(null);
 
-  const platform = detectPlatform(navigator);
-  renderDetectedPlatform(platform);
-
-  const cached = readCachedReleases();
-  if (cached) {
-    renderAll(cached);
-    return;
-  }
-
-  const snapshot = await loadStaticSnapshot();
-  if (snapshot) {
-    renderAll(snapshot);
-  } else {
-    renderAll({ latest: null, nightly: null });
+  try {
+    const res = await fetch("./latest-release.json", { cache: "no-cache" });
+    if (res.ok) {
+      const snapshot = await res.json();
+      state.builds = snapshot.builds ?? {};
+      renderAll(normalizeRelease(snapshot.latest));
+    }
+  } catch {
+    // Direct GitHub links remain available when the snapshot is unavailable.
   }
 
   try {
-    const live = await fetchLiveReleases();
-    if (live.latest || live.nightly) {
-      renderAll(live);
+    const res = await fetch(RELEASES_API_URL, { headers: { Accept: "application/vnd.github+json" } });
+    if (res.ok) {
+      const latest = selectRelease(await res.json());
+      if (latest) renderAll(latest);
     }
   } catch {
-    // Keep snapshot or fallback state already rendered.
+    // Keep the bundled release when the public API is unavailable.
   }
 }
 

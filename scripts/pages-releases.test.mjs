@@ -9,10 +9,10 @@ import {
   isTrustedDownloadUrl,
   isTrustedReleasePageUrl,
   normalizeRelease,
-  parseReleasesSnapshot,
+  buildUrl,
+  latestBuildId,
   selectRelease,
-  selectReleases,
-  serializeReleasesSnapshot,
+  serializeReleaseSnapshot,
 } from "../site/releases.js";
 
 describe("download page release resolution", () => {
@@ -86,7 +86,7 @@ describe("download page release resolution", () => {
     expect(classified.all).toHaveLength(5);
   });
 
-  it("separates latest tagged release and nightly release while skipping drafts", () => {
+  it("skips drafts and rolling nightly releases", () => {
     expect(isNightlyRelease("nightly")).toBe(true);
     expect(isNightlyRelease("nightly-20261227")).toBe(true);
     expect(isNightlyRelease("v0.2.0")).toBe(false);
@@ -162,17 +162,31 @@ describe("download page release resolution", () => {
       },
     ];
 
-    const selected = selectReleases(rawList);
-    expect(selected.latest?.tagName).toBe("v0.2.0");
-    expect(selected.latest?.nightly).toBe(false);
-    expect(selected.nightly?.tagName).toBe("nightly");
-    expect(selected.nightly?.nightly).toBe(true);
-    expect(selected.nightly?.assets.windows.setup?.name).toBe("YapExam-nightly-win-x64-setup.exe");
-    expect(selectRelease(rawList)?.tagName).toBe("v0.2.0");
+    const selected = selectRelease(rawList);
+    expect(selected?.tagName).toBe("v0.2.0");
+    expect(normalizeRelease(serializeReleaseSnapshot(selected))).toEqual(selected);
+    const preview = { ...rawList[3], tag_name: "v0.3.0-beta", prerelease: true };
+    expect(selectRelease([preview, ...rawList])?.tagName).toBe("v0.2.0");
+    expect(selectRelease([preview])?.tagName).toBe("v0.3.0-beta");
+    expect(selectRelease([rawList[1]])).toBeNull();
+  });
 
-    const snapshot = serializeReleasesSnapshot(selected);
-    const roundTripped = parseReleasesSnapshot(snapshot);
-    expect(roundTripped).toEqual(selected);
+  it("links only to successful main builds and ignores arbitrary URLs", () => {
+    const run = { id: 25, head_branch: "main", event: "push", conclusion: "success" };
+    const invalid = [
+      { ...run, id: 30, event: "pull_request" },
+      { ...run, id: 29, head_branch: "work" },
+      { ...run, id: 28, conclusion: "failure" },
+      { ...run, id: 27, conclusion: null },
+      { ...run, id: "https://evil.example" },
+    ];
+    expect(latestBuildId(invalid)).toBeNull();
+    for (const event of ["push", "schedule", "workflow_dispatch"]) {
+      expect(latestBuildId([...invalid, { ...run, event }, { ...run, id: 24 }])).toBe(25);
+    }
+    expect(buildUrl("desktop", 25)).toBe("https://github.com/smidge3666/YapExam/actions/runs/25#artifacts");
+    expect(buildUrl("android", null)).toContain("/actions/workflows/build-android.yml?");
+    expect(buildUrl("agy", "https://evil.example")).toContain("/actions/workflows/build-android-agy.yml?");
   });
 
   it("falls back safely when a release has an untrusted html_url", () => {

@@ -106,7 +106,16 @@ To assemble the static GitHub Pages download site locally into `dist-pages/`:
 npm run build:pages
 ```
 
-Set `GITHUB_PAGES_FETCH_RELEASE=1` (as in [Deploy Download Page](../.github/workflows/deploy-pages.yml)) to also bundle a static `latest-release.json` fallback snapshot (`latest` and `nightly`) alongside the live GitHub Releases API loader. Rolling nightly builds for Linux, Windows, and Android are built by [Nightly Build](../.github/workflows/nightly.yml). Unit tests for release selection, nightly separation, asset classification, URL trust validation, and OS detection live in [pages-releases.test.mjs](../scripts/pages-releases.test.mjs).
+Set `GITHUB_PAGES_FETCH_RELEASE=1` to bundle `latest-release.json` with the published release and successful Actions run IDs. [Deploy Download Page](../.github/workflows/deploy-pages.yml) refreshes this snapshot on release changes and successful builds. The site also checks GitHub Releases on load. Run `npm test -- scripts/pages-releases.test.mjs` to check release selection, asset classification, URL validation and Nightly links.
+
+Nightly opens the latest successful `main` run of [Build Desktop Packages](../.github/workflows/build-packages.yml), [YapExam Android](../.github/workflows/build-android.yml) or [YapExam Android AGY](../.github/workflows/build-android-agy.yml). These workflows run on matching pushes, manual dispatch and daily at 02:00 UTC. Artifacts expire after 14 days. A visitor must sign in to GitHub to download the named ZIP under Artifacts.
+
+### Release checklist
+
+1. Sync the version in `package.json`, both root entries in `package-lock.json` and Android `versionName`. Increment Android `versionCode`. Run the application checks and `npm run build:pages`, then merge the release PR after checks pass.
+2. Tag the verified merge commit with `v<version>` and push only that tag. Watch [Release Binaries](../.github/workflows/release.yml). Verify the intended stable release is marked Latest on GitHub and all five assets are present. Keep prereleases separate.
+3. Wait for **Deploy Download Page**. Open the [live site](https://smidge3666.github.io/YapExam/) and check its [snapshot](https://smidge3666.github.io/YapExam/latest-release.json), version badge and release notes link. Match Windows setup, Linux DEB and AppImage, Android standard and Google ARM64 URLs to the published assets. Check each Nightly option against the latest successful platform run and its artifact name.
+4. If the site is stale, check the deployment logs, fix any build or link errors, dispatch **Deploy Download Page** on `main` and verify again.
 
 ### Browser event listener tests on Node
 
@@ -214,7 +223,7 @@ After the desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs --u
 
 ### Android Antigravity ACP
 
-GitHub Actions runs [YapExam Android](../.github/workflows/build-android.yml) and [YapExam Android AGY](../.github/workflows/build-android-agy.yml) independently on matching pushes to main and pull requests. Each also supports manual dispatch. The standard workflow rejects an APK containing `libagy.so` and uploads `yapexam-android-debug-apk`. [Release Binaries](../.github/workflows/release.yml) and [Nightly Build](../.github/workflows/nightly.yml) publish both the standard Android APK and the AGY ARM64 APK alongside desktop packages. The AGY workflow runs Compact and the extra compression pass, compares the packaged CLI against the extracted executable and uploads `yapexam-android-agy-apk`. Each runner uses its own debug keystore.
+GitHub Actions runs [YapExam Android](../.github/workflows/build-android.yml) and [YapExam Android AGY](../.github/workflows/build-android-agy.yml) independently on matching pushes to main and pull requests. Each also supports manual dispatch. The standard workflow rejects an APK containing `libagy.so` and uploads `yapexam-android-debug-apk`. [Release Binaries](../.github/workflows/release.yml) publishes both the standard Android APK and the AGY ARM64 APK alongside desktop packages. The AGY workflow runs Compact and the extra compression pass, compares the packaged CLI against the extracted executable and uploads `yapexam-android-agy-apk`. Each runner uses its own debug keystore.
 
 Use JDK 21, the Android SDK and the repository's Node dependencies. For a personal ARM64 build, run the following commands from the repository root.
 

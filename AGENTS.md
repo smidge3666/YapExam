@@ -23,6 +23,11 @@ Work within the requested scope. Prefer the simplest robust change that fits the
 - Once a branch's work and verification checks pass, push the branch and open a PR for review.
 - Never force-push, rewrite shared history, or discard unrelated user changes.
 
+## Releases and download website
+
+- Every release includes updating and verifying the [download site](https://smidge3666.github.io/YapExam/). Follow the [release checklist](docs/testing.md#release-checklist) before reporting completion.
+- Verify the live version badge, all five platform downloads and the Nightly links to successful GitHub Actions builds on `main`. Fix stale metadata or redeploy **Deploy Download Page** as needed. Report the release and website URLs and any unverified steps.
+
 ## Security and implementation
 
 - Keep Electron sandboxing, context isolation and web security enabled.
