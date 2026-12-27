@@ -182,6 +182,13 @@ function ChoiceLayoutSettings() {
         </label>)}
       </div>
     </div>
+    <div className="choice-layout-inputs">
+      <label>
+        <input id="mcq-invert-swipe" type="checkbox" checked={layout.invertSwipe}
+          onChange={e => update({ ...layout, invertSwipe: e.currentTarget.checked })} /> Invert swipe direction
+        <span className="field-note">Swipe {layout.invertSwipe ? "down" : "up"} for the next question.</span>
+      </label>
+    </div>
   </div>;
 }
 

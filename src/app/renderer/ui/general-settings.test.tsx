@@ -23,7 +23,7 @@ const DEFAULTS: AnalysisPreferences = {
 };
 
 describe("GeneralSettings analysis preferences", () => {
-  it("persists mobile MCQ placement and bounds restored values", () => {
+  it("persists mobile MCQ placement and swipe direction and bounds restored values", () => {
     let stored = "";
     vi.stubGlobal("localStorage", {
       getItem: (key: string) => key === STORAGE_KEYS.choiceLayout ? stored : null,
@@ -35,13 +35,14 @@ describe("GeneralSettings analysis preferences", () => {
       const render = () => renderToStaticMarkup(createElement(Probe));
       render();
       const defaults = preferences.choiceLayout;
-      const custom = { left: true, x: 38, y: 44, curve: 0 };
+      expect(defaults.invertSwipe).toBe(false);
+      const custom = { left: true, invertSwipe: true, x: 38, y: 44, curve: 0 };
       preferences.updateChoiceLayout(custom);
       render();
       expect(preferences.choiceLayout).toEqual(custom);
       stored = '{"left":"false","x":-1,"y":999,"curve":null}';
       render();
-      expect(preferences.choiceLayout).toEqual({ left: false, x: 0, y: 100, curve: defaults.curve });
+      expect(preferences.choiceLayout).toEqual({ ...defaults, x: 0, y: 100 });
       stored = "invalid";
       render();
       expect(preferences.choiceLayout).toEqual(defaults);
@@ -75,6 +76,8 @@ describe("GeneralSettings analysis preferences", () => {
       };
       const html = render();
       expect(html.includes("MCQ buttons")).toBe(mobile);
+      expect(html.includes("Invert swipe direction")).toBe(mobile);
+      expect(html.includes("Swipe up for the next question.")).toBe(mobile);
       expect(html).toContain("Sound effects");
       expect(html).toContain('aria-label="Help: Enable sound effects"');
       expect(html).toMatch(/<input[^>]*id="sound-effects-enabled"[^>]*checked/);

@@ -471,11 +471,13 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
       start: () => true,
       move: () => {},
       end: ({ cancelled, offset, velocity }) => {
-        if (!cancelled && Math.abs(offset) >= 20 && shouldCommitSwipe(offset, velocity, 48))
-          step.current(offset > 0 ? "next" : "previous");
+        if (!cancelled && Math.abs(offset) >= 20 && shouldCommitSwipe(offset, velocity, 48)) {
+          const advance = choiceLayout.invertSwipe ? offset > 0 : offset < 0;
+          step.current(advance ? "next" : "previous");
+        }
       },
     });
-  }, [swipeActive, autoSelect, manualUnit, overlay?.runId, session.questionPdf?.sha256]);
+  }, [swipeActive, choiceLayout.invertSwipe, autoSelect, manualUnit, overlay?.runId, session.questionPdf?.sha256]);
   const panelToggle = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(panelOpen);
   useLayoutEffect(() => {
