@@ -11,7 +11,7 @@ export const DEFAULT_OVERLAY_PALETTE: OverlayPalette = {
   partial: { border: "#854d0e", fill: "#fef08a", borderOpacity: 100, fillOpacity: 15 },
   zero: { border: "#991b1b", fill: "#fee2e2", borderOpacity: 100, fillOpacity: 15 },
   unknownMax: { border: "#525252", fill: "#dddddd", borderOpacity: 100, fillOpacity: 15 },
-  ungraded: { border: "#7f7f7f", fill: "#ffffff", borderOpacity: 100, fillOpacity: 3 },
+  ungraded: { border: "#7f7f7f", fill: "#ffffff", borderOpacity: 10, fillOpacity: 10 },
 };
 
 export const isOverlayHex = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
@@ -35,7 +35,20 @@ export function resolveOverlayPalette(stored: unknown): OverlayPalette {
 }
 
 export function readOverlayPalette(): OverlayPalette {
-  try { return resolveOverlayPalette(JSON.parse(readStored(STORAGE_KEYS.overlayPalette) ?? "null")); }
+  try {
+    const palette = resolveOverlayPalette(JSON.parse(readStored(STORAGE_KEYS.overlayPalette) ?? "null"));
+    // Older versions persisted the entire palette even when the user never opened Settings.
+    // A shared slider edit also updates graded states, so leave those choices intact.
+    const { border, fill, borderOpacity, fillOpacity } = palette.ungraded;
+    const defaults = DEFAULT_OVERLAY_PALETTE.ungraded;
+    if (border === defaults.border && fill === defaults.fill && borderOpacity === 100 && fillOpacity === 3 &&
+        OVERLAY_STATES.every(kind => kind === "ungraded" ||
+          (palette[kind].borderOpacity === DEFAULT_OVERLAY_PALETTE[kind].borderOpacity &&
+           palette[kind].fillOpacity === DEFAULT_OVERLAY_PALETTE[kind].fillOpacity))) {
+      return { ...palette, ungraded: defaults };
+    }
+    return palette;
+  }
   catch { return resolveOverlayPalette(null); }
 }
 

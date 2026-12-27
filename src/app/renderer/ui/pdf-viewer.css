@@ -137,8 +137,8 @@ html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-ac
 .pdf-overlay-box{
   --box-border:var(--grade-ungraded-border,#7f7f7f);
   --box-fill:var(--grade-ungraded-fill,#ffffff);
-  --box-border-opacity:var(--grade-ungraded-border-opacity,100%);
-  --box-fill-opacity:var(--grade-ungraded-fill-opacity,3%);
+  --box-border-opacity:var(--grade-ungraded-border-opacity,10%);
+  --box-fill-opacity:var(--grade-ungraded-fill-opacity,10%);
   position:absolute;box-sizing:border-box;margin:0;padding:0;
   border:1px solid color-mix(in srgb,var(--box-border) var(--box-border-opacity),transparent);
   border-radius:2px;background:color-mix(in srgb,var(--box-fill) var(--box-fill-opacity),transparent);
