@@ -1,0 +1,74 @@
+name: YapExam Android AGY
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "src/**"
+      - "resources/**"
+      - "scripts/**"
+      - "capacitor.config.ts"
+      - "vite.mobile.config.ts"
+      - "tsconfig.node.json"
+      - "tsconfig.web.json"
+      - "tsconfig.mobile.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/actions/prepare-android/**"
+      - ".github/workflows/build-android-agy.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "src/**"
+      - "resources/**"
+      - "scripts/**"
+      - "capacitor.config.ts"
+      - "vite.mobile.config.ts"
+      - "tsconfig.node.json"
+      - "tsconfig.web.json"
+      - "tsconfig.mobile.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/actions/prepare-android/**"
+      - ".github/workflows/build-android-agy.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-agy-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-android
+
+      - name: Test and build the compact ARM64 APK
+        working-directory: android
+        run: ./gradlew -Pagy :app:testCompactUnitTest :app:assembleCompact
+
+      - name: Recompress and verify the bundled AGY executable
+        shell: bash
+        run: |
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$signer"
+          export PATH="$(dirname "$signer"):$PATH"
+          bash scripts/compact-agy-apk.sh
+          apk=dist/yapexam-android-agy-compact.apk
+          unzip -p "$apk" lib/arm64-v8a/libagy.so | cmp - android/app/build/generated/agy/arm64-v8a/libagy.so
+          version="$(node -p 'require("./package.json").version')"
+          mv "$apk" "dist/YapExam-${version}-android-arm64-agy.apk"
+
+      - name: Upload AGY APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: yapexam-android-agy-apk
+          path: dist/YapExam-*-android-arm64-agy.apk
+          retention-days: 14
+          if-no-files-found: error
