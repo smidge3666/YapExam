@@ -23,23 +23,7 @@ Drop in a question paper and its official marking scheme. **YapExam** scans and 
 
 ## Download
 
-[Download YapExam](https://smidge3666.github.io/YapExam/) or browse [GitHub Releases](https://github.com/smidge3666/YapExam/releases). Choose **Nightly** for the latest successful GitHub Actions build on `main`. Sign in to GitHub and download the named ZIP under **Artifacts**.
-
-- **Windows (x64)** — Run `YapExam-*-win-x64-setup.exe`.
-
-- **Linux (`.deb`, Debian/Ubuntu x64)**
-  ```bash
-  sudo apt install ./YapExam-*-linux-amd64.deb
-  ```
-- **Linux (`.AppImage`, x64)**
-  ```bash
-  chmod +x YapExam-*-linux-x86_64.AppImage
-  ./YapExam-*-linux-x86_64.AppImage
-  ```
-- **Android (`.apk`, debug build)**
-  Download `YapExam-*-android-debug.apk` and install from your browser or file manager. Switching to a future release-signed APK will require a one-time reinstall.
-
-For a fresh Android build, choose [YapExam Android](.github/workflows/build-android.yml) or [YapExam Android AGY](.github/workflows/build-android-agy.yml) in GitHub Actions and select **Run workflow**. Download the APK artifact from the completed run. The standard APK is universal. The AGY APK includes Google Antigravity and requires ARM64. Both use debug signing. Back up your data before switching builds because different signing certificates can require a reinstall.
+[Download YapExam](https://smidge3666.github.io/YapExam/) for Windows, Linux, and Android (release and nightly builds).
 
 ## Getting Started
 
