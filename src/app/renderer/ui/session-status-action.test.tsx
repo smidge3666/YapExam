@@ -7,8 +7,9 @@ import { SessionStatusAction, SessionStatusContext, type StatusRead } from "./Se
 import { SubjectSessionCards } from "./SubjectSessionCards.js";
 import type { SidebarAnalysisRow } from "./session-status.js";
 
-it("shares background reads and live status with the sidebar, without opening the paper", async () => {
-  const session = { subjectId: "history", id: "one", name: "Test paper" } as SessionSummary;
+const session = { subjectId: "history", id: "one", name: "Test paper" } as SessionSummary;
+
+function setup() {
   const read = vi.fn().mockResolvedValue({ ok: true, value: { status: "complete", pagesDone: 1, pagesFailed: 0 } });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("harness", { "analysis:state": read });
@@ -17,8 +18,19 @@ it("shares background reads and live status with the sidebar, without opening th
   const onCycleStatus = vi.fn(), onOpen = vi.fn();
   const analysisRows = new Map<string, SidebarAnalysisRow>();
   const statusReads = new Map<string, StatusRead>();
+  const context = { analysisRows, statusReads, statusRevisions: new Map<string, number>(), onCycleStatus };
+  const cleanup = () => {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  };
+  return { read, host, root, onOpen, context, cleanup };
+}
+
+it("shares background reads and live status with the sidebar, without opening the paper", async () => {
+  const { read, host, root, onOpen, context, cleanup } = setup();
+  const { analysisRows, onCycleStatus } = context;
   const render = (paused = false) => act(async () => root.render(
-    <SessionStatusContext.Provider value={{ analysisRows, statusReads, statusRevisions: new Map(), onCycleStatus }}>
+    <SessionStatusContext.Provider value={context}>
       <SessionStatusAction session={session} paused={paused} />
       <SubjectSessionCards sessions={[session]} paused={paused} onOpen={onOpen} onRename={vi.fn()} onDelete={vi.fn()} />
     </SessionStatusContext.Provider>
@@ -46,7 +58,45 @@ it("shares background reads and live status with the sidebar, without opening th
     expect(read).toHaveBeenCalledTimes(2);
     expect(host.querySelectorAll(".session-status-action.grey")).toHaveLength(2);
   } finally {
-    act(() => root.unmount());
-    vi.unstubAllGlobals();
+    cleanup();
+  }
+});
+
+it("evicts a rejected analysis read and retries on the next mount", async () => {
+  const { read, host, root, context, cleanup } = setup();
+  read.mockRejectedValueOnce(new Error("Read failed"));
+  const mount = () => act(async () => root.render(
+    <SessionStatusContext.Provider value={context}><SessionStatusAction session={session} /></SessionStatusContext.Provider>
+  ));
+  try {
+    await mount();
+    expect(context.statusReads.has("history/one")).toBe(false);
+    act(() => root.render(null));
+    await mount();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(host.querySelector(".session-status-action.grey")).not.toBeNull();
+  } finally {
+    cleanup();
+  }
+});
+
+it("paints the settled sidebar tone on the card's first render and isolates different subjects", async () => {
+  const { read, host, root, context, onOpen, cleanup } = setup();
+  const cards = (paper: SessionSummary) => <SessionStatusContext.Provider value={context}>
+    <SubjectSessionCards sessions={[paper]} paused onOpen={onOpen} onRename={vi.fn()} onDelete={vi.fn()} />
+  </SessionStatusContext.Provider>;
+  try {
+    await act(async () => root.render(
+      <SessionStatusContext.Provider value={context}><SessionStatusAction session={session} /></SessionStatusContext.Provider>
+    ));
+    // Paused cards cannot correct a wrong initial tone with a later effect.
+    act(() => root.render(cards(session)));
+    expect(host.querySelector(".subject-session-card > .session-status-action.grey")).not.toBeNull();
+    expect(host.querySelector(".session-status-action.red, .session-status-action.busy")).toBeNull();
+    act(() => root.render(cards({ ...session, subjectId: "physics" })));
+    expect(host.querySelector(".session-status-action.red")).not.toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    cleanup();
   }
 });

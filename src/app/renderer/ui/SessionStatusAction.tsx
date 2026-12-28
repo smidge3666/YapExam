@@ -4,7 +4,7 @@ import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
 import { nextStatusDot, presentSidebarStatus, type presentStatus, type SidebarAnalysisRow } from "./session-status.js";
 
 type Status = Parameters<typeof presentStatus>[0];
-export type StatusRead = { revision: number; result: Promise<Status | null> };
+export type StatusRead = { revision: number; status?: Status; result: Promise<Status | null> };
 
 export const SessionStatusContext = createContext<{
   statusRevisions: ReadonlyMap<string, number>;
@@ -14,23 +14,34 @@ export const SessionStatusContext = createContext<{
 } | null>(null);
 
 async function readStatus(subjectId: string, sessionId: string): Promise<Status | null> {
-  const result = await window.harness["analysis:state"]({ subjectId, sessionId, background: true });
-  if (!result.ok) return null;
-  const { stale, status, pagesDone, pagesFailed, structure } = result.value;
-  return { status: stale ? "stale" : status, pagesDone, pagesFailed, structure };
+  try {
+    const result = await window.harness["analysis:state"]({ subjectId, sessionId, background: true });
+    if (!result.ok) return null;
+    const { stale, status, pagesDone, pagesFailed, structure } = result.value;
+    return { status: stale ? "stale" : status, pagesDone, pagesFailed, structure };
+  } catch {
+    return null;
+  }
 }
 
-export function SessionStatusAction({ session, paused }: { session: SessionSummary; paused?: boolean }) {
+type Props = { session: SessionSummary; paused?: boolean };
+
+export function SessionStatusAction(props: Props) {
+  const key = `${props.session.subjectId}/${props.session.id}`;
+  return <StatusButton key={key} sessionKey={key} {...props} />;
+}
+
+function StatusButton({ session, paused, sessionKey: key }: Props & { sessionKey: string }) {
   const context = useContext(SessionStatusContext);
   const t = APP_STRINGS[currentAppLanguage()];
-  const key = `${session.subjectId}/${session.id}`;
   const row = context?.analysisRows.get(key);
   const revision = (context?.statusRevisions.get(key) ?? 0) + (row?.revision ?? 0);
   const liveProgress = row?.progress;
   const statusReads = context?.statusReads;
-  const [loaded, setLoaded] = useState<{ revision: number; status: Status }>({
-    revision: -1,
-    status: { status: null, pagesDone: 0, pagesFailed: 0 },
+  const [loaded, setLoaded] = useState<{ revision: number; status: Status }>(() => {
+    const cached = statusReads?.get(key);
+    if (cached?.revision === revision && cached.status) return { revision, status: cached.status };
+    return { revision: -1, status: { status: null, pagesDone: 0, pagesFailed: 0 } };
   });
 
   useEffect(() => {
@@ -39,12 +50,19 @@ export function SessionStatusAction({ session, paused }: { session: SessionSumma
     if (paused || !statusReads || loaded.revision === revision) return;
     let read = statusReads.get(key);
     if (read?.revision !== revision) {
-      read = { revision, result: readStatus(session.subjectId, session.id) };
-      statusReads.set(key, read);
+      const entry: StatusRead = {
+        revision,
+        result: readStatus(session.subjectId, session.id).then(status => {
+          if (status) entry.status = status;
+          else if (statusReads.get(key) === entry) statusReads.delete(key);
+          return status;
+        }),
+      };
+      statusReads.set(key, entry);
+      read = entry;
     }
     let alive = true;
     void read.result.then(status => {
-      if (!status && statusReads.get(key) === read) statusReads.delete(key);
       if (alive && status) setLoaded({ revision, status });
     });
     return () => { alive = false; };
