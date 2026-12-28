@@ -848,3 +848,9 @@ Issue branch results were 112 focused tests and 2,289 total tests passing in 199
 - The existing `MobilePaperGesturesTest` passed (1/1) with `adb shell am instrument -w -e mobileGestureFixture true -e class com.yapexam.app.nativebridge.MobilePaperGesturesTest com.yapexam.app.oauthfixture.test/androidx.test.runner.AndroidJUnitRunner`. It checks touch gestures, panel switching, Back and writing controls separately from Focus.
 
 Physical Android interaction and live Vision or Formatter accuracy remain unverified.
+
+## Browser end-to-end checks
+
+Run `npm run build:pages`, then `npx playwright install chromium` and `npm run test:web`. Set `CHROMIUM_PATH` to use an installed Chromium executable. Set `WEB_PREVIEWS=1` for synthetic screenshots under `tmp/`. To try the built site locally, run `npm run preview:web` and open the printed URL.
+
+The [Playwright suite](../scripts/web-e2e.mjs) serves the built site under the GitHub project path on loopback. It uses fresh desktop and touch contexts and intercepts provider traffic. It checks the three provider choices, single-tab lock alert, core plugin controls, Settings and paper panels across the 959/960 px breakpoint, real PDF imports, mocked OpenAI and Anthropic streams on desktop, custom discovery and streaming, local MCQ grading, Practice, a mocked speech socket, credential loss and workspace recovery across reload, and the no-key sample. It uses the shared app bridge for fixture settings, grading and storage assertions. No real microphone, paid endpoints, subscription login or physical devices are exercised.

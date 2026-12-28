@@ -101,7 +101,7 @@ export function PiNativeSettings({ initialId, providers, onChanged, onClose }: {
         <NativeConnection key={factory.id} factory={factory} providers={providers} language={language} onChanged={onChanged} onLocked={setLocked} dismissConnection={dismissConnection} />
       </> : <>
         {failed ? <p className="banner" role="alert">{s.inventoryError}</p> : !inventory ? <p role="status">{s.loading}</p> : selected && <p className="banner" role="alert">{s.missing}</p>}
-        <NativeInventoryRows inventory={inventory ?? []} providers={providers} language={language} onSelect={setSelected} query={search} includeAntigravity={!isMobile() || document.documentElement.dataset.agy === "true"} />
+        <NativeInventoryRows inventory={inventory ?? []} providers={providers} language={language} onSelect={setSelected} query={search} includeAntigravity={globalThis.document?.documentElement?.dataset.platform !== "web" && (!isMobile() || document.documentElement.dataset.agy === "true")} />
       </>}
     </div>
   </dialog>;

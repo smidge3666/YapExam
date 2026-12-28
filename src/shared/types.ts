@@ -506,6 +506,7 @@ export interface WorkspaceState {
 export interface SafeStorageInfo {
   readonly available: boolean;
   readonly backend:
+    | "browser_session"
     | "gnome_libsecret"
     | "kwallet"
     | "kwallet5"

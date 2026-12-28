@@ -1,0 +1,5 @@
+:root[data-platform="web"] .window-controls { display: none; }
+:root[data-platform="web"] .web-provider-note { grid-column: 1 / -1; margin: 0; line-height: 1.55; }
+#root > p:only-child { max-width: 35em; margin: 12vh auto; padding: 24px; font: 16px/1.5 system-ui, sans-serif; }
+:root[data-platform="web"] .home-manage-subjects { gap: 10px; flex-wrap: wrap; }
+:root[data-platform="web"] .provider-add-options { min-width: min(216px, 76vw); }

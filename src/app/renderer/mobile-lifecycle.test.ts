@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dismissMobileDialog, installMobileLifecycle, isMobileAppActive, mobileKeyboardInset, registerMobilePaper, registerMobilePractice, registerMobileShell } from "./mobile-lifecycle.js";
+import { dismissMobileDialog, installMobileLifecycle, installWebLifecycle, isMobileAppActive, mobileKeyboardInset, registerMobilePaper, registerMobilePractice, registerMobileShell } from "./mobile-lifecycle.js";
 
 const modalSelector = ".modal-backdrop:not(.settings-backdrop)";
 const repairSelector = ".answer-discard, .scheme-repair, .practice-context";
@@ -275,4 +275,31 @@ describe("mobile lifecycle", () => {
     expect(p.addListener).not.toHaveBeenCalled();
     dispose();
   });
+});
+
+it.each([false, true])("pauses the web paper on blur, hide or departure with mobile=%s", mobile => {
+  const { doc, win } = fakePlatform(mobile);
+  Object.assign(doc.documentElement.dataset, { platform: "web" });
+  win.matchMedia = () => Object.assign(new EventTarget(), { matches: mobile });
+  const dispose = installWebLifecycle();
+  const pause = vi.fn();
+  const event = vi.fn();
+  win.addEventListener("yapexam:mobile-pause", event);
+  const remove = registerMobilePaper({ closePanel: () => false, pause });
+  try {
+    win.dispatchEvent(new Event("blur"));
+    expect(pause).toHaveBeenCalledOnce();
+    win.dispatchEvent(new Event("focus"));
+    doc.hidden = true;
+    doc.dispatchEvent(new Event("visibilitychange"));
+    win.dispatchEvent(new Event("pagehide"));
+    expect(pause).toHaveBeenCalledTimes(2);
+    expect(isMobileAppActive()).toBe(false);
+    doc.hidden = false;
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(isMobileAppActive()).toBe(true);
+    win.dispatchEvent(new Event("pagehide"));
+    expect(pause).toHaveBeenCalledTimes(3);
+    expect(event).toHaveBeenCalledTimes(3);
+  } finally { remove(); dispose(); }
 });

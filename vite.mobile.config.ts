@@ -13,14 +13,18 @@ function browserPdfSource(code: string): string {
   if (!pdfNodeDetection.test(code)) throw new Error("Pinned PDF.js platform detection changed.");
   return code.replace(pdfNodeDetection, "const isNodeJS = false;");
 }
-export default defineConfig({
-  root: resolve("src/platform/mobile"),
+const platformConfig = (web: boolean) => defineConfig({
+  base: web ? "./" : "/",
+  root: resolve(web ? "src/platform/web" : "src/platform/mobile"),
   optimizeDeps: { exclude: ["pdfjs-dist"] },
   publicDir: resolve("src/app/renderer/public"),
   plugins: [react(), {
     name: "mobile-bundle-boundary",
     enforce: "pre",
     resolveId(source, importer) {
+      if (web && source === "@earendil-works/pi-ai/providers/all" && importer?.endsWith("/pi-native-inventory.ts")) {
+        return resolve("src/platform/web/providers.ts");
+      }
       if (source === "pdfjs-dist/build/pdf.worker.mjs?url") return pdfWorker;
       if (source === "pdfjs-dist/legacy/build/pdf.mjs" && importer?.endsWith("/src/app/main/analysis/pdf-page-count.ts")) {
         return shim("pdf-page-count-mobile");
@@ -90,9 +94,11 @@ export default defineConfig({
     ],
   },
   build: {
-    outDir: resolve("dist-mobile"),
+    outDir: resolve(web ? "dist-pages/app" : "dist-mobile"),
     emptyOutDir: true,
     target: "es2023",
     rollupOptions: { output: { chunkFileNames: "assets/chunk-[hash].js" } },
   },
 });
+
+export default defineConfig(({ mode }) => platformConfig(mode === "web"));

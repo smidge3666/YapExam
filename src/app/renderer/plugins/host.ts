@@ -1,3 +1,4 @@
+import { isMobile, isWeb } from "../mobile-lifecycle.js";
 import type { AppViewSnapshot, Dispose, PaperContentSnapshot, PluginAgentErrorReason, PaperSnapshot, PluginCapability, PluginContext, PluginManifest,
   PluginModule, ThemeSnapshot } from "@shared/plugin-sdk.js";
 import type { PluginsConfigPatch, PluginsHostSnapshot } from "@shared/plugin-ipc.js";
@@ -42,7 +43,9 @@ export class PluginHost extends Registry {
   private paper: PaperSnapshot | null = null;
   private paperContent: PaperContentSnapshot | null = null;
   private actions?: PaperActions;
-  constructor(readonly version: string, readonly mobile: boolean, readonly core: readonly CorePlugin[] = corePlugins,
+  get mobile() { return isWeb() ? isMobile() : this.initialMobile; }
+
+  constructor(readonly version: string, private readonly initialMobile: boolean, readonly core: readonly CorePlugin[] = corePlugins,
     private readonly loadModule: (url: string) => Promise<Loaded> = url => import(/* @vite-ignore */ url)) { super(); }
 
   get hasPaper() { return !!this.paper; }
@@ -204,7 +207,7 @@ export class PluginHost extends Registry {
         agentRoles: manifest.agentRoles && Object.freeze(manifest.agentRoles.map(role => Object.freeze({ ...role }))),
         capabilities: Object.freeze([...manifest.capabilities]) }),
       app: {
-        version: host.version, platform: host.mobile ? "mobile" : "desktop",
+        version: host.version, get platform() { return host.mobile ? "mobile" as const : "desktop" as const; },
         get narrowMobile() { return host.narrow; },
         get theme() { return host.theme; },
         get activeView() { return host.view; },
