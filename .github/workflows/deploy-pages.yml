@@ -40,8 +40,10 @@ jobs:
         (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'pull_request')))
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout latest main for the site and browser app
         uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
 
       - name: Setup Node 22
         uses: actions/setup-node@v4

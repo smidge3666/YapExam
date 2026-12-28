@@ -106,7 +106,7 @@ To assemble the static GitHub Pages download site locally into `dist-pages/`:
 npm run build:pages
 ```
 
-Set `GITHUB_PAGES_FETCH_RELEASE=1` to bundle `latest-release.json` with the published release and successful Actions run IDs. [Deploy Download Page](../.github/workflows/deploy-pages.yml) refreshes this snapshot on release changes and successful builds. The site also checks GitHub Releases on load. Run `npm test -- scripts/pages-releases.test.mjs` to check release selection, asset classification, URL validation and Nightly links.
+Set `GITHUB_PAGES_FETCH_RELEASE=1` to bundle `latest-release.json` with the published release and successful Actions run IDs. [Deploy Download Page](../.github/workflows/deploy-pages.yml) refreshes this snapshot on release changes and successful builds. The site and browser app build from the latest `main` at checkout, even when a release or an older build triggered the workflow. The site also checks GitHub Releases on load. Run `npm test -- scripts/pages-releases.test.mjs` to check release selection, asset classification, URL validation and Nightly links.
 
 Nightly opens the latest successful `main` run of [Build Desktop Packages](../.github/workflows/build-packages.yml), [YapExam Android](../.github/workflows/build-android.yml) or [YapExam Android AGY](../.github/workflows/build-android-agy.yml). These workflows run on matching pushes, manual dispatch and daily at 02:00 UTC. Artifacts expire after 14 days. A visitor must sign in to GitHub to download the named ZIP under Artifacts.
 

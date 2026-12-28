@@ -132,7 +132,8 @@ try {
     await press(page.locator(".paper-operation-form button[type=submit]"));
     // Force the breakpoint change to render even when the sidebar is already collapsed.
     if (!mobile) await press(button("Hide sidebar"));
-    await press(page.locator("main").getByRole("button", { name: /^Question paper/ }));
+    // Desktop Home includes the date and subject. On mobile, only the open button has the exact title.
+    await press(page.locator("main").getByRole("button", { name: mobile ? /^Question paper$/ : /^Question paper/ }));
     await page.locator(".question-paper-page").waitFor();
     if (!mobile) {
       const desktopToggle = page.locator(".page-bar-actions .paper-controls-toggle");
