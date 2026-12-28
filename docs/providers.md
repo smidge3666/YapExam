@@ -75,3 +75,11 @@ QA configurations still require all three core routes. To admit a plugin request
 Request counts and estimated credit/cost are different measures; a nominal request ceiling is not a monetary guarantee. Live testing requires separate owner authorization, appropriate source/scope review, exact build and prompt binding, and a documented stop policy. Offline tests use synthetic or loopback transports only.
 
 When saving API-compatible providers, the metadata field order matches the loader so the Formatter route digest remains stable after a restart.
+
+## Browser connections
+
+On the web, **Settings → Providers → ＋** offers OpenAI, Claude (Anthropic) and an OpenAI-compatible HTTPS endpoint. Use API keys. Choose models under **Models**. The web build excludes native subscription login, local OAuth listeners and Antigravity. Providers must permit the site's origin, request headers and streaming responses. Browser restrictions can prevent discovery, testing or inference even for a working desktop connection.
+
+Only enter personal keys on a trusted browser and origin. No key ships with the site. Web credentials are limited to this page session and held in memory using a temporary non-exportable Web Crypto key. This cannot protect against malicious code running in the page. Reloading or closing it removes connections. Reconnect and reassign models before starting new AI work. No hosted YapExam proxy handles requests.
+
+AI operations send relevant content, including page images or answers, directly to the selected provider. Dictation uses microphone permission, Deepgram's browser WebSocket transport and the configured Formatter where applicable. Provider charges may apply. Use the prepared sample without connecting any services for a local trial.

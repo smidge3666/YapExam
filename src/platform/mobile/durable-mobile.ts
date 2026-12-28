@@ -6,7 +6,7 @@ import { lstat, readFile, writeFile } from "./shims/node-fs-promises.js";
 const SESSION_DB = /^\/__yapexam_data__\/subjects\/([a-f0-9]{32})\/sessions\/([a-f0-9]{32})\/analysis-v5\.sqlite$/;
 const SESSION_DIR = /^\/__yapexam_data__\/subjects\/[a-f0-9]{32}\/sessions\/[a-f0-9]{32}$/;
 const SUBJECT_DIR = /^\/__yapexam_data__\/subjects\/[a-f0-9]{32}$/;
-const INDEXED_DB_MARKER = "yapexam-indexeddb-v1\n";
+export const INDEXED_DB_MARKER = "yapexam-indexeddb-v1\n";
 
 /** The path remains the core's stable storage identity even without SQLite. */
 export function mobileDurableDatabaseName(storagePath: string): string {

@@ -107,6 +107,24 @@ export function createMobileFetch(plugin: Pick<YapExamNativePlugin, "httpOpen">,
   return async (input, init) => {
     const raw = input instanceof Request ? input.url : String(input);
     const url = new URL(raw, globalThis.location?.href ?? "https://localhost/");
+    if (globalThis.document?.documentElement?.dataset.platform === "web") {
+      if (url.protocol === "blob:" || url.protocol === "data:") return webFetch(input, init);
+      if (url.origin !== location.origin) {
+        if (url.protocol !== "https:" || url.username || url.password) throw new TypeError("HTTPS required.");
+        return openNative(plugin, new Request(input, { ...init, redirect: "error" }));
+      }
+      // Never let private PDF paths (including session IDs) reach the static host.
+      if (url.pathname.startsWith("/_yapexam_pdf/")) {
+        const path = mobilePdfPath(url.pathname + url.search);
+        const request = new Request(input instanceof Request ? input : url, init);
+        if (!path || !fs || request.method !== "GET") throw new TypeError("Invalid local PDF request");
+        return readMobilePdf(fs, path, request);
+      }
+      const request = new Request(input instanceof Request ? input : url, init);
+      if (!url.pathname.startsWith(new URL(".", location.href).pathname) || request.method !== "GET" ||
+          request.headers.has("authorization") || request.headers.has("x-api-key")) throw new TypeError("Invalid static asset request");
+      return webFetch(request, { redirect: "error" });
+    }
     const path = url.origin === "https://localhost" && fs?.readRange && mobilePdfPath(raw);
     if (path && fs) {
       const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();

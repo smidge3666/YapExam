@@ -193,6 +193,17 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const [selectedSession, setSelectedSession] = useState<SessionSummary | null>(null);
   const [configurationSubject, setConfigurationSubject] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(isMobileDrawer);
+  useEffect(() => {
+    if (document.documentElement.dataset.platform !== "web") return;
+    const layout = matchMedia("(max-width: 959px), (pointer: coarse)");
+    const update = () => {
+      document.documentElement.dataset.mobile = String(layout.matches);
+      setCollapsed(isMobileDrawer());
+      setShowPaperSidebar(false);
+    };
+    layout.addEventListener("change", update);
+    return () => layout.removeEventListener("change", update);
+  }, []);
   /** A paper opens with the sidebar collapsed; the top-left toggle restores it. */
   const paperOpen = view === "explorer" && Boolean(selectedSession);
   const mobilePaperToolbar = isMobile() && paperOpen && subjects.some(subject => subject.id === selectedSubject && subject.id === selectedSession?.subjectId);
@@ -830,6 +841,19 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
   const mobile = isMobile();
   const [showSession, setShowSession] = useState(false);
   const [showSubject, setShowSubject] = useState(false);
+  const [sampleState, setSampleState] = useState<"idle" | "loading" | "error">("idle");
+  const installSample = typeof window !== "undefined" && window.installSamplePaper;
+  async function trySample() {
+    if (!installSample || sampleState === "loading") return;
+    setSampleState("loading");
+    try {
+      const subjectId = await installSample();
+      await onSubjects();
+      const result = await window.harness["session:list"]({ subjectId });
+      if (!result.ok || !result.value[0]) throw new Error();
+      onOpenSession(result.value[0]);
+    } catch { setSampleState("error"); }
+  }
   const defaultSubjectId = latest?.session.subjectId ?? (selectedSubject && subjects.some(subject => subject.id === selectedSubject) ? selectedSubject : subjects[0]?.id ?? null);
 
   return <div className="page home-page">
@@ -868,7 +892,11 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
       </section>}
       <div className="home-manage-subjects">
         <button type="button" className="secondary-button" onClick={onBrowse}>Manage subjects</button>
-        {mobile && !subjects.length && !rows.length && <BackupFolderSettings home />}
+        {installSample && !subjects.length && <button className="primary-button" type="button" disabled={sampleState === "loading"} onClick={() => void trySample()}>
+          {sampleState === "loading" ? "Opening…" : "Try sample paper"}
+        </button>}
+        {sampleState === "error" && <p role="alert">Could not open the sample. Check site storage and reload.</p>}
+        {mobile && !installSample && !subjects.length && !rows.length && <BackupFolderSettings home />}
       </div>
     </section>
 
@@ -1799,7 +1827,8 @@ export function Providers({ providers, models, onModels, onSaved, onDeleted }: {
   const [native, setNative] = useState<{ id: string | null } | null>(null);
   const [notice, setNotice] = useState("");
   const menu = useRef<HTMLDivElement>(null);
-  const acp = providers.find(provider => provider.kind === "antigravity-acp");
+  const web = globalThis.document?.documentElement?.dataset.platform === "web";
+  const acp = !web && providers.find(provider => provider.kind === "antigravity-acp");
   const custom = providers.filter(provider => provider.kind === "api-compatible");
   const selected = custom.find(provider => provider.id === editing?.id);
   useEffect(() => {
@@ -1813,10 +1842,19 @@ export function Providers({ providers, models, onModels, onSaved, onDeleted }: {
   const count = (provider: ProviderSummary) => (models[provider.id]?.length ?? provider.models.length) + (provider.manualModelIds?.length ?? 0);
 
   return <div className="split-layout providers-layout">
+    {web && <p className="panel-note web-provider-note">
+      Use your own OpenAI or Anthropic (Claude) API key, or a compatible HTTPS endpoint that allows browser requests.
+      Subscription sign-in is unavailable. Keys and connections last until reload. Only enter keys on a trusted device.
+      AI requests send content to the selected provider. Dictation sends audio to Deepgram. Charges may apply.
+    </p>}
     <section className="panel provider-list">
       <div className="panel-head"><h2>Providers</h2><div ref={menu} className="provider-add-menu"><button type="button" className="icon-button" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)} title="Add provider" aria-label="Add provider">＋</button>
-        {menuOpen && <div className="provider-add-options"><button type="button" onClick={() => { setNative({ id: null }); setMenuOpen(false); }}>{PI_NATIVE_STRINGS[currentAppLanguage()].title}</button>
-          <button type="button" onClick={() => { setEditing({ id: null }); setMenuOpen(false); setNotice(""); }}>Custom Provider</button></div>}
+        {menuOpen && <div className="provider-add-options">
+          {web ? <>
+            <button type="button" onClick={() => { setNative({ id: "openai" }); setMenuOpen(false); }}>OpenAI</button>
+            <button type="button" onClick={() => { setNative({ id: "anthropic" }); setMenuOpen(false); }}>Claude (Anthropic)</button>
+          </> : <button type="button" onClick={() => { setNative({ id: null }); setMenuOpen(false); }}>{PI_NATIVE_STRINGS[currentAppLanguage()].title}</button>}
+          <button type="button" onClick={() => { setEditing({ id: null }); setMenuOpen(false); setNotice(""); }}>{web ? "OpenAI compatible" : "Custom Provider"}</button></div>}
       </div></div>
       <div className="panel-body tight">
         {acp && <button type="button" className="row native-provider-row" key={acp.id} onClick={() => setNative({ id: acp.id })}>

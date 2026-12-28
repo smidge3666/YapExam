@@ -27,7 +27,10 @@
     "clean:worktrees": "node scripts/clean-worktrees.mjs",
     "dist:linux": "npm run build && electron-builder --linux --publish never",
     "dist:win": "npm run build && electron-builder --win --publish never",
-    "build:pages": "node scripts/build-pages.mjs"
+    "build:pages": "node scripts/build-pages.mjs && npm run build:web",
+    "build:web": "npm run build:mobile -- --mode web",
+    "test:web": "node scripts/web-e2e.mjs",
+    "preview:web": "vite preview --outDir dist-pages --base /YapExam/ --host 127.0.0.1"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",
@@ -68,6 +71,7 @@
     "electron-vite": "6.0.0",
     "fake-indexeddb": "6.2.5",
     "jsdom": "29.1.1",
+    "playwright": "1.62.1",
     "typescript": "5.9.3",
     "vite": "7.3.8",
     "vitest": "5.1.0"

@@ -584,3 +584,21 @@ button:focus-visible {
     margin-left: auto;
   }
 }
+
+.browser-option { text-align: center; }
+.browser-link {
+  display: inline-flex;
+  gap: 16px;
+  align-items: center;
+  padding: 13px 24px;
+  border-radius: 12px;
+  color: var(--primary-ink);
+  background: var(--primary-bg);
+  font-weight: 600;
+}
+.browser-link:hover { background: var(--primary-hover); }
+.browser-option p { color: var(--muted); margin: 12px 0 0; font-size: 13px; }
+@media (max-width: 680px) {
+  .main { gap: 24px; padding: 24px 0; }
+  .browser-link { width: 100%; justify-content: center; }
+}

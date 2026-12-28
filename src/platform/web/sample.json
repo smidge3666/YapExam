@@ -1,0 +1,1298 @@
+{
+  "subject": {
+    "version": 1,
+    "id": "96441cac79cb6175210c061fdd34d291",
+    "name": "Physics",
+    "createdAt": "2026-12-28T04:21:52.690Z",
+    "settings": {
+      "schemaId": null,
+      "customModels": [],
+      "roleOverrides": {}
+    },
+    "sessionCount": 1
+  },
+  "paper": {
+    "version": 1,
+    "id": "e8ba07863d0e4e637e0d1faad12b47ca",
+    "subjectId": "96441cac79cb6175210c061fdd34d291",
+    "name": "Sample paper",
+    "paperType": "auto",
+    "createdAt": "2026-12-28T04:21:53.561Z",
+    "questionPdf": {
+      "fileName": "question.pdf",
+      "bytes": 944,
+      "sha256": "2a31b2dc571d93c8073304ae3b1855bd837cac0e4c607cc447bf6eff27fa7cfb"
+    },
+    "schemePdf": {
+      "fileName": "scheme.pdf",
+      "bytes": 718,
+      "sha256": "53fa84b87649f8de9d6f50dd821114e917693af0d4735d9f776c09f6213f3864"
+    },
+    "pairing": "paired",
+    "pairingNote": null,
+    "pageRanges": {
+      "question": null,
+      "scheme": null
+    }
+  },
+  "snapshot": {
+    "formatVersion": 1,
+    "dbVersion": 1,
+    "nextId": 18,
+    "nextSeq": 20,
+    "stores": {
+      "conversations": [
+        {
+          "id": 1,
+          "record": {
+            "id": 1
+          }
+        }
+      ],
+      "document_revisions": [
+        {
+          "documentId": 2,
+          "seq": 1,
+          "kind": "base",
+          "version": 3,
+          "content": {}
+        },
+        {
+          "documentId": 3,
+          "seq": 1,
+          "kind": "base",
+          "version": 1,
+          "content": {
+            "items": []
+          }
+        },
+        {
+          "documentId": 4,
+          "seq": 1,
+          "kind": "base",
+          "version": 1,
+          "content": {
+            "models": {},
+            "tools": {}
+          }
+        },
+        {
+          "documentId": 5,
+          "seq": 1,
+          "kind": "base",
+          "version": 1,
+          "content": {
+            "sessionId": "01a2bae2-2a2e-7657-8fbb-6c883c6ce7b6"
+          }
+        },
+        {
+          "documentId": 6,
+          "seq": 1,
+          "kind": "base",
+          "version": 1,
+          "content": {}
+        },
+        {
+          "documentId": 7,
+          "seq": 19,
+          "kind": "base",
+          "version": 2,
+          "content": {
+            "runId": "run-my6rt4qd-32d32e05",
+            "schemaSnapshot": null,
+            "status": "complete",
+            "questionSha256": "2a31b2dc571d93c8073304ae3b1855bd837cac0e4c607cc447bf6eff27fa7cfb",
+            "schemeSha256": "53fa84b87649f8de9d6f50dd821114e917693af0d4735d9f776c09f6213f3864",
+            "pageRanges": {
+              "question": null,
+              "scheme": null
+            },
+            "selectedRanges": {
+              "question": null,
+              "scheme": null
+            },
+            "selectedRangesSaved": true,
+            "pairing": "paired",
+            "pairingReasons": [],
+            "pairingCoverage": "complete",
+            "pairingMissingPages": [],
+            "parentTotalMarks": {},
+            "parentMaximumConflicts": {},
+            "removedUnitIds": [],
+            "pageKeys": [
+              "q:01",
+              "s:01"
+            ],
+            "previous": [],
+            "extractionVersion": 4,
+            "questionRepairs": {},
+            "paperType": "auto",
+            "structure": {
+              "pageCounts": {
+                "question": 1,
+                "scheme": 1
+              },
+              "code": null,
+              "promptHash": "29f1a2fb588c1ab83c681405099ef9d7a5c50049ffc725045ed31e56cb4aaf78",
+              "routeHash": "3d1efff54d2c2268fce41aa25900113253e6c49cfe948ba101e5356cc556f5f1",
+              "state": "ready",
+              "canRetry": false,
+              "inputDigest": "b96141a67f9846db7716b45009825be7fe4a03da16d7a1b1a085acfeb26d4d3d",
+              "projection": {
+                "version": 4,
+                "inputDigest": "b96141a67f9846db7716b45009825be7fe4a03da16d7a1b1a085acfeb26d4d3d",
+                "units": [
+                  {
+                    "choice": {
+                      "options": [
+                        {
+                          "id": "A",
+                          "sources": [
+                            "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                          ]
+                        },
+                        {
+                          "id": "B",
+                          "sources": [
+                            "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                          ]
+                        },
+                        {
+                          "id": "C",
+                          "sources": [
+                            "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                          ]
+                        },
+                        {
+                          "id": "D",
+                          "sources": [
+                            "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                          ]
+                        }
+                      ],
+                      "key": {
+                        "id": "B",
+                        "source": "f47e30a4129c5cdbe3f6a5c8178ef514eed47a94b0a24ff8fe2c91b0eb7f3352:o:0"
+                      }
+                    },
+                    "unitId": "unit_e90e84d56203c7d42b09e23c83b4ef8b030adb45b2f9dfc30d8d3af2ef8560a8",
+                    "runId": "run-my6rt4qd-32d32e05",
+                    "printedUnitId": "1",
+                    "sectionTag": "unspecified",
+                    "questionText": "1 Which colour has a shorter wavelength than green?\nA Red B Blue C Orange D Yellow",
+                    "box": [
+                      0.075,
+                      0.13,
+                      0.85,
+                      0.08
+                    ],
+                    "questionMarks": null,
+                    "questionClosed": true,
+                    "marks": {
+                      "status": "resolved",
+                      "maximum": 1,
+                      "source": "scheme",
+                      "questionMaximum": null,
+                      "schemeMaximum": 1,
+                      "childrenMaximum": null,
+                      "children": [],
+                      "shared": false
+                    },
+                    "driftFlags": [],
+                    "fragments": [
+                      {
+                        "fragmentId": "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:0",
+                        "pageKey": "q:01",
+                        "pageNumber": 1,
+                        "partIndex": 0,
+                        "box": [
+                          0.075,
+                          0.13,
+                          0.85,
+                          0.08
+                        ]
+                      },
+                      {
+                        "fragmentId": "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1",
+                        "pageKey": "q:01",
+                        "pageNumber": 1,
+                        "partIndex": 1,
+                        "box": [
+                          0.12,
+                          0.21,
+                          0.75,
+                          0.24
+                        ]
+                      }
+                    ],
+                    "rubric": {
+                      "contractVersion": 4,
+                      "unitId": "unit_e90e84d56203c7d42b09e23c83b4ef8b030adb45b2f9dfc30d8d3af2ef8560a8",
+                      "schemeText": "1. B",
+                      "fragments": [
+                        {
+                          "fragmentId": "f47e30a4129c5cdbe3f6a5c8178ef514eed47a94b0a24ff8fe2c91b0eb7f3352:o:0",
+                          "pageKey": "s:01",
+                          "pageNumber": 1,
+                          "partIndex": 0
+                        }
+                      ],
+                      "completeness": "complete",
+                      "marks": {
+                        "status": "resolved",
+                        "maximum": 1,
+                        "source": "scheme",
+                        "questionMaximum": null,
+                        "schemeMaximum": 1,
+                        "childrenMaximum": null
+                      }
+                    },
+                    "schemeRegions": [
+                      {
+                        "fragmentId": "f47e30a4129c5cdbe3f6a5c8178ef514eed47a94b0a24ff8fe2c91b0eb7f3352:o:0",
+                        "pageKey": "s:01",
+                        "pageNumber": 1,
+                        "partIndex": 0,
+                        "box": [
+                          0.1,
+                          0.1,
+                          0.8,
+                          0.1
+                        ]
+                      }
+                    ],
+                    "schemePages": [
+                      1
+                    ],
+                    "stimulusSources": [],
+                    "parentGroupId": null,
+                    "duplicateSources": [],
+                    "figureSources": [],
+                    "questionRequiresVisualGrading": false,
+                    "requiresVisualGrading": false,
+                    "structureRevision": "b96141a67f9846db7716b45009825be7fe4a03da16d7a1b1a085acfeb26d4d3d"
+                  }
+                ],
+                "groups": [],
+                "reviewRegions": [],
+                "sourceToUnit": {
+                  "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:0": "unit_e90e84d56203c7d42b09e23c83b4ef8b030adb45b2f9dfc30d8d3af2ef8560a8",
+                  "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1": "unit_e90e84d56203c7d42b09e23c83b4ef8b030adb45b2f9dfc30d8d3af2ef8560a8"
+                },
+                "pairing": "paired"
+              }
+            }
+          }
+        },
+        {
+          "documentId": 8,
+          "seq": 3,
+          "kind": "base",
+          "version": 1,
+          "content": {
+            "runId": "run-my6rt4qd-32d32e05",
+            "status": "running",
+            "pageKeys": [
+              "q:01",
+              "s:01"
+            ],
+            "pagesTotal": 2,
+            "pagesDone": 0,
+            "pagesFailed": 0,
+            "modelCalls": 0,
+            "startedAt": 1798431715392,
+            "finishedAt": null
+          }
+        },
+        {
+          "documentId": 8,
+          "seq": 9,
+          "kind": "delta",
+          "version": 1,
+          "content": [
+            [
+              "s",
+              [
+                "pagesDone"
+              ],
+              1
+            ],
+            [
+              "s",
+              [
+                "modelCalls"
+              ],
+              1
+            ]
+          ]
+        },
+        {
+          "documentId": 8,
+          "seq": 11,
+          "kind": "delta",
+          "version": 1,
+          "content": [
+            [
+              "s",
+              [
+                "pagesDone"
+              ],
+              2
+            ],
+            [
+              "s",
+              [
+                "modelCalls"
+              ],
+              2
+            ]
+          ]
+        },
+        {
+          "documentId": 8,
+          "seq": 12,
+          "kind": "delta",
+          "version": 1,
+          "content": [
+            [
+              "s",
+              [
+                "finishedAt"
+              ],
+              1798431716059
+            ]
+          ]
+        },
+        {
+          "documentId": 8,
+          "seq": 18,
+          "kind": "delta",
+          "version": 1,
+          "content": [
+            [
+              "s",
+              [
+                "status"
+              ],
+              "complete"
+            ]
+          ]
+        },
+        {
+          "documentId": 11,
+          "seq": 8,
+          "kind": "base",
+          "version": 2,
+          "content": {
+            "pageKey": "q:01",
+            "runId": "run-my6rt4qd-32d32e05",
+            "slot": "question",
+            "pageNumber": 1,
+            "producer": "vision",
+            "status": "committed",
+            "pageKind": "question",
+            "transcript": "1 Which colour has a shorter wavelength than green?\nA Red B Blue C Orange D Yellow",
+            "sectionHeading": null,
+            "sectionTag": "unspecified",
+            "openUnitAtPageEnd": null,
+            "units": [],
+            "figures": [],
+            "confidence": null,
+            "prompt": {
+              "promptHash": "d88f059a627fad112cd63284b3c45bfc6f1c27f4744c1979b02634afa5d10f03",
+              "promptSource": "bundled"
+            },
+            "modelId": "fixture",
+            "providerId": "030452f3d7359268a6e415368885906d",
+            "renderSettings": {
+              "longEdgePx": 1600,
+              "pixelWidth": 1200,
+              "pixelHeight": 1600,
+              "mimeType": "image/webp",
+              "encodedBytes": 34452
+            },
+            "requestSettings": {
+              "thinking": "off",
+              "maxOutputTokens": 8192,
+              "temperature": null
+            },
+            "usage": {
+              "inputTokens": 0,
+              "outputTokens": 0,
+              "reasoningTokens": 0,
+              "cost": null
+            },
+            "latencyMs": 75,
+            "attempts": 1,
+            "flags": [],
+            "error": null,
+            "committedAt": 1798431715813,
+            "extractionVersion": 4,
+            "observation": {
+              "version": 4,
+              "pageRecordId": "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169",
+              "observationDigest": "f246ae0096f491bab8296f34dbce803571435a23c261fc94558c9eb3a3c00c99",
+              "fragments": [
+                {
+                  "printedLabel": "1",
+                  "markdown": "1 Which colour has a shorter wavelength than green?",
+                  "box": [
+                    0.075,
+                    0.13,
+                    0.85,
+                    0.08
+                  ],
+                  "kind": "text",
+                  "marks": {
+                    "text": "[1]",
+                    "amounts": [
+                      1
+                    ]
+                  },
+                  "requiresVisualGrading": false,
+                  "figureRefs": [],
+                  "fragmentId": "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:0"
+                },
+                {
+                  "printedLabel": "A",
+                  "markdown": "A Red B Blue C Orange D Yellow",
+                  "box": [
+                    0.12,
+                    0.21,
+                    0.75,
+                    0.24
+                  ],
+                  "kind": "text",
+                  "marks": null,
+                  "requiresVisualGrading": false,
+                  "figureRefs": [],
+                  "fragmentId": "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                }
+              ],
+              "figures": []
+            },
+            "modelCalls": 1,
+            "schemaId": null,
+            "schemaDigest": null
+          }
+        },
+        {
+          "documentId": 12,
+          "seq": 8,
+          "kind": "base",
+          "version": 1,
+          "content": {
+            "pageKey": "q:01",
+            "runId": "run-my6rt4qd-32d32e05",
+            "slot": "question",
+            "pageNumber": 1,
+            "attempt": 1,
+            "status": "committed",
+            "errorCode": null,
+            "modelId": "fixture",
+            "latencyMs": 75,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "committedAt": 1798431715813,
+            "extractionVersion": 4,
+            "producer": "vision",
+            "modelCalled": true
+          }
+        },
+        {
+          "documentId": 13,
+          "seq": 10,
+          "kind": "base",
+          "version": 2,
+          "content": {
+            "pageKey": "s:01",
+            "runId": "run-my6rt4qd-32d32e05",
+            "slot": "scheme",
+            "pageNumber": 1,
+            "producer": "vision",
+            "status": "committed",
+            "pageKind": "scheme",
+            "transcript": "1. B",
+            "sectionHeading": null,
+            "sectionTag": "unspecified",
+            "openUnitAtPageEnd": null,
+            "units": [],
+            "figures": [],
+            "confidence": null,
+            "prompt": {
+              "promptHash": "d88f059a627fad112cd63284b3c45bfc6f1c27f4744c1979b02634afa5d10f03",
+              "promptSource": "bundled"
+            },
+            "modelId": "fixture",
+            "providerId": "030452f3d7359268a6e415368885906d",
+            "renderSettings": {
+              "longEdgePx": 1600,
+              "pixelWidth": 1200,
+              "pixelHeight": 1600,
+              "mimeType": "image/webp",
+              "encodedBytes": 17426
+            },
+            "requestSettings": {
+              "thinking": "off",
+              "maxOutputTokens": 8192,
+              "temperature": null
+            },
+            "usage": {
+              "inputTokens": 0,
+              "outputTokens": 0,
+              "reasoningTokens": 0,
+              "cost": null
+            },
+            "latencyMs": 8,
+            "attempts": 1,
+            "flags": [],
+            "error": null,
+            "committedAt": 1798431716047,
+            "extractionVersion": 4,
+            "observation": {
+              "version": 4,
+              "pageRecordId": "f47e30a4129c5cdbe3f6a5c8178ef514eed47a94b0a24ff8fe2c91b0eb7f3352",
+              "observationDigest": "0a783b7cb892337b402177d56a0144dd52fabd353b7af996b2d17e0922c3e8d6",
+              "fragments": [
+                {
+                  "printedLabel": null,
+                  "markdown": "1. B",
+                  "box": [
+                    0.1,
+                    0.1,
+                    0.8,
+                    0.1
+                  ],
+                  "kind": "text",
+                  "marks": null,
+                  "requiresVisualGrading": false,
+                  "figureRefs": [],
+                  "fragmentId": "f47e30a4129c5cdbe3f6a5c8178ef514eed47a94b0a24ff8fe2c91b0eb7f3352:o:0"
+                }
+              ],
+              "figures": []
+            },
+            "modelCalls": 1,
+            "schemaId": null,
+            "schemaDigest": null
+          }
+        },
+        {
+          "documentId": 14,
+          "seq": 10,
+          "kind": "base",
+          "version": 1,
+          "content": {
+            "pageKey": "s:01",
+            "runId": "run-my6rt4qd-32d32e05",
+            "slot": "scheme",
+            "pageNumber": 1,
+            "attempt": 1,
+            "status": "committed",
+            "errorCode": null,
+            "modelId": "fixture",
+            "latencyMs": 8,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "committedAt": 1798431716047,
+            "extractionVersion": 4,
+            "producer": "vision",
+            "modelCalled": true
+          }
+        },
+        {
+          "documentId": 16,
+          "seq": 18,
+          "kind": "base",
+          "version": 1,
+          "content": {
+            "runId": "run-my6rt4qd-32d32e05",
+            "inputDigest": "b96141a67f9846db7716b45009825be7fe4a03da16d7a1b1a085acfeb26d4d3d",
+            "version": 4,
+            "attemptId": "8f6ffb97-bfd6-4714-917d-409ef9aee2e3",
+            "status": "ready",
+            "provenance": {
+              "providerId": "030452f3d7359268a6e415368885906d",
+              "modelId": "fixture",
+              "routeHash": "3d1efff54d2c2268fce41aa25900113253e6c49cfe948ba101e5356cc556f5f1",
+              "promptHash": "29f1a2fb588c1ab83c681405099ef9d7a5c50049ffc725045ed31e56cb4aaf78",
+              "promptSource": "bundled",
+              "contextLength": 128000,
+              "maxOutputTokens": 8192,
+              "maxOutputBytes": 32768,
+              "timeoutMs": 180000
+            },
+            "receipts": [
+              {
+                "kind": "initial",
+                "dispatched": true,
+                "usage": {
+                  "inputTokens": 0,
+                  "outputTokens": 0,
+                  "reasoningTokens": 0,
+                  "cost": null
+                },
+                "errors": []
+              }
+            ],
+            "code": null,
+            "errors": [],
+            "verified": {
+              "proposal": {
+                "version": 5,
+                "inputDigest": "b96141a67f9846db7716b45009825be7fe4a03da16d7a1b1a085acfeb26d4d3d",
+                "units": [
+                  {
+                    "choice": {
+                      "options": [
+                        {
+                          "id": "A",
+                          "sources": [
+                            "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                          ]
+                        },
+                        {
+                          "id": "B",
+                          "sources": [
+                            "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                          ]
+                        },
+                        {
+                          "id": "C",
+                          "sources": [
+                            "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                          ]
+                        },
+                        {
+                          "id": "D",
+                          "sources": [
+                            "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                          ]
+                        }
+                      ],
+                      "key": {
+                        "id": "B",
+                        "source": "f47e30a4129c5cdbe3f6a5c8178ef514eed47a94b0a24ff8fe2c91b0eb7f3352:o:0"
+                      }
+                    },
+                    "label": "1",
+                    "question": [
+                      "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:0",
+                      "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                    ],
+                    "stimulus": [],
+                    "answerSpace": [],
+                    "scheme": [
+                      "f47e30a4129c5cdbe3f6a5c8178ef514eed47a94b0a24ff8fe2c91b0eb7f3352:o:0"
+                    ],
+                    "marks": 1
+                  }
+                ]
+              },
+              "reviewRegions": []
+            },
+            "projection": {
+              "version": 4,
+              "inputDigest": "b96141a67f9846db7716b45009825be7fe4a03da16d7a1b1a085acfeb26d4d3d",
+              "units": [
+                {
+                  "choice": {
+                    "options": [
+                      {
+                        "id": "A",
+                        "sources": [
+                          "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                        ]
+                      },
+                      {
+                        "id": "B",
+                        "sources": [
+                          "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                        ]
+                      },
+                      {
+                        "id": "C",
+                        "sources": [
+                          "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                        ]
+                      },
+                      {
+                        "id": "D",
+                        "sources": [
+                          "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1"
+                        ]
+                      }
+                    ],
+                    "key": {
+                      "id": "B",
+                      "source": "f47e30a4129c5cdbe3f6a5c8178ef514eed47a94b0a24ff8fe2c91b0eb7f3352:o:0"
+                    }
+                  },
+                  "unitId": "unit_e90e84d56203c7d42b09e23c83b4ef8b030adb45b2f9dfc30d8d3af2ef8560a8",
+                  "runId": "run-my6rt4qd-32d32e05",
+                  "printedUnitId": "1",
+                  "sectionTag": "unspecified",
+                  "questionText": "1 Which colour has a shorter wavelength than green?\nA Red B Blue C Orange D Yellow",
+                  "box": [
+                    0.075,
+                    0.13,
+                    0.85,
+                    0.08
+                  ],
+                  "questionMarks": null,
+                  "questionClosed": true,
+                  "marks": {
+                    "status": "resolved",
+                    "maximum": 1,
+                    "source": "scheme",
+                    "questionMaximum": null,
+                    "schemeMaximum": 1,
+                    "childrenMaximum": null,
+                    "children": [],
+                    "shared": false
+                  },
+                  "driftFlags": [],
+                  "fragments": [
+                    {
+                      "fragmentId": "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:0",
+                      "pageKey": "q:01",
+                      "pageNumber": 1,
+                      "partIndex": 0,
+                      "box": [
+                        0.075,
+                        0.13,
+                        0.85,
+                        0.08
+                      ]
+                    },
+                    {
+                      "fragmentId": "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1",
+                      "pageKey": "q:01",
+                      "pageNumber": 1,
+                      "partIndex": 1,
+                      "box": [
+                        0.12,
+                        0.21,
+                        0.75,
+                        0.24
+                      ]
+                    }
+                  ],
+                  "rubric": {
+                    "contractVersion": 4,
+                    "unitId": "unit_e90e84d56203c7d42b09e23c83b4ef8b030adb45b2f9dfc30d8d3af2ef8560a8",
+                    "schemeText": "1. B",
+                    "fragments": [
+                      {
+                        "fragmentId": "f47e30a4129c5cdbe3f6a5c8178ef514eed47a94b0a24ff8fe2c91b0eb7f3352:o:0",
+                        "pageKey": "s:01",
+                        "pageNumber": 1,
+                        "partIndex": 0
+                      }
+                    ],
+                    "completeness": "complete",
+                    "marks": {
+                      "status": "resolved",
+                      "maximum": 1,
+                      "source": "scheme",
+                      "questionMaximum": null,
+                      "schemeMaximum": 1,
+                      "childrenMaximum": null
+                    }
+                  },
+                  "schemeRegions": [
+                    {
+                      "fragmentId": "f47e30a4129c5cdbe3f6a5c8178ef514eed47a94b0a24ff8fe2c91b0eb7f3352:o:0",
+                      "pageKey": "s:01",
+                      "pageNumber": 1,
+                      "partIndex": 0,
+                      "box": [
+                        0.1,
+                        0.1,
+                        0.8,
+                        0.1
+                      ]
+                    }
+                  ],
+                  "schemePages": [
+                    1
+                  ],
+                  "stimulusSources": [],
+                  "parentGroupId": null,
+                  "duplicateSources": [],
+                  "figureSources": [],
+                  "questionRequiresVisualGrading": false,
+                  "requiresVisualGrading": false
+                }
+              ],
+              "groups": [],
+              "reviewRegions": [],
+              "sourceToUnit": {
+                "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:0": "unit_e90e84d56203c7d42b09e23c83b4ef8b030adb45b2f9dfc30d8d3af2ef8560a8",
+                "5d8c2f9067f27f0084b5c2697b87f52282351da3afc4030b958e2166c3a74169:o:1": "unit_e90e84d56203c7d42b09e23c83b4ef8b030adb45b2f9dfc30d8d3af2ef8560a8"
+              },
+              "pairing": "paired"
+            },
+            "committedAt": 1798431716105
+          }
+        },
+        {
+          "documentId": 17,
+          "seq": 19,
+          "kind": "base",
+          "version": 2,
+          "content": {
+            "correction": null,
+            "questionSha256": null,
+            "schemeSha256": null
+          }
+        }
+      ],
+      "documents": [
+        {
+          "id": 2,
+          "kind": "pi.live",
+          "scopeKind": "conversation",
+          "ownerId": 1,
+          "family": 0,
+          "keyValue": "",
+          "createdAt": 1,
+          "record": {
+            "id": 2,
+            "kind": "pi.live",
+            "scope": {
+              "kind": "conversation",
+              "conversationId": 1
+            },
+            "history": "latest",
+            "fork": "initial",
+            "createdAt": 1
+          }
+        },
+        {
+          "id": 3,
+          "kind": "pi.inbox",
+          "scopeKind": "conversation",
+          "ownerId": 1,
+          "family": 0,
+          "keyValue": "",
+          "createdAt": 1,
+          "record": {
+            "id": 3,
+            "kind": "pi.inbox",
+            "scope": {
+              "kind": "conversation",
+              "conversationId": 1
+            },
+            "history": "latest",
+            "fork": "initial",
+            "createdAt": 1
+          }
+        },
+        {
+          "id": 4,
+          "kind": "pi.usage",
+          "scopeKind": "conversation",
+          "ownerId": 1,
+          "family": 0,
+          "keyValue": "",
+          "createdAt": 1,
+          "record": {
+            "id": 4,
+            "kind": "pi.usage",
+            "scope": {
+              "kind": "conversation",
+              "conversationId": 1
+            },
+            "history": "latest",
+            "fork": "initial",
+            "createdAt": 1
+          }
+        },
+        {
+          "id": 5,
+          "kind": "pi.provider",
+          "scopeKind": "conversation",
+          "ownerId": 1,
+          "family": 0,
+          "keyValue": "",
+          "createdAt": 1,
+          "record": {
+            "id": 5,
+            "kind": "pi.provider",
+            "scope": {
+              "kind": "conversation",
+              "conversationId": 1
+            },
+            "history": "latest",
+            "fork": "initial",
+            "createdAt": 1
+          }
+        },
+        {
+          "id": 6,
+          "kind": "pi.agent",
+          "scopeKind": "conversation",
+          "ownerId": 1,
+          "family": 0,
+          "keyValue": "",
+          "createdAt": 1,
+          "record": {
+            "id": 6,
+            "kind": "pi.agent",
+            "scope": {
+              "kind": "conversation",
+              "conversationId": 1
+            },
+            "history": "rewindable",
+            "fork": "asOf",
+            "createdAt": 1
+          }
+        },
+        {
+          "id": 7,
+          "kind": "spm.analysis.manifest",
+          "scopeKind": "session",
+          "ownerId": 0,
+          "family": 0,
+          "keyValue": "",
+          "createdAt": 2,
+          "record": {
+            "id": 7,
+            "kind": "spm.analysis.manifest",
+            "scope": {
+              "kind": "session"
+            },
+            "createdAt": 2
+          }
+        },
+        {
+          "id": 8,
+          "kind": "spm.analysis.runState",
+          "scopeKind": "conversation",
+          "ownerId": 1,
+          "family": 0,
+          "keyValue": "",
+          "createdAt": 3,
+          "record": {
+            "id": 8,
+            "kind": "spm.analysis.runState",
+            "scope": {
+              "kind": "conversation",
+              "conversationId": 1
+            },
+            "history": "latest",
+            "fork": "initial",
+            "createdAt": 3
+          }
+        },
+        {
+          "id": 11,
+          "kind": "spm.analysis.page",
+          "scopeKind": "session",
+          "ownerId": 0,
+          "family": 1,
+          "keyValue": "run-my6rt4qd-32d32e05/q:01",
+          "createdAt": 8,
+          "record": {
+            "id": 11,
+            "kind": "spm.analysis.page",
+            "key": "run-my6rt4qd-32d32e05/q:01",
+            "scope": {
+              "kind": "session"
+            },
+            "createdAt": 8
+          }
+        },
+        {
+          "id": 12,
+          "kind": "spm.analysis.pageAttempt",
+          "scopeKind": "session",
+          "ownerId": 0,
+          "family": 1,
+          "keyValue": "run-my6rt4qd-32d32e05/q:01#1",
+          "createdAt": 8,
+          "record": {
+            "id": 12,
+            "kind": "spm.analysis.pageAttempt",
+            "key": "run-my6rt4qd-32d32e05/q:01#1",
+            "scope": {
+              "kind": "session"
+            },
+            "createdAt": 8
+          }
+        },
+        {
+          "id": 13,
+          "kind": "spm.analysis.page",
+          "scopeKind": "session",
+          "ownerId": 0,
+          "family": 1,
+          "keyValue": "run-my6rt4qd-32d32e05/s:01",
+          "createdAt": 10,
+          "record": {
+            "id": 13,
+            "kind": "spm.analysis.page",
+            "key": "run-my6rt4qd-32d32e05/s:01",
+            "scope": {
+              "kind": "session"
+            },
+            "createdAt": 10
+          }
+        },
+        {
+          "id": 14,
+          "kind": "spm.analysis.pageAttempt",
+          "scopeKind": "session",
+          "ownerId": 0,
+          "family": 1,
+          "keyValue": "run-my6rt4qd-32d32e05/s:01#1",
+          "createdAt": 10,
+          "record": {
+            "id": 14,
+            "kind": "spm.analysis.pageAttempt",
+            "key": "run-my6rt4qd-32d32e05/s:01#1",
+            "scope": {
+              "kind": "session"
+            },
+            "createdAt": 10
+          }
+        },
+        {
+          "id": 16,
+          "kind": "spm.analysis.paperStructure",
+          "scopeKind": "session",
+          "ownerId": 0,
+          "family": 1,
+          "keyValue": "[\"run-my6rt4qd-32d32e05\",\"b96141a67f9846db7716b45009825be7fe4a03da16d7a1b1a085acfeb26d4d3d\"]",
+          "createdAt": 16,
+          "record": {
+            "id": 16,
+            "kind": "spm.analysis.paperStructure",
+            "key": "[\"run-my6rt4qd-32d32e05\",\"b96141a67f9846db7716b45009825be7fe4a03da16d7a1b1a085acfeb26d4d3d\"]",
+            "scope": {
+              "kind": "session"
+            },
+            "createdAt": 16
+          }
+        },
+        {
+          "id": 17,
+          "kind": "spm.analysis.manualScheme",
+          "scopeKind": "session",
+          "ownerId": 0,
+          "family": 1,
+          "keyValue": "[\"run-my6rt4qd-32d32e05\",\"unit_e90e84d56203c7d42b09e23c83b4ef8b030adb45b2f9dfc30d8d3af2ef8560a8\"]",
+          "createdAt": 19,
+          "record": {
+            "id": 17,
+            "kind": "spm.analysis.manualScheme",
+            "key": "[\"run-my6rt4qd-32d32e05\",\"unit_e90e84d56203c7d42b09e23c83b4ef8b030adb45b2f9dfc30d8d3af2ef8560a8\"]",
+            "scope": {
+              "kind": "session"
+            },
+            "createdAt": 19
+          }
+        }
+      ],
+      "entries": [],
+      "meta": [
+        {
+          "key": "state",
+          "nextId": 18,
+          "nextSeq": 20
+        }
+      ],
+      "record_ids": [
+        {
+          "id": 1,
+          "recordType": "conversation"
+        },
+        {
+          "id": 2,
+          "recordType": "document"
+        },
+        {
+          "id": 3,
+          "recordType": "document"
+        },
+        {
+          "id": 4,
+          "recordType": "document"
+        },
+        {
+          "id": 5,
+          "recordType": "document"
+        },
+        {
+          "id": 6,
+          "recordType": "document"
+        },
+        {
+          "id": 7,
+          "recordType": "document"
+        },
+        {
+          "id": 8,
+          "recordType": "document"
+        },
+        {
+          "id": 9,
+          "recordType": "task"
+        },
+        {
+          "id": 10,
+          "recordType": "task"
+        },
+        {
+          "id": 11,
+          "recordType": "document"
+        },
+        {
+          "id": 12,
+          "recordType": "document"
+        },
+        {
+          "id": 13,
+          "recordType": "document"
+        },
+        {
+          "id": 14,
+          "recordType": "document"
+        },
+        {
+          "id": 15,
+          "recordType": "task"
+        },
+        {
+          "id": 16,
+          "recordType": "document"
+        },
+        {
+          "id": 17,
+          "recordType": "document"
+        }
+      ],
+      "submissions": [],
+      "tasks": [
+        {
+          "id": 9,
+          "conversationId": 1,
+          "kind": "spm.analysis.page",
+          "status": "terminal",
+          "abortRequested": 0,
+          "background": 0,
+          "record": {
+            "id": 9,
+            "conversationId": 1,
+            "kind": "spm.analysis.page",
+            "version": 1,
+            "input": {
+              "runId": "run-my6rt4qd-32d32e05",
+              "pageKey": "q:01",
+              "slot": "question",
+              "pageNumber": 1,
+              "priorAttempts": 0,
+              "priorModelCalls": 0,
+              "extractionVersion": 4
+            },
+            "background": false,
+            "abortRequested": false,
+            "state": {
+              "status": "terminal",
+              "outcome": {
+                "status": "completed",
+                "result": {
+                  "pageKey": "q:01",
+                  "status": "committed",
+                  "attempts": 1,
+                  "flagCount": 0,
+                  "producer": "vision",
+                  "modelCalls": 1
+                }
+              }
+            },
+            "startedAt": 1798431715420,
+            "endedAt": 1798431715820
+          }
+        },
+        {
+          "id": 10,
+          "conversationId": 1,
+          "kind": "spm.analysis.page",
+          "status": "terminal",
+          "abortRequested": 0,
+          "background": 0,
+          "record": {
+            "id": 10,
+            "conversationId": 1,
+            "kind": "spm.analysis.page",
+            "version": 1,
+            "input": {
+              "runId": "run-my6rt4qd-32d32e05",
+              "pageKey": "s:01",
+              "slot": "scheme",
+              "pageNumber": 1,
+              "priorAttempts": 0,
+              "priorModelCalls": 0,
+              "extractionVersion": 4
+            },
+            "background": false,
+            "abortRequested": false,
+            "state": {
+              "status": "terminal",
+              "outcome": {
+                "status": "completed",
+                "result": {
+                  "pageKey": "s:01",
+                  "status": "committed",
+                  "attempts": 1,
+                  "flagCount": 0,
+                  "producer": "vision",
+                  "modelCalls": 1
+                }
+              }
+            },
+            "startedAt": 1798431715434,
+            "endedAt": 1798431716050
+          }
+        },
+        {
+          "id": 15,
+          "conversationId": 1,
+          "kind": "spm.analysis.paperStructure",
+          "status": "terminal",
+          "abortRequested": 0,
+          "background": 0,
+          "record": {
+            "id": 15,
+            "conversationId": 1,
+            "kind": "spm.analysis.paperStructure",
+            "version": 1,
+            "input": {
+              "runId": "run-my6rt4qd-32d32e05",
+              "inputDigest": "b96141a67f9846db7716b45009825be7fe4a03da16d7a1b1a085acfeb26d4d3d",
+              "attemptId": "8f6ffb97-bfd6-4714-917d-409ef9aee2e3"
+            },
+            "background": false,
+            "abortRequested": false,
+            "state": {
+              "status": "terminal",
+              "outcome": {
+                "status": "completed",
+                "result": {
+                  "status": "ready",
+                  "code": null
+                }
+              }
+            },
+            "startedAt": 1798431716077,
+            "endedAt": 1798431716106
+          }
+        }
+      ]
+    }
+  },
+  "question": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9Db3VudCAxIC9LaWRzIFszIDAgUl0gPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MDAgODAwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GIDw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+PiA+PiA+PiAvQ29udGVudHMgNCAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA0NDEgPj4Kc3RyZWFtCkJUIC9GIDE2IFRmIDUwIDc0NSBUZCAoUEhZU0lDUyAgICAgLyAgICAgTXVsdGlwbGUgY2hvaWNlKSBUaiBFVAowLjQgRyA1MCA3MjkgbSA1NTAgNzI5IGwgUwpCVCAvRiAxOCBUZiA2MCA2NjEgVGQgKDEgICAgV2hpY2ggY29sb3VyIGhhcyBhIHNob3J0ZXIgd2F2ZWxlbmd0aCB0aGFuIGdyZWVuPykgVGogRVQKQlQgL0YgMTkgVGYgOTIgNjA4IFRkIChBICAgICAgIFJlZCkgVGogRVQKQlQgL0YgMTkgVGYgOTIgNTYyIFRkIChCICAgICAgIEJsdWUpIFRqIEVUCkJUIC9GIDE5IFRmIDkyIDUxNiBUZCAoQyAgICAgICBPcmFuZ2UpIFRqIEVUCkJUIC9GIDE5IFRmIDkyIDQ3MCBUZCAoRCAgICAgICBZZWxsb3cpIFRqIEVUCkJUIC9GIDEzIFRmIDUwIDQ2IFRkIChQcmFjdGljZSBwYXBlciAgICAgLyAgICAgU2VsZWN0IG9uZSBhbnN3ZXIgZm9yIGVhY2ggcXVlc3Rpb24uKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCA1CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI4OSAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDUgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjc4MQolJUVPRgo=",
+  "scheme": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9Db3VudCAxIC9LaWRzIFszIDAgUl0gPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MDAgODAwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GIDw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+PiA+PiA+PiAvQ29udGVudHMgNCAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyMTUgPj4Kc3RyZWFtCkJUIC9GIDE2IFRmIDUwIDc0NSBUZCAoUEhZU0lDUyAgICAgLyAgICAgTWFya2luZyBzY2hlbWUpIFRqIEVUCjAuNCBHIDUwIDcyOSBtIDU1MCA3MjkgbCBTCkJUIC9GIDE4IFRmIDYwIDY2MSBUZCAoMS4gQikgVGogRVQKQlQgL0YgMTMgVGYgNTAgNDYgVGQgKFByYWN0aWNlIHBhcGVyICAgICAvICAgICBTZWxlY3Qgb25lIGFuc3dlciBmb3IgZWFjaCBxdWVzdGlvbi4pIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDUKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjg5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNSAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNTU1CiUlRU9GCg=="
+}
