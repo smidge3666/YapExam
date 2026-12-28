@@ -4,7 +4,21 @@ import type { PluginListenerHandle } from "@capacitor/core";
 import { dismissSettingsHelp } from "./ui/settings-help-dismiss.js";
 
 export const isMobile = () => typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
-export const isMobileDrawer = () => isMobile() && window.matchMedia("(max-width: 959px)").matches;
+export const isWeb = () => globalThis.document?.documentElement?.dataset.platform === "web";
+const narrowQuery = "(max-width: 959px)";
+export const isMobileDrawer = () => isMobile() && window.matchMedia(narrowQuery).matches;
+
+export function subscribeMobileLayout(update: () => void) {
+  if (!isWeb() && !isMobile()) return () => {};
+  // On coarse pointers the drawer breakpoint can change without leaving mobile mode.
+  const narrow = window.matchMedia(narrowQuery);
+  narrow.addEventListener("change", update);
+  window.addEventListener("yapexam:layout", update);
+  return () => {
+    narrow.removeEventListener("change", update);
+    window.removeEventListener("yapexam:layout", update);
+  };
+}
 
 type BackHandlers = {
   closeDialog: () => boolean;
@@ -39,7 +53,7 @@ export function registerMobileShell(handlers: ShellHandlers) {
 }
 
 export function registerMobilePaper(handlers: PaperHandlers) {
-  if (!isMobile()) return () => {};
+  if (!isMobile() && !isWeb()) return () => {};
   paper = handlers;
   return () => { if (paper === handlers) paper = undefined; };
 }
@@ -79,6 +93,50 @@ export function mobileKeyboardInset(nativeHeight: number, layoutHeight: number, 
   return Math.max(0, nativeHeight - Math.max(0, unobscuredHeight - layoutHeight), visualOcclusion);
 }
 
+async function pausePaper(disposed: () => boolean) {
+  window.dispatchEvent(new Event("yapexam:mobile-pause"));
+  try {
+    await paper?.pause();
+    if (!disposed()) window.dispatchEvent(new Event("yapexam:mobile-pause-flushed"));
+  } catch { /* existing draft controller reports failures */ }
+}
+
+export function installWebLifecycle() {
+  const layout = window.matchMedia(narrowQuery + ", (pointer: coarse)");
+  const update = () => {
+    document.documentElement.dataset.mobile = String(layout.matches);
+    window.dispatchEvent(new Event("yapexam:layout"));
+  };
+  update();
+  layout.addEventListener("change", update);
+
+  let disposed = false;
+  const pause = () => {
+    if (!mobileAppActive) return;
+    mobileAppActive = false;
+    void pausePaper(() => disposed);
+  };
+  const resume = () => {
+    if (!document.hidden) mobileAppActive = true;
+  };
+  const visibility = () => document.hidden ? pause() : resume();
+  document.addEventListener("visibilitychange", visibility);
+  window.addEventListener("blur", pause);
+  window.addEventListener("focus", resume);
+  window.addEventListener("pagehide", pause);
+  window.addEventListener("pageshow", resume);
+  return () => {
+    disposed = true;
+    mobileAppActive = true;
+    layout.removeEventListener("change", update);
+    document.removeEventListener("visibilitychange", visibility);
+    window.removeEventListener("blur", pause);
+    window.removeEventListener("focus", resume);
+    window.removeEventListener("pagehide", pause);
+    window.removeEventListener("pageshow", resume);
+  };
+}
+
 /** Installed only from the native mobile entry; Desktop imports no plugin runtime. */
 export function installMobileLifecycle(
   app: Pick<AppPlugin, "addListener" | "minimizeApp">,
@@ -99,12 +157,7 @@ export function installMobileLifecycle(
     const active = nativeActive && !document.hidden;
     if (mobileAppActive === active) return;
     mobileAppActive = active;
-    if (!active) {
-      window.dispatchEvent(new Event("yapexam:mobile-pause"));
-      try { void Promise.resolve(paper?.pause()).then(() => {
-        if (!disposed) window.dispatchEvent(new Event("yapexam:mobile-pause-flushed"));
-      }).catch(() => {}); } catch { /* existing draft controller reports failures */ }
-    }
+    if (!active) void pausePaper(() => disposed);
   };
   listen(app.addListener("backButton", () => {
     if (disposed || !shell) return;

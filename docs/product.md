@@ -172,4 +172,8 @@ After reinstalling, tap **Restore from backup folder** on an empty Home screen, 
 
 Select **Try in browser** on the download page. In an empty library, **Try sample paper** opens a prepared one-question Physics paper. Its answer key works without a provider. **New session** lets you create a subject and choose your own question and scheme PDFs. You can read and draw on papers locally. Analysis of new papers and AI marking require [configured providers](providers.md#browser-connections).
 
-Wide desktop screens use the desktop controls and shortcuts. Small screens and touch devices use mobile controls. The workspace belongs to this browser profile and origin. Only one tab can edit it at a time. Clearing site data, ending private browsing or browser eviction can remove work. Keep your original PDFs. The preview has no cross-device sync, native backup folder or offline installation.
+Wide desktop screens use the desktop controls and shortcuts. Small screens and touch devices use mobile controls. Paper panels and Settings adapt as you resize the window. The browser includes Calculator and Anki. Third-party plugins are available in the desktop and Android apps.
+
+When the tab loses focus or becomes hidden, YapExam starts saving pending answers and drawings and ends dictation. Closing the tab immediately can interrupt the save.
+
+The workspace belongs to this browser profile and origin. Only one tab can edit it at a time. Clearing site data, ending private browsing or browser eviction can remove work. Keep your original PDFs. The preview has no cross-device sync, native backup folder or offline installation.

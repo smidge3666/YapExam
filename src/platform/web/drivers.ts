@@ -21,13 +21,25 @@ async function sessionVault(): Promise<CredentialStorageAdapter> {
 }
 
 function pickFile() {
-  return new Promise<File | null>(resolve => {
+  return new Promise<File | null>((resolve, reject) => {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ".pdf,application/pdf";
-    input.onchange = () => resolve(input.files?.[0] ?? null);
-    input.oncancel = () => resolve(null);
-    input.click();
+    input.hidden = true;
+    const cleanup = () => {
+      input.onchange = null;
+      input.oncancel = null;
+      input.remove();
+    };
+    input.onchange = () => {
+      const file = input.files?.[0] ?? null;
+      cleanup();
+      resolve(file);
+    };
+    input.oncancel = () => { cleanup(); resolve(null); };
+    document.body.append(input);
+    try { input.click(); }
+    catch (error) { cleanup(); reject(error); }
   });
 }
 
@@ -39,7 +51,8 @@ function logDownload(name: string): LogShareSink {
     async finish() {
       const link = document.createElement("a");
       link.download = name;
-      link.href = URL.createObjectURL(new Blob(parts, { type: "application/json" }));
+      const type = name.endsWith(".json") ? "application/json" : "application/octet-stream";
+      link.href = URL.createObjectURL(new Blob(parts, { type }));
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
       return "shared";
@@ -59,7 +72,13 @@ export async function browserDrivers(fs: MobileFsBackend): Promise<YapExamNative
       const path = MOBILE_DATA_ROOT + "/picker-" + crypto.randomUUID() + ".pdf";
       await fs.writeFile(path, new Uint8Array(await file.arrayBuffer()), 0o600);
       void navigator.storage?.persist?.().catch(() => {});
-      return { path, fileName: file.name, release: async () => { await fs.rm(path, false); } };
+      return {
+        path, fileName: file.name,
+        async release() {
+          try { await fs.rm(path, false); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        },
+      };
     },
     async beginLogShare(name) { return logDownload(name); },
     async openExternalUrl() { throw new Error("Browser sign-in is unavailable."); },

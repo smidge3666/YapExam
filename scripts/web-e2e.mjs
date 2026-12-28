@@ -13,10 +13,13 @@ try {
     const context = await browser.newContext({ isMobile: mobile, hasTouch: mobile,
       viewport: mobile ? { width: 390, height: 844 } : { width: 1366, height: 850 } });
     const calls = [], unexpected = [], destinations = [];
+    const watchPage = page => {
+      page.on("pageerror", error => unexpected.push(error.name));
+      page.on("console", msg => { if (msg.type() === "error") unexpected.push("browser error"); });
+    };
+    context.on("page", watchPage);
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    page.on("pageerror", error => unexpected.push(error.name));
-    page.on("console", msg => { if (msg.type() === "error") unexpected.push("browser error"); });
     let speech = 0;
     await context.routeWebSocket(/.*/, ws => {
       const url = new URL(ws.url());
@@ -58,7 +61,7 @@ try {
     };
     const other = await context.newPage();
     await other.goto(page.url());
-    await other.getByText(/already open/).waitFor();
+    await other.locator('#root > p[role="alert"]:only-child').filter({ hasText: /already open/ }).waitFor();
     await other.close();
     await page.bringToFront();
     if (mobile) await press(button("Show sidebar"));
@@ -73,6 +76,24 @@ try {
     await modal.locator("input[type=password]").waitFor();
     assert.doesNotMatch(await modal.innerText(), /Sign in with ChatGPT|Antigravity/i);
     await press(modal.locator(".close-button"));
+    await press(page.locator('[data-settings-tab="plugins"]'));
+    const plugins = page.locator(".plugin-settings");
+    await plugins.getByRole("heading", { name: "Core Plugins" }).waitFor();
+    for (const name of [/Enable Scientific Calculator/, /Enable Anki/]) {
+      const control = plugins.getByRole("switch", { name });
+      await control.waitFor();
+      assert.ok(await control.isEnabled());
+    }
+    assert.match(await plugins.innerText(), /only available in the desktop and Android apps/);
+    assert.doesNotMatch(await plugins.textContent(), /Trust third-party plugins|Safe Mode|Import \.zip|Open Plugins Folder|Reload Plugins/i);
+    if (!mobile) {
+      await page.setViewportSize({ width: 959, height: 850 });
+      await page.locator('.settings-nav[aria-orientation="horizontal"]').waitFor();
+      await plugins.locator(".plugin-card details").first().waitFor();
+      await page.setViewportSize({ width: 1366, height: 850 });
+      await page.locator('.settings-nav[aria-orientation="vertical"]').waitFor();
+      assert.equal(await plugins.locator(".plugin-card details").count(), 0);
+    }
     await press(page.locator(".settings-close-button"));
     await page.locator(".settings-window").waitFor({ state: "hidden" });
     if (mobile && await button("Hide sidebar").isVisible()) await press(button("Hide sidebar"));
@@ -109,8 +130,25 @@ try {
       await (await chosen).setFiles({ name: slot + ".pdf", mimeType: "application/pdf", buffer: samplePdf(slot) });
     }
     await press(page.locator(".paper-operation-form button[type=submit]"));
+    // Force the breakpoint change to render even when the sidebar is already collapsed.
+    if (!mobile) await press(button("Hide sidebar"));
     await press(page.locator("main").getByRole("button", { name: /^Question paper/ }));
     await page.locator(".question-paper-page").waitFor();
+    if (!mobile) {
+      const desktopToggle = page.locator(".page-bar-actions .paper-controls-toggle");
+      await desktopToggle.waitFor();
+      await page.setViewportSize({ width: 959, height: 850 });
+      await page.locator(".paper-panel-close").click();
+      await page.locator('.question-pane:not([inert]) .paper-controls-toggle[aria-expanded="false"]').waitFor();
+      await page.locator(".question-pane .pdf-mobile-sidebar .sidebar-toggle").waitFor();
+      assert.equal(await page.locator(".paper-panel-backdrop").count(), 0);
+      assert.equal(await desktopToggle.count(), 0);
+      await page.setViewportSize({ width: 960, height: 850 });
+      await desktopToggle.waitFor();
+      assert.equal(await page.locator(".paper-panel-close, .question-pane .paper-controls-toggle, .question-pane .pdf-mobile-sidebar").count(), 0);
+      await desktopToggle.click();
+      await page.setViewportSize({ width: 1366, height: 850 });
+    }
     const sessionId = (await invoke("session:list", { subjectId }))[0].id;
     const address = { subjectId, sessionId };
     await press(button("Start analysis"));
@@ -154,6 +192,7 @@ try {
     console.log("PASS", mobile ? "phone" : "desktop");
     await context.close();
     const sampleContext = await browser.newContext({ isMobile: mobile, hasTouch: mobile, viewport: mobile ? { width: 360, height: 740 } : { width: 1280, height: 800 } });
+    sampleContext.on("page", watchPage);
     const demo = await sampleContext.newPage();
     demo.setDefaultTimeout(15000);
     await sampleContext.route("**/*", request => {

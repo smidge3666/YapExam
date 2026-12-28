@@ -1,3 +1,4 @@
+import { isWeb } from "../mobile-lifecycle.js";
 import { PaperOperationDialog } from "../ui/PaperOperationDialog.js";
 import { AnswerPreferencesContext } from "../ui/AnswerPreferences.js";
 import type { CorePlugin } from "./core-plugins.js";
@@ -91,21 +92,23 @@ export function PluginsSettings({ preview }: { preview: boolean }) {
       <h2>Core Plugins</h2>
       {host.core.map(core => card(core.manifest, core))}
       <h2>Third-Party Plugins</h2>
-      <label><input type="checkbox" role="switch" checked={trust}
-        onChange={() => trust ? run(() => host.configure({ thirdPartyEnabled: false })) : setPrompt("trust")} /> Trust third-party plugins</label>
-      <label><input type="checkbox" role="switch" checked={config.safeMode}
-        onChange={() => run(() => host.configure({ safeMode: !config.safeMode }))} /> Safe Mode</label>
-      <p>Safe Mode pauses all third-party plugins. Core plugins stay available.</p>
-      <div className="plugin-row">
-        <button type="button" onClick={importZip}>Import .zip</button>
-        {!host.mobile && <button type="button" onClick={() => run(async () => {
-          if (!(await unwrap(window.harness["plugins:openFolder"](undefined))).opened) throw Error("Could not open the plugins folder.");
-        })}>Open Plugins Folder</button>}
-        <button type="button" onClick={() => run(() => host.refresh(true))}>Reload Plugins</button>
-      </div>
+      {isWeb() ? <p>Third-party plugins are only available in the desktop and Android apps.</p> : <>
+        <label><input type="checkbox" role="switch" checked={trust}
+          onChange={() => trust ? run(() => host.configure({ thirdPartyEnabled: false })) : setPrompt("trust")} /> Trust third-party plugins</label>
+        <label><input type="checkbox" role="switch" checked={config.safeMode}
+          onChange={() => run(() => host.configure({ safeMode: !config.safeMode }))} /> Safe Mode</label>
+        <p>Safe Mode pauses all third-party plugins. Core plugins stay available.</p>
+        <div className="plugin-row">
+          <button type="button" onClick={importZip}>Import .zip</button>
+          {!host.mobile && <button type="button" onClick={() => run(async () => {
+            if (!(await unwrap(window.harness["plugins:openFolder"](undefined))).opened) throw Error("Could not open the plugins folder.");
+          })}>Open Plugins Folder</button>}
+          <button type="button" onClick={() => run(() => host.refresh(true))}>Reload Plugins</button>
+        </div>
+        {config.warnings.map(warning => <p key={warning} role="alert">{warning}</p>)}
+        {config.plugins.map(plugin => card(plugin))}
+      </>}
       {feedback && <p role={feedback.role}>{feedback.message}</p>}
-      {config.warnings.map(warning => <p key={warning} role="alert">{warning}</p>)}
-      {config.plugins.map(plugin => card(plugin))}
     </fieldset>
     {prompt && <PaperOperationDialog alert small initialFocus="[data-mobile-back]" onClose={() => setPrompt(null)}>{titleId =>
       <>

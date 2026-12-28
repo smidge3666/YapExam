@@ -1,5 +1,5 @@
 import { appPaths, sessionDir, subjectDir } from "../../app/main/paths.js";
-import { importDurableIdb } from "../mobile/durable-backup.js";
+import { importDurableIdb, result } from "../mobile/durable-backup.js";
 import { INDEXED_DB_MARKER, mobileDurableDatabaseName } from "../mobile/durable-mobile.js";
 import { MOBILE_DATA_ROOT, type MobileFsBackend } from "../mobile/fs-backend.js";
 import sample from "./sample.json";
@@ -11,7 +11,12 @@ export async function installSample(fs: MobileFsBackend) {
   const { subject, paper, snapshot } = sample;
   const destination = subjectDir(paths, subject.id);
   const marker = sessionDir(paths, subject.id, paper.id) + "/analysis-v5.sqlite";
-  if ((await fs.readdir(paths.subjectsDir)).length) throw new Error("Library already in use.");
+  try { await fs.mkdir(paths.subjectsDir, 0o700); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  const requireEmptyLibrary = async () => {
+    if ((await fs.readdir(paths.subjectsDir)).length) throw new Error("Library already in use.");
+  };
+  await requireEmptyLibrary();
   const stage = MOBILE_DATA_ROOT + "/sample-staging";
   const dir = stage + "/sessions/" + paper.id;
   const createdAt = new Date().toISOString();
@@ -19,15 +24,27 @@ export async function installSample(fs: MobileFsBackend) {
     fs.writeFile(path, Buffer.from(data, encoding), 0o600);
   try { await fs.rm(stage, true); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  await fs.mkdir(stage, 0o700);
-  await fs.mkdir(stage + "/sessions", 0o700);
-  await fs.mkdir(dir, 0o700);
-  await write(stage + "/subject.json", JSON.stringify({ ...subject, createdAt }));
-  await write(dir + "/session.json", JSON.stringify({ ...paper, createdAt }));
-  await write(dir + "/question.pdf", sample.question, "base64");
-  await write(dir + "/scheme.pdf", sample.scheme, "base64");
-  await write(dir + "/analysis-v5.sqlite", INDEXED_DB_MARKER);
-  await importDurableIdb(mobileDurableDatabaseName(marker), snapshot, indexedDB);
-  await fs.rename(stage, destination);
-  return subject.id;
+  const database = mobileDurableDatabaseName(marker);
+  let importing = false;
+  try {
+    await fs.mkdir(stage, 0o700);
+    await fs.mkdir(stage + "/sessions", 0o700);
+    await fs.mkdir(dir, 0o700);
+    await write(stage + "/subject.json", JSON.stringify({ ...subject, createdAt }));
+    await write(dir + "/session.json", JSON.stringify({ ...paper, createdAt }));
+    await write(dir + "/question.pdf", sample.question, "base64");
+    await write(dir + "/scheme.pdf", sample.scheme, "base64");
+    await write(dir + "/analysis-v5.sqlite", INDEXED_DB_MARKER);
+    importing = true;
+    await importDurableIdb(database, snapshot, indexedDB);
+    await requireEmptyLibrary();
+    await fs.rename(stage, destination);
+    return subject.id;
+  } catch (error) {
+    try { await fs.rm(stage, true); } catch { /* preserve the installation error */ }
+    if (importing) {
+      try { await result(indexedDB.deleteDatabase(database)); } catch { /* best effort */ }
+    }
+    throw error;
+  }
 }

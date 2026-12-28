@@ -1,5 +1,6 @@
 import { Buffer as NodeBuffer } from "node:buffer";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryMobileFsBackend, MOBILE_DATA_ROOT } from "./fs-backend.js";
 import { createMobileFetch, installMobileGlobals } from "./globals.js";
 import type { YapExamNativePlugin } from "./native-plugin.js";
 
@@ -123,5 +124,53 @@ describe("mobile globals and native fetch", () => {
     const fetchBody = createMobileFetch({ httpOpen: async () => response }, vi.fn());
     await (await fetchBody("https://example.invalid/api")).body!.cancel("stop");
     expect(cancelStream).toHaveBeenCalledWith("stop");
+  });
+});
+
+describe("browser fetch routing", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function setup() {
+    vi.stubGlobal("document", { documentElement: { dataset: { platform: "web" } } });
+    vi.stubGlobal("location", new URL("https://pages.invalid/YapExam/app/"));
+    const httpOpen = vi.fn(async () => new Response("provider"));
+    const web = vi.fn(async () => new Response("asset"));
+    const fs = new MemoryMobileFsBackend();
+    return { fs, httpOpen, web, fetcher: createMobileFetch({ httpOpen }, web, fs) };
+  }
+
+  it("serves PDF ranges locally and never sends private paths to the static host", async () => {
+    const { fs, fetcher, web, httpOpen } = setup();
+    const subject = "a".repeat(32), session = "b".repeat(32);
+    let path = MOBILE_DATA_ROOT;
+    for (const part of ["subjects", subject, "sessions", session]) {
+      path += "/" + part;
+      fs.mkdir(path, 0o700);
+    }
+    fs.writeFile(path + "/question.pdf", Uint8Array.of(1, 2, 3), 0o600);
+    const route = "/_yapexam_pdf/" + subject + "/" + session + "?slot=question";
+    const response = await fetcher(route, { headers: { Range: "bytes=1-2" } });
+    expect(response.status).toBe(206);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(Uint8Array.of(2, 3));
+    await expect(fetcher(route + "x")).rejects.toThrow("Invalid local PDF");
+    await expect(fetcher(route, { method: "POST" })).rejects.toThrow("Invalid local PDF");
+    expect(web).not.toHaveBeenCalled();
+    expect(httpOpen).not.toHaveBeenCalled();
+  });
+
+  it("only serves credential-free GETs under the app path and requires HTTPS for providers", async () => {
+    const { fetcher, web, httpOpen } = setup();
+    expect(await (await fetcher("./worker.js")).text()).toBe("asset");
+    await expect(fetcher("../worker.js")).rejects.toThrow("Invalid static asset");
+    await expect(fetcher("./worker.js", { method: "POST" })).rejects.toThrow("Invalid static asset");
+    for (const key of ["Authorization", "X-Api-Key"]) {
+      const request = new Request(new URL("./worker.js", location.href), { headers: { [key]: "fixture" } });
+      await expect(fetcher(request)).rejects.toThrow("Invalid static asset");
+    }
+    await expect(fetcher("http://example.invalid/api")).rejects.toThrow("HTTPS required");
+    expect(web).toHaveBeenCalledOnce();
+    expect(httpOpen).not.toHaveBeenCalled();
+    expect(await (await fetcher("https://example.invalid/api")).text()).toBe("provider");
+    expect(httpOpen).toHaveBeenCalledOnce();
   });
 });

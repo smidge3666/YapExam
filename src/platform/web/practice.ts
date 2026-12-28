@@ -14,6 +14,7 @@ export async function openPractice(fs: MobileFsBackend, path: string): Promise<S
   try { saved = await fs.readFile(path); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   let db = new SQL.Database(saved);
+  configure();
   let active = false;
   let dirty = false;
   function configure() { db.run("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;"); }
@@ -43,7 +44,14 @@ export async function openPractice(fs: MobileFsBackend, path: string): Promise<S
     return rows;
   }
   return {
-    async exec(sql) { db.run(sql); dirty = true; await persist(); },
+    async exec(sql) {
+      db.run(sql);
+      // Only skip the export when the entire batch configures this connection.
+      const connectionPragma = /^PRAGMA\s+(foreign_keys|journal_mode|synchronous|secure_delete)\s*(=\s*\w+)?$/i;
+      if (sql.split(";").every(part => !part.trim() || connectionPragma.test(part.trim()))) return;
+      dirty = true;
+      await persist();
+    },
     async run(sql, params = []) {
       db.run(sql, [...params]);
       const changes = db.getRowsModified();
@@ -63,7 +71,7 @@ export async function openPractice(fs: MobileFsBackend, path: string): Promise<S
         db.run("COMMIT");
       } catch (error) {
         dirty = false;
-        db.run("ROLLBACK");
+        try { db.run("ROLLBACK"); } catch { /* SQLite may have already rolled back. */ }
         throw error;
       } finally { active = false; }
       await persist();

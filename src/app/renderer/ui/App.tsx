@@ -85,7 +85,7 @@ import type { GradableUnit } from "@shared/gradable-unit.js";
 import type { PracticeCard, PracticeRegion, PracticePreview, PracticeDeleteChoice } from "@shared/practice.js";
 import { Practice, PracticeContextPreview, PracticeUpdatePreview } from "./Practice.js";
 import { PRACTICE_STRINGS } from "../i18n.js";
-import { isMobile, isMobileAppActive, isMobileDrawer, registerMobileShell, registerMobilePaper } from "../mobile-lifecycle.js";
+import { isMobile, isMobileAppActive, isMobileDrawer, isWeb, subscribeMobileLayout, registerMobileShell, registerMobilePaper } from "../mobile-lifecycle.js";
 import { shouldCommitSwipe } from "./useInteractiveSwipe.js";
 import { useProviderSheetGesture } from "./useProviderSheetGesture.js";
 import { bindMobileDrawerSwipe } from "./mobile-drawer-swipe.js";
@@ -193,20 +193,16 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   const [selectedSession, setSelectedSession] = useState<SessionSummary | null>(null);
   const [configurationSubject, setConfigurationSubject] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(isMobileDrawer);
-  useEffect(() => {
-    if (document.documentElement.dataset.platform !== "web") return;
-    const layout = matchMedia("(max-width: 959px), (pointer: coarse)");
-    const update = () => {
-      document.documentElement.dataset.mobile = String(layout.matches);
-      setCollapsed(isMobileDrawer());
-      setShowPaperSidebar(false);
-    };
-    layout.addEventListener("change", update);
-    return () => layout.removeEventListener("change", update);
-  }, []);
+  const mobile = useSyncExternalStore(subscribeMobileLayout, isMobile, () => false);
+  const drawer = useSyncExternalStore(subscribeMobileLayout, isMobileDrawer, () => false);
+  useLayoutEffect(() => {
+    if (!isWeb()) return;
+    setCollapsed(drawer);
+    setShowPaperSidebar(false);
+  }, [mobile, drawer]);
   /** A paper opens with the sidebar collapsed; the top-left toggle restores it. */
   const paperOpen = view === "explorer" && Boolean(selectedSession);
-  const mobilePaperToolbar = isMobile() && paperOpen && subjects.some(subject => subject.id === selectedSubject && subject.id === selectedSession?.subjectId);
+  const mobilePaperToolbar = mobile && paperOpen && subjects.some(subject => subject.id === selectedSubject && subject.id === selectedSession?.subjectId);
   const [showPaperSidebar, setShowPaperSidebar] = useState(false);
   const sidebarCollapsed = paperOpen ? !showPaperSidebar : collapsed;
   const closeMobileDrawer = () => {
@@ -627,23 +623,13 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     };
   });
   useLayoutEffect(() => {
-    if (!isMobile()) return;
-    const narrow = window.matchMedia("(max-width: 959px)");
-    let unbind: (() => void) | undefined;
-    const update = () => {
-      unbind?.();
-      if (!narrow.matches) return;
-      // Wide layouts can show both sides. Keep the selected paper tab when
-      // they become mutually exclusive, leaving a lone navigation drawer open.
-      if (document.querySelector('.question-paper:is([data-active-panel="controls"], [data-active-panel="scheme"])')) {
-        setShowPaperSidebar(false);
-      }
-      unbind = bindMobileDrawerSwipe(() => drawerSwipe.current?.getCollapsed() ?? null, open => drawerSwipe.current?.setOpen(open));
-    };
-    update();
-    narrow.addEventListener("change", update);
-    return () => { narrow.removeEventListener("change", update); unbind?.(); };
-  }, []);
+    if (!drawer) return;
+    // Keep the selected paper tab when it and the drawer become mutually exclusive.
+    if (document.querySelector('.question-paper:is([data-active-panel="controls"], [data-active-panel="scheme"])')) {
+      setShowPaperSidebar(false);
+    }
+    return bindMobileDrawerSwipe(() => drawerSwipe.current?.getCollapsed() ?? null, open => drawerSwipe.current?.setOpen(open));
+  }, [drawer]);
 
   useLayoutEffect(() => {
     const update = () => {
@@ -654,7 +640,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [plugins, view, theme, selectedSubject, selectedSession, sidebarCollapsed, settingsOpen]);
+  }, [plugins, view, theme, selectedSubject, selectedSession, sidebarCollapsed, settingsOpen, drawer]);
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><PluginHostProvider host={plugins}><AnswerActionsContext.Provider value={setVoiceActions}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""} ${paperOpen ? "paper-view" : ""}`} inert={nativeClosing}>
@@ -851,6 +837,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
       await onSubjects();
       const result = await window.harness["session:list"]({ subjectId });
       if (!result.ok || !result.value[0]) throw new Error();
+      setSampleState("idle");
       onOpenSession(result.value[0]);
     } catch { setSampleState("error"); }
   }
@@ -871,7 +858,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
           <span className="home-tile-label">{latest.session.name}</span>
           {!mobile && <span className="home-tile-meta">{formatDate(latest.session.createdAt)} · {latest.subjectName}</span>}
         </button>}
-        <button type="button" className="home-tile home-new-session-tile" aria-label={mobile ? "New session" : undefined} onClick={() => { if (subjects.length > 0) setShowSession(true); else setShowSubject(true); }}>
+        <button type="button" className="home-tile home-new-session-tile" disabled={sampleState === "loading"} aria-label={mobile ? "New session" : undefined} onClick={() => { if (subjects.length > 0) setShowSession(true); else setShowSubject(true); }}>
           <span className="home-tile-preview home-new-session-box" aria-hidden="true">
             <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               <path d="M12 5v14M5 12h14" />
@@ -891,7 +878,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
         </button>)}
       </section>}
       <div className="home-manage-subjects">
-        <button type="button" className="secondary-button" onClick={onBrowse}>Manage subjects</button>
+        <button type="button" className="secondary-button" disabled={sampleState === "loading"} onClick={onBrowse}>Manage subjects</button>
         {installSample && !subjects.length && <button className="primary-button" type="button" disabled={sampleState === "loading"} onClick={() => void trySample()}>
           {sampleState === "loading" ? "Opening…" : "Try sample paper"}
         </button>}
@@ -1323,15 +1310,7 @@ function Settings({ closing, tab, setTab, setTabAfterDeparture, schemaDeparture,
   const [paging, setPaging] = useState<{ current: SettingsTab; adjacent: SettingsTab; phase: "drag" | "settle" } | null>(null);
   const latestSettings = useRef({ tab, setTab, setTabAfterDeparture, closing });
   useLayoutEffect(() => { latestSettings.current = { tab, setTab, setTabAfterDeparture, closing }; });
-  const [horizontalTabs, setHorizontalTabs] = useState(isMobileDrawer);
-  useEffect(() => {
-    if (!isMobile()) return;
-    const narrow = window.matchMedia("(max-width: 959px)");
-    const updateOrientation = () => setHorizontalTabs(narrow.matches);
-    updateOrientation();
-    narrow.addEventListener("change", updateOrientation);
-    return () => narrow.removeEventListener("change", updateOrientation);
-  }, []);
+  const horizontalTabs = useSyncExternalStore(subscribeMobileLayout, isMobileDrawer, () => false);
   useEffect(() => {
     closeRef.current?.focus();
     return () => { document.querySelector<HTMLButtonElement>('.sidebar-footer button[title="Settings"]')?.focus(); };
@@ -2696,9 +2675,8 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
       }).catch(() => { if (heldVoice.current === held) heldVoice.current = null; });
     };
     const abandon = () => {
-      // Native lifecycle commits the active take; closing here on a mobile
-      // WebView blur would race that finalization and could lose speech.
-      if (isMobile()) return;
+      // Browser and native mobile pause handlers own the final commit.
+      if (isWeb() || isMobile()) return;
       consumedVoiceKeys.current.clear(); heldVoice.current = null; void sessionVoice.close("leave");
     };
     const hide = () => { if (document.hidden) abandon(); };
@@ -2799,15 +2777,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
       setRemovingQuestion(false);
     }
   };
-  const [narrowMobile, setNarrowMobile] = useState(isMobileDrawer);
-  useLayoutEffect(() => {
-    if (!isMobile()) return;
-    const narrow = window.matchMedia("(max-width: 959px)");
-    const update = () => setNarrowMobile(narrow.matches);
-    update();
-    narrow.addEventListener("change", update);
-    return () => narrow.removeEventListener("change", update);
-  }, []);
+  const narrowMobile = useSyncExternalStore(subscribeMobileLayout, isMobileDrawer, () => false);
   const { host: plugins, paperTabs, sidebarViews } = usePlugins();
   const anki = sidebarViews.find(item => item.ctx.manifest.id === ankiManifest.id)?.ctx;
   const [pages, setPages] = useState({ question: 1, scheme: 1 });
@@ -2852,9 +2822,8 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     pause: async () => {
       heldVoice.current = null;
       consumedVoiceKeys.current.clear();
-      // Start both operations immediately. Finalization is dispatched by the
-      // ordered voice controller and the warm socket can settle normally.
-      const release = sessionVoice?.stopStreaming("commit", "release");
+      // Browser tabs must also close the warm session after the queued commit.
+      const release = isWeb() ? sessionVoice?.finishForChoice() : sessionVoice?.stopStreaming("commit", "release");
       await Promise.all([flushDrafts(), release]);
     },
   }));
