@@ -24,15 +24,6 @@ Drop in a question paper and its official marking scheme. **YapExam** scans and 
   <img src="docs/assets/demo.gif" alt="YapExam walkthrough: Home, dark-filtered PDF scanning, typed and handwritten answering, mark-scheme grading, multiple-choice instant scoring, and Practice deck review" width="900" />
 </p>
 
-## Features
-
-- **Direct-on-PDF Paper Analysis** — Scans question papers and marking schemes in parallel, links questions to their marking criteria, and places interactive overlays directly on the original PDF.
-- **Answer Your Way** — **Type** in the floating composer, **speak** with live streaming dictation and auto-formatting, **write and draw** directly onto the paper (or a side-by-side Answer sheet), or step through **multiple-choice (A–E)** papers with keyboard shortcuts and optional instant local scoring.
-- **Mark-Scheme-Grounded Grading** — Point-by-point marks, highlighted answer phrases, and side-by-side marking schemes. Uses visual grading for diagrams and handwritten workings, and blocks grading instead of guessing when required evidence is missing.
-- **Practice Collection** — Save missed or tricky questions as self-contained snapshots (with figures and rubrics) to revisit, reveal schemes, or re-attempt independently later.
-- **Bring Your Own Models (BYOK)** — Connect your preferred AI providers with your own API keys or supported account connections, and route Vision, Formatting, and Grading models independently.
-- **Local-First & Configurable** — Papers, drawings, answers, and Practice cards stay locally on your device. Customise themes, PDF filters, shortcuts, agent prompts, exam schemas, and optional core plugins (570EX scientific calculator & Anki export).
-
 ## Download
 
 [Download YapExam](https://smidge3666.github.io/YapExam/) or browse [GitHub Releases](https://github.com/smidge3666/YapExam/releases). Choose **Nightly** for the latest successful GitHub Actions build on `main`. Sign in to GitHub and download the named ZIP under **Artifacts**.
