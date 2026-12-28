@@ -59,6 +59,8 @@ For a fresh Android build, choose [YapExam Android](.github/workflows/build-andr
 2. **Import a question paper** and its marking scheme.
 3. **Start analysis** to map questions onto the PDF, then answer by typing, speaking, or writing.
 
+> **Tip:** Looking for a good [AI API provider?](https://serverasai.com/login?ref=t-DAPk8E86ghh8qx) 
+
 ## Development
 
 Built with **Electron**, **React**, **TypeScript**, **PDF.js**, and **Pi**. Requires **Node.js `22.19+`**.
