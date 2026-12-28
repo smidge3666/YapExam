@@ -14,6 +14,7 @@ import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo,
 import { flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
+import { SessionStatusAction, SessionStatusContext, type StatusRead } from "./SessionStatusAction.js";
 import { SubjectSessionCards } from "./SubjectSessionCards.js";
 import { PaperOperationDialog } from "./PaperOperationDialog.js";
 import { SessionCardDeleteDialog } from "./SessionCardDeleteDialog.js";
@@ -61,7 +62,7 @@ import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import type { DraftFlushStatus, IpcRequest } from "@shared/ipc.js";
 import { ANTIGRAVITY_STRINGS, APP_STRINGS, COVER_PREVIEW_STRINGS, GRADING_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
-import { advanceSidebarProgress, isLiveAnalysis, nextStatusDot, presentSidebarStatus, presentStatus, type SidebarAnalysisRow, type SidebarProgress } from "./session-status.js";
+import { advanceSidebarProgress, isLiveAnalysis, type SidebarAnalysisRow } from "./session-status.js";
 import { detectPaperInkUnits } from "./paper-handwriting.js";
 import { gradePaperInk } from "./grade-paper-ink.js";
 import { questionTargets } from "./question-navigation.js";
@@ -279,6 +280,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   // including settled runs; only a settlement increments that row's read revision.
   const [analysisRows, setAnalysisRows] = useState<ReadonlyMap<string, SidebarAnalysisRow>>(() => new Map());
   const analysisRowsRef = useRef(analysisRows);
+  const [statusReads] = useState(() => new Map<string, StatusRead>());
   const selectedAnalysisKey = useRef<string | null>(null);
   const subjectScreenId = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -306,6 +308,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     const rows = new Map(analysisRowsRef.current);
     const matches = (key: string) => sessionId === undefined ? key.startsWith(`${subjectId}/`) : key === `${subjectId}/${sessionId}`;
     for (const key of rows.keys()) if (matches(key)) rows.delete(key);
+    for (const key of statusReads.keys()) if (matches(key)) statusReads.delete(key);
     setStatusRevisions(previous => new Map([...previous].filter(([key]) => !matches(key))));
     analysisRowsRef.current = rows;
     setAnalysisRows(rows);
@@ -647,6 +650,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><PluginHostProvider host={plugins}><AnswerActionsContext.Provider value={setVoiceActions}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""} ${paperOpen ? "paper-view" : ""}`} inert={nativeClosing}>
+      <SessionStatusContext.Provider value={{ statusRevisions, analysisRows, statusReads, onCycleStatus: cycleSessionStatus }}>
       <div className="app-shell" inert={settingsOpen || checkingClose || departurePrompt !== null || leaving}>
         <aside className="sidebar-clip" id="app-sidebar" inert={sidebarCollapsed} aria-hidden={sidebarCollapsed}>
           <div className="sidebar">
@@ -668,7 +672,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             <label className="search-field"><span className="search-glyph" aria-hidden="true"><SearchIcon size={13} /></span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions…" aria-label="Search sessions" /></label>
           </div>
 
-          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusRevisions={statusRevisions} analysisRows={analysisRows} statusReadPaused={leaving || (isMobile() && sidebarCollapsed)} previewPaused={sidebarCollapsed || leaving} onSelectSession={openSession} onOpenSubject={openSubject} onCycleStatus={(session, next) => void cycleSessionStatus(session, next)} />
+          <SessionList rows={sessions} subjects={subjects} query={query} selectedSubject={view === "explorer" ? selectedSubject : null} selectedSession={selectedSession} statusReadPaused={leaving || (isMobile() && sidebarCollapsed)} previewPaused={sidebarCollapsed || leaving} onSelectSession={openSession} onOpenSubject={openSubject} />
 
           <div className="sidebar-footer">
             <button type="button" className={`nav-item ${settingsOpen ? "active" : ""}`} onClick={() => openSettingsTab(selectedSession ? "general" : "appearance")} title="Settings"><span className="nav-glyph" aria-hidden="true"><SettingsIcon size={15} /></span><span>SETTINGS</span></button>
@@ -690,6 +694,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           </main>
         </div>
       </div>
+      </SessionStatusContext.Provider>
 
       {settingsOpen && <Settings closing={settingsClosing} tab={settingsTab} schemaDeparture={schemaDeparture} setTab={tab => { if (tab !== settingsTab) guardSchema(() => openSettingsTab(tab)); }} setTabAfterDeparture={openSettingsTab} theme={theme} setTheme={setTheme} viewerMargin={viewerMargin} setViewerMargin={setViewerMargin} overlayAppearance={overlayAppearance} providers={providers} models={models} onModels={onModels} onSaved={refresh} onDeleted={refresh} subjects={subjects} onSubjects={refresh} roleRouting={roleRouting} onRoleRouting={setRoleRouting} onClose={() => { if (dismissSettingsHelp(document)) return; if (!settingsClosing) guardSchema(() => setSettingsClosing(true)); }} />}
       <Toasts notifications={notifications} dismiss={dismiss} actions={leaving ? null : voiceActions}
@@ -782,7 +787,7 @@ export function useSessions(subjects: readonly Subject[], openSubjectId: string 
     removeSession: (session: SessionSummary) => changeSession(session, true) };
 }
 
-function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevisions, analysisRows, statusReadPaused, previewPaused, onSelectSession, onOpenSubject, onCycleStatus }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevisions: ReadonlyMap<string, number>; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; statusReadPaused: boolean; previewPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void; onCycleStatus: (session: SessionSummary, next: SessionStatusDot) => void }) {
+function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusReadPaused, previewPaused, onSelectSession, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusReadPaused: boolean; previewPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const needle = query.trim().toLowerCase();
   return <div className="session-list">
@@ -807,7 +812,7 @@ function SessionList({ rows, subjects, query, selectedSubject, selectedSession, 
               <span className="session-entry-name">{row.session.name}</span>
 
             </button>
-            <ExplorerStatusAction session={row.session} paused={statusReadPaused} revision={(statusRevisions.get(`${subject.id}/${row.session.id}`) ?? 0) + (analysisRows.get(`${subject.id}/${row.session.id}`)?.revision ?? 0)} liveProgress={analysisRows.get(`${subject.id}/${row.session.id}`)?.progress} onCycleStatus={(next) => onCycleStatus(row.session, next)} />
+            <SessionStatusAction session={row.session} paused={statusReadPaused} />
           </div>)}
         </div>}
       </div>;
@@ -821,50 +826,6 @@ function formatDate(iso: string): string {
   if (Number.isNaN(date.getTime())) return iso;
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-/**
- * The explorer's per-session analysis status (Gate 4, contract §10.1).
- *
- * A real button with an accessible name in both languages, carrying the state as text and as a
- * tooltip; the colour is decoration on top. The state is read once per row rather than opening a
- * Harness per row (contract §16b's "do not open a Harness for every explorer row"): a single
- * `analysis:state` background read per visible row, with no retained handle.
- */
-function ExplorerStatusAction({ session, revision, liveProgress, paused, onCycleStatus }: { session: SessionSummary; revision: number; paused: boolean; liveProgress?: SidebarProgress; onCycleStatus: (next: SessionStatusDot) => void }) {
-  const t = APP_STRINGS[currentAppLanguage()];
-  const [loaded, setLoaded] = useState<{ revision: number; status: Parameters<typeof presentStatus>[0] }>({
-    revision: -1,
-    status: { status: null, pagesDone: 0, pagesFailed: 0 },
-  });
-
-  useEffect(() => {
-    // A departure latches main before terminal progress arrives. Do not start
-    // passive reads until teardown finishes; unchanged rows need no extra read.
-    if (paused || loaded.revision === revision) return;
-    let alive = true;
-    void window.harness["analysis:state"]({ subjectId: session.subjectId, sessionId: session.id, background: true }).then((result) => {
-      if (!alive || !result.ok) return;
-      setLoaded({ revision, status: { status: result.value.stale ? "stale" : result.value.status, pagesDone: result.value.pagesDone, pagesFailed: result.value.pagesFailed, structure: result.value.structure } });
-    });
-    return () => {
-      alive = false;
-    };
-  }, [session.subjectId, session.id, revision, paused, loaded.revision]);
-
-  const presented = presentSidebarStatus({ ...loaded.status, done: session.done, statusDot: session.statusDot }, loaded.revision, revision, liveProgress, t);
-  const busy = presented.tone === "busy";
-  return <button
-    type="button"
-    className={`session-status-action ${presented.tone}`}
-    aria-disabled={busy || undefined}
-    onClick={() => { if (!busy) onCycleStatus(nextStatusDot(presented.tone)); }}
-    title={busy ? presented.tooltip : `${presented.tooltip} — ${t["session.status.cycle"]}`}
-    aria-label={busy ? presented.label : `${presented.label} — ${t["session.status.cycle"]}`}
-  >
-    <span className={`status-dot ${presented.tone}`} aria-hidden="true" />
-    <span className="sr-only">{presented.label}</span>
-  </button>;
 }
 
 /* ------------------------------------------------------------------- welcome */

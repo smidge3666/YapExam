@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Ref } from "react";
 import type { SessionSummary } from "@shared/types.js";
 import { APP_STRINGS, currentAppLanguage } from "../i18n.js";
+import { SessionStatusAction } from "./SessionStatusAction.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
 import { MoreHorizontalIcon, PlusIcon } from "./icons.js";
 
@@ -44,6 +45,7 @@ export function SubjectSessionCards({ sessions, paused, addSession, onOpen, onRe
         <span className="subject-session-preview"><SessionCoverPreview session={session} paused={paused} /></span>
         <span className="subject-session-title">{session.name}</span>
       </button>
+      <SessionStatusAction session={session} paused={paused} />
       <div className="subject-session-menu" ref={menuId === session.id ? menu : undefined}>
         <button type="button" className="icon-button subject-session-menu-toggle" data-session-menu-id={session.id} title="Session actions" aria-label={`Session actions for ${session.name}`} aria-expanded={menuId === session.id} onClick={() => setMenuId(id => id === session.id ? null : session.id)}><MoreHorizontalIcon size={16} /></button>
         {menuId === session.id && <div className="subject-session-options" aria-label="Session actions">
