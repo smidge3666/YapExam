@@ -437,6 +437,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
         if (!result.ok) throw new Error(result.error.message);
         deleted = true;
       });
+      removeSession(session);
       await refresh();
       return { deleted: true };
     } finally {
@@ -553,8 +554,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     if (paperOrigin !== "subject") setView(paperOrigin);
   };
 
-  const [sessions, setSessionRows] = useSessions(subjects);
-  const [lastSessionUpdate, setLastSessionUpdate] = useState<SessionSummary | null>(null);
+  const { rows: sessions, updateSession, removeSession } = useSessions(subjects, view === "explorer" && !selectedSession ? selectedSubject : null);
   const statusDotSeq = useRef<Map<string, number>>(new Map());
 
   const cycleSessionStatus = async (session: SessionSummary, statusDot: SessionStatusDot) => {
@@ -562,9 +562,8 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     const seq = (statusDotSeq.current.get(key) ?? 0) + 1;
     statusDotSeq.current.set(key, seq);
     const apply = (updated: SessionSummary) => {
-      setSessionRows(prev => prev.map(row => row.session.id === updated.id && row.session.subjectId === updated.subjectId ? { ...row, session: updated } : row));
+      updateSession(updated);
       setSelectedSession(current => current?.id === updated.id && current.subjectId === updated.subjectId ? updated : current);
-      setLastSessionUpdate(updated);
     };
     apply({ ...session, statusDot, done: statusDot === "done" });
     const result = await window.harness["session:setStatusDot"]({ subjectId: session.subjectId, sessionId: session.id, statusDot });
@@ -680,7 +679,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             {activeView && <PluginMount item={activeView} />}
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={session => openSession(session, "welcome")} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
             {view === "practice" && <Practice anki={sidebarViews.find(item => item.ctx.manifest.id === ankiManifest.id)?.ctx} subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
-            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} lastSessionUpdate={lastSessionUpdate} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => leaveSession(returnFromPaper)}
+            {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} rows={sessions} onSessionUpdated={updateSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => leaveSession(returnFromPaper)}
               fromPractice={paperOrigin === "practice"} initialUnitId={initialPracticeUnitId} consumeInitialUnit={() => setInitialPracticeUnitId(null)}
               onOpenSubject={() => selectedSession && openSubject(selectedSession.subjectId)} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}
 
@@ -720,18 +719,52 @@ function newestFirst(a: SessionRow, b: SessionRow): number {
   return b.session.createdAt.localeCompare(a.session.createdAt);
 }
 
-/** Every session in every subject, loaded once per subject-list change. */
-function useSessions(subjects: readonly Subject[]): readonly [readonly SessionRow[], Dispatch<SetStateAction<readonly SessionRow[]>>] {
-  const [rows, setRows] = useState<readonly SessionRow[]>([]);
+/** Home, the sidebar and subject cards share one list, including imports made outside this window. */
+export function useSessions(subjects: readonly Subject[], openSubjectId: string | null) {
+  const [bySubject, setBySubject] = useState<ReadonlyMap<string, readonly SessionSummary[]>>(() => new Map());
+  const pending = useRef(new Map<string, Promise<unknown>>());
+  const reload = useCallback(async (subjectId: string) => {
+    const request = window.harness["session:list"]({ subjectId });
+    pending.current.set(subjectId, request);
+    const result = await request;
+    if (pending.current.get(subjectId) !== request) return;
+    pending.current.delete(subjectId);
+    if (result.ok) setBySubject(previous => new Map(previous).set(subjectId, result.value));
+  }, []);
+
   useEffect(() => {
-    let alive = true;
-    void Promise.all(subjects.map(async (subject) => {
-      const result = await window.harness["session:list"]({ subjectId: subject.id });
-      return (result.ok ? result.value : []).map((session) => ({ session, subjectName: subject.name }));
-    })).then((perSubject) => { if (alive) setRows(perSubject.flat()); });
-    return () => { alive = false; };
-  }, [subjects]);
-  return [rows, setRows] as const;
+    const ids = new Set(subjects.map(subject => subject.id));
+    setBySubject(previous => new Map([...previous].filter(([id]) => ids.has(id))));
+    const refreshAll = () => { for (const id of ids) void reload(id); };
+    refreshAll();
+    window.addEventListener("focus", refreshAll);
+    return () => {
+      window.removeEventListener("focus", refreshAll);
+      pending.current.clear();
+    };
+  }, [subjects, reload]);
+
+  useEffect(() => {
+    if (openSubjectId) void reload(openSubjectId);
+  }, [openSubjectId, reload]);
+
+  const rows = useMemo(() => subjects.flatMap(subject =>
+    (bySubject.get(subject.id) ?? []).map(session => ({ session, subjectName: subject.name }))
+  ), [subjects, bySubject]);
+
+  const changeSession = (session: SessionSummary, remove: boolean) => {
+    const { subjectId, id } = session;
+    // A list read started before this edit must not undo it.
+    pending.current.delete(subjectId);
+    setBySubject(previous => {
+      const list = previous.get(subjectId) ?? [];
+      return new Map(previous).set(subjectId, remove
+        ? list.filter(item => item.id !== id)
+        : list.map(item => item.id === id ? session : item));
+    });
+  };
+  return { rows, updateSession: (session: SessionSummary) => changeSession(session, false),
+    removeSession: (session: SessionSummary) => changeSession(session, true) };
 }
 
 function SessionList({ rows, subjects, query, selectedSubject, selectedSession, statusRevisions, analysisRows, statusReadPaused, previewPaused, onSelectSession, onOpenSubject, onCycleStatus }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; query: string; selectedSubject: string | null; selectedSession: SessionSummary | null; statusRevisions: ReadonlyMap<string, number>; analysisRows: ReadonlyMap<string, SidebarAnalysisRow>; statusReadPaused: boolean; previewPaused: boolean; onSelectSession: (session: SessionSummary) => void; onOpenSubject: (id: string, configure?: boolean) => void; onCycleStatus: (session: SessionSummary, next: SessionStatusDot) => void }) {
@@ -903,7 +936,7 @@ interface PaperLinks {
   onOpenSubject: () => void;
 }
 
-function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, lastSessionUpdate, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: PaperLinks & {
+function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, rows, onSessionUpdated, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: PaperLinks & {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -912,7 +945,8 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
   setConfigurationSubject: (id: string | null) => void;
   selectedSession: SessionSummary | null;
   setSelectedSession: Dispatch<SetStateAction<SessionSummary | null>>;
-  lastSessionUpdate: SessionSummary | null;
+  rows: readonly SessionRow[];
+  onSessionUpdated: (session: SessionSummary) => void;
   onSubjects: () => Promise<void>;
   onDeleteSession: (session: SessionSummary, confirmed: boolean) => Promise<{ deleted: true } | { deleted: false; active: boolean }>;
   onDeleteSubject: (request: IpcRequest<"subject:delete">, confirmed: boolean) => Promise<{ deleted: true } | { deleted: false; active: boolean }>;
@@ -930,7 +964,6 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
   settingsOpen: boolean;
   mobileSidebarToggle?: React.ReactNode;
 }) {
-  const [sessions, setSessions] = useState<readonly SessionSummary[]>([]);
   const [showSubject, setShowSubject] = useState(false);
   const [showSession, setShowSession] = useState(false);
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
@@ -944,18 +977,6 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
   const [subjectDeleteBusy, setSubjectDeleteBusy] = useState(false);
   const [subjectDeleteError, setSubjectDeleteError] = useState<string | null>(null);
   const subject = subjects.find((value) => value.id === selectedSubject) ?? null;
-
-  useEffect(() => {
-    let current = true;
-    setSessions([]);
-    if (selectedSubject) void window.harness["session:list"]({ subjectId: selectedSubject }).then((result) => { if (current && result.ok) setSessions(result.value); });
-    return () => { current = false; };
-  }, [selectedSubject, subjects]);
-
-  useEffect(() => {
-    if (!lastSessionUpdate) return;
-    setSessions(prev => prev.map(row => row.id === lastSessionUpdate.id && row.subjectId === lastSessionUpdate.subjectId ? lastSessionUpdate : row));
-  }, [lastSessionUpdate]);
 
   // Restore the invoking overflow control after Cancel, Escape, Back or a failed
   // preflight. Successful deletion leaves no invoking card, so focus Add instead.
@@ -984,7 +1005,6 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
     ]);
     void rest;
     if (!list.ok) return;
-    setSessions(list.value);
     const updated = list.value.find((value) => value.id === selectedSession.id);
     // A removed session leaves the screen rather than rendering a stale summary.
     setSelectedSession((current) => current?.id === selectedSession.id ? updated ?? null : current);
@@ -994,7 +1014,7 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
   const toggleSessionDone = async (session: SessionSummary) => {
     const result = await window.harness["session:setDone"]({ subjectId: session.subjectId, sessionId: session.id, done: !session.done });
     if (!result.ok) { setSessionDeleteError(result.error.message); return; }
-    setSessions(previous => previous.map(row => row.id === result.value.id ? result.value : row));
+    onSessionUpdated(result.value);
     await onSubjects();
   };
 
@@ -1015,7 +1035,6 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
     try {
       const result = await onDeleteSession(session, true);
       if (result.deleted) {
-        setSessions(previous => previous.filter(row => row.id !== session.id));
         setDeletingSession(null);
       }
     } catch (error) { setSessionDeleteError(error instanceof Error ? error.message : "Could not delete session."); }
@@ -1066,7 +1085,7 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
   }
 
   const configurationOpen = configurationSubject === subject.id;
-  const subjectSessions = sessions.filter(session => session.subjectId === subject.id);
+  const subjectSessions = rows.filter(row => row.session.subjectId === subject.id).map(row => row.session);
   return <div className="page" ref={subjectPage}>
     <header className="page-hero subject-hero">
       <button type="button" className="breadcrumb-link" onClick={() => setSelectedSubject(null)}>← Subjects</button>
@@ -1107,7 +1126,7 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
     {deletingSession?.session.subjectId === subject.id && <SessionCardDeleteDialog session={deletingSession.session} active={deletingSession.active} busy={sessionDeleteBusy} error={sessionDeleteError}
       onCancel={() => { setDeletingSession(null); setSessionDeleteError(null); }} onConfirm={() => void confirmSessionDelete()} />}
-    {renaming?.subjectId === subject.id && <RenameSessionDialog session={renaming} close={() => setRenaming(null)} onSaved={async updated => { setSessions(previous => previous.map(row => row.id === updated.id ? updated : row)); setRenaming(null); await onSubjects(); }} />}
+    {renaming?.subjectId === subject.id && <RenameSessionDialog session={renaming} close={() => setRenaming(null)} onSaved={async updated => { onSessionUpdated(updated); setRenaming(null); await onSubjects(); }} />}
   </div>;
 }
 
