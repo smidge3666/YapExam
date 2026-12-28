@@ -9,11 +9,8 @@
     </picture>
   </h1>
 
-  <p><strong>Practise past papers. Answer naturally. Learn from your mistakes.</strong></p>
+  <p><em>An AI harness for working through real exam papers</em></p>
 
-  <p><em>A local-first desktop AI harness for working through real exam papers—without juggling PDFs, notebooks, and chat tabs.</em></p>
-
-  <p><strong>In development</strong></p>
 </div>
 
 ---
