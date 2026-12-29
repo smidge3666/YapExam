@@ -22,6 +22,12 @@
 :root[data-mobile="true"] .mobile-drawer-backdrop,
 :root[data-mobile="true"] .mobile-sheet-peek { display: none; }
 :root[data-mobile="true"] .pdf-bottom-bar { bottom: calc(16px + var(--mobile-keyboard-inset)); }
+:root[data-mobile="true"] .pdf-scroll-rail {
+  --thumb-width: 12px;
+  width: 38px;
+  top: calc(var(--writing-clearance, 56px) + 4px);
+  bottom: calc(max(148px, var(--composer-clearance, 72px) + 76px) + var(--mobile-keyboard-inset));
+}
 :root[data-mobile="true"] .question-pane { --mobile-paper-dock-right: 16px; }
 /* Keep the pencil at the right-hand end of the dock. Its center aligns with
    the floating orb's 64px box, including when the composer isn't mounted. */

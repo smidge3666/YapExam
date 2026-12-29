@@ -349,15 +349,16 @@ export function QuestionPaper({ subjectId, session, activePanel, sheetLocked = f
     const toolbar = writingToolbarRef.current;
     const scroll = questionPaneRef.current?.querySelector<HTMLElement>(".pdf-scroll");
     if (!scroll) return;
-    let clearance = parseFloat(scroll.style.getPropertyValue("--writing-clearance")) || 0;
+    const frame = scroll.parentElement!;
+    let clearance = parseFloat(frame.style.getPropertyValue("--writing-clearance")) || 0;
     const setClearance = (height: number) => {
       const position = scroll.scrollTop - clearance;
       // Keep any already visible space until the reader scrolls past it.
       const next = Math.max(height, -position);
       if (next === clearance) return;
       clearance = next;
-      if (next) scroll.style.setProperty("--writing-clearance", `${next}px`);
-      else scroll.style.removeProperty("--writing-clearance");
+      if (next) frame.style.setProperty("--writing-clearance", `${next}px`);
+      else frame.style.removeProperty("--writing-clearance");
       scroll.scrollTop = position + next;
     };
     if (!writingEnabled || !toolbar) {
