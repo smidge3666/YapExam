@@ -5,7 +5,7 @@
 
 /*
  * The viewer's height chain is load-bearing: .question-paper -> .pdf-pane ->
- * .pdf-viewer -> .pdf-scroll. Every level must carry a real height, because
+ * .pdf-viewer -> .pdf-scroll-frame -> .pdf-scroll. Every level must carry a real height, because
  * .pdf-scroll starts EMPTY (pages are injected by the controller after the
  * document opens) and a flex child with no content collapses to 0px — the PDF
  * then loads into a zero-height box and nothing is visible. The reference
@@ -75,7 +75,8 @@
 .pdf-toolbar select{background:var(--themed-panel,#222222);color:var(--text);border:1px solid var(--themed-line,#3a3a3a);border-radius:6px;padding:4px 6px;font-size:11px}
 .pdf-debug-metrics{color:var(--themed-muted,#6f6f6f);font:10px ui-monospace,SFMono-Regular,Menlo,monospace}
 
-.pdf-scroll{position:relative;flex:1;min-height:0;overflow:auto;overflow-anchor:none;background:var(--themed-background,#0f0f0f);scrollbar-gutter:stable both-edges}
+.pdf-scroll-frame{position:relative;display:flex;flex:1;min-height:0;min-width:0}
+.pdf-scroll{position:relative;flex:1;min-width:0;min-height:0;overflow:auto;overflow-anchor:none;background:var(--themed-background,#0f0f0f);scrollbar-gutter:stable both-edges}
 /* Center in the viewport when pages fit, and in the scrollable surface when they don't. */
 .pdf-page-stack{display:flex;flex-direction:column;align-items:center;width:max-content;min-width:100%;padding:0 16px 24px}
 .question-pane .pdf-page-stack{padding-top:var(--writing-clearance,0px);min-height:calc(100% + var(--writing-clearance,0px))}
@@ -89,10 +90,41 @@
 html[data-mobile="true"] .pdf-scroll{touch-action:pan-x pan-y}
 /* Keep touches on the page host while PDF.js replaces its canvas. */
 html[data-mobile="true"] .pdf-page-inner > canvas{pointer-events:none}
-html[data-mobile="true"] .answer-sheet-canvas{touch-action:pan-x pan-y}
-html[data-mobile="true"] .answer-sheet-canvas[data-finger-draw="true"],
-html[data-mobile="true"] .pdf-viewer[data-finger-draw="true"] .pdf-page{touch-action:none}
-.pdf-viewer[data-writing="true"] .pdf-page{cursor:crosshair;user-select:none}
+.pdf-viewer[data-writing="true"] .pdf-page{cursor:crosshair;touch-action:none;user-select:none}
+
+/* Keep native gutter sizing and the horizontal scrollbar at every zoom.
+   Overlay indicators have no gutter to clip, so hide their thumb instead. */
+.pdf-viewer[data-writing="true"] .pdf-scroll{clip-path:inset(0 var(--pdf-right-gutter,0px) 0 0)}
+.pdf-scroll[data-overlay-scrollbar]{scrollbar-color:transparent transparent}
+.pdf-scroll[data-overlay-scrollbar]::-webkit-scrollbar-thumb:vertical{background:transparent}
+.pdf-scroll-rail{
+  --thumb-width:10px;
+  position:absolute;right:2px;width:28px;z-index:7;
+  top:max(8px,calc(var(--writing-clearance,0px) - 8px));
+  bottom:max(8px,calc(var(--composer-clearance,0px) - 8px));
+  touch-action:none;user-select:none;cursor:pointer;
+}
+/* Keep the track measurable while it is too short or the paper fits. */
+.pdf-scroll-rail[data-collapsed]{visibility:hidden;pointer-events:none}
+@media (pointer:coarse) {
+  .pdf-scroll-rail{width:38px;--thumb-width:12px}
+}
+.pdf-scroll-rail::before{
+  content:"";position:absolute;inset:0;margin-inline:auto;width:calc(var(--thumb-width) + 6px);
+  border-radius:999px;background:color-mix(in srgb,var(--themed-line) 32%,transparent);opacity:0;
+}
+.pdf-scroll-thumb{
+  position:relative;margin-inline:auto;width:var(--thumb-width);border-radius:999px;
+  background:color-mix(in srgb,var(--text) 32%,var(--panel));
+  border:1px solid color-mix(in srgb,var(--line) 80%,transparent);
+}
+.pdf-scroll-rail:is(:hover,[data-dragging])::before{opacity:1}
+.pdf-scroll-rail:is(:hover,[data-dragging]) .pdf-scroll-thumb{width:calc(var(--thumb-width) + 4px)}
+.pdf-scroll-rail[data-dragging] .pdf-scroll-thumb{background:var(--accent)}
+@media (prefers-reduced-motion:no-preference) {
+  .pdf-scroll-rail::before{transition:opacity calc(120ms * var(--motion-factor,1)) ease}
+  .pdf-scroll-thumb{transition:width calc(120ms * var(--motion-factor,1)) ease,background-color calc(120ms * var(--motion-factor,1)) ease}
+}
 .pdf-bottom-bar{position:absolute;left:16px;right:16px;bottom:16px;z-index:6;display:flex;align-items:flex-end;gap:12px;pointer-events:none}
 .pdf-bottom-left{flex:1 0 0;display:flex;align-items:flex-end;justify-content:flex-start}
 .pdf-bottom-center{flex:0 1 auto;min-width:0;max-width:100%;display:flex;align-items:flex-end;justify-content:center;gap:10px}

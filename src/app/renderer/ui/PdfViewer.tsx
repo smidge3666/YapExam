@@ -1,4 +1,4 @@
-import { type RefObject, forwardRef, useContext, useLayoutEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
+import { type RefObject, forwardRef, useContext, useId, useLayoutEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { GradeReview, type SavedAnswerView } from "./AnswerPanel.js";
 import type { PdfViewerErrorKind } from "@shared/types.js";
@@ -25,6 +25,7 @@ import { pdfMetricsPreference } from "../storage.js";
 import { paintInk, exportInk, isAnswerSheetFragment, type HandwritingController } from "./handwriting.js";
 import { bindPaperHandwriting, captureUnitStrokes, type Selection } from "./paper-handwriting.js";
 import { AnswerPreferencesContext } from "./AnswerPreferences.js";
+import { PdfScrollRail } from "./PdfScrollRail.js";
 import { bindPdfPinch } from "./pdf-pinch.js";
 import { COVER_UNIT_ID, type CoverInkController } from "./cover-ink.js";
 import { paperExporter, validateInk } from "./ink-export.js";
@@ -107,6 +108,8 @@ interface PdfViewerProps {
 /** One generic, instance-scoped PDF viewer. Question and scheme never share controller state. */
 export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer({ focus, onFocusChange, documentKey, url, label, session, onError, actions, mobileStartActions, centerActions, overlay, handwriting, coverInk, drawingAllowed = true, onCurrentPage, endActions, schemeSelection, readingPosition, targetPage, navigationRevision, onPageCount, backgroundPaused = false }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollId = useId();
   const controllerRef = useRef<PdfViewerController | null>(null);
   const onSelectRef = useRef<ViewerOverlayInput["onSelect"]>(undefined);
   const onDrawSelectRef = useRef<ViewerOverlayInput["onDrawSelect"]>(undefined);
@@ -220,11 +223,17 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   useLayoutEffect(() => { controllerRef.current?.setPreloadPages(preloadPages); }, [preloadPages, documentKey, url, session.id, onError]);
 
   useLayoutEffect(() => { controllerRef.current?.setBackgroundPaused(backgroundPaused); }, [backgroundPaused, documentKey, url, session.id, sourceHash, onError]);
+  const writing = drawingAllowed && (coverInk?.drawing.enabled ?? handwriting?.enabled ?? false);
+  const mobile = typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
   useLayoutEffect(() => {
-    const scroll = hostRef.current?.querySelector<HTMLElement>(".pdf-scroll");
+    const scroll = scrollRef.current;
     const stack = scroll?.querySelector<HTMLElement>(".pdf-page-stack");
     if (!scroll || !stack) return;
-    if (document.documentElement?.dataset.mobile !== "true") {
+    const unbindPinch = mobile || writing ? bindPdfPinch(scroll, stack, () => zoomRef.current, next => {
+      onFocusChange?.(false);
+      zoomRef.current = next; setZoom(next); controllerRef.current?.setZoom(next);
+    }) : undefined;
+    if (!mobile) {
       const wheelZoom = createWheelZoom();
       const onWheel = (event: WheelEvent) => {
         if (!event.ctrlKey) return;
@@ -247,13 +256,13 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         controllerRef.current?.setZoom(next, page ? { x: event.clientX, y: event.clientY, page } : undefined);
       };
       scroll.addEventListener("wheel", onWheel, { passive: false });
-      return () => scroll.removeEventListener("wheel", onWheel);
+      return () => {
+        scroll.removeEventListener("wheel", onWheel);
+        unbindPinch?.();
+      };
     }
-    return bindPdfPinch(scroll, stack, () => zoomRef.current, next => {
-      onFocusChange?.(false);
-      zoomRef.current = next; setZoom(next); controllerRef.current?.setZoom(next);
-    });
-  }, [documentKey, url, onFocusChange]);
+    return unbindPinch;
+  }, [documentKey, url, onFocusChange, mobile, writing]);
 
   const strings = APP_STRINGS[currentAppLanguage()];
   const { units, gradeRows, savedAnswer, runId, status, structure, onSelect, onDrawSelect, selectedUnitId, onAnki, onSchemeRepair, onQuestionRepair, onReviewRepair, onQuestionRestore, onRemoveQuestion, practiceBookmark, ankiBookmark } = overlay ?? {};
@@ -439,8 +448,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   };
   const onScroll = () => controllerRef.current?.onScroll();
 
-  const writing = drawingAllowed && (coverInk?.drawing.enabled ?? handwriting?.enabled ?? false);
-  const mobile = typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true";
   const zoomOptions = [...new Set([...(mobile ? [] : [MIN_WHEEL_ZOOM]), ...C.zoomSteps, ...(focus ? [] : [zoom])])].sort((a, b) => a - b);
   const controls = <div className="pdf-toolbar" data-compact={mobile || undefined}>{mobile && mobileStartActions && <div className="pdf-mobile-sidebar">{mobileStartActions}</div>}<div className="pdf-toolbar-start"><span className="pdf-page-indicator" aria-hidden="true" title={S.pageOf(current, pages.length || null)}>{current}/{pages.length || "…"}</span><span className="sr-only">{S.pageOf(current, pages.length || null)}</span><select value={focus ? "focus" : zoom} onChange={(event) => changeZoom(event.target.value)} aria-label={S.zoom}>
     {onFocusChange && <option value="focus">{S.focus}</option>}{zoomOptions.map((step) => <option key={step} value={step} aria-label={step === 1 ? (currentAppLanguage() === "ms" ? "Isi lebar (100%)" : "Fill width (100%)") : undefined}>{step === 1 ? (currentAppLanguage() === "ms" ? "Isi lebar" : "Fill") : Math.round(step * 100) + "%"}</option>)}</select>{actions}{showMetrics && metrics && <span className="pdf-debug-metrics" aria-label={DEBUG_STRINGS[currentAppLanguage()].metricsLabel} title={`Prepared ${metrics.warmPages} / ${metrics.documentPages} pages${metrics.warmFailedPages ? ` · ${metrics.warmFailedPages} unavailable` : ""}`}>{metrics.liveCanvases} canvases</span>}</div><div className="pdf-toolbar-center">{centerActions}</div><div className="pdf-toolbar-end">{endActions}</div></div>;
@@ -452,9 +459,13 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         : currentSaved?.revision === feedback.revision && <div className="answer-saved" data-testid="saved-answer-review"><strong>{voice.saved}</strong>{currentSaved.imageBase64 ? <img data-testid="saved-answer-image" src={`data:image/png;base64,${currentSaved.imageBase64}`} alt={currentAppLanguage() === "ms" ? "Tulisan tangan anda" : "Your handwriting"} /> : <p data-testid="saved-answer-text">{currentSaved.text}</p>}</div>,
       feedback.host,
     )}
-    <div className="pdf-scroll" onScroll={onScroll} role="document" aria-label={label} aria-busy={!pages.length && !documentFailed}>
-      <div className="pdf-page-stack" />
-      {!pages.length && !documentFailed && <div className="pdf-loading-document" role="status">{S.loadingDocument}</div>}
+    <div className="pdf-scroll-frame">
+      <div className="pdf-scroll" ref={scrollRef} id={scrollId} onScroll={onScroll} role="document" aria-label={label} aria-busy={!pages.length && !documentFailed}>
+        <div className="pdf-page-stack" />
+        {!pages.length && !documentFailed && <div className="pdf-loading-document" role="status">{S.loadingDocument}</div>}
+      </div>
+      <PdfScrollRail scrollRef={scrollRef} active={writing} label={currentAppLanguage() === "ms" ? "Skrol kertas" : "Scroll paper"}
+        onInteract={() => controllerRef.current?.cancelReveal()} />
     </div>
     {Object.entries(errors).map(([page, message]) => <div className="pdf-error-summary" key={page}>Page {page}: {message} <button type="button" onClick={() => { setErrors((previous) => { const next = { ...previous }; delete next[Number(page)]; return next; }); controllerRef.current?.retry(Number(page)); }}>{S.retryPage(Number(page))}</button></div>)}
     <span className="sr-only">Scale {scale.toFixed(3)}; cancelled renders {cancellationCount}</span>
