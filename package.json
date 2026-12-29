@@ -6,6 +6,7 @@
   "private": true,
   "description": "Desktop exam practice with verbal answers and AI-assisted grading",
   "homepage": "https://github.com/smidge3666/YapExam",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "smidge3666",
   "type": "module",
   "main": "./out/main/index.mjs",

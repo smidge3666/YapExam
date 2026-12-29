@@ -108,7 +108,7 @@ npm run build:pages
 
 Set `GITHUB_PAGES_FETCH_RELEASE=1` to bundle `latest-release.json` with the published release and successful Actions run IDs. [Deploy Download Page](../.github/workflows/deploy-pages.yml) refreshes this snapshot on release changes and successful builds. The site and browser app build from the latest `main` at checkout, even when a release or an older build triggered the workflow. The site also checks GitHub Releases on load. Run `npm test -- scripts/pages-releases.test.mjs` to check release selection, asset classification, URL validation and Nightly links.
 
-Nightly opens the latest successful `main` run of [Build Desktop Packages](../.github/workflows/build-packages.yml), [YapExam Android](../.github/workflows/build-android.yml) or [YapExam Android AGY](../.github/workflows/build-android-agy.yml). These workflows run on matching pushes, manual dispatch and daily at 02:00 UTC. Artifacts expire after 14 days. A visitor must sign in to GitHub to download the named ZIP under Artifacts.
+Nightly opens the latest successful `main` run of [Build Desktop Packages](../.github/workflows/build-packages.yml), [YapExam Android](../.github/workflows/build-android.yml) or [YapExam Android AGY](../.github/workflows/build-android-agy.yml). These packaging workflows run on matching pushes to `main`, manual dispatch and daily at 02:00 UTC. Every pull request and push to `main` runs the fast [CI](../.github/workflows/ci.yml) workflow (`Verify`: typecheck, unit tests, desktop build, mobile bundle check and web build). Artifacts expire after 14 days. A visitor must sign in to GitHub to download the named ZIP under Artifacts.
 
 ### Release checklist
 
@@ -223,7 +223,7 @@ After the desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs --u
 
 ### Android Antigravity ACP
 
-GitHub Actions runs [YapExam Android](../.github/workflows/build-android.yml) and [YapExam Android AGY](../.github/workflows/build-android-agy.yml) independently on matching pushes to main and pull requests. Each also supports manual dispatch. The standard workflow rejects an APK containing `libagy.so` and uploads `yapexam-android-debug-apk`. [Release Binaries](../.github/workflows/release.yml) publishes both the standard Android APK and the AGY ARM64 APK alongside desktop packages. The AGY workflow runs Compact and the extra compression pass, compares the packaged CLI against the extracted executable and uploads `yapexam-android-agy-apk`. Each runner uses its own debug keystore.
+GitHub Actions runs [YapExam Android](../.github/workflows/build-android.yml) and [YapExam Android AGY](../.github/workflows/build-android-agy.yml) independently on matching pushes to `main`, daily at 02:00 UTC and on manual dispatch. The standard workflow rejects an APK containing `libagy.so` and uploads `yapexam-android-debug-apk`. [Release Binaries](../.github/workflows/release.yml) publishes both the standard Android APK and the AGY ARM64 APK alongside desktop packages. The AGY workflow runs Compact and the extra compression pass, compares the packaged CLI against the extracted executable and uploads `yapexam-android-agy-apk`. Each runner uses its own debug keystore.
 
 Use JDK 21, the Android SDK and the repository's Node dependencies. For a personal ARM64 build, run the following commands from the repository root.
 

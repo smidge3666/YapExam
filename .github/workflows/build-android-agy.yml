@@ -25,29 +25,13 @@ on:
       - "package-lock.json"
       - ".github/actions/prepare-android/**"
       - ".github/workflows/build-android-agy.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "android/**"
-      - "src/**"
-      - "resources/**"
-      - "scripts/**"
-      - "capacitor.config.ts"
-      - "vite.mobile.config.ts"
-      - "tsconfig.node.json"
-      - "tsconfig.web.json"
-      - "tsconfig.mobile.json"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/actions/prepare-android/**"
-      - ".github/workflows/build-android-agy.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-agy-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-agy-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-agy-apk:
