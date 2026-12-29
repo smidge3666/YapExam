@@ -31,7 +31,7 @@ Drop in a question paper and its official marking scheme. **YapExam** scans and 
 2. **Import a question paper** and its marking scheme.
 3. **Start analysis** to map questions onto the PDF, then answer by typing, speaking, or writing.
 
-> **Tip:** Looking for a good [AI API provider?](https://serverasai.com/login?ref=t-DAPk8E86ghh8qx) 
+> **Tip:** Looking for a good [AI API provider](https://serverasai.com/login?ref=t-DAPk8E86ghh8qx)? *(referral link)*
 
 ## Development
 
@@ -66,3 +66,9 @@ Follow the [release checklist](docs/testing.md#release-checklist) to publish a v
 YapExam is **in development**. Builds for Windows (x64 installer), Linux (`.deb`, `.AppImage`) and Android (debug `.apk`) are available on [GitHub Releases](https://github.com/smidge3666/YapExam/releases). Broader examination coverage, live grading validation, release-signed Android builds, and macOS installers remain in progress.
 
 > **Note:** AI-assisted features send only the inputs needed for the requested action to your configured providers (whose data-handling policies apply). AI-generated marks are intended to support learning and should not be treated as official examination results.
+
+## Contributing, Security & License
+
+- **Contributing:** Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and project guidelines.
+- **Security:** Please report vulnerabilities privately via GitHub Security Advisories — see [SECURITY.md](SECURITY.md).
+- **License:** YapExam is licensed under the [MIT + No Capture License (MITNC-1.1)](LICENSE) (`LicenseRef-MITNC-1.1`), a source-available license.
