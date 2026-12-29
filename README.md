@@ -66,3 +66,8 @@ Follow the [release checklist](docs/testing.md#release-checklist) to publish a v
 YapExam is **in development**. Builds for Windows (x64 installer), Linux (`.deb`, `.AppImage`) and Android (debug `.apk`) are available on [GitHub Releases](https://github.com/smidge3666/YapExam/releases). Broader examination coverage, live grading validation, release-signed Android builds, and macOS installers remain in progress.
 
 > **Note:** AI-assisted features send only the inputs needed for the requested action to your configured providers (whose data-handling policies apply). AI-generated marks are intended to support learning and should not be treated as official examination results.
+
+## Security & License
+
+- **Security:** Please report vulnerabilities privately via GitHub Security Advisories — see [SECURITY.md](SECURITY.md).
+- **License:** YapExam is licensed under the [MIT + No Capture License (MITNC-1.1)](LICENSE) (`LicenseRef-MITNC-1.1`), a source-available license.

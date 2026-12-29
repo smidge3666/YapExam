@@ -18,27 +18,13 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/build-packages.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "resources/**"
-      - "scripts/**"
-      - "!scripts/compact-agy-apk.sh"
-      - "electron.vite.config.ts"
-      - "electron-builder.yml"
-      - "tsconfig.node.json"
-      - "tsconfig.web.json"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/build-packages.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-linux:
