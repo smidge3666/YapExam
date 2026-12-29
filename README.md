@@ -31,7 +31,7 @@ Drop in a question paper and its official marking scheme. **YapExam** scans and 
 2. **Import a question paper** and its marking scheme.
 3. **Start analysis** to map questions onto the PDF, then answer by typing, speaking, or writing.
 
-> **Tip:** Looking for a good [AI API provider?](https://serverasai.com/login?ref=t-DAPk8E86ghh8qx) 
+> **Tip:** Looking for a good [AI API provider](https://serverasai.com/login?ref=t-DAPk8E86ghh8qx)? *(referral link)*
 
 ## Development
 
