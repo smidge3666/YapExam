@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/smidge3666/YapExam/security/advisories/new
+    about: Privately report security issues via GitHub Security Advisories (do not open a public issue).
+  - name: Questions, ideas & custom exam schemas
+    url: https://github.com/smidge3666/YapExam/discussions
+    about: Ask questions, discuss larger changes, or share custom exam schemas and third-party plugins.

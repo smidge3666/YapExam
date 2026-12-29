@@ -1,0 +1,50 @@
+name: Exam paper / layout compatibility
+description: Report an exam format, layout, or marking-scheme pairing issue
+title: "[Exam format]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form when paper analysis, question ordering, detached answer spaces, or marking-scheme pairing struggles with a specific exam format.
+
+        **Important:** Never upload copyrighted past papers or official marking schemes. Describe the structure, sketch the layout, or share a small synthetic example instead.
+
+  - type: input
+    id: exam
+    attributes:
+      label: Exam board, subject, and language
+      placeholder: e.g. IGCSE Mathematics (en), SPM Sejarah (ms), IB Physics (en)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: paper_type
+    attributes:
+      label: Paper type
+      options:
+        - Written (Subjective)
+        - Multiple Choice (Objective)
+        - Mixed (Written + MCQ)
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: layout_traits
+    attributes:
+      label: Layout characteristics
+      options:
+        - label: Multi-column / two-up pages
+        - label: Cross-page questions or subquestions
+        - label: Detached answer spaces or shared stimuli/figures
+        - label: Questions without printed maximum marks
+        - label: Bilingual prompts or marking scheme
+        - label: Scanned, low-contrast, or rotated pages
+
+  - type: textarea
+    id: details
+    attributes:
+      label: What failed during analysis or grading?
+      description: Describe the layout structure and where extraction, overlay boxing, navigation, or marking-scheme pairing went wrong (without pasting copyrighted exam text).
+    validations:
+      required: true
