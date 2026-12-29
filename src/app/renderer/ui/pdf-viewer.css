@@ -96,12 +96,16 @@ html[data-mobile="true"] .pdf-page-inner > canvas{pointer-events:none}
    Overlay indicators have no gutter to clip, so hide their thumb instead. */
 .pdf-viewer[data-writing="true"] .pdf-scroll{clip-path:inset(0 var(--pdf-right-gutter,0px) 0 0)}
 .pdf-scroll[data-overlay-scrollbar]{scrollbar-color:transparent transparent}
-.pdf-viewer[data-writing="true"] .pdf-scroll::-webkit-scrollbar-thumb:vertical{background:transparent}
+.pdf-scroll[data-overlay-scrollbar]::-webkit-scrollbar-thumb:vertical{background:transparent}
 .pdf-scroll-rail{
   --thumb-width:10px;
-  position:absolute;top:8px;right:2px;bottom:8px;width:28px;z-index:7;
+  position:absolute;right:2px;width:28px;z-index:7;
+  top:max(8px,calc(var(--writing-clearance,0px) - 8px));
+  bottom:max(8px,calc(var(--composer-clearance,0px) - 8px));
   touch-action:none;user-select:none;cursor:pointer;
 }
+/* Keep the track measurable while it is too short or the paper fits. */
+.pdf-scroll-rail[data-collapsed]{visibility:hidden;pointer-events:none}
 @media (pointer:coarse) {
   .pdf-scroll-rail{width:38px;--thumb-width:12px}
 }

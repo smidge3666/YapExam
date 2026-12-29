@@ -29,7 +29,9 @@ function setup() {
     scrollHeight: { get: () => size.content },
     clientHeight: { get: () => size.viewport },
   });
-  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(() => size.track);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.hidden ? 0 : size.track;
+  });
   const observe = vi.fn(), disconnect = vi.fn();
   let resize: () => void;
   vi.stubGlobal("ResizeObserver", class {
@@ -44,9 +46,9 @@ function setup() {
       <PdfScrollRail active={active} scrollRef={scrollRef} label="Scroll paper" onInteract={onInteract} />
     </div>
   ));
-  const visible = () => host.querySelector<HTMLDivElement>('[role="scrollbar"]:not([hidden])');
+  const visible = () => host.querySelector<HTMLDivElement>('[role="scrollbar"]:not([hidden]):not([aria-hidden="true"])');
   render(true);
-  const rail = visible()!;
+  const rail = host.querySelector<HTMLDivElement>('[role="scrollbar"]')!;
   const thumb = rail.querySelector<HTMLElement>(".pdf-scroll-thumb")!;
   vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 50, 28, 400));
   rail.setPointerCapture = vi.fn();
@@ -70,28 +72,80 @@ it("tracks overflow, stack and viewport changes and disconnects when inactive", 
   expect(rail.getAttribute("aria-controls")).toBe(scroll.id);
   expect(rail.getAttribute("aria-orientation")).toBe("vertical");
   expect(rail.hasAttribute("data-gesture-exclude")).toBe(true);
+  expect(visible()).toBe(rail);
   expect(thumb.style.height).toBe("100px");
   expect(scroll.hasAttribute("data-overlay-scrollbar")).toBe(false);
   size.gutter = 0;
-  size.content = 500;
   resize();
-  expect(visible()).toBeNull();
   expect(scroll.hasAttribute("data-overlay-scrollbar")).toBe(true);
-  size.content = 501;
-  resize();
-  expect(visible()).toBeNull();
+  for (const content of [501, 500]) {
+    size.content = content;
+    resize();
+    expect(visible()).toBeNull();
+    expect(rail.clientHeight).toBe(400);
+    expect(scroll.hasAttribute("data-overlay-scrollbar")).toBe(false);
+    expect(scroll.style.getPropertyValue("--pdf-right-gutter")).toBe("");
+  }
   size.content = 20000;
   resize();
   expect(visible()).toBe(rail);
   expect(thumb.style.height).toBe("44px");
-  size.track = 30;
-  resize();
-  expect(thumb.style.height).toBe("30px");
+  expect(scroll.hasAttribute("data-overlay-scrollbar")).toBe(true);
   render(false);
   expect(rail.isConnected).toBe(false);
   expect(scroll.hasAttribute("data-overlay-scrollbar")).toBe(false);
   expect(scroll.style.getPropertyValue("--pdf-right-gutter")).toBe("");
   expect(disconnect).toHaveBeenCalledOnce();
+});
+
+it("leaves proportional travel on a 40px track even when the document almost fits", () => {
+  const { size, resize, thumb, pointer, scroll } = setup();
+  size.track = 40;
+  resize();
+  expect(thumb.style.height).toBe("20px");
+  pointer("pointerdown", 60);
+  for (const [delta, expected] of [[0, 0], [5, 375], [10, 750], [15, 1125], [20, 1500]] as const) {
+    pointer("pointermove", 60 + delta);
+    expect(scroll.scrollTop).toBe(expected);
+  }
+  pointer("pointerup", 80);
+  scroll.scrollTop = 0;
+  size.content = 520;
+  resize();
+  expect(thumb.style.height).toBe("24px");
+  pointer("pointerdown", 60);
+  pointer("pointermove", 68);
+  expect(scroll.scrollTop).toBe(10);
+});
+
+it.each([0, 20, 31])("cancels capture at %ipx and recovers on resize without remounting", track => {
+  const { size, resize, rail, thumb, pointer, onInteract, scroll, visible } = setup();
+  size.gutter = 0;
+  resize();
+  pointer("pointerdown", 60);
+  expect(rail.dataset.dragging).toBe("true");
+  size.track = track;
+  resize();
+  expect(visible()).toBeNull();
+  expect(rail.hidden).toBe(false);
+  expect(rail.dataset.collapsed).toBe("true");
+  expect(rail.dataset.dragging).toBeUndefined();
+  expect(rail.releasePointerCapture).toHaveBeenCalledWith(1);
+  expect(scroll.style.getPropertyValue("--pdf-right-gutter")).toBe("");
+  expect(scroll.hasAttribute("data-overlay-scrollbar")).toBe(false);
+  pointer("pointerdown", 180);
+  expect(onInteract).toHaveBeenCalledOnce();
+  size.track = 32;
+  resize();
+  expect(visible()).toBe(rail);
+  expect(rail.dataset.collapsed).toBeUndefined();
+  expect(thumb.style.height).toBe("16px");
+  expect(scroll.hasAttribute("data-overlay-scrollbar")).toBe(true);
+  pointer("pointermove", 75);
+  expect(scroll.scrollTop).toBe(0);
+  pointer("pointerdown", 56);
+  pointer("pointermove", 64);
+  expect(scroll.scrollTop).toBe(750);
 });
 
 it("coalesces external scrolling and cancels pending updates on teardown", () => {

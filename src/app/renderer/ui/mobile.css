@@ -25,8 +25,19 @@
 :root[data-mobile="true"] .pdf-scroll-rail {
   --thumb-width: 12px;
   width: 38px;
-  top: calc(var(--writing-clearance, 56px) + 4px);
-  bottom: calc(max(148px, var(--composer-clearance, 72px) + 76px) + var(--mobile-keyboard-inset));
+  top: calc(var(--writing-clearance, 56px) - 8px);
+  /* The orb's 180px cap is relative to the pane, which also includes
+     the 44–48px PDF toolbar above the rail frame. */
+  --dock: calc(var(--composer-clearance, 72px) + var(--mobile-keyboard-inset));
+  --orb-bottom: clamp(72px + var(--mobile-keyboard-inset), var(--dock), 100% + 48px - 180px);
+  --rail-bottom: max(var(--dock) - 8px, var(--orb-bottom) + 72px);
+  bottom: var(--rail-bottom);
+}
+@media (min-width: 560px) and (max-width: 959px) and (orientation: landscape) {
+  /* On wide phones the centered writing tools leave the right edge free. */
+  :root[data-mobile="true"] .question-paper:not([data-sheet-open]) .pdf-scroll-rail {
+    top: clamp(8px, 100% - var(--rail-bottom) - 40px, var(--writing-clearance, 56px) - 8px);
+  }
 }
 :root[data-mobile="true"] .question-pane { --mobile-paper-dock-right: 16px; }
 /* Keep the pencil at the right-hand end of the dock. Its center aligns with
