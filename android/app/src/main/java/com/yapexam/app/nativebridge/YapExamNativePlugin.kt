@@ -18,6 +18,7 @@ class YapExamNativePlugin : Plugin() {
     private lateinit var oauth: OAuthLoopbackBridge
     private lateinit var speech: SpeechSocketBridge
     private lateinit var pickers: PickersBridge
+    private lateinit var appUpdate: AppUpdateBridge
     private lateinit var logShare: DiagnosticLogShareBridge
 
     private lateinit var backup: BackupFolderBridge
@@ -36,6 +37,8 @@ class YapExamNativePlugin : Plugin() {
         pickers.cleanupStagedPicks()
         logShare = DiagnosticLogShareBridge(activity)
         logShare.cleanup()
+        appUpdate = AppUpdateBridge(activity, ::emit)
+        appUpdate.cleanup()
         bridge.webView.addJavascriptInterface(SyncFsInterface(fs), "__yapexamSyncFs")
     }
 
@@ -50,6 +53,18 @@ class YapExamNativePlugin : Plugin() {
         if (version == null) call.reject("Application version unavailable")
         else call.resolve(JSObject().put("version", version).put("agy", agy.available))
     }
+
+    @PluginMethod
+    fun updateDownload(call: PluginCall) = appUpdate.download(call)
+
+    @PluginMethod
+    fun updateCancel(call: PluginCall) = appUpdate.cancel(call)
+
+    @PluginMethod
+    fun updateInstall(call: PluginCall) { bridge.executeOnMainThread { appUpdate.install(call) } }
+
+    @PluginMethod
+    fun updateCanInstall(call: PluginCall) = appUpdate.canInstall(call)
 
     @PluginMethod
     fun agyLogin(call: PluginCall) = agy.start(call, login = true)
@@ -242,11 +257,13 @@ class YapExamNativePlugin : Plugin() {
         agy.reset()
         oauth.resetDocument()
         logShare.resetDocument()
+        appUpdate.resetDocument()
         backup.reset()
         bridge.execute {
             agy.reset()
             oauth.resetDocument()
             logShare.resetDocument()
+            appUpdate.resetDocument()
         }
     }
 
@@ -282,12 +299,14 @@ class YapExamNativePlugin : Plugin() {
         agy.resumed = true
         oauth.setResumed(true)
         logShare.setResumed(true)
+        appUpdate.setResumed(true)
     }
 
     override fun handleOnPause() {
         agy.resumed = false
         oauth.setResumed(false)
         logShare.setResumed(false)
+        appUpdate.setResumed(false)
         super.handleOnPause()
     }
 
@@ -300,6 +319,7 @@ class YapExamNativePlugin : Plugin() {
         sqlite.closeAll()
         pickers.close()
         logShare.close()
+        appUpdate.close()
         bridge.webView.removeJavascriptInterface("__yapexamSyncFs")
         super.handleOnDestroy()
     }
