@@ -301,6 +301,13 @@ function openSpeech(bridge: CapacitorBridge, url: string, headers: Record<string
 export function createCapacitorNativePlugin(bridge: CapacitorBridge): YapExamNativePlugin {
   return {
     backup: bridge,
+    update: {
+      download: options => bridge.updateDownload(options),
+      cancel: () => bridge.updateCancel(),
+      install: () => bridge.updateInstall(),
+      canInstall: () => bridge.updateCanInstall(),
+      onProgress: listener => bridge.addListener("update:progress", listener),
+    },
     credentials: {
       describe: () => bridge.keystoreDescribe(),
       async encrypt(plaintext) {

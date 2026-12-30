@@ -10,6 +10,7 @@ export type WireSqlValue = string | number | null | { __blob: string };
 export type WireSqlRow = Record<string, WireSqlValue>;
 type Statement = Id & { sql: string; params?: readonly WireSqlValue[] };
 export type BridgeEvents = {
+  "update:progress": import("@shared/update-ipc.js").UpdateProgress;
   "backup:statusChanged": import("@shared/backup-ipc.js").BackupStatus;
   "http:headers": Id & { status: number; statusText: string; headers: Record<string, string[]> };
   "http:chunk": Id & { data: string };
@@ -27,6 +28,10 @@ import type { BackupNative } from "./backup-native.js";
 
 export interface CapacitorBridge extends BackupNative, AndroidAgy {
   addListener<K extends keyof BridgeEvents>(event: K, listener: (event: BridgeEvents[K]) => void): Promise<PluginListenerHandle>;
+  updateDownload(options: { url: string; expectedSha256: string; tagName: string }): Promise<void>;
+  updateCancel(): Promise<void>;
+  updateInstall(): Promise<{ outcome: import("@shared/update-ipc.js").InstallOutcome }>;
+  updateCanInstall(): Promise<{ granted: boolean; hasStagedApk: boolean }>;
   getAppVersion(): Promise<{ version: string; agy?: boolean }>;
   fsStat(options: Path): Promise<MobileFsMetadata>;
   fsReaddir(options: Path): Promise<{ entries: string[] }>;

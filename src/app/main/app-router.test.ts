@@ -103,6 +103,8 @@ describe("headless app router", () => {
     const { invoke, handlers } = await fixture();
     expect([...handlers.keys()].sort()).toEqual(INVOKABLE_CHANNELS.filter(channel => !channel.startsWith("window:")).sort());
     await expect(invoke("provider:acp-set-added", true)).rejects.toThrow("supported build");
+    expect(await invoke("update:status", undefined)).toMatchObject({ supported: false, mode: "none", variant: "web" });
+    expect(await invoke("update:check", { manual: true })).toMatchObject({ supported: false });
     expect(await invoke("backup:status", undefined)).toMatchObject({ supported: false, configured: false });
     await expect(invoke("backup:syncNow", undefined)).rejects.toThrow("not supported");
     const initial = await invoke("app:bootstrap", undefined);

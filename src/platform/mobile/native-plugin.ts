@@ -37,6 +37,9 @@ export interface NativeSpeechConnection {
  * streams and callbacks across the native bridge; no native packages are needed here. */
 export interface YapExamNativePlugin {
   agy?: import("./antigravity.js").AndroidAgy;
+  update?: import("../../app/main/app-update-service.js").NativeUpdate & {
+    onProgress(listener: (event: import("@shared/update-ipc.js").UpdateProgress) => void): Promise<{ remove(): Promise<void> }>;
+  };
   backup?: import("./backup-native.js").BackupNative;
   credentials: CredentialStorageAdapter;
   pickZipFile?(): Promise<{ path: string; release: () => Promise<void> } | null>;
