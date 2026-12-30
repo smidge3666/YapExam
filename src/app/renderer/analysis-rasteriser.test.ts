@@ -50,6 +50,7 @@ function fixture(opts: { ink?: boolean; readbackFails?: boolean; renderFails?: b
   const canvas = {
     width: 0, height: 0, setAttribute: vi.fn(),
     getContext: vi.fn(() => context),
+    toDataURL: vi.fn(() => "data:image/png;base64,AA=="),
     toBlob: vi.fn((callback: (blob: Blob) => void, type: string, _quality?: number) =>
       callback(new Blob([new Uint8Array([1, 2, 3])], { type: opts.actualMime ?? type }))),
   };
@@ -61,6 +62,19 @@ function fixture(opts: { ink?: boolean; readbackFails?: boolean; renderFails?: b
 }
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it("renders a small preview without waiting for idle encoding or hashing", async () => {
+  const f = fixture();
+  try {
+    await f.raster.open("https://local.test/page.pdf");
+    await expect(f.raster.renderThumbnail(1)).resolves.toBe("data:image/png;base64,AA==");
+    expect(f.canvas.toDataURL).toHaveBeenCalledWith("image/png");
+    expect(f.canvas.toBlob).not.toHaveBeenCalled();
+    expect(f.digest).not.toHaveBeenCalled();
+    expect(f.cleanup).toHaveBeenCalledTimes(1);
+    expect([f.canvas.width, f.canvas.height]).toEqual([0, 0]);
+  } finally { await f.raster.dispose(); }
+});
 
 describe("rasteriser white-page bypass", () => {
   it("reads every pixel once after render and releases canvas/page without encoding or hashing", async () => {

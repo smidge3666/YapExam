@@ -416,10 +416,6 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
             {[1, 10].flatMap(x => [1, 10].map(y => <rect key={x * 100 + y} x={x} y={y} width="6" height="6" rx="1" />))}
           </svg>
           {t["session.pages.scope"]}
-          {estimate && <span>
-            {ms ? "S" : "Q"} {estimate.question.pagesSelected}/{estimate.question.pagesTotal}
-            {" · "}{ms ? "Skema" : "Scheme"} {estimate.scheme.pagesSelected}/{estimate.scheme.pagesTotal}
-          </span>}
         </button>}
         {mobile && stopButton}
         {props.active !== false && <AnalysisPageMap session={session} analysis={analysis} pageCounts={props.pageCounts} onNavigate={props.onNavigatePage} />}
@@ -496,11 +492,10 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
             event.currentTarget.requestSubmit();
           }
         }}>
-        <div className="modal-header"><h2>{t["session.pages.scope"].replace(/…$/, "")}</h2><button type="button" className="close-button" aria-label={t["session.pages.cancel"]} disabled={savingRange} onClick={cancelScope}>×</button></div>
         <PagePicker session={session} draft={draft} error={rangeError} disabled={savingRange || running || props.removingSlot !== null}
           onChange={(slot, value) => { setRangeError(null); setDraft(current => ({ ...current, [slot]: value })); }} />
         <div className="modal-actions">
-          <button type="button" className="secondary-button" onClick={cancelScope} disabled={savingRange}>{t["session.pages.cancel"]}</button>
+          <button type="button" className="secondary-button" data-mobile-back onClick={cancelScope} disabled={savingRange}>{t["session.pages.cancel"]}</button>
           <button type="submit" className="primary-button" disabled={savingRange || running || !!props.removingSlot || !scopeDirty}>{t["session.pages.save"]}</button>
         </div>
       </form>

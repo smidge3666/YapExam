@@ -155,22 +155,52 @@ try {
     await press(page.locator(".analysis-scope-button"));
     const picker = page.locator(".page-picker");
     const tile = name => picker.getByRole("button", { name, exact: true });
-    const questionRange = picker.getByLabel("Question paper pages");
-    const schemeRange = picker.getByLabel("Marking scheme pages");
-    await page.waitForFunction(() => [...document.querySelectorAll(".page-picker-grid img")].filter(img => img.naturalWidth).length === 3);
+    const range = picker.getByRole("textbox");
+    const grid = picker.locator(".page-picker-grid");
+    assert.equal(await range.count(), 1);
+    await tile("Question paper page 30").waitFor({ state: "attached" });
+    await page.waitForFunction(() => [...document.querySelectorAll(".page-picker-grid button")]
+      .filter(button => button.offsetTop < button.parentElement.clientHeight + button.parentElement.offsetTop)
+      .every(button => button.querySelector("img")?.naturalWidth));
     await press(tile("Question paper page 2"));
-    assert.equal(await questionRange.inputValue(), "1, 3");
-    assert.equal(await schemeRange.inputValue(), "");
+    assert.equal(await range.inputValue(), "1, 3-30");
     if (process.env.WEB_PREVIEWS) await page.screenshot({ animations: "disabled", path: "tmp/pages-" + (mobile ? "phone" : "desktop") + ".png" });
-    await press(tile("Question paper page 3"));
-    assert.ok(await tile("Question paper page 1").isDisabled());
+    const bounds = await grid.boundingBox();
+    if (mobile) {
+      assert.ok(bounds.height > 844 * 0.7 && bounds.width >= 365);
+      const client = await context.newCDPSession(page);
+      for (let i = 0; i <= 8; i++) {
+        await client.send("Input.dispatchTouchEvent", { type: i ? "touchMove" : "touchStart",
+          touchPoints: [{ x: 160, y: bounds.y + bounds.height - 60 - i * 52 }] });
+      }
+      await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await client.detach();
+      await page.waitForFunction(() => document.querySelector(".page-picker-grid").scrollTop > 200);
+    }
+    const lastPage = tile("Question paper page 30");
+    await lastPage.scrollIntoViewIfNeeded();
+    await lastPage.locator("img").waitFor();
+    await press(lastPage);
+    assert.equal(await range.inputValue(), "1, 3-29");
+    assert.deepEqual(await grid.boundingBox(), bounds);
+    assert.ok(await picker.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth));
     await press(tile("Marking scheme"));
+    assert.equal(await range.inputValue(), "");
     await tile("Marking scheme page 2").locator("img").waitFor();
     await press(tile("Marking scheme page 2"));
-    assert.equal(await schemeRange.inputValue(), "1");
+    assert.equal(await range.inputValue(), "1");
+    assert.ok(await tile("Marking scheme page 1").isDisabled());
     await press(tile("Question paper"));
-    await tile("Question paper page 3").waitFor();
-    assert.equal(await tile("Question paper page 3").getAttribute("aria-pressed"), "false");
+    await lastPage.locator("img").waitFor();
+    assert.equal(await lastPage.getAttribute("aria-pressed"), "false");
+    assert.equal(await range.inputValue(), "1, 3-29");
+    assert.ok(await grid.evaluate(el => el.scrollTop > 200));
+    await press(tile("Select all"));
+    assert.equal(await range.inputValue(), "");
+    assert.equal(await lastPage.getAttribute("aria-pressed"), "true");
+    await range.fill("1");
+    await press(tile("Marking scheme"));
+    assert.equal(await range.inputValue(), "1");
     await press(tile("Save selection"));
     await picker.waitFor({ state: "hidden" });
     assert.deepEqual((await invoke("session:list", { subjectId }))[0].pageRanges, { question: "1", scheme: "1" });
