@@ -112,7 +112,7 @@ Nightly opens the latest successful `main` run of [Build Desktop Packages](../.g
 
 ### Release checklist
 
-1. Sync the version in `package.json`, both root entries in `package-lock.json` and Android `versionName`. Increment Android `versionCode`. Run the application checks and `npm run build:pages`, then merge the release PR after checks pass.
+1. Sync the version in `package.json` and both root entries in `package-lock.json`. Check [Android signing and upgrades](#android-signing-and-upgrades) and confirm the derived version code increases. Run the application checks and `npm run build:pages`, then merge the release PR after checks pass.
 2. Tag the verified merge commit with `v<version>` and push only that tag. Watch [Release Binaries](../.github/workflows/release.yml). Verify the intended stable release is marked Latest on GitHub and all five assets are present. Keep prereleases separate.
 3. Wait for **Deploy Download Page**. Open the [live site](https://smidge3666.github.io/YapExam/) and check its [snapshot](https://smidge3666.github.io/YapExam/latest-release.json), version badge and release notes link. Match Windows setup, Linux DEB and AppImage, Android standard and Google ARM64 URLs to the published assets. Check each Nightly option against the latest successful platform run and its artifact name.
 4. If the site is stale, check the deployment logs, fix any build or link errors, dispatch **Deploy Download Page** on `main` and verify again.
@@ -221,9 +221,32 @@ Analysis timing uses the existing redacted session log. Page task events record 
 
 After the desktop build, run `YAPEXAM_TEST_HEADLESS=1 node scripts/smoke.mjs --ux-only`. The disposable Home fixture checks Automatic at 718, 719 and 720 CSS pixels, fixed ranges, preference stability, sidebar changes, phone rotation and tablet sizing. At 719 pixels it measures the keyboard focus outline and rendered label text, including Vietnamese and Hungarian month names near the right edge of the annual grid.
 
+### Android signing and upgrades
+
+Before the first signed release, the owner generates one keystore offline outside the repository. Run `keytool -genkeypair -v -keystore yapexam-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias yapexam`. Back up the keystore, alias and passwords securely offline. Losing the key breaks in-place upgrades. Set these repository secrets under **Settings → Secrets and variables → Actions**.
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Single-line output of `base64 -w0 yapexam-release.jks` |
+| `ANDROID_KEYSTORE_PASSWORD` | Store password |
+| `ANDROID_KEY_ALIAS` | `yapexam` |
+| `ANDROID_KEY_PASSWORD` | Key password |
+
+Both Android workflows decode the key under the runner’s temporary directory with mode 0600 and remove it even on failure. For local signing use `ANDROID_KEYSTORE_PATH` (absolute path) in place of the Base64 secret and export the other three variables. Gradle and the AGY recompression script use the same key. Without credentials, local and fork builds use debug signing. The standard output is `YapExam-<version>-android.apk` when signed for release and `YapExam-<version>-android-debug.apk` on fallback. Release Binaries requires all four secrets for both APKs, including manual dispatch.
+
+Gradle reads `versionName` from `package.json`. The code is `((major * 1000 + minor) * 1000 + patch) * 100 + rank`. Stable ranks 99, a numeric final prerelease identifier ranks up to 98, and other prereleases rank 0. Examples include `0.2.1` → 200199, `0.3.0-beta.1` → 300001 and `0.3.0` → 300099. Use increasing numeric suffixes within a patch. Changing only the prerelease label or going above 98 can repeat a code. Check the APK metadata before publishing.
+
+Run `npm test -- update-version app-update scripts/pages-releases.test.mjs`, then build and check mobile, run `npx cap sync android` and run `./gradlew :app:testDebugUnitTest` from `android/` with JDK 21. The offline tests use mocked HTTP and native calls. For physical verification after signing setup, repeat for standard and ARM64 AGY on a disposable device.
+
+1. Install a release-signed version N with the updater, create a subject and session, and record a saved answer. Make a folder backup.
+2. Publish N+1 with the same signer and a higher version code. Check that the Pages snapshot has the correct tag and both APK SHA-256 digests.
+3. Confirm the Home banner, dismissal by tag and manual Settings check. Verify no banner during study. Tap **Update**, check the edition and progress, cancel, retry and wait for verification.
+4. Test denying and granting the unknown-apps permission. Returning after approval must enable **Install now** without another download. Confirm Android offers **Update**, reopen and verify version N+1 and the original subject, session and answer.
+5. Separately verify that a corrupt download never opens the installer and that a debug-signed installation gets backup and manual reinstall guidance on signer mismatch.
+
 ### Android Antigravity ACP
 
-GitHub Actions runs [YapExam Android](../.github/workflows/build-android.yml) and [YapExam Android AGY](../.github/workflows/build-android-agy.yml) independently on matching pushes to `main`, daily at 02:00 UTC and on manual dispatch. The standard workflow rejects an APK containing `libagy.so` and uploads `yapexam-android-debug-apk`. [Release Binaries](../.github/workflows/release.yml) publishes both the standard Android APK and the AGY ARM64 APK alongside desktop packages. The AGY workflow runs Compact and the extra compression pass, compares the packaged CLI against the extracted executable and uploads `yapexam-android-agy-apk`. Each runner uses its own debug keystore.
+GitHub Actions runs [YapExam Android](../.github/workflows/build-android.yml) and [YapExam Android AGY](../.github/workflows/build-android-agy.yml) independently on matching pushes to `main`, daily at 02:00 UTC and on manual dispatch. The standard workflow rejects an APK containing `libagy.so` and uploads `yapexam-android-apk`. [Release Binaries](../.github/workflows/release.yml) publishes both the standard Android APK and the AGY ARM64 APK alongside desktop packages. The AGY workflow runs Compact and the extra compression pass, compares the packaged CLI against the extracted executable and uploads `yapexam-android-agy-apk`. Both workflows use the [same signing setup](#android-signing-and-upgrades).
 
 Use JDK 21, the Android SDK and the repository's Node dependencies. For a personal ARM64 build, run the following commands from the repository root.
 
@@ -237,9 +260,9 @@ cd android
 
 Gradle verifies the SHA-512 of Google's pinned Android ARM64 CLI archive before atomically caching a new download and again when extracting a cached archive. Failed downloads leave no staging file. The cache lives at `.cache/agy/cli_android_arm64.tar.gz` in the repository. The resulting `android/app/build/outputs/apk/compact/app-compact.apk` includes the CLI as `lib/arm64-v8a/libagy.so` for installation by Android's package manager. Verify that its SHA-256 matches [the runtime pin](../android/app/src/main/java/com/yapexam/app/nativebridge/AgyProfile.kt). The CLI archive and APK stay out of Git.
 
-Compact uses the local debug signing certificate, disables debugging, compresses the CLI and shrinks Android code and resources with R8. AGY builds omit the desktop favicon and unused QuickJS scripting files. PDF rendering codecs, fonts and character maps remain local. Use `./gradlew -Pagy :app:assembleDebug` for debugging or `./gradlew :app:assembleDebug` for the universal APK without AGY.
+Compact uses the configured release key or local debug fallback, disables debugging, compresses the CLI and shrinks Android code and resources with R8. AGY builds omit the desktop favicon and unused QuickJS scripting files. PDF rendering codecs, fonts and character maps remain local. Use `./gradlew -Pagy :app:assembleDebug` for debugging or `./gradlew :app:assembleDebug` for the universal APK without AGY.
 
-For a smaller local APK, run `bash scripts/compact-agy-apk.sh` from the repository root after assembling Compact. Put Android SDK Build Tools (`zipalign` and `apksigner`), Info-ZIP (`zip` and `unzip`) and `7z` on PATH. The [script](../scripts/compact-agy-apk.sh) uses a slower Deflate pass on the CLI, aligns the APK and signs it with the standard Android debug keystore. It checks the signatures, matching certificates, alignment, CLI bytes and size reduction before writing `dist/yapexam-android-agy-compact.apk`. It leaves the Gradle output intact.
+For a smaller local APK, run `bash scripts/compact-agy-apk.sh` from the repository root after assembling Compact. Put Android SDK Build Tools (`zipalign` and `apksigner`), Info-ZIP (`zip` and `unzip`) and `7z` on PATH. The [script](../scripts/compact-agy-apk.sh) uses a slower Deflate pass on the CLI, aligns the APK and signs it with the same key as Compact. It checks the signatures, matching certificates, alignment, CLI bytes and size reduction before writing `dist/yapexam-android-agy-compact.apk`. It leaves the Gradle output intact.
 
 With CLI 1.6.4 the original debug APK measured 106.82 MB and Compact measured 94.61 MB. Further compression brought the APK to about 92 MB. Even with five Deflate passes and a 258-byte match limit (`-mpass=5 -mfb=258`), the CLI alone occupied 86.01 MB. These are download sizes in decimal MB. Android still extracts the 288.10 MB executable on installation.
 

@@ -22,7 +22,7 @@ export function readStored(key: StorageKey, fallback: string | null = null): str
 export function writeStored(key: StorageKey, value: string): void {
   try {
     localStorage.setItem(key, value);
-    if (typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true") {
+    if (key !== STORAGE_KEYS.updatePrefs && typeof document !== "undefined" && document.documentElement?.dataset.mobile === "true") {
       window.dispatchEvent(new Event("yapexam:ui-preferences-changed"));
     }
   } catch {

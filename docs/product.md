@@ -161,6 +161,14 @@ The app is exam-agnostic in presentation and ships a single bundled English sche
 - [Testing](testing.md): development commands and measured validation.
 - [Known issues](known-issues.md): unresolved limitations and release status.
 
+## App updates
+
+Desktop and Android check for a new release at startup at most once every 24 hours. An offline startup stays quiet. On Home, **Release notes** opens the GitHub release and **×** dismisses that version on this device. The banner stays out of papers, active analysis and Practice. **Settings → General → App updates** shows the installed version, build variant and last check. Use **Check for updates** to retry or revisit a dismissed release. Browser preview has no updater.
+
+On desktop, **Update** opens the matching installer in the default browser, or the release page if no installer matches. On Android, it downloads the same edition (standard or ARM64 AGY). **Cancel** stops a download. Leaving the app during download cancels it too. After verification, use **Open settings** if prompted, allow YapExam to install unknown apps, return and tap **Install now**. Confirm **Update** in Android’s installer. Granting permission alone never starts installation.
+
+If verification fails or no checksum is available, **Download page** opens the release for manual review. A different signing key requires a one-time reinstall. **Uninstalling deletes private app data.** First use **Settings → General → Backup folder**, tap **Back up now** and confirm the backup succeeded. After installing, restore the folder from Home and reconnect providers.
+
 ## Android backup folder
 
 In **Settings → General → Backup folder**, choose a folder such as `Documents/YapExam`. Android grants YapExam access to that folder. The app keeps working from private storage and updates the backup about five seconds after changes settle. Leaving the app also starts a sync after the open paper flushes drafts and drawings. Active sessions can delay a backup. **Back up now** requests a sync, and the status shows the last successful backup or a folder-access problem.

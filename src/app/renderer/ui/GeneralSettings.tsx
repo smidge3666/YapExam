@@ -1,6 +1,7 @@
 import { CHOICES } from "@shared/gradable-unit.js";
 import { choiceLayoutStyle, DEFAULT_CHOICE_LAYOUT, layoutLimits } from "./choice-layout.js";
 import { testSound, updateSoundPreferences, useSoundPreferences } from "./sound-effects.js";
+import { AppUpdateSettings } from "./AppUpdateSettings.js";
 import { BackupFolderSettings } from "./BackupFolderSettings.js";
 import { isMobile } from "../mobile-lifecycle.js";
 import { SettingsSelect } from "./SettingsSelect.js";
@@ -501,6 +502,7 @@ export function GeneralSettings() {
       </div>
       <SoundSettings />
       <PracticeFsrsSettings />
+      <AppUpdateSettings />
       {isMobile() && <BackupFolderSettings />}
       <AnswerPreferenceControls />
       <QuestionPreferenceControls />
