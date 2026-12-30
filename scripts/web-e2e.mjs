@@ -152,6 +152,29 @@ try {
     }
     const sessionId = (await invoke("session:list", { subjectId }))[0].id;
     const address = { subjectId, sessionId };
+    await press(page.locator(".analysis-scope-button"));
+    const picker = page.locator(".page-picker");
+    const tile = name => picker.getByRole("button", { name, exact: true });
+    const questionRange = picker.getByLabel("Question paper pages");
+    const schemeRange = picker.getByLabel("Marking scheme pages");
+    await page.waitForFunction(() => [...document.querySelectorAll(".page-picker-grid img")].filter(img => img.naturalWidth).length === 3);
+    await press(tile("Question paper page 2"));
+    assert.equal(await questionRange.inputValue(), "1, 3");
+    assert.equal(await schemeRange.inputValue(), "");
+    if (process.env.WEB_PREVIEWS) await page.screenshot({ animations: "disabled", path: "tmp/pages-" + (mobile ? "phone" : "desktop") + ".png" });
+    await press(tile("Question paper page 3"));
+    assert.ok(await tile("Question paper page 1").isDisabled());
+    await press(tile("Marking scheme"));
+    await tile("Marking scheme page 2").locator("img").waitFor();
+    await press(tile("Marking scheme page 2"));
+    assert.equal(await schemeRange.inputValue(), "1");
+    await press(tile("Question paper"));
+    await tile("Question paper page 3").waitFor();
+    assert.equal(await tile("Question paper page 3").getAttribute("aria-pressed"), "false");
+    await press(tile("Save selection"));
+    await picker.waitFor({ state: "hidden" });
+    assert.deepEqual((await invoke("session:list", { subjectId }))[0].pageRanges, { question: "1", scheme: "1" });
+    assert.deepEqual(calls, []);
     await press(button("Start analysis"));
     await press(page.locator(".modal").getByRole("button", { name: "Start analysis" }));
     await page.locator(".pdf-overlay-box[data-unit-id]").first().waitFor({timeout:15000}).catch(async error => {

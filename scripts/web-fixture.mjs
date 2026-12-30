@@ -13,10 +13,15 @@ export function samplePdf(slot) {
     ] : [text(60, 661, 18, "1. B")],
     text(50, 46, 13, "Practice paper     /     Select one answer for each question."),
   ].join("\n");
+  const pages = [content, text(50, 745, 20, "Notes") + "\n" +
+    Array.from({ length: 20 }, (_, i) => `0.7 G 50 ${690 - 30 * i} m 550 ${690 - 30 * i} l S`).join("\n")];
+  if (slot === "Question paper") pages.push(text(50, 745, 20, "Formula sheet") + "\n" + text(90, 655, 28, "v = f x wavelength"));
   return fixturePdfBytes(["<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 4 0 R >>",
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`]);
+    `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => (3 + 2*i) + " 0 R").join(" ")}] >>`,
+    ...pages.flatMap((body, i) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents ${4 + 2*i} 0 R >>`,
+      `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
+    ])]);
 }
 
 export function completion(request, calls) {

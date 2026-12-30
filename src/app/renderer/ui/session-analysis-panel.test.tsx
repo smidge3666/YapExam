@@ -199,10 +199,10 @@ describe("v4 structure controls", () => {
     expect(html).toMatch(/<\/section><button[^>]+analysis-stop[^>]*>Stop<\/button>/);
     expect(html).not.toContain("analysis-progress");
     expect(html).not.toContain("Analysis in progress");
-    expect(html.indexOf("analysis-scope-button")).toBeLessThan(html.indexOf("analysis-slots"));
+    expect(html).not.toContain("analysis-scope-button");
     const idle = render({ status: "not_started", runId: null, failedPages: [] });
     expect(idle.indexOf("analysis-page-map")).toBeLessThan(idle.indexOf("Start analysis"));
-    expect(idle.indexOf("Start analysis")).toBeLessThan(idle.indexOf("analysis-scope-button"));
+    expect(idle.indexOf("analysis-scope-button")).toBeLessThan(idle.indexOf("analysis-page-map"));
     expect(idle.indexOf("analysis-scope-button")).toBeLessThan(idle.indexOf("analysis-slots"));
     expect(idle).not.toContain("analysis-stop");
   });
