@@ -177,4 +177,6 @@ Wide desktop screens use the desktop controls and shortcuts. Small screens and t
 
 When the tab loses focus or becomes hidden, YapExam starts saving pending answers and drawings and ends dictation. Closing the tab immediately can interrupt the save.
 
+On Home, choose **Enable persistent storage** to ask the browser to keep your work when space runs low. YapExam checks the browser’s decision when Home opens and when the window regains focus. If the request fails or is declined, check site permissions and try again. You can continue using the app without granting permission.
+
 The workspace belongs to this browser profile and origin. Only one tab can edit it at a time. Clearing site data, ending private browsing or browser eviction can remove work. Keep your original PDFs. The preview has no cross-device sync, native backup folder or offline installation.

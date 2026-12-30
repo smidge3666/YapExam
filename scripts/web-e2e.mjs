@@ -46,6 +46,15 @@ try {
       if (!url.pathname.startsWith("/YapExam/") || route.request().method() !== "GET") unexpected.push("non-static request");
       return route.continue();
     });
+    await context.addInitScript(() => {
+      if (location.pathname !== "/YapExam/app/") return;
+      let attempts = 0;
+      navigator.storage.persisted = async () => attempts === 3;
+      navigator.storage.persist = async () => {
+        if (++attempts === 1) throw new Error("Unavailable");
+        return attempts === 3;
+      };
+    });
     await page.goto(origin + "/YapExam/");
     const link = page.getByRole("link", { name: "Try in browser" });
     await link.waitFor();
@@ -59,6 +68,16 @@ try {
       assert.ok(result.ok, channel + " " + result.error?.message);
       return result.value;
     };
+    const notice = page.locator(".web-storage-notice");
+    await notice.getByText("Protect your saved work").waitFor();
+    if (process.env.WEB_PREVIEWS) await page.screenshot({ animations: "disabled", path: "tmp/storage-" + (mobile ? "phone" : "desktop") + ".png" });
+    await press(notice.getByRole("button", { name: "Enable persistent storage" }));
+    await notice.getByText(/Couldn’t confirm/).waitFor();
+    await press(notice.getByRole("button", { name: "Try again" }));
+    await notice.getByText(/didn’t grant/).waitFor();
+    await press(notice.getByRole("button", { name: "Try again" }));
+    await notice.getByText("Persistent storage enabled").waitFor();
+    assert.equal(await notice.getByRole("button").count(), 0);
     const other = await context.newPage();
     await other.goto(page.url());
     await other.locator('#root > p[role="alert"]:only-child').filter({ hasText: /already open/ }).waitFor();
@@ -288,9 +307,15 @@ try {
       unexpected.push("Unexpected sample socket");
       return socket.close();
     });
+    await demo.addInitScript(unsupported => {
+      navigator.storage.persisted = unsupported ? undefined : async () => true;
+    }, mobile);
     await demo.goto(origin + "/YapExam/app/");
     const trySample = demo.getByRole("button", { name: "Try sample paper" });
     await trySample.waitFor();
+    if (mobile) await demo.getByText("Persistent storage is unavailable here").waitFor();
+    else assert.equal(await demo.locator(".web-storage-notice").count(), 0);
+    assert.equal(await demo.locator(".web-storage-notice button").count(), 0);
     if (process.env.WEB_PREVIEWS) await demo.screenshot({ path: "tmp/web-home-" + (mobile ? "phone" : "desktop") + ".png" });
     await press(trySample);
     await demo.locator(".pdf-overlay-box[data-unit-id]").first().waitFor();

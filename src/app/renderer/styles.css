@@ -956,6 +956,15 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .home-hero { align-items: center; padding-block: 38px 30px; }
 .home-hero h1 { color: var(--text); font-size: clamp(34px, 5vw, 64px); line-height: 1.25; font-weight: 500; letter-spacing: -.045em; white-space: nowrap; user-select: none; -webkit-user-select: none; cursor: default; }
 .home-hero h1 * { user-select: none; -webkit-user-select: none; }
+.web-storage-notice {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px;
+  width: min(100%, 680px); margin: 0 auto 20px; padding: 14px 16px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+  font-size: 14px; line-height: 1.45;
+}
+.web-storage-notice > div { flex: 1 1 310px; }
+.web-storage-notice p { margin: 4px 0 0; color: color-mix(in srgb, var(--text) 78%, var(--muted)); font-size: 13px; }
+.web-storage-notice button { flex: 1 0 auto; max-width: 100%; }
 .home-quick-actions { align-items: center; gap: 18px; }
 .home-action-tiles { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: center; gap: 20px; width: 100%; }
 .home-tile {
