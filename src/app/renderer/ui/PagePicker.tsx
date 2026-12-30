@@ -20,6 +20,7 @@ export function PagePicker({ session, draft, onChange, error, disabled }: Picker
   const t = APP_STRINGS[currentAppLanguage()];
   const hash = slot === "question" ? session.questionPdf?.sha256 : session.schemePdf?.sha256;
   const scroll = useRef({ question: 0, scheme: 0 });
+  const slotError = error?.startsWith(`${slot}:`) || error?.startsWith(`${slot} pages:`);
   const ms = currentAppLanguage() === "ms";
   return <div className="analysis-ranges">
     <div className="page-picker-sources">
@@ -28,7 +29,7 @@ export function PagePicker({ session, draft, onChange, error, disabled }: Picker
           disabled={disabled} autoFocus={source === "question"}>{t[`session.slot.${source}`]}</button>)}
     </div>
     <div className="page-picker-range">
-      <input aria-label={t["session.pages.label"](t[`session.slot.${slot}`])} aria-invalid={!!error}
+      <input aria-label={t["session.pages.label"](t[`session.slot.${slot}`])} aria-invalid={slotError || undefined}
         placeholder={ms ? "Semua halaman" : "All pages"} disabled={disabled} value={draft[slot]}
         onChange={event => onChange(slot, event.target.value)} />
       <button type="button" className="secondary-button" disabled={disabled || !draft[slot]} onClick={() => onChange(slot, "")}>

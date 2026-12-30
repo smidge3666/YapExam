@@ -875,6 +875,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .page-picker-caption { display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 600; }
 .page-picker-caption span { width: 18px; height: 18px; border: 1px solid var(--muted); border-radius: 5px; }
 [aria-pressed=true] .page-picker-caption span { color: var(--app-bg); background: var(--ok); border-color: var(--ok); }
+:root[data-mobile="true"] .modal-backdrop:has(> .page-picker) {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
 :root[data-mobile="true"] .modal.page-picker {
   height: calc(100dvh - env(safe-area-inset-top) - var(--mobile-keyboard-inset));
   max-height: 100%; width: 100%; max-width: 100%; border: 0; border-radius: 0;

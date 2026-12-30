@@ -198,7 +198,37 @@ try {
     await press(tile("Select all"));
     assert.equal(await range.inputValue(), "");
     assert.equal(await lastPage.getAttribute("aria-pressed"), "true");
+    // The alert identifies the invalid PDF even while its range is hidden.
+    await range.fill("31");
+    await press(tile("Marking scheme"));
+    await press(tile("Save selection"));
+    const alert = picker.getByRole("alert");
+    await alert.waitFor();
+    await press(page.locator(".toast.error").filter({ hasText: "question pages:" })
+      .getByRole("button", { name: "Dismiss notification" }));
+    assert.match(await alert.innerText(), /^question pages:/);
+    assert.equal(await range.getAttribute("aria-invalid"), null);
+    await press(tile("Question paper"));
+    assert.ok(await alert.isVisible());
+    assert.equal(await range.getAttribute("aria-invalid"), "true");
     await range.fill("1");
+    assert.ok(await alert.isHidden());
+    assert.equal(await range.getAttribute("aria-invalid"), null);
+    if (mobile) {
+      const phone = page.viewportSize();
+      const tablet = { width: 1024, height: 768 };
+      await page.setViewportSize(tablet);
+      await page.locator(':root[data-mobile="true"] .modal.page-picker').waitFor();
+      const rect = await picker.boundingBox();
+      assert.deepEqual(rect, { x: 0, y: 0, ...tablet });
+      console.log("PASS tablet picker", rect);
+      if (process.env.WEB_PREVIEWS) {
+        await grid.evaluate(el => { el.scrollTop = 0; });
+        await page.waitForFunction(() => [...document.querySelectorAll(".page-picker-grid img")].filter(img => img.naturalWidth).length === 30);
+        await page.screenshot({ animations: "disabled", path: "tmp/pages-tablet.png" });
+      }
+      await page.setViewportSize(phone);
+    }
     await press(tile("Marking scheme"));
     assert.equal(await range.inputValue(), "1");
     await press(tile("Save selection"));
