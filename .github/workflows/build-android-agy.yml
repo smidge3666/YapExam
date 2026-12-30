@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      require-release-signing:
+        type: boolean
+        default: false
       retention-days:
         type: number
         default: 14
@@ -36,15 +39,33 @@ concurrency:
 jobs:
   build-agy-apk:
     runs-on: ubuntu-latest
+    env:
+      REQUIRE_RELEASE_SIGNING: ${{ inputs.require-release-signing || false }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/prepare-android
 
+      - name: Prepare Android signing
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: bash scripts/prepare-android-signing.sh
+
       - name: Test and build the compact ARM64 APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         working-directory: android
         run: ./gradlew -Pagy :app:testCompactUnitTest :app:assembleCompact
 
       - name: Recompress and verify the bundled AGY executable
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         shell: bash
         run: |
           signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
@@ -55,6 +76,10 @@ jobs:
           unzip -p "$apk" lib/arm64-v8a/libagy.so | cmp - android/app/build/generated/agy/arm64-v8a/libagy.so
           version="$(node -p 'require("./package.json").version')"
           mv "$apk" "dist/YapExam-${version}-android-arm64-agy.apk"
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/yapexam-release.jks"
 
       - name: Upload AGY APK
         uses: actions/upload-artifact@v4
