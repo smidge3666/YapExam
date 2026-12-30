@@ -13,10 +13,30 @@ export function samplePdf(slot) {
     ] : [text(60, 661, 18, "1. B")],
     text(50, 46, 13, "Practice paper     /     Select one answer for each question."),
   ].join("\n");
+  const pages = [content, text(50, 745, 20, "Notes") + "\n" +
+    Array.from({ length: 20 }, (_, i) => `0.7 G 50 ${690 - 30 * i} m 550 ${690 - 30 * i} l S`).join("\n")];
+  if (slot === "Question paper") {
+    for (let page = 3; page <= 30; page++) {
+      const speed = 5 * page;
+      pages.push([
+        text(50, 745, 16, "PHYSICS     /     Motion"),
+        "0.4 G 50 729 m 550 729 l S",
+        text(50, 670, 18, `${page - 1}    A train travels at ${speed} m/s for 20 seconds.`),
+        text(82, 636, 18, "Calculate the distance travelled."),
+        "1.5 w 100 555 m 100 360 l 500 360 l S",
+        `100 ${390 + page * 5} m 460 ${390 + page * 5} l S`,
+        text(100, 570, 13, "Speed"), text(465, 340, 13, "Time"),
+        ...Array.from({ length: 5 }, (_, i) => `0.75 G 50 ${260 - i * 36} m 550 ${260 - i * 36} l S`),
+        text(50, 46, 13, "Practice paper"), text(520, 46, 13, String(page)),
+      ].join("\n"));
+    }
+  }
   return fixturePdfBytes(["<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 4 0 R >>",
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`]);
+    `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => (3 + 2*i) + " 0 R").join(" ")}] >>`,
+    ...pages.flatMap((body, i) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents ${4 + 2*i} 0 R >>`,
+      `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
+    ])]);
 }
 
 export function completion(request, calls) {

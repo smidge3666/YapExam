@@ -256,7 +256,6 @@ export interface AppStrings {
   readonly "session.pages.label": (slot: string) => string;
   readonly "session.pages.scope": string;
   readonly "session.pages.cancel": string;
-  readonly "session.pages.hint": string;
   readonly "session.pages.invalid": (message: string) => string;
   readonly "session.pages.save": string;
   readonly "session.pages.saved": string;
@@ -421,9 +420,8 @@ const EN: AppStrings = {
   "session.slot.replaceQuestion": "Replace question paper",
   "session.slot.replaceScheme": "Replace marking scheme",
   "session.pages.label": (slot) => `${slot} pages`,
-  "session.pages.scope": "Page selection…",
+  "session.pages.scope": "Select pages",
   "session.pages.cancel": "Cancel",
-  "session.pages.hint": "All pages by default. Use 5-12 or 3, 7, 9-11. Pages outside the selection are never analysed.",
   "session.pages.invalid": (message) => message,
   "session.pages.save": "Save selection",
   "session.pages.saved": "Selection saved",
@@ -588,9 +586,8 @@ const MS: AppStrings = {
   "session.slot.replaceQuestion": "Ganti kertas soalan",
   "session.slot.replaceScheme": "Ganti skema pemarkahan",
   "session.pages.label": (slot) => `Halaman ${slot}`,
-  "session.pages.scope": "Pilihan halaman…",
+  "session.pages.scope": "Pilih halaman",
   "session.pages.cancel": "Batal",
-  "session.pages.hint": "Semua halaman secara lalai. Guna 5-12 atau 3, 7, 9-11. Halaman di luar pilihan tidak akan dianalisis.",
   "session.pages.invalid": (message) => message,
   "session.pages.save": "Simpan pilihan",
   "session.pages.saved": "Pilihan disimpan",

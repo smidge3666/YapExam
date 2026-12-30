@@ -136,7 +136,61 @@ export class AnalysisRasteriser {
     return { ...region, bytes, pixelWidth: result.pixelWidth, pixelHeight: result.pixelHeight };
   }
 
+  /** Small UI previews must not queue behind an idle-time canvas encoder for each page. */
+  renderThumbnail(pageNumber: number): Promise<string> {
+    const run = this.#queue.then(() => this.#withCanvas(pageNumber, 320, undefined, false, canvas => canvas.toDataURL(PNG)));
+    this.#queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
   async #renderOne(pageKey: string, pageNumber: number, longEdgePx: number, crop?: Box, options?: RasterOptions): Promise<RasterResult> {
+    return this.#withCanvas<RasterResult>(pageNumber, longEdgePx, crop, !crop && !!options?.encoding, async (canvas, context) => {
+      const { width: pixelWidth, height: pixelHeight } = canvas;
+      if (!crop && options?.detectBlank) {
+        let white = false;
+        try {
+          white = isExactWhite(context.getImageData(0, 0, pixelWidth, pixelHeight).data, pixelWidth, pixelHeight);
+        } catch {
+          // A failed readback cannot establish a blank. Preserve the normal image path.
+        }
+        if (white) {
+          this.#renders += 1;
+          return { kind: "blank", pageKey, pixelWidth, pixelHeight, longEdgePx };
+        }
+      }
+      const encoding = options?.encoding ?? { mimeType: PNG };
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        const idle = setTimeout(() => reject(new Error("Image encoder did not respond")),
+          RENDERER_ANALYSIS_CONFIG.rasterIdleTimeoutMs);
+        try {
+          canvas.toBlob(value => {
+            clearTimeout(idle);
+            if (value) resolve(value); else reject(new Error("Image encoding failed"));
+          }, encoding.mimeType, encoding.quality);
+        } catch (error) { clearTimeout(idle); reject(error); }
+      });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+
+      // Release everything this page allocated before the next one starts.
+      this.#renders += 1;
+
+      return {
+        kind: "image",
+        pageKey,
+        bytes,
+        mimeType: blob.type,
+        // The canvas is an integer grid; the viewport is fractional. Report what was
+        // actually rendered, and keep the type honest as integers.
+        pixelWidth,
+        pixelHeight,
+        longEdgePx,
+        sha256: await sha256Hex(bytes),
+      };
+    });
+  }
+
+  async #withCanvas<T>(pageNumber: number, longEdgePx: number, crop: Box | undefined, boundFullPage: boolean,
+    consume: (canvas: HTMLCanvasElement, context: CanvasRenderingContext2D) => T | Promise<T>): Promise<T> {
     const pdf = this.#document;
     if (!pdf || this.#disposed) throw new Error("the analysis document is not open");
 
@@ -150,7 +204,6 @@ export class AnalysisRasteriser {
       canvas.setAttribute("data-yapexam-raster", "");
       // For a bound full-page analysis request the long side is exact, even when
       // PDF.js viewport arithmetic yields 1599.9999999999998 (or 1023.999...).
-      const boundFullPage = !crop && !!options?.encoding;
       const pixelWidth = boundFullPage && base.width >= base.height ? longEdgePx : Math.max(1, Math.floor(viewport.width * (crop?.[2] ?? 1)));
       const pixelHeight = boundFullPage && base.height >= base.width ? longEdgePx : Math.max(1, Math.floor(viewport.height * (crop?.[3] ?? 1)));
       canvas.width = pixelWidth;
@@ -181,46 +234,7 @@ export class AnalysisRasteriser {
           throw error;
         } finally { clearTimeout(idle); clearTimeout(continuation); }
 
-        if (!crop && options?.detectBlank) {
-          let white = false;
-          try {
-            white = isExactWhite(context.getImageData(0, 0, pixelWidth, pixelHeight).data, pixelWidth, pixelHeight);
-          } catch {
-            // A failed readback cannot establish a blank. Preserve the normal image path.
-          }
-          if (white) {
-            this.#renders += 1;
-            return { kind: "blank", pageKey, pixelWidth, pixelHeight, longEdgePx };
-          }
-        }
-        const encoding = options?.encoding ?? { mimeType: PNG };
-        const blob = await new Promise<Blob>((resolve, reject) => {
-          const idle = setTimeout(() => reject(new Error("Image encoder did not respond")),
-            RENDERER_ANALYSIS_CONFIG.rasterIdleTimeoutMs);
-          try {
-            canvas.toBlob(value => {
-              clearTimeout(idle);
-              if (value) resolve(value); else reject(new Error("Image encoding failed"));
-            }, encoding.mimeType, encoding.quality);
-          } catch (error) { clearTimeout(idle); reject(error); }
-        });
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-
-        // Release everything this page allocated before the next one starts.
-        this.#renders += 1;
-
-        return {
-          kind: "image",
-          pageKey,
-          bytes,
-          mimeType: blob.type,
-          // The canvas is an integer grid; the viewport is fractional. Report what was
-          // actually rendered, and keep the type honest as integers.
-          pixelWidth,
-          pixelHeight,
-          longEdgePx,
-          sha256: await sha256Hex(bytes),
-        };
+        return await consume(canvas, context);
       } finally {
         canvas.width = 0;
         canvas.height = 0;

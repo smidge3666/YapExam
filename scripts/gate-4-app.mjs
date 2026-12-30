@@ -220,7 +220,7 @@ async function verify(userData, { send, evaluate, workers }) {
     const dialog = () => document.querySelector('[role="dialog"]');
     const scopeButton = () => document.querySelector('.analysis-scope-button');
     const inputs = () => dialog()?.querySelectorAll('.analysis-ranges input');
-    const scope = () => Boolean(inputs()?.length === 2);
+    const scope = () => Boolean(inputs()?.length === 1);
     const openScope = async () => {
       scopeButton().click();
       return wait(scope);
@@ -250,7 +250,6 @@ async function verify(userData, { send, evaluate, workers }) {
     const opened = await openScope();
     if (!opened) return { opened };
     const original = inputs()[0].value;
-    const originalScheme = inputs()[1].value;
     edit('2-3');
     const pending = await wait(() => action().disabled && scope() && !save().disabled);
     const unchangedBeforeCancel = JSON.stringify(await saved()) === JSON.stringify(originalSaved);
@@ -258,7 +257,7 @@ async function verify(userData, { send, evaluate, workers }) {
     const canceled = await wait(() => !dialog() && !action().disabled);
     const unchangedAfterCancel = JSON.stringify(await saved()) === JSON.stringify(originalSaved);
     if (!canceled || !await openScope()) return { opened, pending, canceled, unchangedBeforeCancel, unchangedAfterCancel };
-    const canceledDraft = inputs()[0].value === original && inputs()[1].value === originalScheme;
+    const canceledDraft = inputs()[0].value === original;
     edit('2-3');
     const canSave = await wait(() => save() && !save().disabled);
     if (canSave) save().click();
