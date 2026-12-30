@@ -65,6 +65,10 @@
   border-radius: 18px;
   touch-action: manipulation;
 }
+:root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) > .question-pane:not([inert]) .pdf-writing-toolbar.mobile-writing-toolbar {
+  left: calc((100% - var(--panel-width)) / 2);
+  max-width: calc(100% - var(--panel-width) - 12px);
+}
 :root[data-mobile="true"] .mobile-writing-toolbar .mobile-writing-group {
   display: flex;
   flex: 0 0 auto;

@@ -42,17 +42,25 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     return { x:r.x, y:r.y, width:r.width, height:r.height, pageWidth:pdf.clientWidth, pageHeight:pdf.clientHeight, scrollTop:scroll.scrollTop, scrollLeft:scroll.scrollLeft };
   })()`);
   // The fixture mixes portrait, landscape and foldout pages. Wait for the
-  // debounced PDF resize, then check the widest page against the visible area.
+  // debounced PDF resize, then check the widest page against the full paper
+  // width while ensuring the toolbar and bottom controls avoid the right panel.
   const waitForFill = label => eventually(() => evaluate(`(() => {
-    const scroll = document.querySelector('.question-pane .pdf-scroll');
+    const paper = document.querySelector('.question-paper');
+    const pane = paper.querySelector('.question-pane');
+    const scroll = pane.querySelector('.pdf-scroll');
     const stack = getComputedStyle(scroll.querySelector('.pdf-page-stack'));
     const available = scroll.clientWidth - parseFloat(stack.paddingLeft) - parseFloat(stack.paddingRight);
     const pages = [...scroll.querySelectorAll('.pdf-page')].map(p => p.getBoundingClientRect());
     const panel = document.querySelector('#paper-controls');
-    const edge = (panel.inert ? document.querySelector('.question-paper').getBoundingClientRect().right : panel.getBoundingClientRect().left);
-    return Math.abs(scroll.getBoundingClientRect().right - edge) <= 1 &&
+    const paperRight = paper.getBoundingClientRect().right;
+    const controlsRight = (panel.inert || pane.inert) ? paperRight : panel.getBoundingClientRect().left;
+    const toolbar = pane.querySelector('.pdf-toolbar').getBoundingClientRect();
+    const bottom = pane.querySelector('.pdf-bottom-bar')?.getBoundingClientRect();
+    return Math.abs(scroll.getBoundingClientRect().right - paperRight) <= 1 &&
       Math.abs(Math.max(...pages.map(p => p.width)) - available) <= 1 &&
-      pages.every(p => p.right <= edge) && scroll.scrollWidth === scroll.clientWidth;
+      scroll.scrollWidth === scroll.clientWidth &&
+      toolbar.right <= controlsRight + 1 &&
+      (!bottom || bottom.right <= controlsRight + 1);
   })()`), label);
   const visible = selector => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).visibility === 'visible'`);
   const rect = selector => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })()`);
@@ -129,23 +137,20 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
       await page.send("Input.dispatchMouseEvent", {type:"mouseMoved", x:x-65, y:y+30, button:"left", buttons:1});
       await page.send("Input.dispatchMouseEvent", {type:"mouseReleased", x:x-65, y:y+30, button:"left", buttons:0, clickCount:1});
       await eventually(async () => (await rect(".controls-pane"))[2] > before[2], "resized " + tab + " controls");
-      await waitForFill("resized " + tab + " fits question beside panel");
-      const resized = await geometry();
-      assert.ok(resized.pageWidth < original.pageWidth);
-      original = resized;
+      await waitForFill("resized " + tab + " keeps controls clear of panel");
+      assert.deepEqual(await geometry(), original, "resizing " + tab + " must preserve question geometry");
     }
     const controlsRect = await rect(".controls-pane");
     await click(controls);
     await waitPanel("none");
     await eventually(async () => !(await visible(".controls-pane")), "controls exit");
-    await waitForFill("closing controls expands the PDF");
-    assert.ok((await geometry()).pageWidth > original.pageWidth);
+    await waitForFill("closing controls keeps full-width PDF");
+    assert.deepEqual(await geometry(), original, "closing controls must preserve PDF geometry");
     await click(controls);
     await waitPanel("controls");
     await eventually(() => evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'"), "controls reopen");
-    await waitForFill("restored controls refit the PDF");
-    assert.ok(Math.abs((await geometry()).scrollTop - original.scrollTop) < 3, "panel toggle retains reading position");
-    original = await geometry();
+    await waitForFill("restored controls keep toolbar and bottom bar clear");
+    assert.deepEqual(await geometry(), original, "reopening controls must preserve PDF geometry");
     await click(scheme);
     await waitPanel("scheme");
     assert.equal(await evaluate("document.querySelector('.controls-pane').inert"), false);
@@ -238,8 +243,8 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await new Promise(resolve => setTimeout(resolve, 400));
     assert.equal(await evaluate("!!document.querySelector('.scheme-pane[data-open=false]')"), true, "outgoing scheme must survive beyond normal-speed duration");
     await eventually(() => evaluate("!document.querySelector('.scheme-pane')"), "slow scheme release");
-    await waitForFill("slow scheme release expands paper");
-    assert.ok((await geometry()).pageWidth > original.pageWidth);
+    await waitForFill("slow scheme release keeps full-width paper");
+    assert.deepEqual(await geometry(), original);
     await click(controls);
     await waitPanel("scheme");
     await eventually(() => evaluate("!!document.querySelector('#paper-scheme canvas')"), "desktop scheme remount");
@@ -257,9 +262,10 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await click(controls);
     await waitPanel("controls");
     await eventually(async () => {
+      assert.deepEqual(await geometry(), original, "reopening Calculator must keep the paper stationary throughout the slide");
       return evaluate("getComputedStyle(document.querySelector('.controls-pane')).transform === 'matrix(1, 0, 0, 1, 0, 0)'");
     }, "calculator reopens");
-    await waitForFill("calculator leaves the full question visible");
+    await waitForFill("calculator keeps toolbar and bottom bar clear");
     assert.match((await overlayState()).selectedTab, /^session-tab-plugin:core-calculator/);
     assert.equal(await evaluate(`(() => {
       const strip = document.querySelector('.paper-side-navigation');
@@ -301,7 +307,7 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await evaluate(openSessionByName("Motion paper"));
     await waitPanel("controls");
     await eventually(() => evaluate("!!document.querySelector('.question-pane canvas')"), "wide Android question paint", 30000);
-    await waitForFill("wide Android panel fits beside the paper");
+    await waitForFill("wide Android panel overlays full-width paper");
     await click("#session-tab-grading");
     await eventually(() => evaluate("document.querySelector('#session-tab-grading')?.getAttribute('aria-selected') === 'true'"), "wide grading tab");
     await click(rail);
@@ -569,6 +575,6 @@ await withTestElectron("yapexam-paper-motion-", async (profile, launch) => {
     await switchSides(false);
     console.log("PASS default-speed cross-drawer swipes, missing scheme, lone navigation and Analysis through resize");
     assert.equal(await readFile(blocked, "utf8"), "", "no external network attempts");
-    console.log("PASS Fill defaults, panel resizing, PDF fit and scroll stability, rapid toggles, reduced motion, scheme teardown, zero network attempts");
+    console.log("PASS Fill defaults, right-panel overlay without PDF resize, scroll stability, rapid toggles, reduced motion, scheme teardown, zero network attempts");
   } finally { page.close(); }
 });
