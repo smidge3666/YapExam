@@ -52,12 +52,16 @@ it("keeps known updates on silent offline checks and reports safe manual errors"
   const { service, fetcher } = fixture();
   const offline = new Error("secret redirect ?token=abc");
   fetcher.mockRejectedValueOnce(offline);
-  expect(await service["update:check"]({})).toMatchObject({ phase: "idle", error: null });
+  expect(await service["update:check"]({})).toMatchObject({ phase: "idle", checkedAt: null, error: null });
   const known = await service["update:check"]({ manual: true });
+  expect(known.checkedAt).not.toBeNull();
   vi.advanceTimersByTime(UPDATE_INTERVAL_MS);
   fetcher.mockRejectedValue(offline);
-  expect(await service["update:check"]({})).toMatchObject({ phase: "available", available: known.available, error: null });
+  expect(await service["update:check"]({})).toMatchObject({
+    phase: "available", available: known.available, checkedAt: known.checkedAt, error: null,
+  });
   const manual = await service["update:check"]({ manual: true });
+  expect(manual.checkedAt).toBe(known.checkedAt);
   expect(manual.error).toMatch(/try again/);
   expect(manual.error).not.toContain("token");
 });
@@ -91,7 +95,7 @@ it("serializes and cancels checks without a stale completion", async () => {
   expect((await service["update:check"]({ manual: true })).phase).toBe("checking");
   expect(fetcher).toHaveBeenCalledOnce();
   await service["update:cancel"]();
-  expect((await check).phase).toBe("idle");
+  expect(await check).toMatchObject({ phase: "idle", checkedAt: null });
 });
 
 it("opens only validated desktop links with release fallback", async () => {
@@ -108,6 +112,25 @@ it("opens only validated desktop links with release fallback", async () => {
   Object.assign(state.available!, { releaseUrl: "https://example.org/" });
   await service["update:openReleaseNotes"]();
   expect(openExternalUrl).toHaveBeenCalledTimes(2);
+});
+
+it("clears a browser error on retry without wiping verification guidance", async () => {
+  const { service, openExternalUrl, states } = fixture(false);
+  await service["update:check"]({});
+  openExternalUrl.mockRejectedValueOnce(new Error("Browser unavailable"));
+  await service["update:openReleaseNotes"]();
+  expect(states.at(-1)?.error).toContain("Could not open the browser");
+  await service["update:openReleaseNotes"]();
+  expect(openExternalUrl).toHaveBeenCalledTimes(2);
+  expect(states.at(-1)).toMatchObject({ phase: "available", error: null });
+
+  const android = fixture(true);
+  await android.service["update:check"]({});
+  android.native.download.mockRejectedValueOnce({ code: "E_UPDATE_SIGNATURE_MISMATCH" });
+  expect((await android.service["update:download"]()).error).toContain("Backup folder");
+  await android.service["update:openReleaseNotes"]();
+  expect(android.openExternalUrl).toHaveBeenCalledWith(page);
+  expect((await android.service["update:status"]()).error).toContain("Backup folder");
 });
 
 it("requires a digest and only offers the release page without it", async () => {
@@ -135,6 +158,59 @@ it("cancels a single download and ignores late progress and success", async () =
   service.progress({ downloadedBytes: 150, verifying: true });
   finish();
   expect(await downloading).toMatchObject({ phase: "available", downloadedBytes: 0 });
+});
+
+it.each(["permission_required", "ready_to_install"] as const)(
+  "preserves %s on a manual same-tag check and replaces it for a newer release", async phase => {
+    vi.useFakeTimers();
+    const { service, native, latest, fetcher } = fixture();
+    native.canInstall.mockResolvedValue({ granted: phase === "ready_to_install", hasStagedApk: true });
+    await service["update:check"]({});
+    const staged = await service["update:download"]();
+    expect(staged.phase).toBe(phase);
+    vi.advanceTimersByTime(UPDATE_INTERVAL_MS);
+    await service["update:check"]({ manual: false });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(await service["update:check"]({ manual: true })).toMatchObject({
+      phase, available: staged.available, totalBytes: 150, error: null,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(native.download).toHaveBeenCalledOnce();
+
+    latest.assets[0]!.digest = "sha256:" + "c".repeat(64);
+    expect(await service["update:check"]({ manual: true })).toMatchObject({
+      phase: "available", available: { tagName: "v2.0.0", sha256: "c".repeat(64) }, downloadedBytes: 0, totalBytes: null,
+    });
+    expect((await service["update:install"]()).outcome).toBe("canceled");
+    expect(native.install).not.toHaveBeenCalled();
+
+    expect((await service["update:download"]()).phase).toBe(phase);
+    latest.tag_name = "v3.0.0";
+    expect(await service["update:check"]({ manual: true })).toMatchObject({
+      phase: "available", available: { tagName: "v3.0.0" }, downloadedBytes: 0, totalBytes: null,
+    });
+    expect((await service["update:install"]()).outcome).toBe("canceled");
+    expect(native.install).not.toHaveBeenCalled();
+  });
+
+it("keeps a staged APK on failed and canceled checks, then drops it when up to date", async () => {
+  const { service, native, latest, fetcher } = fixture();
+  await service["update:check"]({});
+  const staged = await service["update:download"]();
+  fetcher.mockRejectedValueOnce(new Error("offline"));
+  expect(await service["update:check"]({ manual: true })).toMatchObject({
+    phase: staged.phase, available: staged.available, error: expect.stringContaining("try again"),
+  });
+  const check = service["update:check"]({ manual: true });
+  expect(await service["update:cancel"]()).toMatchObject({ phase: staged.phase, error: null });
+  expect((await check).phase).toBe(staged.phase);
+  expect(native.cancel).not.toHaveBeenCalled();
+  latest.tag_name = "v1.0.0";
+  expect(await service["update:check"]({ manual: true })).toMatchObject({
+    phase: "up_to_date", available: null, downloadedBytes: 0, totalBytes: null, error: null,
+  });
+  await service["update:install"]();
+  expect(native.install).not.toHaveBeenCalled();
 });
 
 it("rejects digest and signature errors, then supports permission refresh without another download", async () => {

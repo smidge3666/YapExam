@@ -65,8 +65,8 @@ export function AppUpdateProvider({ children, busy }: { children: ReactNode; bus
   return <UpdateContext.Provider value={{ status, busy, prefs, dismiss }}>{children}</UpdateContext.Provider>;
 }
 
-export function updateInProgress(status: UpdateStatus) {
-  return ["downloading", "verifying", "permission_required", "ready_to_install"].includes(status.phase);
+export function transferInProgress(status: UpdateStatus) {
+  return status.phase === "downloading" || status.phase === "verifying";
 }
 
 const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1);
@@ -84,19 +84,20 @@ export function UpdateActions({ home = false }: { home?: boolean }) {
   </div>;
   if (phase === "verifying") return <div className="update-actions">Verifying download… {cancel}</div>;
   if (phase === "up_to_date") return <p className="field-note">YapExam is up to date.</p>;
-  if (!available) return error ? <p className="inline-error">{error}</p> : null;
+  if (!available) return error ? <p className="inline-error" role="alert">{error}</p> : null;
   const permission = phase === "permission_required";
-  const ready = permission || phase === "ready_to_install";
+  const staged = permission || phase === "ready_to_install";
   const unverified = status.mode === "android_apk" && (!available.sha256 || !available.downloadUrl);
   return <div className="update-actions">
     <strong>YapExam v{available.version} is available</strong>
-    {error && <span className="inline-error">{error}</span>}
+    {error && <span className="inline-error" role="alert">{error}</span>}
     {unverified && !error && <span className="field-note">No verified APK is available for this edition.</span>}
     {busy && <span className="field-note">Finish studying before updating.</span>}
     {permission && <span>Allow YapExam to install updates in Android settings, then tap Install now.</span>}
-    {ready ? <>
-      <button type="button" className="primary-button" disabled={busy} onClick={install}>Install now</button>
-      {permission && <button type="button" className="secondary-button" disabled={busy} onClick={install}>Open settings</button>}
+    {staged ? <>
+      {permission && <button type="button" className="primary-button" disabled={busy} onClick={install}>Open settings</button>}
+      <button type="button" className={permission ? "secondary-button" : "primary-button"}
+        disabled={busy || permission} onClick={install}>Install now</button>
     </> : <>
       {!unverified && <button type="button" className="primary-button" disabled={busy} onClick={() => void api["update:download"]()}>Update</button>}
       {(unverified || phase === "error") && <button type="button" className="secondary-button" disabled={busy}
@@ -104,13 +105,13 @@ export function UpdateActions({ home = false }: { home?: boolean }) {
     </>}
     {!unverified && phase !== "error" && <button type="button" className="secondary-button" disabled={busy}
       onClick={() => void api["update:openReleaseNotes"]()}>Release notes</button>}
-    {home && !ready && <button type="button" className="secondary-button" aria-label="Dismiss update" onClick={dismiss}>×</button>}
+    {home && <button type="button" className="secondary-button" aria-label="Dismiss update" onClick={dismiss}>×</button>}
   </div>;
 }
 
 export function AppUpdateBanner() {
   const { status, prefs, busy } = useAppUpdate();
   if (!status.supported || !status.available || busy || status.phase === "checking" ||
-      (prefs.dismissedTag === status.available.tagName && !updateInProgress(status))) return null;
+      (prefs.dismissedTag === status.available.tagName && !transferInProgress(status))) return null;
   return <section className="app-update-banner" aria-label="App update"><UpdateActions home /></section>;
 }

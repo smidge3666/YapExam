@@ -241,8 +241,9 @@ Run `npm test -- update-version app-update scripts/pages-releases.test.mjs`, the
 1. Install a release-signed version N with the updater, create a subject and session, and record a saved answer. Make a folder backup.
 2. Publish N+1 with the same signer and a higher version code. Check that the Pages snapshot has the correct tag and both APK SHA-256 digests.
 3. Confirm the Home banner, dismissal by tag and manual Settings check. Verify no banner during study. Tap **Update**, check the edition and progress, cancel, retry and wait for verification.
-4. Test denying and granting the unknown-apps permission. Returning after approval must enable **Install now** without another download. Confirm Android offers **Update**, reopen and verify version N+1 and the original subject, session and answer.
-5. Separately verify that a corrupt download never opens the installer and that a debug-signed installation gets backup and manual reinstall guidance on signer mismatch.
+4. With unknown-apps permission denied, confirm **Open settings** is primary and **Install now** is disabled. Dismiss the banner and check again in **Settings → General → App updates**. Grant permission and return. **Install now** must become primary and enabled without another download.
+5. Cancel Android’s installer, check again and retry **Install now** from Settings. Confirm Android offers **Update**, reopen and verify version N+1 and the original subject, session and answer.
+6. Separately verify that a corrupt download never opens the installer and that a debug-signed installation gets backup and manual reinstall guidance on signer mismatch.
 
 ### Android Antigravity ACP
 

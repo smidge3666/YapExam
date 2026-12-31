@@ -53,6 +53,7 @@ async function readManifest(cancel: AbortSignal): Promise<unknown> {
 }
 
 const emptyProgress = { downloadedBytes: 0, totalBytes: null };
+const browserError = "Could not open the browser. Try again.";
 const missingDigest = "A verified APK is unavailable. Use the download page.";
 const signatureMismatch = "This APK uses a different signing key. Back up your data in Settings → General → Backup folder and confirm the backup succeeded before uninstalling. Reinstall manually once, then restore your backup.";
 
@@ -64,7 +65,7 @@ export function createAppUpdateService(options: Options): UpdateHost & { progres
     options.broadcast("update:stateChanged", status);
     return status;
   };
-  let active: AbortController | undefined;
+  let active: { controller: AbortController; stagedPhase?: UpdateStatus["phase"] } | undefined;
   let installing = false;
   let opening = false;
   const staged = () => status.phase === "ready_to_install" || status.phase === "permission_required";
@@ -88,8 +89,10 @@ export function createAppUpdateService(options: Options): UpdateHost & { progres
     const url = page ? release.releaseUrl : release.downloadUrl!;
     if (!isTrustedUpdateUrl(url, page)) return;
     opening = true;
-    try { await options.openExternalUrl(url); }
-    catch { publish({ error: "Could not open the browser. Try again." }); }
+    try {
+      await options.openExternalUrl(url);
+      if (status.error === browserError) publish({ error: null });
+    } catch { publish({ error: browserError }); }
     finally { opening = false; }
   }
 
@@ -97,24 +100,31 @@ export function createAppUpdateService(options: Options): UpdateHost & { progres
     "update:status": refreshPermission,
     async "update:check"(request) {
       const manual = request?.manual === true;
-      if (qaBudgetEnabled() || active || installing || staged()) return status;
+      if (qaBudgetEnabled() || active || installing || (!manual && staged())) return status;
       if (!manual && status.checkedAt && Date.now() - Date.parse(status.checkedAt) < UPDATE_INTERVAL_MS) return status;
-      const check = active = new AbortController();
-      publish({ phase: "checking", checkedAt: new Date().toISOString(), error: null });
+      const check = new AbortController();
+      const stagedPhase = staged() ? status.phase : undefined;
+      active = { controller: check, stagedPhase };
+      publish({ phase: "checking", error: null });
       try {
         const raw = await readManifest(check.signal);
         if (check.signal.aborted) return status;
         const release = parseLatestReleaseManifest(raw, variant, options.platform);
         const available = compareVersions(release.version, currentVersion) > 0 ? release : null;
-        return publish({ phase: available ? "available" : "up_to_date", available, ...emptyProgress });
+        const checkedAt = new Date().toISOString();
+        if (stagedPhase && available && available.tagName === status.available?.tagName &&
+            available.sha256 === status.available.sha256) {
+          return publish({ phase: stagedPhase, checkedAt });
+        }
+        return publish({ phase: available ? "available" : "up_to_date", available, checkedAt, ...emptyProgress });
       } catch {
         if (check.signal.aborted) return status;
-        return publish({ phase: manual ? "error" : status.available ? "available" : "idle",
+        return publish({ phase: stagedPhase ?? (manual ? "error" : status.available ? "available" : "idle"),
           error: manual ? "Could not check for updates. Check your connection and try again." : null });
-      } finally { if (active === check) active = undefined; }
+      } finally { if (active?.controller === check) active = undefined; }
     },
     progress(event) {
-      if (status.phase !== "downloading" || !active || active.signal.aborted) return;
+      if (status.phase !== "downloading" || !active || active.controller.signal.aborted) return;
       publish({ phase: event.verifying ? "verifying" : "downloading",
         downloadedBytes: event.downloadedBytes, totalBytes: event.totalBytes ?? status.totalBytes });
     },
@@ -125,7 +135,8 @@ export function createAppUpdateService(options: Options): UpdateHost & { progres
       if (!release.downloadUrl || !isTrustedUpdateUrl(release.downloadUrl) || !release.sha256) {
         return publish({ phase: "error", error: missingDigest });
       }
-      const download = active = new AbortController();
+      const download = new AbortController();
+      active = { controller: download };
       publish({ phase: "downloading", error: null, downloadedBytes: 0, totalBytes: release.assetSize });
       try {
         await native.download({ url: release.downloadUrl, expectedSha256: release.sha256, tagName: release.tagName });
@@ -142,7 +153,7 @@ export function createAppUpdateService(options: Options): UpdateHost & { progres
         return publish({ phase: "error", ...emptyProgress, error: code === "E_UPDATE_SIGNATURE_MISMATCH" ? signatureMismatch
           : code === "E_UPDATE_DIGEST" ? "The APK checksum did not match. The download was deleted."
           : "Could not download or verify the update. Try again." });
-      } finally { if (active === download && !download.signal.aborted) active = undefined; }
+      } finally { if (active?.controller === download && !download.signal.aborted) active = undefined; }
     },
     async "update:cancel"() {
       if (installing) {
@@ -150,10 +161,11 @@ export function createAppUpdateService(options: Options): UpdateHost & { progres
         return status;
       }
       const operation = active;
-      if (!operation || operation.signal.aborted) return status;
-      operation.abort();
+      if (!operation || operation.controller.signal.aborted) return status;
+      operation.controller.abort();
       if (status.phase !== "checking") await native?.cancel().catch(() => {});
       active = undefined;
+      if (operation.stagedPhase) return publish({ phase: operation.stagedPhase, error: null });
       return publish({ phase: status.available ? "available" : "idle", error: null, ...emptyProgress });
     },
     async "update:install"() {

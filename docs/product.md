@@ -167,6 +167,8 @@ Desktop and Android check for a new release at startup at most once every 24 hou
 
 On desktop, **Update** opens the matching installer in the default browser, or the release page if no installer matches. On Android, it downloads the same edition (standard or ARM64 AGY). **Cancel** stops a download. Leaving the app during download cancels it too. After verification, use **Open settings** if prompted, allow YapExam to install unknown apps, return and tap **Install now**. Confirm **Update** in Android’s installer. Granting permission alone never starts installation.
 
+Only download and verification progress override a Home dismissal. If you want to install later or cancel Android’s installer, dismiss the banner and resume from **Settings → General → App updates**. Checking again keeps the verified APK for the same release. A newer release replaces the offer, and an up-to-date result removes it.
+
 If verification fails or no checksum is available, **Download page** opens the release for manual review. A different signing key requires a one-time reinstall. **Uninstalling deletes private app data.** First use **Settings → General → Backup folder**, tap **Back up now** and confirm the backup succeeded. After installing, restore the folder from Home and reconnect providers.
 
 ## Android backup folder

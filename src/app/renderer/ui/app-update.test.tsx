@@ -32,8 +32,8 @@ async function mount(status = initial, settings = false) {
   };
   vi.stubGlobal("harness", api);
   root = createRoot(document.body.appendChild(document.createElement("main")));
-  const render = (busy: boolean) => act(async () => root.render(<AppUpdateProvider busy={busy}>
-    {settings ? <AppUpdateSettings /> : <AppUpdateBanner />}
+  const render = (busy: boolean, showSettings = settings) => act(async () => root.render(<AppUpdateProvider busy={busy}>
+    {showSettings ? <AppUpdateSettings /> : <AppUpdateBanner />}
   </AppUpdateProvider>));
   await render(false);
   return { api, render, push: (patch: Partial<UpdateStatus>) => act(() => publish({ ...status, ...patch })) };
@@ -58,7 +58,7 @@ it("dismisses only the current tag on Home and hides updates during study", asyn
   expect(document.body.textContent).toBe("");
 });
 
-it("shows progress, cancellation, verification and foreground permission refresh after dismissal", async () => {
+it("only forces the dismissed banner to show during download and verification", async () => {
   const { api, push } = await mount();
   click("×");
   push({ phase: "downloading", downloadedBytes: 2000000, totalBytes: 3000000 });
@@ -69,11 +69,40 @@ it("shows progress, cancellation, verification and foreground permission refresh
   push({ phase: "verifying" });
   expect(document.body.textContent).toContain("Verifying");
   push({ phase: "permission_required" });
+  expect(document.body.textContent).toBe("");
+  push({ phase: "ready_to_install" });
+  expect(document.body.textContent).toBe("");
+});
+
+it.each(["permission_required", "ready_to_install"] as const)(
+  "dismisses %s on Home while keeping manual checks and actions in Settings", async phase => {
+    const { api, render } = await mount({ ...initial, phase });
+    click("×");
+    expect(document.body.textContent).toBe("");
+    await render(false, true);
+    expect(button("Check for updates")?.disabled).toBe(false);
+    click("Check for updates");
+    expect(api["update:check"]).toHaveBeenLastCalledWith({ manual: true });
+    click(phase === "permission_required" ? "Open settings" : "Install now");
+    expect(api["update:install"]).toHaveBeenCalledOnce();
+    expect(api["update:download"]).not.toHaveBeenCalled();
+  });
+
+it("makes Open settings primary and enables Install now only after permission refresh", async () => {
+  const { api, push } = await mount({ ...initial, phase: "permission_required" });
+  expect(button("Open settings")?.className).toBe("primary-button");
+  expect(button("Install now")?.className).toBe("secondary-button");
+  expect(button("Install now")?.disabled).toBe(true);
+  click("Install now");
+  expect(api["update:install"]).not.toHaveBeenCalled();
   click("Open settings");
+  expect(api["update:install"]).toHaveBeenCalledOnce();
   act(() => { window.dispatchEvent(new Event("focus")); });
   expect(api["update:status"]).toHaveBeenCalledTimes(2);
   push({ phase: "ready_to_install" });
   expect(button("Open settings")).toBeUndefined();
+  expect(button("Install now")?.className).toBe("primary-button");
+  expect(button("Install now")?.disabled).toBe(false);
   click("Install now");
   expect(api["update:install"]).toHaveBeenCalledTimes(2);
 });
@@ -87,14 +116,23 @@ it("keeps manual checks and download page fallback in Settings", async () => {
   click("Check for updates");
   expect(api["update:check"]).toHaveBeenCalledWith({ manual: true });
   const checkedAt = new Date(Date.now() + 1000).toISOString();
-  push({ phase: "checking", checkedAt });
+  push({ phase: "up_to_date", checkedAt });
   expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.updatePrefs)!)).toMatchObject({ lastCheckedAt: checkedAt });
   push({ available: { ...available, sha256: null } });
   expect(button("Update")).toBeUndefined();
   click("Download page");
   expect(api["update:openReleaseNotes"]).toHaveBeenCalledOnce();
   push({ phase: "error", error: "Back up in Settings → General → Backup folder" });
-  expect(document.body.textContent).toContain("Backup folder");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Backup folder");
+  push({ phase: "error", available: null, error: "Could not check for updates." });
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Could not check for updates.");
+});
+
+it("falls back to never when stored lastCheckedAt is malformed", async () => {
+  localStorage.setItem(STORAGE_KEYS.updatePrefs, JSON.stringify({ lastCheckedAt: "not-a-date" }));
+  await mount({ ...initial, checkedAt: null }, true);
+  expect(document.body.textContent).toContain("Last checked never");
+  expect(document.body.textContent).not.toContain("Invalid Date");
 });
 
 it.each([true, false])("leaves unsupported platforms quiet (settings=%s)", async settings => {
