@@ -172,8 +172,16 @@ try {
       await page.send("Emulation.setDeviceMetricsOverride", {width: 640, height: 300, deviceScaleFactor: 1, mobile: false});
       await click(".analysis-scope-button");
       check("page selection is portaled directly to body", await evaluate("document.querySelector('.analysis-ranges').closest('.modal-backdrop').parentElement === document.body && !document.querySelector('.paper-overlay .modal-backdrop')"));
-      check("range dialog stays within viewport", await evaluate(`(() => { const m = document.querySelector('.analysis-ranges').closest('.modal'); const r = m.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && m.scrollHeight > m.clientHeight; })()`));
+      check("range dialog stays within viewport", await evaluate(`(() => { const m = document.querySelector('.analysis-ranges').closest('.modal'); const r = m.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && m.scrollHeight <= m.clientHeight + 1; })()`));
       check("range inputs and actions fit horizontally", await evaluate(`(() => { const m = document.querySelector('.analysis-ranges').closest('.modal'); return m.scrollWidth <= m.clientWidth && [...m.querySelectorAll('input, .modal-actions button')].every(e => e.getBoundingClientRect().width > 0); })()`));
+      await poll("document.querySelector('.page-picker-grid button:first-child')", "page buttons");
+      await evaluate("document.querySelector('.page-picker-grid button:first-child').scrollIntoView({block:'center'})");
+      await poll("document.querySelector('.page-picker-grid img')?.naturalWidth > 0", "first page preview");
+      check("distant page not rasterised upfront", await evaluate("!document.querySelector('.page-picker-grid button:last-child img')"));
+      await evaluate("document.querySelector('.page-picker-grid button:last-child').scrollIntoView({block:'center'})");
+      await poll("document.querySelector('.page-picker-grid button:last-child img')?.naturalWidth > 0", "last page preview");
+      await click(".page-picker-grid button:last-child");
+      check("last page excluded from range", await evaluate("document.querySelector('.analysis-ranges input').value === '1-39'"));
       await fill(".analysis-ranges input:first-of-type", "2-4");
       await page.send("Input.dispatchKeyEvent", {type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27});
       await page.send("Input.dispatchKeyEvent", {type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27});
@@ -182,11 +190,15 @@ try {
       await evaluate("document.querySelector('.analysis-ranges').closest('.modal-backdrop').click()");
       await poll("!document.querySelector('.analysis-ranges')", "backdrop cancels range selection");
       await click(".analysis-scope-button");
-      await fill(".analysis-ranges label:nth-child(2) input", "3-5");
+      await click(".page-picker-sources button:last-child");
+      await fill(".analysis-ranges input", "3-5");
       await button(".modal", "Cancel");
       await poll("!document.querySelector('.analysis-ranges')", "Cancel button closes range selection");
       await click(".analysis-scope-button");
-      check("cancel restores both persisted inputs", await evaluate("[...document.querySelectorAll('.analysis-ranges input')].every(e=>e.value==='')"));
+      check("cancel restores question range", await evaluate("document.querySelector('.analysis-ranges input').value === ''"));
+      await click(".page-picker-sources button:last-child");
+      check("cancel restores scheme range", await evaluate("document.querySelector('.analysis-ranges input').value === ''"));
+      await click(".page-picker-sources button:first-child");
       const rangeInput = ".analysis-ranges input:first-of-type";
       const noRangeError = () => evaluate("!document.querySelector('.analysis-ranges [aria-invalid=true], .analysis-ranges .inline-error, .analysis-panel .inline-error, .toast.error')");
       for (const draft of ["1", "1-", "1-8"]) {
