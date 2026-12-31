@@ -53,6 +53,7 @@ import { readStored, readStoredNumber, STORAGE_KEYS, writeStored } from "../stor
 import { AnalysisBridge } from "../analysis-bridge.js";
 import { DEFAULT_THEME, resolveTheme, themeMode, type Theme } from "./palette.js";
 import { ThemePresets } from "./ThemePresets.js";
+import { WebStorageNotice } from "./WebStorageNotice.js";
 import { SessionHeatmap, SessionHeatmapSettings } from "./SessionHeatmap.js";
 import { AppUpdateBanner, AppUpdateProvider } from "./AppUpdateBanner.js";
 import { GeneralSettings } from "./GeneralSettings.js";
@@ -860,6 +861,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
       <h1 aria-label="YapExam"><span className="wordmark-y" aria-hidden="true" /><span aria-hidden="true">ap</span><span className="wordmark-sum" aria-hidden="true" /><span aria-hidden="true">xam</span></h1>
     </header>
 
+    {isWeb() && <WebStorageNotice />}
     <AppUpdateBanner />
     <section className="page-section home-quick-actions" aria-label="Recent session and actions">
       <div className="home-action-tiles">

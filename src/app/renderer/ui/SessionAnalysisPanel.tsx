@@ -13,11 +13,12 @@
  *    language module.
  * 3. **Scope is explicit and validated.** The per-slot range is editable here, saved to main
  *    (which validates it against the real page count), and the estimate always reflects the
- *    selection that is currently typed — never the whole paper.
+ *    committed selection while users edit their draft.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { correctnessOnly } from "@shared/gradable-unit.js";
+import { PagePicker } from "./PagePicker.js";
 import { PaperTypePicker } from "./PaperTypePicker.js";
 import { createPortal } from "react-dom";
 import type { SessionSummary, PdfSlot } from "@shared/types.js";
@@ -408,6 +409,14 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
   return <>
     <section className="panel analysis-panel" aria-label={t["session.screen.title"]}>
       <div className="panel-body">
+        {!running && <button type="button" className="secondary-button analysis-scope-button" aria-haspopup="dialog"
+          disabled={missingPdf || props.removingSlot !== null}
+          onClick={() => { setConfirming(null); setScopeOpen(true); }}>
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" stroke="currentColor" fill="none" strokeWidth="1.5">
+            {[1, 10].flatMap(x => [1, 10].map(y => <rect key={x * 100 + y} x={x} y={y} width="6" height="6" rx="1" />))}
+          </svg>
+          {t["session.pages.scope"]}
+        </button>}
         {mobile && stopButton}
         {props.active !== false && <AnalysisPageMap session={session} analysis={analysis} pageCounts={props.pageCounts} onNavigate={props.onNavigatePage} />}
         {!mobile && stopButton}
@@ -440,10 +449,6 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
           </div> : null}
         </div>}
         {estimateError ? <div className="inline-error">{estimateError}</div> : null}
-        <button type="button" className="secondary-button analysis-scope-button" disabled={running || missingPdf || props.removingSlot !== null} onClick={() => { setConfirming(null); setScopeOpen(true); }}>
-          {t["session.pages.scope"]}
-        </button>
-
         {/* Slots are independent. Question-paper changes also protect saved cover ink in the session. */}
         <div className="analysis-slots">
           <SlotRow
@@ -480,40 +485,17 @@ export function SessionAnalysisPanel(props: SessionAnalysisPanelProps) {
     </section>
 
     {scopeOpen && analysisDialog(<div className="modal-backdrop" role="presentation" onClick={event => { if (event.target === event.currentTarget) cancelScope(); }}>
-      <form className="modal small-modal" role="dialog" aria-modal="true" aria-label={t["session.pages.scope"]} onSubmit={event => { event.preventDefault(); if (!savingRange && !running && !props.removingSlot && scopeDirty) requestSaveRanges(); }} onKeyDown={event => {
+      <form className="modal page-picker" role="dialog" aria-modal="true" aria-label={t["session.pages.scope"]} onSubmit={event => { event.preventDefault(); if (!savingRange && !running && !props.removingSlot && scopeDirty) requestSaveRanges(); }} onKeyDown={event => {
           if (event.key === "Escape") cancelScope();
           else if (event.key === "Enter" && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing) {
             event.preventDefault();
             event.currentTarget.requestSubmit();
           }
         }}>
-        <div className="modal-header"><h2>{t["session.pages.scope"]}</h2><button type="button" className="close-button" aria-label={t["session.pages.cancel"]} disabled={savingRange} onClick={cancelScope}>×</button></div>
-        <fieldset className="analysis-ranges" disabled={savingRange || running || props.removingSlot !== null}>
-          <label className="field">
-            <span>{t["session.pages.label"](t["session.slot.question"])}</span>
-            <input
-              value={draft.question}
-              onChange={(event) => { setRangeError(null); setDraft((current) => ({ ...current, question: event.target.value })); }}
-              placeholder="5-12, 14" autoFocus
-              aria-label={t["session.pages.label"](t["session.slot.question"])}
-              aria-invalid={rangeError !== null}
-            />
-          </label>
-          <label className="field">
-            <span>{t["session.pages.label"](t["session.slot.scheme"])}</span>
-            <input
-              value={draft.scheme}
-              onChange={(event) => { setRangeError(null); setDraft((current) => ({ ...current, scheme: event.target.value })); }}
-              placeholder="5-12, 14"
-              aria-label={t["session.pages.label"](t["session.slot.scheme"])}
-              aria-invalid={rangeError !== null}
-            />
-          </label>
-          <p className="field-note">{t["session.pages.hint"]}</p>
-          {rangeError ? <div className="inline-error" role="alert">{t["session.pages.invalid"](rangeError)}</div> : null}
-        </fieldset>
+        <PagePicker session={session} draft={draft} error={rangeError} disabled={savingRange || running || props.removingSlot !== null}
+          onChange={(slot, value) => { setRangeError(null); setDraft(current => ({ ...current, [slot]: value })); }} />
         <div className="modal-actions">
-          <button type="button" className="secondary-button" onClick={cancelScope} disabled={savingRange}>{t["session.pages.cancel"]}</button>
+          <button type="button" className="secondary-button" data-mobile-back onClick={cancelScope} disabled={savingRange}>{t["session.pages.cancel"]}</button>
           <button type="submit" className="primary-button" disabled={savingRange || running || !!props.removingSlot || !scopeDirty}>{t["session.pages.save"]}</button>
         </div>
       </form>
