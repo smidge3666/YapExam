@@ -1,4 +1,5 @@
 import { AnkiQueue } from "./anki-queue.js";
+import { UNSUPPORTED_UPDATE } from "@shared/update-ipc.js";
 import { UNSUPPORTED_BACKUP } from "@shared/backup-ipc.js";
 import type { IpcChannel, IpcRequest, IpcResponse } from "@shared/ipc.js";
 import { INVOKABLE_CHANNELS } from "@shared/ipc.js";
@@ -291,7 +292,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         const gradingSender = channel.startsWith("agent:") || channel.startsWith("agentLog:") || (channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:")) || channel === "analysis:removeUnit" || channel === "analysis:retryStructure" || channel === "analysis:state" || channel.startsWith("grading:") || channel === "analysis:submitBitmap" &&
           !!request && typeof request === "object" && "requestId" in request;
         const nativeSender = channel.startsWith("provider:native-") || channel.startsWith("provider:acp-");
-        const cacheSender = channel.startsWith("pdfCache:") || channel.startsWith("backup:");
+        const cacheSender = channel.startsWith("update:") || channel.startsWith("pdfCache:") || channel.startsWith("backup:");
         const coverSender = channel === "session:getCoverPreview" || channel === "session:saveCoverInk" || channel === "session:saveCoverThumb";
         const practiceSender = channel.startsWith("practice:") || channel === "subject:delete";
         if ((channel.startsWith("deepgram:") || gradingSender || channel.startsWith("plugins:") || nativeSender || cacheSender || coverSender || practiceSender) &&
@@ -305,11 +306,30 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         // The log footer is an automatic bounded poll. A stale visit or a transient
         // log read error is already logged and shown inline by the panel; toasting it
         // on every poll (especially during departure) defeats the quiet log UI.
-        if (!["plugins:ankiSubmit", "plugins:ankiStatus", "plugins:ankiConsume", "plugins:ankiAck"].includes(channel) && channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("pdfCache:") && channel !== "session:setPdf" && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
+        if (!["plugins:ankiSubmit", "plugins:ankiStatus", "plugins:ankiConsume", "plugins:ankiAck"].includes(channel) && channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("update:") && !channel.startsWith("pdfCache:") && channel !== "session:setPdf" && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
         return { ok: false, error: appErrorValue };
       }
     });
   };
+
+  const studyBusy = () => !!(captureLease || formatLease || practiceVoice.busy || practiceGrades.size ||
+    practiceFormats.size || analysis.activeSessionKeys().size);
+  const update = host.update;
+  handle("update:status", async () => update?.["update:status"]() ?? UNSUPPORTED_UPDATE);
+  handle("update:check", async req => update?.["update:check"](req) ?? UNSUPPORTED_UPDATE);
+  handle("update:cancel", async () => update?.["update:cancel"]() ?? UNSUPPORTED_UPDATE);
+  handle("update:download", async () => {
+    if (!update) return UNSUPPORTED_UPDATE;
+    return studyBusy() ? update["update:status"]() : update["update:download"]();
+  });
+  handle("update:install", async (_req, peer) => {
+    if (!update || !peer?.isFocused() || studyBusy()) {
+      return { outcome: "canceled", status: await update?.["update:status"]() ?? UNSUPPORTED_UPDATE };
+    }
+    return update["update:install"]();
+  });
+  handle("update:openReleaseNotes", async () => { if (update && !studyBusy()) await update["update:openReleaseNotes"](); });
+  handle("update:openExternalDownload", async () => { if (update && !studyBusy()) await update["update:openExternalDownload"](); });
 
   function backup() {
     if (!host.backup) throw appError(E.INVALID, "Backup folder is not supported on this platform.");
@@ -1198,7 +1218,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   let disposal: Promise<void> | undefined;
   return { sessionService: analysis, backupContext: {
     active: () => analysis.activeSessionKeys(),
-    busy: () => !!(captureLease || formatLease || practiceVoice.busy || practiceGrades.size || practiceFormats.size || analysis.activeSessionKeys().size),
+    busy: studyBusy,
     hasPractice: async () => practice ? practice.hasCards() : null,
     close: async () => { await analysis.closeAll(true); await practice?.close(); },
   }, dispose: () => disposal ??= (async () => {

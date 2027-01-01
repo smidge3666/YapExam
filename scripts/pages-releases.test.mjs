@@ -16,6 +16,16 @@ import {
 } from "../site/releases.js";
 
 describe("download page release resolution", () => {
+  it("keeps the release-signed APK and its digest in the standard slot", () => {
+    const name = "YapExam-0.3.0-android.apk";
+    const asset = { name, browser_download_url: RELEASES_PAGE_URL + "/download/v0.3.0/" + name,
+      digest: "sha256:" + "a".repeat(64), size: 123 };
+    const release = normalizeRelease({ tag_name: "v0.3.0", assets: [asset] });
+    expect(release.assets.android.standard.name).toBe(name);
+    expect(release.assets.android.agy).toBeNull();
+    expect(serializeReleaseSnapshot(release).assets).toEqual([asset]);
+  });
+
   it("validates only trusted GitHub URLs for this repository", () => {
     expect(
       isTrustedDownloadUrl("https://github.com/smidge3666/YapExam/releases/download/v0.2.0/YapExam-0.2.0-win-x64-setup.exe"),

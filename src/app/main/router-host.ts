@@ -44,6 +44,7 @@ export interface ShellHost {
     cancelLogin(): Promise<void>;
     dispatch: import("./voice/formatter-caller.js").DispatchAcp;
   };
+  readonly update?: import("@shared/update-ipc.js").UpdateHost;
   backup?: import("@shared/backup-ipc.js").BackupHost;
   readonly appVersion: string;
   readonly resourcesDir: string;

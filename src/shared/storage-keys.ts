@@ -3,6 +3,8 @@ export const STORAGE_KEYS = {
   theme: "yapexam-theme",
   /** Locally saved custom theme presets (JSON array). */
   themePresets: "yapexam-theme-presets",
+  /** Device-local update schedule and dismissed release, excluded from SAF. */
+  updatePrefs: "yapexam-update-prefs",
   /** Independent question-box appearance (JSON). */
   overlayPalette: "yapexam-overlay-palette",
   /** Physical page-map status colors (JSON). */

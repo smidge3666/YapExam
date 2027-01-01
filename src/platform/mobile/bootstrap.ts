@@ -48,6 +48,7 @@ export interface MobileBootstrapOptions {
   native: YapExamNativePlugin;
   fs: MobileFsBackend;
   appVersion: string;
+  agy?: boolean;
   openPracticeDb: ShellHost["openPracticeDb"];
   window?: MobileWindow;
   indexedDB?: IDBFactory;
@@ -123,6 +124,19 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
       : undefined;
     const mobile = shell = createMobileShellHost({ ...options, window, antigravity });
 
+    const nativeUpdate = options.native.update;
+    let update: ShellHost["update"];
+    if (nativeUpdate) {
+      const { createAppUpdateService } = await import("../../app/main/app-update-service.js");
+      const service = createAppUpdateService({ mode: "android_apk", platform: "android", native: nativeUpdate,
+        variant: options.agy ? "android-agy" : "android-standard", currentVersion: options.appVersion,
+        openExternalUrl: mobile.host.openExternalUrl, broadcast: mobile.host.broadcast });
+      const listener = await nativeUpdate.onProgress(service.progress);
+      unsubscribe.push(() => { void listener.remove(); });
+      mobile.peer.onReset(() => { void service["update:cancel"](); });
+      update = service;
+    }
+
     if (backupNative) {
       const publish = (status: import("@shared/backup-ipc.js").BackupStatus) => mobile.peer.send("backup:statusChanged", status);
       backup = new MobileBackupService({ native: backupNative, fs: options.fs, factory, storage: globalThis.localStorage,
@@ -156,7 +170,7 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
     const openPractice = PracticeStore.open;
     try {
       PracticeStore.open = async (...args) => serializePracticeStore(await openPractice(...args));
-      router = await registerAppRouter(registrar, { paths, providers, subjects, sessions, settings }, mobile.host);
+      router = await registerAppRouter(registrar, { paths, providers, subjects, sessions, settings }, { ...mobile.host, update });
     } finally {
       PracticeStore.open = openPractice;
     }
@@ -185,6 +199,7 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
     })) as Pick<HarnessApi, InvokableChannel>;
     const harness: HarnessApi = {
       ...invokes,
+      onUpdateState: listener => mobile.subscribe("update:stateChanged", listener),
       onBackupStatus: listener => mobile.subscribe("backup:statusChanged", listener),
       onDraftFlush: listener => mobile.subscribe("window:prepareClose", listener),
       onCloseCancelled: listener => mobile.subscribe("window:closeCancelled", listener),

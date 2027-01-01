@@ -8,7 +8,7 @@ import { completed, exportDurableIdb, importDurableIdb, object, readDurableIdbWa
 import { MOBILE_DATA_ROOT, type MobileFsBackend } from "./fs-backend.js";
 
 const snapshotPath = /^subjects\/([a-f0-9]{32})\/sessions\/([a-f0-9]{32})\/analysis-idb\.json$/;
-const uiKeys = Object.values(STORAGE_KEYS);
+const uiKeys = Object.values(STORAGE_KEYS).filter(key => key !== STORAGE_KEYS.updatePrefs);
 const journalName = "yapexam-backup-restore-undo-v1";
 function dbName(path: string) {
   const match = snapshotPath.exec(path);

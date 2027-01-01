@@ -22,7 +22,7 @@ async function fixture() {
   fs.writeFile(MOBILE_DATA_ROOT + "/" + dir + "/analysis-v5.sqlite", new TextEncoder().encode("yapexam-indexeddb-v1\n"), 0o600);
   const factory = new IDBFactory();
   await (await IndexedDbStorage.open(name, { indexedDB: factory })).close(BACKGROUND_CONTEXT);
-  const values = new Map([["yapexam-theme", "old"], ["yapexam-sound-effects", sound], ["other", "private"]]);
+  const values = new Map([["yapexam-theme", "old"], ["yapexam-sound-effects", sound], ["other", "private"], ["yapexam-update-prefs", "device only"]]);
   const storage: Storage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => { values.set(k, v); },
     removeItem: k => { values.delete(k); }, clear: () => values.clear(), key: () => null, get length() { return values.size; } };
   const files = new Map<string, string>();
@@ -75,6 +75,7 @@ it("skips unchanged IndexedDB exports and backs up only known UI keys", async ()
   expect(await exportDurableIdb(name, f.factory)).toEqual(snapshot);
   expect(f.values.get("yapexam-theme")).toBe("new");
   expect(f.values.get("yapexam-sound-effects")).toBe(restoredSound);
+  expect(f.values.get("yapexam-update-prefs")).toBe("device only");
   expect(f.values.get("other")).toBe("private");
   f.service.dispose();
 });
