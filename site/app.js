@@ -179,7 +179,7 @@ const nightlyOptions = {
     ["AppImage", "desktop", "yapexam-linux-appimage"],
   ],
   android: [
-    ["Android APK", "android", "yapexam-android-debug-apk"],
+    ["Android APK", "android", "yapexam-android-apk"],
     ["Android Google APK · ARM64", "agy", "yapexam-android-agy-apk"],
   ],
 };

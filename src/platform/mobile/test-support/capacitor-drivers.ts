@@ -63,8 +63,12 @@ export function fixture(overrides: Partial<CapacitorBridge> = {}) {
     speechClose: vi.fn(async () => {}),
     speechTerminate: vi.fn(async () => {}),
   };
-  const unavailable = async (): Promise<never> => { throw new Error("Unexpected backup call"); };
+  const unavailable = async (): Promise<never> => { throw new Error("Unexpected native call"); };
   const bridge: CapacitorBridge = {
+    updateDownload: unavailable,
+    updateCancel: unavailable,
+    updateInstall: unavailable,
+    updateCanInstall: unavailable,
     agyLogin: unavailable,
     agyStart: unavailable,
     agyRequest: unavailable,

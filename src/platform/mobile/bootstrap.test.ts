@@ -87,6 +87,46 @@ const marker = root + "/workspace-version";
 afterEach(() => { setMobileFsBackend(undefined); vi.unstubAllGlobals(); });
 
 describe("headless mobile boot", () => {
+  it("selects the AGY APK and forwards native progress over shared update IPC", async () => {
+    const native = nativeFixture();
+    const url = "https://github.com/smidge3666/YapExam/releases/download/v1.0.0/";
+    const hash = "b".repeat(64);
+    native.httpOpen = vi.fn(async (request: Request) => {
+      expect(request.url).toBe("https://smidge3666.github.io/YapExam/latest-release.json");
+      expect(request.redirect).toBe("error");
+      expect(request.credentials).toBe("omit");
+      expect(request.headers.has("authorization") || request.headers.has("cookie")).toBe(false);
+      return Response.json({ latest: { tag_name: "v1.0.0", html_url: url.replace("download", "tag"),
+        assets: ["android.apk", "android-arm64-agy.apk"].map(name =>
+          ({ name, browser_download_url: url + name, digest: "sha256:" + hash })) } });
+    });
+    let send!: (event: { downloadedBytes: number }) => void;
+    const remove = vi.fn(async () => {});
+    native.update = {
+      onProgress: async listener => { send = listener; return { remove }; },
+      download: vi.fn(async () => { send({ downloadedBytes: 500 }); }),
+      install: vi.fn(async () => ({ outcome: "launched" as const })),
+      canInstall: async () => ({ granted: true, hasStagedApk: true }),
+      cancel: async () => {},
+    };
+    const boot = await bootstrapMobileApp({
+      native, fs: new MemoryMobileFsBackend(), window: windowFixture(), indexedDB: new IDBFactory(),
+      openPracticeDb: async () => openNodeSqlDatabase(":memory:"), appVersion: "0.1.0", agy: true,
+    });
+    const api = boot.harness;
+    const progress = vi.fn();
+    const unsubscribe = api.onUpdateState(progress);
+    try {
+      expect(await api["update:check"]({})).toMatchObject({ ok: true, value: { variant: "android-agy", phase: "available" } });
+      expect(await api["update:download"]()).toMatchObject({ ok: true, value: { phase: "ready_to_install" } });
+      expect(native.update.download).toHaveBeenCalledWith({ tagName: "v1.0.0", url: url + "android-arm64-agy.apk", expectedSha256: hash });
+      expect(progress).toHaveBeenCalledWith(expect.objectContaining({ phase: "downloading", downloadedBytes: 500 }));
+      expect(await api["update:install"]()).toMatchObject({ ok: true, value: { outcome: "launched" } });
+      expect(native.httpOpen).toHaveBeenCalledOnce();
+    } finally { unsubscribe(); await boot.dispose(); }
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
   it("imports and updates staged plugins through the mobile filesystem and releases each pick", async () => {
     const native = nativeFixture(), path = root + "/fixture.zip";
     const release = vi.fn(async () => {});

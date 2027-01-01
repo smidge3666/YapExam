@@ -1,0 +1,22 @@
+.app-update-banner {
+  align-self: center;
+  max-width: 100%;
+  padding: 10px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.update-actions > * { min-width: 0; }
+.update-actions :is(strong, div, progress) { margin-right: auto; }
+.update-actions progress { max-width: 100%; accent-color: var(--accent); }
+.update-actions .inline-error { flex-basis: 100%; }
+:is(.app-update-banner, .app-update-settings) .inline-error { margin: 0; }
+:root[data-mobile="true"] .update-actions button { min-width: 44px; min-height: 44px; }

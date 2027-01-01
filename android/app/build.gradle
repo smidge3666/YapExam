@@ -1,6 +1,24 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
+def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file("../package.json")).version
+def parsed = appVersion =~ /^(\d+)\.(\d+)\.(\d+)(?:-([0-9a-zA-Z.-]+))?(?:\+[0-9a-zA-Z.-]+)?$/
+if (!parsed.matches()) throw new GradleException("Invalid package version")
+def (major, minor, patch) = (1..3).collect { parsed.group(it).toBigInteger() }
+def pre = parsed.group(4)
+def suffix = pre ? pre.tokenize('.').last() : null
+def rank = !pre ? 99 : (suffix ==~ /[0-9]+/) ? suffix.toBigInteger().min(98G) : 0
+def code = ((major * 1000 + minor) * 1000 + patch) * 100 + rank
+if (minor >= 1000 || patch >= 1000 || code < 1 || code > 2100000000) {
+    throw new GradleException("Package version outside Android versionCode range")
+}
+
+def signingKeys = ["ANDROID_KEYSTORE_PATH", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"]
+def releaseConfigured = signingKeys.every { System.getenv(it)?.trim() }
+if (!releaseConfigured && System.getenv("REQUIRE_RELEASE_SIGNING") == "true") {
+    throw new GradleException("Android release signing credentials are required")
+}
+
 android {
     namespace "com.yapexam.app"
     compileSdk rootProject.ext.compileSdkVersion
@@ -8,13 +26,23 @@ android {
         applicationId "com.yapexam.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "0.2.1"
+        versionCode code.intValue()
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        if (releaseConfigured) {
+            release {
+                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
         }
     }
     buildTypes {
@@ -23,6 +51,7 @@ android {
             if (project.hasProperty("oauthFixture")) applicationIdSuffix ".oauthfixture"
         }
         release {
+            signingConfig releaseConfigured ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

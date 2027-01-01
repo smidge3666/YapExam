@@ -82,12 +82,16 @@ jobs:
 
   build-android:
     uses: ./.github/workflows/build-android.yml
+    secrets: inherit
     with:
+      require-release-signing: true
       retention-days: 7
 
   build-android-agy:
     uses: ./.github/workflows/build-android-agy.yml
+    secrets: inherit
     with:
+      require-release-signing: true
       retention-days: 7
 
   publish-release:
@@ -112,7 +116,7 @@ jobs:
       - name: Download Android APK
         uses: actions/download-artifact@v4
         with:
-          name: yapexam-android-debug-apk
+          name: yapexam-android-apk
           path: release-assets
 
       - name: Download Android Google (AGY) APK

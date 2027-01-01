@@ -10,6 +10,7 @@ export interface MobileDrivers {
   fs: MobileFsBackend;
   openPracticeDb: ShellHost["openPracticeDb"];
   appVersion: string;
+  agy: boolean;
 }
 
 export async function createCapacitorMobileDrivers(
@@ -25,5 +26,6 @@ export async function createCapacitorMobileDrivers(
     fs: createCapacitorFsBackend(bridge, syncFs),
     openPracticeDb: path => openCapacitorSqlDatabase(bridge, path),
     appVersion: version,
+    agy: agy === true,
   };
 }

@@ -55,6 +55,7 @@ import { DEFAULT_THEME, resolveTheme, themeMode, type Theme } from "./palette.js
 import { ThemePresets } from "./ThemePresets.js";
 import { WebStorageNotice } from "./WebStorageNotice.js";
 import { SessionHeatmap, SessionHeatmapSettings } from "./SessionHeatmap.js";
+import { AppUpdateBanner, AppUpdateProvider } from "./AppUpdateBanner.js";
 import { GeneralSettings } from "./GeneralSettings.js";
 import { SettingsHelp, SettingsHelpLabel } from "./SettingsHelp.js";
 import { dismissSettingsHelp } from "./settings-help-dismiss.js";
@@ -650,6 +651,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
   }, [plugins, view, theme, selectedSubject, selectedSession, sidebarCollapsed, settingsOpen, drawer]);
 
   return <AnswerPreferencesContext.Provider value={answerPreferences}><PluginHostProvider host={plugins}><AnswerActionsContext.Provider value={setVoiceActions}>
+    <AppUpdateProvider busy={paperOpen || view === "practice" || leaving || [...analysisRows.values()].some(row => isLiveAnalysis(row.progress))}>
     <div className={`app-frame ${sidebarCollapsed ? "rail-collapsed" : ""} ${paperOpen ? "paper-view" : ""}`} inert={nativeClosing}>
       <SessionStatusContext.Provider value={{ statusRevisions, analysisRows, statusReads, onCycleStatus: cycleSessionStatus }}>
       <div className="app-shell" inert={settingsOpen || checkingClose || departurePrompt !== null || leaving}>
@@ -712,6 +714,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
       </div>}
       {leaving && <div className="modal-backdrop"><div className="modal small-modal" role="status" aria-live="polite"><div className="modal-header"><h2>{APP_STRINGS[currentAppLanguage()]["session.close.closing"]}</h2></div></div></div>}
     </div>
+    </AppUpdateProvider>
   </AnswerActionsContext.Provider></PluginHostProvider></AnswerPreferencesContext.Provider>;
 }
 
@@ -859,6 +862,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
     </header>
 
     {isWeb() && <WebStorageNotice />}
+    <AppUpdateBanner />
     <section className="page-section home-quick-actions" aria-label="Recent session and actions">
       <div className="home-action-tiles">
         {latest && <button type="button" className="home-tile home-recent-tile" onClick={() => onOpenSession(latest.session)} title={`${latest.session.name} · ${latest.subjectName}`}>

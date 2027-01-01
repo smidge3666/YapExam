@@ -49,9 +49,10 @@ export type DraftFlushStatus = "saved" | "failed" | "busy";
 
 import { PLUGIN_CHANNELS, type PluginsIpc } from "./plugin-ipc.js";
 
+import { UPDATE_CHANNELS, type UpdateIpc, type UpdateStatus } from "./update-ipc.js";
 import { BACKUP_CHANNELS, type BackupIpc, type BackupStatus } from "./backup-ipc.js";
 
-export interface IpcContract extends PluginsIpc, BackupIpc {
+export interface IpcContract extends PluginsIpc, BackupIpc, UpdateIpc {
   // --- app ---------------------------------------------------------------
   "app:bootstrap": { request: void; response: Bootstrap };
   "settings:getPluginRoleRouting": { request: undefined; response: PluginRoleRoutingTable };
@@ -488,6 +489,7 @@ export type IpcResponse<C extends IpcChannel> = IpcContract[C]["response"];
 export const INVOKABLE_CHANNELS = [
   ...PLUGIN_CHANNELS,
   ...BACKUP_CHANNELS,
+  ...UPDATE_CHANNELS,
   "app:bootstrap",
   "settings:getPluginRoleRouting", "settings:updatePluginRoleRouting",
   "settings:updateRoleRouting",
@@ -567,6 +569,7 @@ export const INVOKABLE_CHANNELS = [
 /** Channels main pushes to the renderer. */
 export const PUSH_CHANNELS = [
   "backup:statusChanged",
+  "update:stateChanged",
   "notify:push",
   "window:prepareClose", "window:closeCancelled",
   "voice:sessionState", "voice:utteranceTranscript", "voice:pipeline",
@@ -610,6 +613,7 @@ export type HarnessApi = {
   onVoiceTranscript(listener: (event: V.VoiceTranscript) => void): () => void;
   onVoiceState(listener: (event: V.VoiceState) => void): () => void;
   onPracticeTranscript(listener: (event: P.PracticeVoiceTranscript) => void): () => void;
+  onUpdateState(listener: (status: UpdateStatus) => void): () => void;
   onBackupStatus(listener: (status: BackupStatus) => void): () => void;
   onPracticeState(listener: (event: P.PracticeVoiceState) => void): () => void;
 };

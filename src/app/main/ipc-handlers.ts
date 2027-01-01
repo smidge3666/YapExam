@@ -1,3 +1,4 @@
+import { createAppUpdateService } from "./app-update-service.js";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { open, realpath, rename, rm } from "node:fs/promises";
@@ -96,7 +97,10 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     callback(url !== null && allowCaptureMedia(true, url, permission, details));
   });
 
+  const openExternalUrl = (url: string) => shell.openExternal(url);
   const host: ShellHost = {
+    update: createAppUpdateService({ mode: "external", variant: "desktop", currentVersion: services.appVersion,
+      platform: process.platform, openExternalUrl, broadcast }),
     antigravity: createDesktopAntigravity(),
     appVersion: services.appVersion,
     resourcesDir: services.resourcesDir,
@@ -144,7 +148,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
       const result = await dialog.showSaveDialog(windowFor(peer), { defaultPath: defaultName, filters: [{ name: "JSON", extensions: ["json"] }] });
       return result.canceled ? null : result.filePath ?? null;
     },
-    openExternalUrl: url => shell.openExternal(url),
+    openExternalUrl,
     async copyText(value) { clipboard.writeText(value); },
     activeAnalysisPeer() {
       for (const window of [BrowserWindow.getFocusedWindow(), ...BrowserWindow.getAllWindows()]) {

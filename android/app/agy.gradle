@@ -46,11 +46,11 @@ if (project.hasProperty("agy")) {
             if (!executable.isFile()) throw new GradleException("Missing AGY executable")
         }
     }
-    // Keep the debug certificate for local upgrades. Non-debuggable packaging
-    // compresses the CLI more tightly. R8 only shrinks the Android wrapper.
+    // Use the same signing identity as the universal APK, including local fallback.
     android.buildTypes {
         compact {
             initWith debug
+            signingConfig android.buildTypes.release.signingConfig
             debuggable false
             matchingFallbacks = ["release"]
             minifyEnabled true
