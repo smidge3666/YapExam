@@ -30,8 +30,13 @@ export type PracticeSessionState = {
   phase: "active" | "summary";
 };
 
+/** Anki-style 20-minute learn-ahead window for intraday learning/relearning steps. */
+export const FSRS_LEARN_AHEAD_MS = 20 * 60_000;
+
 export type PracticeDeckPartition = {
   dueLearning: PracticeCard[];
+  learnAheadLearning: PracticeCard[];
+  learningCards: PracticeCard[];
   dueReview: PracticeCard[];
   newCards: PracticeCard[];
   availableNewCards: PracticeCard[];
@@ -93,6 +98,8 @@ export function partitionPracticeDeck(
   const remainingNewLimit = Math.max(0, preferences.dailyNewLimit - newStudiedToday);
 
   const dueLearning: PracticeCard[] = [];
+  const learnAheadLearning: PracticeCard[] = [];
+  const learningCards: PracticeCard[] = [];
   const dueReview: PracticeCard[] = [];
   const newCards: PracticeCard[] = [];
   let upcomingCount = 0;
@@ -103,21 +110,39 @@ export function partitionPracticeDeck(
     if (isFsrsCardNew(fsrs)) {
       newCards.push(card);
     } else if (isFsrsCardDue(fsrs, now)) {
-      if (isFsrsCardLearning(fsrs)) dueLearning.push(card);
-      else dueReview.push(card);
+      if (isFsrsCardLearning(fsrs)) {
+        dueLearning.push(card);
+        learningCards.push(card);
+      } else {
+        dueReview.push(card);
+      }
     } else if (fsrs) {
-      upcomingCount++;
-      if (nextDueAt === null || fsrs.due < nextDueAt) nextDueAt = fsrs.due;
+      if (isFsrsCardLearning(fsrs)) {
+        learningCards.push(card);
+        if (fsrs.due <= now + FSRS_LEARN_AHEAD_MS) {
+          learnAheadLearning.push(card);
+        } else {
+          upcomingCount++;
+          if (nextDueAt === null || fsrs.due < nextDueAt) nextDueAt = fsrs.due;
+        }
+      } else {
+        upcomingCount++;
+        if (nextDueAt === null || fsrs.due < nextDueAt) nextDueAt = fsrs.due;
+      }
     }
   }
 
   dueLearning.sort((a, b) => (a.fsrs?.due ?? 0) - (b.fsrs?.due ?? 0));
+  learnAheadLearning.sort((a, b) => (a.fsrs?.due ?? 0) - (b.fsrs?.due ?? 0));
+  learningCards.sort((a, b) => (a.fsrs?.due ?? 0) - (b.fsrs?.due ?? 0));
   dueReview.sort((a, b) => (a.fsrs?.due ?? 0) - (b.fsrs?.due ?? 0));
   const availableNewCards = newCards.slice(0, remainingNewLimit);
-  const dueCards = [...dueLearning, ...dueReview, ...availableNewCards];
+  const dueCards = [...dueLearning, ...dueReview, ...availableNewCards, ...learnAheadLearning];
 
   return {
     dueLearning,
+    learnAheadLearning,
+    learningCards,
     dueReview,
     newCards,
     availableNewCards,

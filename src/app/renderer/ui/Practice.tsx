@@ -356,11 +356,14 @@ function cardCountText(count: number, t: typeof PRACTICE_STRINGS["en" | "ms"]): 
   return `${count} ${count === 1 ? t.card : t.cards}`;
 }
 
-function cardDueBadge(card: Pick<PracticeCard, "fsrs">, now: number, language: "en" | "ms", t: typeof PRACTICE_STRINGS["en" | "ms"]) {
+type PracticeAnkiTone = "new" | "learning" | "review";
+
+function cardDueBadge(card: Pick<PracticeCard, "fsrs">, now: number, language: "en" | "ms", t: typeof PRACTICE_STRINGS["en" | "ms"]): { label: string; tone: PracticeAnkiTone } {
   const fsrs = card.fsrs;
-  if (isFsrsCardNew(fsrs)) return { label: t.newCard, tone: "new" as const };
-  if (isFsrsCardDue(fsrs, now)) return { label: t.dueNow, tone: "due" as const };
-  return { label: `${t.inTime} ${formatFsrsInterval(Math.max(60_000, fsrs!.due - now), language)}`, tone: "scheduled" as const };
+  if (isFsrsCardNew(fsrs)) return { label: t.newCard, tone: "new" };
+  const tone: PracticeAnkiTone = isFsrsCardLearning(fsrs) ? "learning" : "review";
+  if (isFsrsCardDue(fsrs, now)) return { label: t.dueNow, tone };
+  return { label: `${t.inTime} ${formatFsrsInterval(Math.max(60_000, fsrs!.due - now), language)}`, tone };
 }
 
 function scheduleIntervalLabel(fsrs: PracticeFsrsState, now: number, language: "en" | "ms"): string {
@@ -697,12 +700,15 @@ export function Practice({ subjects, openSource, departure, anki }: {
     });
   };
 
+  const currentSessionOutcome = inActiveSession && detail && session ? session.stepOutcomes[session.index] : undefined;
+  const answeredInSession = currentSessionOutcome === "correct" || currentSessionOutcome === "known" || currentSessionOutcome === "again";
+
   const toggleReveal = () => {
     if (!revealed) playSound("reveal");
     setRevealed(!revealed);
   };
   const review = (kind: "known" | "again" | "grade", answerOverride?: string) => {
-    if (!detail || recording) return;
+    if (!detail || recording || answeredInSession) return;
     const answerText = answerOverride ?? draft;
     void run(async () => {
       const request = { id: detail.id, revision: detail.assessmentRevision, attemptId: crypto.randomUUID(), answer: answerText, fsrsConfig: fsrsPrefs };
@@ -737,7 +743,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
   const choiceOptions = useMemo(() => detail?.unit.choice ? availableChoices(detail.unit.choice) : [], [detail?.unit.choice]);
   const canGradeChoiceLocally = !!detail && eligibleLocalChoice(detail.unit);
   const chooseOption = (letter: Choice) => {
-    if (!detail || controlsBusy) return;
+    if (!detail || controlsBusy || answeredInSession) return;
     playSound(`choice${letter}`);
     if (canGradeChoiceLocally) {
       review("grade", letter);
@@ -766,6 +772,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
         moveInSession(1);
         return;
       }
+      if (answeredInSession) return;
       event.preventDefault();
       if (action.startsWith("choice:")) {
         const letter = action.slice(7) as Choice;
@@ -799,7 +806,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
   };
 
   const normalize = () => {
-    if (!detail || recording || !draft.trim()) return;
+    if (!detail || recording || answeredInSession || !draft.trim()) return;
     void run(async () => {
       setFormatting(true);
       try {
@@ -831,8 +838,6 @@ export function Practice({ subjects, openSource, departure, anki }: {
     return dueIds.size;
   }, [sessionDeckPartition, session, cardsById]);
 
-  const currentSessionOutcome = inActiveSession && detail && session ? session.stepOutcomes[session.index] : undefined;
-  const answeredInSession = currentSessionOutcome === "correct" || currentSessionOutcome === "known" || currentSessionOutcome === "again";
   const againPreview = detail ? scheduleIntervalLabel(scheduleFsrs(detail.fsrs, "again", clockNow, fsrsPrefs), clockNow, lang) : null;
   const knownPreview = detail ? scheduleIntervalLabel(scheduleFsrs(detail.fsrs, "good", clockNow, fsrsPrefs), clockNow, lang) : null;
   const latestChoiceGrade = detail?.latest?.grade?.choiceResult ? detail.latest.grade : null;
@@ -963,6 +968,9 @@ export function Practice({ subjects, openSource, departure, anki }: {
       session.queue.slice(session.index + 1).includes(detail.id)
     );
     const dueNow = detail?.fsrs ? isFsrsCardDue(detail.fsrs, clockNow) : false;
+    const preAnswerTone: PracticeAnkiTone | undefined = detail
+      ? (isFsrsCardNew(detail.fsrs) ? "new" : isFsrsCardLearning(detail.fsrs) ? "learning" : "review")
+      : undefined;
     const scheduleStatusText = detail
       ? (isFsrsCardNew(detail.fsrs)
           ? t.newCard
@@ -1052,7 +1060,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
                 </small>
               </> : <>
                 {scheduleStatusText && (
-                  <span className="practice-fsrs-meta">{scheduleStatusText}</span>
+                  <span className="practice-fsrs-meta" data-anki-tone={preAnswerTone}>{scheduleStatusText}</span>
                 )}
                 {isChoiceCard && canGradeChoiceLocally && knownPreview && againPreview && (
                   <span className="practice-interval-preview">
@@ -1086,7 +1094,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
                     data-correct={isCorrectKey ? "true" : undefined}
                     aria-keyshortcuts={!mobile ? keyNum : undefined}
                     aria-pressed={isSelected}
-                    disabled={controlsBusy}
+                    disabled={controlsBusy || answeredInSession}
                     onClick={() => chooseOption(id)}>
                     {id}{!mobile && <kbd aria-hidden="true">{keyNum}</kbd>}
                   </button>;
@@ -1101,17 +1109,17 @@ export function Practice({ subjects, openSource, departure, anki }: {
               <p className="banner" role="status">{t.selfReviewOnly} {detail.gradingBlock ?? t.noPolicy}</p>
             )}
             <label className="practice-answer"><span className="sr-only">{t.answer}</span>
-              <textarea value={draft} placeholder={t.answer} onChange={event => setDraft(event.target.value)} disabled={controlsBusy} rows={4} maxLength={20000} />
+              <textarea value={draft} placeholder={t.answer} onChange={event => setDraft(event.target.value)} disabled={controlsBusy || answeredInSession} rows={4} maxLength={20000} />
             </label>
             {recording && <p role="status" className="hint">{t.recording} {captureView.final} {captureView.interim}</p>}
             <div className="practice-actions practice-actions-centered">
-              <button type="button" className="primary-button" disabled={controlsBusy || !!detail.gradingBlock || !schemaAvailable || !evidenceAvailable || !draft.trim()} onClick={() => review("grade")}>{grading ? t.grading : t.grade}</button>
-              <button type="button" className="secondary-button" disabled={busy || captureView.phase === "finishing" || !detail.liveSubjectId} onClick={() => {
+              <button type="button" className="primary-button" disabled={controlsBusy || answeredInSession || !!detail.gradingBlock || !schemaAvailable || !evidenceAvailable || !draft.trim()} onClick={() => review("grade")}>{grading ? t.grading : t.grade}</button>
+              <button type="button" className="secondary-button" disabled={busy || answeredInSession || captureView.phase === "finishing" || !detail.liveSubjectId} onClick={() => {
                 if (recording) void capture.current?.release();
                 else { setError(null); capture.current?.start(); }
               }}>{recording ? t.stopRecording : t.record}</button>
               {recording && <button type="button" className="secondary-button" onClick={() => void capture.current?.cancel("release")}>{t.cancel}</button>}
-              <button type="button" className="secondary-button" disabled={controlsBusy || !schemaAvailable || !draft.trim()} onClick={normalize}>{formatting ? t.formatting : t.normalize}</button>
+              <button type="button" className="secondary-button" disabled={controlsBusy || answeredInSession || !schemaAvailable || !draft.trim()} onClick={normalize}>{formatting ? t.formatting : t.normalize}</button>
               {(grading || formatting) && <button type="button" className="secondary-button" onClick={() => void window.harness["practice:cancelGrade"]({ id: detail.id })}>{t.cancel}</button>}
             </div>
             {detail.latest && (answeredInSession || revealed) && (detail.latest.answer || (detail.latest.grade && !detail.latest.grade.choiceResult)) && (
@@ -1124,10 +1132,10 @@ export function Practice({ subjects, openSource, departure, anki }: {
 
           {(!isChoiceCard || !canGradeChoiceLocally) && (
             <div className="practice-actions practice-actions-centered practice-outcome-bar">
-              <button type="button" className="secondary-button practice-known" disabled={controlsBusy} onClick={() => review("known")}>
+              <button type="button" className="secondary-button practice-known" disabled={controlsBusy || answeredInSession} onClick={() => review("known")}>
                 {t.known}{knownPreview && <span className="practice-interval-hint">{knownPreview}</span>}{!isChoiceCard && hint("2")}
               </button>
-              <button type="button" className="secondary-button practice-again" disabled={controlsBusy} onClick={() => review("again")}>
+              <button type="button" className="secondary-button practice-again" disabled={controlsBusy || answeredInSession} onClick={() => review("again")}>
                 {t.again}{againPreview && <span className="practice-interval-hint">{againPreview}</span>}{!isChoiceCard && hint("1")}
               </button>
             </div>
@@ -1173,20 +1181,15 @@ export function Practice({ subjects, openSource, departure, anki }: {
   }
 
   // ── Centered subject-based flashcard lobby + collapsible browser ───────────
-  const dueReviewCount = deckPartition.dueLearning.length + deckPartition.dueReview.length;
   const dailyCapHit = deckPartition.newCards.length > 0 && deckPartition.remainingNewLimit === 0;
-  const lobbySummaryParts: string[] = [];
-  if (deckPartition.dueCards.length > 0) {
-    if (dueReviewCount > 0) lobbySummaryParts.push(`${dueReviewCount} ${t.due}`);
-    if (deckPartition.availableNewCards.length > 0) lobbySummaryParts.push(`${deckPartition.availableNewCards.length} ${t.newLabel}`);
-  } else {
-    lobbySummaryParts.push(t.allCaughtUp);
-    if (deckPartition.nextDueAt !== null) {
-      lobbySummaryParts.push(`${t.nextReviewIn} ${formatFsrsInterval(Math.max(60_000, deckPartition.nextDueAt - clockNow), lang)}`);
+  const hasDueWork = deckPartition.dueCards.length > 0;
+  const startLobbySession = () => {
+    if (hasDueWork) {
+      startSessionFor(deckPartition.dueCards, { label: activeDeckLabel, subjectKey, mode: "fsrs" });
+    } else if (subjectCards.length > 0) {
+      startSessionFor(subjectCards, { label: activeDeckLabel, subjectKey, mode: "all" });
     }
-    if (dailyCapHit) lobbySummaryParts.push(t.dailyNewCapReached);
-  }
-  lobbySummaryParts.push(cardCountText(subjectCards.length, t));
+  };
 
   return <div className="page practice-page practice-lobby-page" ref={pageRef}>
     {error && <div className="banner error" role="alert">{error}</div>}
@@ -1196,7 +1199,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
         <h1>{t.title}</h1>
         {!loading && cards.length > 0 && (
           <small className="practice-session-stats">
-            {lobbySummaryParts.join(" · ")}
+            {cardCountText(subjectCards.length, t)}
           </small>
         )}
       </div>
@@ -1231,28 +1234,7 @@ export function Practice({ subjects, openSource, departure, anki }: {
         </nav>
 
         <div className="practice-lobby-cta-group">
-          {deckPartition.dueCards.length > 0 ? (
-            <>
-              <button
-                type="button"
-                className="primary-button practice-start-cta"
-                disabled={controlsBusy}
-                onClick={() => startSessionFor(deckPartition.dueCards, { label: activeDeckLabel, subjectKey, mode: "fsrs" })}
-              >
-                {t.startSession} ({deckPartition.dueCards.length})
-              </button>
-              {deckPartition.dueCards.length < subjectCards.length && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={controlsBusy}
-                  onClick={() => startSessionFor(subjectCards, { label: activeDeckLabel, subjectKey, mode: "all" })}
-                >
-                  {t.practiceAll} ({subjectCards.length})
-                </button>
-              )}
-            </>
-          ) : (
+          {!hasDueWork && (
             <div className="practice-caught-up">
               <strong>{t.allCaughtUp}</strong>
               {deckPartition.nextDueAt !== null && (
@@ -1261,16 +1243,30 @@ export function Practice({ subjects, openSource, departure, anki }: {
               {dailyCapHit && (
                 <small>{t.dailyNewCapReached}</small>
               )}
-              <button
-                type="button"
-                className="secondary-button practice-start-cta"
-                disabled={controlsBusy || !subjectCards.length}
-                onClick={() => startSessionFor(subjectCards, { label: activeDeckLabel, subjectKey, mode: "all" })}
-              >
-                {t.practiceAll} ({subjectCards.length})
-              </button>
             </div>
           )}
+          <button
+            type="button"
+            className={`${hasDueWork ? "primary-button" : "secondary-button"} practice-start-cta`}
+            disabled={controlsBusy || !subjectCards.length}
+            onClick={startLobbySession}
+          >
+            {t.startSession}
+          </button>
+          <div className="practice-anki-counts" role="status" aria-label={`${t.newCard}: ${deckPartition.availableNewCards.length}, ${t.inPractice}: ${deckPartition.learningCards.length}, ${t.dueTitle}: ${deckPartition.dueReview.length}`}>
+            <span className="practice-anki-count" data-tone="new" title={t.newCard}>
+              <strong>{deckPartition.availableNewCards.length}</strong>
+              <small>{t.newCard}</small>
+            </span>
+            <span className="practice-anki-count" data-tone="learning" title={t.inPractice}>
+              <strong>{deckPartition.learningCards.length}</strong>
+              <small>{t.inPractice}</small>
+            </span>
+            <span className="practice-anki-count" data-tone="review" title={t.dueTitle}>
+              <strong>{deckPartition.dueReview.length}</strong>
+              <small>{t.dueTitle}</small>
+            </span>
+          </div>
         </div>
       </>}
     </section>
@@ -1384,9 +1380,6 @@ export function Practice({ subjects, openSource, departure, anki }: {
                       <span className="practice-due-badge" data-tone={dueBadge.tone}>
                         {dueBadge.label}
                       </span>
-                      <span className="practice-status" data-status={card.status}>
-                        {card.latest?.kind === "known" ? t.known : t.statuses[card.status]}
-                      </span>
                     </span>
                   </button>
                 </div>;
@@ -1477,11 +1470,12 @@ export function Practice({ subjects, openSource, departure, anki }: {
                       {detail.originalGrade ? ` · ${t.original}: ${detail.originalGrade.score}/${detail.originalGrade.max}` : ""}
                     </small>
                   </div>
-                  {detail.fsrs && (
-                    <p className="practice-fsrs-meta">
-                      {t.fsrsStates[detail.fsrs.state]} · {cardDueBadge(detail, clockNow, lang, t).label}
-                    </p>
-                  )}
+                  {detail.fsrs && (() => {
+                    const badge = cardDueBadge(detail, clockNow, lang, t);
+                    return <p className="practice-fsrs-meta">
+                      <span className="practice-due-badge" data-tone={badge.tone}>{badge.label}</span>
+                    </p>;
+                  })()}
                 </div>
               )}
             </>}
