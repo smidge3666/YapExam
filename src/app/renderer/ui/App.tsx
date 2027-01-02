@@ -19,6 +19,7 @@ import { SubjectSessionCards } from "./SubjectSessionCards.js";
 import { PaperOperationDialog } from "./PaperOperationDialog.js";
 import { SessionCardDeleteDialog } from "./SessionCardDeleteDialog.js";
 import { ExportSessionDialog } from "./ExportSessionDialog.js";
+import { ExportSubjectDialog } from "./ExportSubjectDialog.js";
 import { ImportSessionDialog } from "./ImportSessionDialog.js";
 import { getCoverInkController, forgetCoverInk } from "./cover-ink.js";
 import { forgetCoverThumb } from "../pdf/cover-thumb-queue.js";
@@ -915,7 +916,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, session
     <SessionHeatmap sessions={rows.map(row => row.session)} />
 
     {showSession && defaultSubjectId && <SessionDialog subjectId={defaultSubjectId} subjects={subjects} onSubjects={onSubjects} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
-    {showImport && <ImportSessionDialog subjects={subjects} initialSubjectId={defaultSubjectId} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); onOpenSession(imported); }} />}
+    {showImport && <ImportSessionDialog subjects={subjects} initialSubjectId={defaultSubjectId} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); onOpenSession(imported); }} onSubjectImported={imported => { setShowImport(false); onOpenSubject(imported.subject.id); }} />}
     {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (mobile) onOpenSubject(created.id); }} />}
   </div>;
 }
@@ -965,6 +966,7 @@ export function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUni
   const [showSession, setShowSession] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [exportingSession, setExportingSession] = useState<SessionSummary | null>(null);
+  const [exportingSubject, setExportingSubject] = useState<Subject | null>(null);
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
   const [deletingSession, setDeletingSession] = useState<{ session: SessionSummary; active: boolean } | null>(null);
   const [sessionDeleteBusy, setSessionDeleteBusy] = useState(false);
@@ -1076,7 +1078,7 @@ export function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUni
         </div>
       </div>
       {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (isMobile()) setSelectedSubject(created.id); }} />}
-      {showImport && <ImportSessionDialog subjects={subjects} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); onOpenSession(imported); }} />}
+      {showImport && <ImportSessionDialog subjects={subjects} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); onOpenSession(imported); }} onSubjectImported={imported => { setShowImport(false); setSelectedSubject(imported.subject.id); refreshStatus(imported.sessions); }} />}
     </div>;
   }
 
@@ -1088,7 +1090,7 @@ export function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUni
         {sessionArchiveSupported && <button type="button" className="secondary-button" onClick={() => setShowImport(true)}>{SESSION_ARCHIVE_STRINGS[currentAppLanguage()].importButton}</button>}
       </div>
       {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (isMobile()) setSelectedSubject(created.id); }} />}
-      {showImport && <ImportSessionDialog subjects={subjects} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); onOpenSession(imported); }} />}
+      {showImport && <ImportSessionDialog subjects={subjects} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); onOpenSession(imported); }} onSubjectImported={imported => { setShowImport(false); setSelectedSubject(imported.subject.id); refreshStatus(imported.sessions); }} />}
       <div className="card-list subject-overview-grid">{subjects.map((value) => {
         const count = loadedCounts.get(value.id) ?? value.sessionCount;
         return <button type="button" className="card" key={value.id} onClick={() => setSelectedSubject(value.id)}><span className="card-title">{value.name}</span><span className="card-sub">{count} session{count === 1 ? "" : "s"}</span>
@@ -1103,9 +1105,12 @@ export function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUni
     <header className="page-hero subject-hero">
       <button type="button" className="breadcrumb-link" onClick={() => setSelectedSubject(null)}>← Subjects</button>
       <div className="subject-title-row"><h1>{subject.name}</h1>
-        <button type="button" className="window-control subject-settings-toggle" title="Subject settings" aria-label="Subject settings" aria-expanded={configurationOpen} aria-controls="subject-configuration" onClick={() => setConfigurationSubject(configurationOpen ? null : subject.id)}>
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2h4l.6 3 2.1 1.2 2.9-1 2 3.5-2.3 2v2.5l2.3 2-2 3.5-2.9-1-2.1 1.2-.6 3h-4l-.6-3-2.1-1.2-2.9 1-2-3.5 2.3-2v-2.5l-2.3-2 2-3.5 2.9 1L9.4 5z"/><circle cx="12" cy="12" r="3"/></svg>
-        </button>
+        <div className="subject-title-actions">
+          {sessionArchiveSupported && <button type="button" className="secondary-button" onClick={() => setExportingSubject(subject)}>{SESSION_ARCHIVE_STRINGS[currentAppLanguage()].exportSubjectButton}</button>}
+          <button type="button" className="window-control subject-settings-toggle" title="Subject settings" aria-label="Subject settings" aria-expanded={configurationOpen} aria-controls="subject-configuration" onClick={() => setConfigurationSubject(configurationOpen ? null : subject.id)}>
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2h4l.6 3 2.1 1.2 2.9-1 2 3.5-2.3 2v2.5l2.3 2-2 3.5-2.9-1-2.1 1.2-.6 3h-4l-.6-3-2.1-1.2-2.9 1-2-3.5 2.3-2v-2.5l-2.3-2 2-3.5 2.9 1L9.4 5z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
       </div>
       <p>{subjectSessions.length} session{subjectSessions.length === 1 ? "" : "s"}{subject.settings.schemaId ? ` · schema ${subject.settings.schemaId}` : " · no schema selected"}</p>
     </header>
@@ -1143,8 +1148,9 @@ export function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUni
     </div>
 
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
-    {showImport && <ImportSessionDialog subjects={subjects} initialSubjectId={subject.id} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); refreshStatus([imported]); }} />}
+    {showImport && <ImportSessionDialog subjects={subjects} initialSubjectId={subject.id} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); refreshStatus([imported]); }} onSubjectImported={imported => { setShowImport(false); setSelectedSubject(imported.subject.id); refreshStatus(imported.sessions); }} />}
     {exportingSession?.subjectId === subject.id && <ExportSessionDialog session={exportingSession} onClose={() => setExportingSession(null)} />}
+    {exportingSubject?.id === subject.id && <ExportSubjectDialog subject={exportingSubject} onClose={() => setExportingSubject(null)} />}
     {deletingSession?.session.subjectId === subject.id && <SessionCardDeleteDialog session={deletingSession.session} active={deletingSession.active} busy={sessionDeleteBusy} error={sessionDeleteError}
       onCancel={() => { setDeletingSession(null); setSessionDeleteError(null); }} onConfirm={() => void confirmSessionDelete()} />}
     {renaming?.subjectId === subject.id && <RenameSessionDialog session={renaming} close={() => setRenaming(null)} onSaved={async updated => { onSessionUpdated(updated); setRenaming(null); await onSubjects(); }} />}

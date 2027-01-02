@@ -6,6 +6,7 @@ import type { SessionSummary, Subject } from "@shared/types.js";
 import { deferred } from "../test-support/analysis-bridge.js";
 import { ExplorerContent, useSessions } from "./App.js";
 import { ExportSessionDialog } from "./ExportSessionDialog.js";
+import { ExportSubjectDialog } from "./ExportSubjectDialog.js";
 import { ImportSessionDialog } from "./ImportSessionDialog.js";
 import { SubjectSessionCards } from "./SubjectSessionCards.js";
 
@@ -317,6 +318,168 @@ describe("session archive renderer dialogs and menu wiring", () => {
         reloadedList.resolve({ ok: true, value: [session, importedSession] });
       });
       expect(host.textContent).toContain("Imported Biology Paper 2");
+
+      // Subject view shows Export subject… button when sessionArchiveSupported is enabled
+      const exportSubjectBtn = [...host.querySelectorAll<HTMLButtonElement>(".subject-title-actions button")]
+        .find(btn => btn.textContent?.includes("Export subject"));
+      expect(exportSubjectBtn).toBeDefined();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("ExportSubjectDialog loads preview, toggles nested and custom-schema options, and submits subject:export", async () => {
+    const subject: Subject = {
+      id: "b".repeat(32),
+      name: "Biology",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      settings: { schemaId: "spm-bio", customModels: [], roleOverrides: {} },
+      sessionCount: 3,
+    };
+    const previewMock = vi.fn().mockResolvedValue({
+      ok: true,
+      value: {
+        subjectName: "Biology",
+        schemaId: "spm-bio",
+        hasCustomSchema: true,
+        totalSessions: 3,
+        exportableSessions: 3,
+        skippedNoPdfSessions: 0,
+        busySessionCount: 0,
+        analyzedSessionCount: 2,
+        answersOrGradesSessionCount: 1,
+        coverInkSessionCount: 1,
+      },
+    });
+    const exportMock = vi.fn().mockResolvedValue({ ok: true, value: { status: "saved" } });
+    vi.stubGlobal("harness", {
+      "subject:exportPreview": previewMock,
+      "subject:export": exportMock,
+    });
+    const onClose = vi.fn();
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(<ExportSubjectDialog subject={subject} onClose={onClose} />);
+      });
+      expect(previewMock).toHaveBeenCalledWith({ subjectId: subject.id });
+      expect(host.textContent).toContain("Biology · 3 sessions");
+      expect(host.textContent).toContain("spm-bio.md");
+
+      const checkboxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+      expect(checkboxes).toHaveLength(4);
+      expect(checkboxes.every(box => box.checked)).toBe(true);
+
+      // Unchecking analysis cascades to disable answers & grades
+      await act(async () => { checkboxes[0]!.click(); });
+      expect(checkboxes[1]!.checked).toBe(false);
+      expect(checkboxes[1]!.disabled).toBe(true);
+
+      const submitBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      await act(async () => { submitBtn.click(); });
+      expect(exportMock).toHaveBeenCalledWith({
+        subjectId: subject.id,
+        includeAnalysis: false,
+        includeAnswersAndGrades: false,
+        includeCoverInk: true,
+        includeSchema: true,
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("ImportSessionDialog handles subject archives with new-subject and existing-subject modes", async () => {
+    const token = "1".repeat(32);
+    const existingSubject: Subject = {
+      id: "2".repeat(32),
+      name: "Existing Bio",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      settings: { schemaId: null, customModels: [], roleOverrides: {} },
+      sessionCount: 1,
+    };
+    const importedSubject: Subject = {
+      id: "3".repeat(32),
+      name: "Biology Imported",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      settings: { schemaId: "spm-bio", customModels: [], roleOverrides: {} },
+      sessionCount: 2,
+    };
+    const inspectMock = vi.fn().mockResolvedValue({
+      ok: true,
+      value: {
+        kind: "subject",
+        importToken: token,
+        fileName: "Biology.yapexam",
+        suggestedSubjectName: "Biology",
+        schemaId: "spm-bio",
+        exportedAt: "2026-12-21T00:00:00.000Z",
+        appVersion: "0.2.1",
+        includes: { schemaFile: true, analysis: true, answersAndGrades: true, coverInk: false },
+        sessionCount: 2,
+        analyzedCount: 1,
+        answersOrGradesCount: 1,
+        coverInkCount: 0,
+        sessionNames: ["Paper 1", "Paper 2"],
+      },
+    });
+    const importSubjectMock = vi.fn().mockResolvedValue({
+      ok: true,
+      value: { subject: importedSubject, sessions: [session] },
+    });
+    vi.stubGlobal("harness", {
+      "session:inspectArchive": inspectMock,
+      "session:discardArchivePick": vi.fn().mockResolvedValue({ ok: true, value: undefined }),
+      "subject:importArchive": importSubjectMock,
+    });
+    const onSubjects = vi.fn(async () => {});
+    const onSubjectImported = vi.fn();
+    const onClose = vi.fn();
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <ImportSessionDialog
+            subjects={[existingSubject]}
+            initialSubjectId={existingSubject.id}
+            onSubjects={onSubjects}
+            onImported={vi.fn()}
+            onSubjectImported={onSubjectImported}
+            onClose={onClose}
+          />,
+        );
+      });
+
+      const pickerBtn = host.querySelector<HTMLButtonElement>(".pdf-slot")!;
+      await act(async () => { pickerBtn.click(); });
+
+      expect(host.textContent).toContain("2 sessions");
+      expect(host.textContent).toContain("Paper 1");
+      expect(host.textContent).toContain("Paper 2");
+
+      // Switch to "Add sessions to an existing subject" radio and submit
+      const radios = [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+      expect(radios).toHaveLength(2);
+      expect(radios[0]!.checked).toBe(true);
+      await act(async () => { radios[1]!.click(); });
+      expect(radios[1]!.checked).toBe(true);
+
+      const submitBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      await act(async () => { submitBtn.click(); });
+      expect(importSubjectMock).toHaveBeenCalledWith({
+        importToken: token,
+        mode: "existing",
+        subjectId: existingSubject.id,
+      });
+      expect(onSubjects).toHaveBeenCalledTimes(1);
+      expect(onSubjectImported).toHaveBeenCalledWith({ subject: importedSubject, sessions: [session] });
     } finally {
       act(() => root.unmount());
     }

@@ -172,6 +172,60 @@ class SessionArchiveBridgeTest {
         }
     }
 
+    @Test
+    fun buildsAndExtractsMultiSessionSubjectArchiveAndRejectsInvalidNestedSlots() {
+        val manifest = root.resolve("subj-manifest.json").toFile().apply { writeText("""{"format":"yapexam-subject"}""") }
+        val subject = root.resolve("subject.json").toFile().apply { writeText("""{"version":1,"name":"Biology"}""") }
+        val schema = root.resolve("schema.md").toFile().apply { writeText("---\nlanguage: en\n---\n# Bio\n") }
+        val ses0 = root.resolve("s0.json").toFile().apply { writeText("""{"version":1,"name":"Paper 1"}""") }
+        val ses1 = root.resolve("s1.json").toFile().apply { writeText("""{"version":1,"name":"Paper 2"}""") }
+        val pdfBytes = ("%PDF-1.4\n" + "B".repeat(80_000)).toByteArray()
+        val pdf0 = root.resolve("p0.pdf").toFile().apply { writeBytes(pdfBytes) }
+
+        val id = staging.build(
+            "Biology.yapexam",
+            listOf(
+                SessionArchiveBuildEntry("manifest.json", manifest, store = false),
+                SessionArchiveBuildEntry("subject.json", subject, store = false),
+                SessionArchiveBuildEntry("schema.md", schema, store = false),
+                SessionArchiveBuildEntry("sessions/0000/session.json", ses0, store = false),
+                SessionArchiveBuildEntry("sessions/0000/question.pdf", pdf0, store = true, expectedBytes = pdfBytes.size.toLong()),
+                SessionArchiveBuildEntry("sessions/0001/session.json", ses1, store = false),
+            ),
+        )
+        val builtFile = staging.claim(id)!!
+        val stageDir = Files.createDirectory(root.resolve("extract-subject")).toFile()
+        val extracted = staging.extract(builtFile, stageDir)
+
+        assertEquals(
+            setOf(
+                "manifest.json",
+                "subject.json",
+                "schema.md",
+                "sessions/0000/session.json",
+                "sessions/0000/question.pdf",
+                "sessions/0001/session.json",
+            ),
+            extracted.keys,
+        )
+        assertArrayEquals(pdfBytes, extracted.getValue("sessions/0000/question.pdf").file.readBytes())
+        assertEquals("""{"version":1,"name":"Paper 2"}""", extracted.getValue("sessions/0001/session.json").file.readText())
+
+        // Out-of-range slot (>= 200) must fail closed and leave extract stage empty
+        val badSlotZip = root.resolve("bad-slot.yapexam").toFile()
+        ZipOutputStream(badSlotZip.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("manifest.json"))
+            zos.write("{}".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("sessions/0200/session.json"))
+            zos.write("{}".toByteArray())
+            zos.closeEntry()
+        }
+        val badStage = Files.createDirectory(root.resolve("extract-bad-slot")).toFile()
+        failure("E_INVALID") { staging.extract(badSlotZip, badStage) }
+        assertTrue(badStage.listFiles().orEmpty().isEmpty())
+    }
+
     private fun buildMinimalZip(items: List<Pair<String, ByteArray>>, unixModeForSecond: Int? = null): ByteArray {
         val out = ByteArrayOutputStream()
         val cdOut = ByteArrayOutputStream()

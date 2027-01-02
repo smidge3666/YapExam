@@ -295,7 +295,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         const nativeSender = channel.startsWith("provider:native-") || channel.startsWith("provider:acp-");
         const cacheSender = channel.startsWith("update:") || channel.startsWith("pdfCache:") || channel.startsWith("backup:");
         const coverSender = channel === "session:getCoverPreview" || channel === "session:saveCoverInk" || channel === "session:saveCoverThumb";
-        const archiveSender = channel === "session:exportPreview" || channel === "session:export" || channel === "session:inspectArchive" || channel === "session:discardArchivePick" || channel === "session:importArchive";
+        const archiveSender = channel === "session:exportPreview" || channel === "session:export" || channel === "session:inspectArchive" || channel === "session:discardArchivePick" || channel === "session:importArchive" || channel === "subject:exportPreview" || channel === "subject:export" || channel === "subject:importArchive";
         const practiceSender = channel.startsWith("practice:") || channel === "subject:delete";
         if ((channel.startsWith("deepgram:") || gradingSender || channel.startsWith("plugins:") || nativeSender || cacheSender || coverSender || archiveSender || practiceSender) &&
             !peer?.isLive()) throw appError(E.INVALID, "Request denied.");
@@ -308,7 +308,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         // The log footer is an automatic bounded poll. A stale visit or a transient
         // log read error is already logged and shown inline by the panel; toasting it
         // on every poll (especially during departure) defeats the quiet log UI.
-        if (!["plugins:ankiSubmit", "plugins:ankiStatus", "plugins:ankiConsume", "plugins:ankiAck"].includes(channel) && channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("update:") && !channel.startsWith("pdfCache:") && channel !== "session:setPdf" && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb" && channel !== "session:exportPreview" && channel !== "session:export" && channel !== "session:inspectArchive" && channel !== "session:discardArchivePick" && channel !== "session:importArchive") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
+        if (!["plugins:ankiSubmit", "plugins:ankiStatus", "plugins:ankiConsume", "plugins:ankiAck"].includes(channel) && channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("update:") && !channel.startsWith("pdfCache:") && channel !== "session:setPdf" && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb" && channel !== "session:exportPreview" && channel !== "session:export" && channel !== "session:inspectArchive" && channel !== "session:discardArchivePick" && channel !== "session:importArchive" && channel !== "subject:exportPreview" && channel !== "subject:export" && channel !== "subject:importArchive") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
         return { ok: false, error: appErrorValue };
       }
     });
@@ -1153,15 +1153,17 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
   const sessionArchive = host.sessionArchive
     ? new SessionArchiveService({
         paths,
+        resourcesDir,
         appVersion: host.appVersion,
         subjects,
         sessions,
         analysis,
         host: host.sessionArchive,
+        mutateSchema,
       })
     : undefined;
   const requireSessionArchive = () => {
-    if (!sessionArchive) throw appError(E.INVALID, "Session export and import are not supported on this platform.");
+    if (!sessionArchive) throw appError(E.INVALID, "Session and subject export and import are not supported on this platform.");
     return sessionArchive;
   };
   handle("session:exportPreview", async request => requireSessionArchive().exportPreview(request));
@@ -1177,6 +1179,12 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     await sessionArchive?.discardArchivePick(request?.importToken);
   });
   handle("session:importArchive", async request => requireSessionArchive().importArchive(request));
+  handle("subject:exportPreview", async request => requireSessionArchive().exportSubjectPreview(request));
+  handle("subject:export", async (request, peer) => {
+    if (!peer) throw appError(E.INVALID, "Request denied.");
+    return requireSessionArchive().exportSubject(request, peer);
+  });
+  handle("subject:importArchive", async request => requireSessionArchive().importSubjectArchive(request));
 
   handle("schema:list", async () => listSchemas(paths, resourcesDir));
   handle("schema:read", async ({ id }) => readSchema(paths, resourcesDir, id));
@@ -1333,17 +1341,19 @@ export function toAppError(channel: IpcChannel, error: unknown): AppError {
     log.warn("schemeRepair.ipc", "Manual scheme repair request failed", { operation: channel, code: isAppError(error) ? error.code : E.INTERNAL });
     return isAppError(error) ? error : appError(E.INTERNAL, "Could not complete the marking scheme repair. The previous scheme is unchanged.", { retryable: true });
   }
-  if (channel === "session:exportPreview" || channel === "session:export" || channel === "session:inspectArchive" || channel === "session:discardArchivePick" || channel === "session:importArchive") {
-    log.warn("session.archive.ipc", "Session archive request failed", { operation: channel, code: isAppError(error) ? error.code : E.INVALID });
+  if (channel === "session:exportPreview" || channel === "session:export" || channel === "session:inspectArchive" || channel === "session:discardArchivePick" || channel === "session:importArchive" || channel === "subject:exportPreview" || channel === "subject:export" || channel === "subject:importArchive") {
+    log.warn("session.archive.ipc", "Archive request failed", { operation: channel, code: isAppError(error) ? error.code : E.INVALID });
     if (isAppError(error)) return error;
     const rawCode = (error as { code?: unknown } | null)?.code;
-    if (rawCode === E.ANSWER_BUSY) return appError(E.ANSWER_BUSY, "Finish the current paper operation before exporting this session.");
+    if (rawCode === E.ANSWER_BUSY) return appError(E.ANSWER_BUSY, channel.startsWith("subject:") ? "Finish active paper operations in this subject before exporting." : "Finish the current paper operation before exporting this session.");
     if (rawCode === E.NOT_FOUND) return appError(E.NOT_FOUND, "The selected subject or session is no longer available.");
     return appError(
       E.INVALID,
       channel === "session:export" || channel === "session:exportPreview"
         ? "Could not export this session. Check storage and try again."
-        : "Could not read or import this session archive. Choose a valid .yapexam file.",
+        : channel === "subject:export" || channel === "subject:exportPreview"
+          ? "Could not export this subject. Check storage and try again."
+          : "Could not read or import this archive. Choose a valid .yapexam file.",
     );
   }
   if (channel === "agentLog:export") {

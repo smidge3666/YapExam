@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { InspectedSessionArchive } from "@shared/session-archive.js";
+import type { InspectedArchive, SubjectImportResult } from "@shared/session-archive.js";
 import type { SessionSummary, Subject } from "@shared/types.js";
 import { currentAppLanguage, SESSION_ARCHIVE_STRINGS } from "../i18n.js";
 import { PaperOperationDialog } from "./PaperOperationDialog.js";
@@ -8,11 +8,14 @@ function discardArchivePick(importToken?: string) {
   if (importToken) void window.harness["session:discardArchivePick"]({ importToken }).catch(() => undefined);
 }
 
+const MAX_PREVIEW_SESSIONS = 5;
+
 export interface ImportSessionDialogProps {
   readonly subjects: readonly Subject[];
   readonly initialSubjectId?: string | null;
   readonly onSubjects: () => Promise<void>;
   readonly onImported: (session: SessionSummary) => Promise<void> | void;
+  readonly onSubjectImported?: (result: SubjectImportResult) => Promise<void> | void;
   readonly onClose: () => void;
 }
 
@@ -21,6 +24,7 @@ export function ImportSessionDialog({
   initialSubjectId,
   onSubjects,
   onImported,
+  onSubjectImported,
   onClose,
 }: ImportSessionDialogProps) {
   const copy = SESSION_ARCHIVE_STRINGS[currentAppLanguage()];
@@ -39,9 +43,11 @@ export function ImportSessionDialog({
   const [newSubjectName, setNewSubjectName] = useState("");
   const [creatingSubject, setCreatingSubject] = useState(false);
 
-  const [inspected, setInspected] = useState<InspectedSessionArchive | null>(null);
+  const [inspected, setInspected] = useState<InspectedArchive | null>(null);
   const [picking, setPicking] = useState(false);
   const [name, setName] = useState("");
+  const [subjectImportMode, setSubjectImportMode] = useState<"new" | "existing">("new");
+  const [importSubjectName, setImportSubjectName] = useState("");
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,6 +70,7 @@ export function ImportSessionDialog({
   }, [subjectId, allSubjects]);
 
   const busy = picking || importing || creatingSubject;
+  const isSubjectArchive = inspected?.kind === "subject";
 
   const chooseArchive = async () => {
     if (busy) return;
@@ -83,7 +90,12 @@ export function ImportSessionDialog({
       discardArchivePick(activeToken.current);
       activeToken.current = result.value.importToken;
       setInspected(result.value);
-      setName(result.value.suggestedName);
+      if (result.value.kind === "subject") {
+        setSubjectImportMode("new");
+        setImportSubjectName(result.value.suggestedSubjectName);
+      } else {
+        setName(result.value.suggestedName);
+      }
     } catch {
       if (mounted.current) setError(copy.inspectFailed);
     } finally {
@@ -116,11 +128,41 @@ export function ImportSessionDialog({
     }
   };
 
+  const canSubmit = (() => {
+    if (busy || !inspected) return false;
+    if (inspected.kind === "subject") {
+      return subjectImportMode === "new" ? Boolean(importSubjectName.trim()) : Boolean(subjectId);
+    }
+    return Boolean(subjectId && name.trim());
+  })();
+
   const submit = async () => {
-    if (busy || !inspected || !subjectId || !name.trim()) return;
+    if (!canSubmit || !inspected) return;
     setImporting(true);
     setError(null);
     try {
+      if (inspected.kind === "subject") {
+        const result = await window.harness["subject:importArchive"](
+          subjectImportMode === "new"
+            ? { importToken: inspected.importToken, mode: "new", subjectName: importSubjectName.trim() }
+            : { importToken: inspected.importToken, mode: "existing", subjectId },
+        );
+        if (!result.ok) {
+          setError(result.error.message);
+          return;
+        }
+        activeToken.current = undefined;
+        await onSubjects();
+        if (onSubjectImported) {
+          await onSubjectImported(result.value);
+        } else if (result.value.sessions[0]) {
+          await onImported(result.value.sessions[0]);
+        } else {
+          onClose();
+        }
+        return;
+      }
+
       const result = await window.harness["session:importArchive"]({
         importToken: inspected.importToken,
         subjectId,
@@ -142,12 +184,32 @@ export function ImportSessionDialog({
 
   const badges: string[] = [];
   if (inspected) {
-    if (inspected.includes.questionPdf) badges.push(copy.badgeQuestionPdf);
-    if (inspected.includes.schemePdf) badges.push(copy.badgeSchemePdf);
-    if (inspected.includes.analysis) badges.push(copy.badgeAnalysis);
-    if (inspected.includes.answersAndGrades) badges.push(copy.badgeAnswersAndGrades);
-    if (inspected.includes.coverInk) badges.push(copy.badgeCoverInk);
+    if (inspected.kind === "subject") {
+      badges.push(copy.subjectSessionCount(inspected.sessionCount));
+      if (inspected.includes.schemaFile && inspected.schemaId) {
+        badges.push(copy.badgeCustomSchema(inspected.schemaId));
+      } else if (inspected.schemaId) {
+        badges.push(copy.badgeCustomSchema(inspected.schemaId));
+      }
+      if (inspected.analyzedCount > 0) badges.push(copy.badgeAnalysisCount(inspected.analyzedCount));
+      if (inspected.answersOrGradesCount > 0) badges.push(copy.badgeAnswersAndGradesCount(inspected.answersOrGradesCount));
+      if (inspected.coverInkCount > 0) badges.push(copy.badgeCoverInkCount(inspected.coverInkCount));
+    } else {
+      if (inspected.includes.questionPdf) badges.push(copy.badgeQuestionPdf);
+      if (inspected.includes.schemePdf) badges.push(copy.badgeSchemePdf);
+      if (inspected.includes.analysis) badges.push(copy.badgeAnalysis);
+      if (inspected.includes.answersAndGrades) badges.push(copy.badgeAnswersAndGrades);
+      if (inspected.includes.coverInk) badges.push(copy.badgeCoverInk);
+    }
   }
+
+  const submitLabel = importing
+    ? copy.importing
+    : inspected?.kind === "subject"
+      ? subjectImportMode === "new"
+        ? copy.importSubjectAction
+        : copy.importSessionsIntoSubjectAction(inspected.sessionCount)
+      : copy.importAction;
 
   return (
     <PaperOperationDialog busy={busy} initialFocus=".pdf-slot" onClose={onClose}>
@@ -188,81 +250,150 @@ export function ImportSessionDialog({
               <div className="session-archive-badges">
                 {badges.map(badge => <span key={badge} className="schema-pill">{badge}</span>)}
               </div>
+              {inspected.kind === "subject" && inspected.sessionNames.length > 0 && (
+                <ul className="session-archive-session-list">
+                  {inspected.sessionNames.slice(0, MAX_PREVIEW_SESSIONS).map((sessionName, idx) => (
+                    <li key={`${idx}-${sessionName}`}>{sessionName}</li>
+                  ))}
+                  {inspected.sessionNames.length > MAX_PREVIEW_SESSIONS && (
+                    <li>{copy.moreSessions(inspected.sessionNames.length - MAX_PREVIEW_SESSIONS)}</li>
+                  )}
+                </ul>
+              )}
               <p className="hint">{copy.archiveMeta(inspected.appVersion, inspected.exportedAt.slice(0, 10))}</p>
             </div>
           )}
 
-          <div className="field">
-            <div className="section-head">
-              <label htmlFor={titleId + "-subject"}>{copy.subjectLabel}</label>
-              {allSubjects.length > 0 && !addingSubject && (
-                <button type="button" className="link-button" disabled={busy} onClick={() => setAddingSubject(true)}>
-                  {copy.newSubject}
-                </button>
+          {isSubjectArchive ? (
+            <>
+              {allSubjects.length > 0 && (
+                <fieldset className="session-archive-mode-group" disabled={busy}>
+                  <legend>{copy.importDestinationLabel}</legend>
+                  <label className="session-archive-mode-option">
+                    <input
+                      type="radio"
+                      name={`${titleId}-mode`}
+                      checked={subjectImportMode === "new"}
+                      onChange={() => setSubjectImportMode("new")}
+                    />
+                    <span>{copy.importAsNewSubject}</span>
+                  </label>
+                  <label className="session-archive-mode-option">
+                    <input
+                      type="radio"
+                      name={`${titleId}-mode`}
+                      checked={subjectImportMode === "existing"}
+                      onChange={() => setSubjectImportMode("existing")}
+                    />
+                    <span>{copy.importIntoExistingSubject}</span>
+                  </label>
+                </fieldset>
               )}
-            </div>
-            {allSubjects.length > 0 && !addingSubject ? (
-              <select
-                id={titleId + "-subject"}
-                value={subjectId}
-                disabled={busy}
-                onChange={event => setSubjectId(event.target.value)}
-              >
-                {allSubjects.map(subject => (
-                  <option key={subject.id} value={subject.id}>{subject.name}</option>
-                ))}
-              </select>
-            ) : (
-              <div className="session-archive-new-subject">
-                <input
-                  id={titleId + "-subject"}
-                  value={newSubjectName}
-                  disabled={busy}
-                  placeholder={copy.newSubjectPlaceholder}
-                  onChange={event => setNewSubjectName(event.target.value)}
-                  onKeyDown={event => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      void createInlineSubject();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={busy || !newSubjectName.trim()}
-                  onClick={() => void createInlineSubject()}
-                >
-                  {creatingSubject ? copy.creatingSubject : copy.createSubject}
-                </button>
-                {allSubjects.length > 0 && (
-                  <button type="button" className="link-button" disabled={busy} onClick={() => setAddingSubject(false)}>
-                    {copy.cancel}
-                  </button>
+
+              {subjectImportMode === "new" || allSubjects.length === 0 ? (
+                <label className="field">
+                  {copy.newSubjectNameLabel}
+                  <input
+                    value={importSubjectName}
+                    disabled={busy}
+                    placeholder={copy.newSubjectPlaceholder}
+                    onChange={event => setImportSubjectName(event.target.value)}
+                  />
+                </label>
+              ) : (
+                <div className="field">
+                  <label htmlFor={titleId + "-existing-subject"}>{copy.subjectLabel}</label>
+                  <select
+                    id={titleId + "-existing-subject"}
+                    value={subjectId}
+                    disabled={busy}
+                    onChange={event => setSubjectId(event.target.value)}
+                  >
+                    {allSubjects.map(subject => (
+                      <option key={subject.id} value={subject.id}>{subject.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <p className="hint">{copy.subjectNoOverwriteNote}</p>
+            </>
+          ) : (
+            <>
+              <div className="field">
+                <div className="section-head">
+                  <label htmlFor={titleId + "-subject"}>{copy.subjectLabel}</label>
+                  {allSubjects.length > 0 && !addingSubject && (
+                    <button type="button" className="link-button" disabled={busy} onClick={() => setAddingSubject(true)}>
+                      {copy.newSubject}
+                    </button>
+                  )}
+                </div>
+                {allSubjects.length > 0 && !addingSubject ? (
+                  <select
+                    id={titleId + "-subject"}
+                    value={subjectId}
+                    disabled={busy}
+                    onChange={event => setSubjectId(event.target.value)}
+                  >
+                    {allSubjects.map(subject => (
+                      <option key={subject.id} value={subject.id}>{subject.name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="session-archive-new-subject">
+                    <input
+                      id={titleId + "-subject"}
+                      value={newSubjectName}
+                      disabled={busy}
+                      placeholder={copy.newSubjectPlaceholder}
+                      onChange={event => setNewSubjectName(event.target.value)}
+                      onKeyDown={event => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void createInlineSubject();
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={busy || !newSubjectName.trim()}
+                      onClick={() => void createInlineSubject()}
+                    >
+                      {creatingSubject ? copy.creatingSubject : copy.createSubject}
+                    </button>
+                    {allSubjects.length > 0 && (
+                      <button type="button" className="link-button" disabled={busy} onClick={() => setAddingSubject(false)}>
+                        {copy.cancel}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
 
-          <label className="field">
-            {copy.sessionNameLabel}
-            <input
-              value={name}
-              disabled={busy || !inspected}
-              placeholder={copy.sessionNamePlaceholder}
-              onChange={event => setName(event.target.value)}
-            />
-          </label>
+              <label className="field">
+                {copy.sessionNameLabel}
+                <input
+                  value={name}
+                  disabled={busy || !inspected}
+                  placeholder={copy.sessionNamePlaceholder}
+                  onChange={event => setName(event.target.value)}
+                />
+              </label>
 
-          <p className="hint">{copy.noOverwriteNote}</p>
+              <p className="hint">{copy.noOverwriteNote}</p>
+            </>
+          )}
+
           {error && <div className="inline-error" role="alert">{error}</div>}
 
           <div className="modal-actions">
             <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>
               {copy.cancel}
             </button>
-            <button type="submit" className="primary-button" disabled={busy || !inspected || !subjectId || !name.trim()}>
-              {importing ? copy.importing : copy.importAction}
+            <button type="submit" className="primary-button" disabled={!canSubmit}>
+              {submitLabel}
             </button>
           </div>
         </form>

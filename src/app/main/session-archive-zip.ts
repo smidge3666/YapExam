@@ -9,23 +9,18 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { open, realpath, rename, rm, type FileHandle } from "node:fs/promises";
+import { mkdir, open, realpath, rename, rm, type FileHandle } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { createInflateRaw, deflateRaw as deflateRawCb } from "node:zlib";
 import { E, appError } from "@shared/errors.js";
 import {
-  SESSION_ARCHIVE_ENTRIES,
-  SESSION_ARCHIVE_MAX_ANALYSIS_BYTES,
-  SESSION_ARCHIVE_MAX_COMPRESSED_BYTES,
-  SESSION_ARCHIVE_MAX_COVER_INK_BYTES,
+  archiveEntryMaxBytes,
   SESSION_ARCHIVE_MAX_EXPANSION_RATIO,
-  SESSION_ARCHIVE_MAX_MANIFEST_BYTES,
-  SESSION_ARCHIVE_MAX_PDF_BYTES,
-  SESSION_ARCHIVE_MAX_SESSION_BYTES,
-  SESSION_ARCHIVE_MAX_UNCOMPRESSED_BYTES,
   SESSION_ARCHIVE_RATIO_THRESHOLD_BYTES,
-  type SessionArchiveEntryName,
+  SUBJECT_ARCHIVE_MAX_COMPRESSED_BYTES,
+  SUBJECT_ARCHIVE_MAX_ENTRIES,
+  SUBJECT_ARCHIVE_MAX_UNCOMPRESSED_BYTES,
 } from "@shared/session-archive.js";
 import { CRC32_INIT, crc32, crc32Finish, crc32Update } from "./crc32.js";
 import type { SessionArchiveExportEntry, SessionArchiveExtractedEntry } from "./router-host.js";
@@ -34,22 +29,9 @@ const deflateRaw = promisify(deflateRawCb);
 const CHUNK_BYTES = 64 * 1024;
 const UTF8_FLAG = 0x0800;
 const DATA_DESCRIPTOR_FLAG = 0x0008;
-const MAX_CENTRAL_DIR_BYTES = 64 * 1024;
+const MAX_CENTRAL_DIR_BYTES = 512 * 1024;
 
-const ENTRY_MAX_BYTES: Readonly<Record<SessionArchiveEntryName, number>> = {
-  "manifest.json": SESSION_ARCHIVE_MAX_MANIFEST_BYTES,
-  "session.json": SESSION_ARCHIVE_MAX_SESSION_BYTES,
-  "question.pdf": SESSION_ARCHIVE_MAX_PDF_BYTES,
-  "scheme.pdf": SESSION_ARCHIVE_MAX_PDF_BYTES,
-  "cover-ink.json": SESSION_ARCHIVE_MAX_COVER_INK_BYTES,
-  "analysis.json": SESSION_ARCHIVE_MAX_ANALYSIS_BYTES,
-};
-
-function isAllowedEntry(name: string): name is SessionArchiveEntryName {
-  return (SESSION_ARCHIVE_ENTRIES as readonly string[]).includes(name);
-}
-
-function invalidArchive(message = "Invalid or unsafe session archive."): never {
+function invalidArchive(message = "Invalid or unsafe YapExam archive."): never {
   throw appError(E.INVALID, message);
 }
 
@@ -113,14 +95,15 @@ export async function writeSessionArchiveZip(
   userDataDir: string,
   entries: readonly SessionArchiveExportEntry[],
   check: () => void,
+  maxCompressedBytes = SUBJECT_ARCHIVE_MAX_COMPRESSED_BYTES,
 ): Promise<void> {
-  if (entries.length === 0 || entries.length > SESSION_ARCHIVE_ENTRIES.length) {
-    throw appError(E.INVALID, "Invalid session archive entries.");
+  if (entries.length === 0 || entries.length > SUBJECT_ARCHIVE_MAX_ENTRIES) {
+    throw appError(E.INVALID, "Invalid archive entries.");
   }
   const seen = new Set<string>();
   for (const entry of entries) {
-    if (!isAllowedEntry(entry.name) || seen.has(entry.name.toLowerCase())) {
-      throw appError(E.INVALID, "Invalid session archive entries.");
+    if (archiveEntryMaxBytes(entry.name) === null || seen.has(entry.name.toLowerCase())) {
+      throw appError(E.INVALID, "Invalid archive entries.");
     }
     seen.add(entry.name.toLowerCase());
   }
@@ -138,6 +121,7 @@ export async function writeSessionArchiveZip(
       const nameBytes = Buffer.from(entry.name, "utf8");
       const method = entry.compression === "store" ? 0 : 8;
       const localHeaderOffset = offset;
+      const entryCap = archiveEntryMaxBytes(entry.name)!;
 
       if (entry.source.kind === "file" && method === 0) {
         // Single-pass streaming write for stored PDFs: write header placeholder, stream data, patch CRC/sizes.
@@ -158,9 +142,10 @@ export async function writeSessionArchiveZip(
         let crcAcc = CRC32_INIT;
         const hash = createHash("sha256");
         const buf = Buffer.allocUnsafe(CHUNK_BYTES);
+        const maxFileBytes = Math.min(entry.source.maxBytes, entryCap);
         try {
           const info = await src.stat();
-          if (!info.isFile() || info.size > entry.source.maxBytes) {
+          if (!info.isFile() || info.size > maxFileBytes) {
             throw appError(E.INVALID, `Source file ${entry.name} is invalid or exceeds the size limit.`);
           }
           let chunks = 0;
@@ -170,8 +155,8 @@ export async function writeSessionArchiveZip(
             if (bytesRead <= 0) break;
             const slice = buf.subarray(0, bytesRead);
             bytes += bytesRead;
-            if (bytes > entry.source.maxBytes || offset + bytesRead > SESSION_ARCHIVE_MAX_COMPRESSED_BYTES) {
-              throw appError(E.INVALID, "Session archive exceeds the 450 MiB limit.");
+            if (bytes > maxFileBytes || offset + bytesRead > maxCompressedBytes) {
+              throw appError(E.INVALID, "Archive exceeds the maximum size limit.");
             }
             crcAcc = crc32Update(crcAcc, slice);
             hash.update(slice);
@@ -205,15 +190,19 @@ export async function writeSessionArchiveZip(
           localHeaderOffset,
         });
       } else {
-        // Bounded in-memory path (JSON entries <= 64 MiB).
+        // Bounded in-memory path (JSON/Markdown entries <= 64 MiB, processed one entry at a time).
         let rawBytes: Uint8Array;
         if (entry.source.kind === "bytes") {
+          if (entry.source.bytes.byteLength > entryCap) {
+            throw appError(E.INVALID, `Archive entry ${entry.name} exceeds the size limit.`);
+          }
           rawBytes = entry.source.bytes;
         } else {
+          const maxFileBytes = Math.min(entry.source.maxBytes, entryCap);
           const src = await open(entry.source.path, "r");
           try {
             const info = await src.stat();
-            if (!info.isFile() || info.size > entry.source.maxBytes) {
+            if (!info.isFile() || info.size > maxFileBytes) {
               throw appError(E.INVALID, `Source file ${entry.name} exceeds the size limit.`);
             }
             rawBytes = await readExact(src, info.size, 0);
@@ -235,8 +224,8 @@ export async function writeSessionArchiveZip(
         const entryCrc = crc32(rawBytes);
         const payload = method === 8 ? await deflateRaw(rawBytes) : rawBytes;
         const compSize = payload.byteLength;
-        if (offset + 30 + nameBytes.length + compSize > SESSION_ARCHIVE_MAX_COMPRESSED_BYTES) {
-          throw appError(E.INVALID, "Session archive exceeds the 450 MiB limit.");
+        if (offset + 30 + nameBytes.length + compSize > maxCompressedBytes) {
+          throw appError(E.INVALID, "Archive exceeds the maximum size limit.");
         }
 
         const header = Buffer.alloc(30);
@@ -292,8 +281,8 @@ export async function writeSessionArchiveZip(
       offset = await writeAll(out, rec.nameBytes, offset);
     }
     const cdSize = offset - cdStart;
-    if (offset + 22 > SESSION_ARCHIVE_MAX_COMPRESSED_BYTES) {
-      throw appError(E.INVALID, "Session archive exceeds the 450 MiB limit.");
+    if (offset + 22 > maxCompressedBytes) {
+      throw appError(E.INVALID, "Archive exceeds the maximum size limit.");
     }
 
     const eocd = Buffer.alloc(22);
@@ -445,16 +434,16 @@ async function streamDeflatedEntry(
   }
 }
 
-/** Validate and stream-extract a `.yapexam` archive into `stageDir`. */
+/** Validate and stream-extract a `.yapexam` session or subject archive into `stageDir`. */
 export async function extractSessionArchiveZip(
   archivePath: string,
   stageDir: string,
-): Promise<ReadonlyMap<SessionArchiveEntryName, SessionArchiveExtractedEntry>> {
+): Promise<ReadonlyMap<string, SessionArchiveExtractedEntry>> {
   const input = await open(archivePath, "r");
   const decoder = new TextDecoder("utf-8", { fatal: true });
   try {
     const info = await input.stat();
-    if (!info.isFile() || info.size < 22 || info.size > SESSION_ARCHIVE_MAX_COMPRESSED_BYTES) {
+    if (!info.isFile() || info.size < 22 || info.size > SUBJECT_ARCHIVE_MAX_COMPRESSED_BYTES) {
       invalidArchive();
     }
     const size = info.size;
@@ -486,7 +475,7 @@ export async function extractSessionArchiveZip(
       cdDisk !== 0 ||
       diskCount !== totalCount ||
       totalCount < 2 ||
-      totalCount > SESSION_ARCHIVE_ENTRIES.length ||
+      totalCount > SUBJECT_ARCHIVE_MAX_ENTRIES ||
       cdSize === 0xffffffff ||
       cdOffset === 0xffffffff ||
       cdSize > MAX_CENTRAL_DIR_BYTES ||
@@ -498,7 +487,7 @@ export async function extractSessionArchiveZip(
 
     const cd = await readExact(input, cdSize, cdOffset);
     const seen = new Set<string>();
-    const extracted = new Map<SessionArchiveEntryName, SessionArchiveExtractedEntry>();
+    const extracted = new Map<string, SessionArchiveExtractedEntry>();
     let cdPos = 0;
     let totalUncompressed = 0;
 
@@ -520,7 +509,7 @@ export async function extractSessionArchiveZip(
       if (!nameLen || nextPos > cdSize || localOffset === 0xffffffff || compSize === 0xffffffff || uncompSize === 0xffffffff) {
         invalidArchive();
       }
-      if ((flags & 1) !== 0) invalidArchive("Encrypted session archives are not supported.");
+      if ((flags & 1) !== 0) invalidArchive("Encrypted archives are not supported.");
       if (method !== 0 && method !== 8) invalidArchive();
       if (method === 0 && (compSize !== uncompSize || (flags & DATA_DESCRIPTOR_FLAG) !== 0)) invalidArchive();
 
@@ -534,7 +523,8 @@ export async function extractSessionArchiveZip(
       } catch {
         invalidArchive();
       }
-      if (!isAllowedEntry(name) || seen.has(name.toLowerCase())) invalidArchive();
+      const entryCap = archiveEntryMaxBytes(name);
+      if (entryCap === null || seen.has(name.toLowerCase())) invalidArchive();
       seen.add(name.toLowerCase());
 
       // Validate matching Local File Header.
@@ -554,10 +544,9 @@ export async function extractSessionArchiveZip(
       const dataStart = localOffset + 30 + nameLen + lfhExtraLen;
       if (dataStart + compSize > cdOffset) invalidArchive();
 
-      const entryCap = ENTRY_MAX_BYTES[name];
-      if (uncompSize > entryCap) invalidArchive("Session archive entry exceeds size limit.");
-      if (totalUncompressed + uncompSize > SESSION_ARCHIVE_MAX_UNCOMPRESSED_BYTES) {
-        invalidArchive("Session archive exceeds the 500 MiB uncompressed size limit.");
+      if (uncompSize > entryCap) invalidArchive("Archive entry exceeds size limit.");
+      if (totalUncompressed + uncompSize > SUBJECT_ARCHIVE_MAX_UNCOMPRESSED_BYTES) {
+        invalidArchive("Archive exceeds the maximum uncompressed size limit.");
       }
       if (
         method === 8 &&
@@ -567,15 +556,18 @@ export async function extractSessionArchiveZip(
         invalidArchive();
       }
 
-      const destPath = join(stageDir, name);
-      const remaining = SESSION_ARCHIVE_MAX_UNCOMPRESSED_BYTES - totalUncompressed;
+      const destPath = join(stageDir, ...name.split("/"));
+      if (name.includes("/")) {
+        await mkdir(dirname(destPath), { recursive: true, mode: 0o700 });
+      }
+      const remaining = SUBJECT_ARCHIVE_MAX_UNCOMPRESSED_BYTES - totalUncompressed;
       const result =
         method === 0
           ? await streamStoredEntry(input, dataStart, compSize, destPath, entryCap, remaining)
           : await streamDeflatedEntry(input, dataStart, compSize, uncompSize, destPath, entryCap, remaining);
 
       if (result.bytes !== uncompSize || result.crc !== expectedCrc) {
-        invalidArchive("Session archive failed CRC verification.");
+        invalidArchive("Archive failed CRC verification.");
       }
       totalUncompressed += result.bytes;
       extracted.set(name, { name, path: destPath, bytes: result.bytes, sha256: result.sha256 });
