@@ -1,4 +1,14 @@
-.practice-page{max-width:760px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.practice-page{
+  --practice-anki-new:#60a5fa;
+  --practice-anki-learning:#f87171;
+  --practice-anki-review:#4ade80;
+  max-width:760px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:16px;
+}
+:root[data-theme-mode="light"] .practice-page{
+  --practice-anki-new:#1d63d8;
+  --practice-anki-learning:#c62828;
+  --practice-anki-review:#1b873f;
+}
 .practice-lobby-page{max-width:740px;gap:22px}
 .practice-session-page{max-width:760px;gap:14px}
 .practice-summary-page{max-width:760px;gap:18px}
@@ -49,24 +59,52 @@
   min-height:44px;padding:10px 28px;font-size:15px;font-weight:600;border-radius:10px;
 }
 .practice-lobby-cta-group{
-  display:flex;flex-direction:column;align-items:center;gap:10px;
+  display:flex;flex-direction:column;align-items:center;gap:12px;
 }
+.practice-anki-counts{
+  display:inline-flex;align-items:baseline;justify-content:center;gap:22px;
+  font-variant-numeric:tabular-nums;
+}
+.practice-anki-count{
+  display:grid;justify-items:center;gap:2px;min-width:48px;
+}
+.practice-anki-count strong{font-size:20px;line-height:1.15;font-weight:700}
+.practice-anki-count small{font-size:11px;color:var(--muted)}
+.practice-anki-count[data-tone="new"] strong{color:var(--practice-anki-new)}
+.practice-anki-count[data-tone="learning"] strong{color:var(--practice-anki-learning)}
+.practice-anki-count[data-tone="review"] strong{color:var(--practice-anki-review)}
 .practice-caught-up{
   display:grid;justify-items:center;gap:6px;
 }
-.practice-caught-up strong{color:var(--ok,#22c55e);font-size:16px}
+.practice-caught-up strong{color:var(--practice-anki-review);font-size:16px}
 .practice-caught-up small{color:var(--muted);font-size:13px}
 .practice-browser-row-badges{display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px;flex-shrink:0}
 .practice-due-badge{
-  flex-shrink:0;padding:3px 8px;font-size:11px;border-radius:99px;
+  flex-shrink:0;padding:3px 9px;font-size:11px;font-weight:600;border-radius:99px;
   background:var(--panel);border:1px solid var(--line);color:var(--muted);
 }
-.practice-due-badge[data-tone="due"]{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
-.practice-due-badge[data-tone="new"]{color:var(--text)}
+.practice-due-badge[data-tone="new"]{
+  color:var(--practice-anki-new);
+  border-color:color-mix(in srgb,var(--practice-anki-new) 45%,var(--line));
+  background:color-mix(in srgb,var(--practice-anki-new) 10%,var(--panel));
+}
+.practice-due-badge[data-tone="learning"]{
+  color:var(--practice-anki-learning);
+  border-color:color-mix(in srgb,var(--practice-anki-learning) 45%,var(--line));
+  background:color-mix(in srgb,var(--practice-anki-learning) 10%,var(--panel));
+}
+.practice-due-badge[data-tone="review"]{
+  color:var(--practice-anki-review);
+  border-color:color-mix(in srgb,var(--practice-anki-review) 45%,var(--line));
+  background:color-mix(in srgb,var(--practice-anki-review) 10%,var(--panel));
+}
 .practice-interval-hint{
   margin-left:6px;font-size:11px;font-weight:500;color:var(--muted);
 }
 .practice-fsrs-meta{margin:0;font-size:12px;color:var(--muted)}
+.practice-fsrs-meta[data-anki-tone="new"]{color:var(--practice-anki-new);font-weight:600}
+.practice-fsrs-meta[data-anki-tone="learning"]{color:var(--practice-anki-learning);font-weight:600}
+.practice-fsrs-meta[data-anki-tone="review"]{color:var(--practice-anki-review);font-weight:600}
 
 /* Collapsible card browser at bottom of lobby */
 .practice-browser-panel{
@@ -148,8 +186,8 @@
 }
 .practice-stat-card strong{font-size:24px;line-height:1.1}
 .practice-stat-card span{font-size:12px;color:var(--muted)}
-.practice-stat-card[data-tone="ok"] strong{color:var(--ok,#22c55e)}
-.practice-stat-card[data-tone="warn"] strong{color:var(--warning,#d0b070)}
+.practice-stat-card[data-tone="ok"] strong{color:var(--practice-anki-review)}
+.practice-stat-card[data-tone="warn"] strong{color:var(--practice-anki-learning)}
 .practice-summary-list{display:grid;gap:8px}
 .practice-summary-row{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
@@ -195,16 +233,16 @@
   font-size:12px;line-height:1.35;color:var(--muted);text-align:center;
 }
 .practice-status-strip[data-result="correct"]{
-  border-color:color-mix(in srgb,var(--ok,#22c55e) 55%,var(--line));
-  background:color-mix(in srgb,var(--ok,#22c55e) 12%,var(--panel));
+  border-color:color-mix(in srgb,var(--practice-anki-review) 55%,var(--line));
+  background:color-mix(in srgb,var(--practice-anki-review) 12%,var(--panel));
 }
 .practice-status-strip[data-result="incorrect"]{
-  border-color:color-mix(in srgb,var(--danger,#cf7c7c) 55%,var(--line));
-  background:color-mix(in srgb,var(--danger,#cf7c7c) 12%,var(--panel));
+  border-color:color-mix(in srgb,var(--practice-anki-learning) 55%,var(--line));
+  background:color-mix(in srgb,var(--practice-anki-learning) 12%,var(--panel));
 }
 .practice-status-verdict{font-size:13px;font-weight:700;color:var(--text)}
-.practice-status-strip[data-result="correct"] .practice-status-verdict{color:var(--ok,#22c55e)}
-.practice-status-strip[data-result="incorrect"] .practice-status-verdict{color:var(--danger,#cf7c7c)}
+.practice-status-strip[data-result="correct"] .practice-status-verdict{color:var(--practice-anki-review)}
+.practice-status-strip[data-result="incorrect"] .practice-status-verdict{color:var(--practice-anki-learning)}
 .practice-status-strip .practice-fsrs-meta{color:var(--text);font-weight:500}
 .practice-interval-preview{color:var(--muted);font-size:12px}
 .practice-status-meta{color:var(--muted);font-size:11px}
@@ -266,14 +304,21 @@
 }
 .practice-choice-composer[data-result="correct"] .practice-choice-btn[aria-pressed="true"],
 .practice-choice-btn[data-correct="true"]{
-  border-color:var(--ok,#22c55e);
-  background:color-mix(in srgb,var(--ok,#22c55e) 22%,var(--panel));
+  border-color:var(--practice-anki-review);
+  background:color-mix(in srgb,var(--practice-anki-review) 22%,var(--panel));
   color:var(--text);
 }
 .practice-choice-composer[data-result="incorrect"] .practice-choice-btn[aria-pressed="true"]{
-  border-color:var(--danger,#cf7c7c);
-  background:color-mix(in srgb,var(--danger,#cf7c7c) 22%,var(--panel));
+  border-color:var(--practice-anki-learning);
+  background:color-mix(in srgb,var(--practice-anki-learning) 22%,var(--panel));
   color:var(--text);
+}
+.practice-choice-composer[data-result] .practice-choice-btn:disabled{
+  opacity:.78;
+}
+.practice-choice-composer[data-result] .practice-choice-btn[aria-pressed="true"]:disabled,
+.practice-choice-composer[data-result] .practice-choice-btn[data-correct="true"]:disabled{
+  opacity:1;
 }
 .practice-choice-btn kbd{font-size:11px;font-weight:500;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 @media (max-width:480px){
@@ -296,11 +341,11 @@
 .practice-scheme-toggle:hover:not(:disabled){color:var(--text);background:var(--raised);border-color:var(--line)}
 
 .practice-status { flex-shrink: 0; align-self: center; padding: 3px 8px; font-size: 11px; color: var(--muted); border-radius: 99px; background: var(--panel); border: 1px solid var(--line); }
-.practice-status[data-status="correct"], .practice-done-block strong { color: var(--ok); }
-.practice-status[data-status="needs-practice"] { color: var(--warning,#d0b070); }
+.practice-status[data-status="correct"], .practice-done-block strong { color: var(--practice-anki-review); }
+.practice-status[data-status="needs-practice"] { color: var(--practice-anki-learning); }
 .practice-done-block { display: grid; justify-items: center; gap: 12px; padding: 24px 12px; border-radius: 10px; background: var(--panel); }
-.practice-outcome-bar .practice-known { --outcome: var(--ok); }
-.practice-outcome-bar .practice-again { --outcome: var(--warning,#d0b070); }
+.practice-outcome-bar .practice-known { --outcome: var(--practice-anki-review); }
+.practice-outcome-bar .practice-again { --outcome: var(--practice-anki-learning); }
 .practice-outcome-bar button {
   border-color: color-mix(in srgb,var(--outcome) 50%,var(--line));
   background: color-mix(in srgb,var(--outcome) 10%,var(--panel));

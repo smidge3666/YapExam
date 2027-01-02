@@ -147,6 +147,24 @@ describe("Practice session state", () => {
     expect(part.nextDueAt).toBe(now + 3 * day);
   });
 
+  it("includes intraday learning cards due within the 20-minute learn-ahead window after other due cards", () => {
+    const now = Date.UTC(2026, 4, 10, 12, 0, 0);
+    const soonLearn = makeCard("learn-soon", {
+      fsrs: { state: "learning", step: 0, due: now + 4 * 60_000, stability: 0.4, difficulty: 7, elapsedDays: 0, scheduledDays: 0, reps: 1, lapses: 0, lastReview: now - 6 * 60_000, firstReviewAt: now - 6 * 60_000 },
+    });
+    const laterLearn = makeCard("learn-later", {
+      fsrs: { state: "relearning", step: 0, due: now + 45 * 60_000, stability: 0.4, difficulty: 7, elapsedDays: 0, scheduledDays: 0, reps: 2, lapses: 1, lastReview: now - 60_000, firstReviewAt: now - 86_400_000 },
+    });
+    const fresh = makeCard("new-1");
+
+    const part = partitionPracticeDeck([soonLearn, laterLearn, fresh], now, DEFAULT_FSRS_PREFERENCES);
+    expect(part.learningCards.map(c => c.id)).toEqual(["learn-soon", "learn-later"]);
+    expect(part.learnAheadLearning.map(c => c.id)).toEqual(["learn-soon"]);
+    expect(part.dueCards.map(c => c.id)).toEqual(["new-1", "learn-soon"]);
+    expect(part.upcomingCount).toBe(1);
+    expect(part.nextDueAt).toBe(now + 45 * 60_000);
+  });
+
   it("re-queues intraday learning cards in FSRS sessions and deduplicates summary stats", () => {
     const now = Date.UTC(2026, 4, 10, 12, 0, 0);
     const c1 = makeCard("1");

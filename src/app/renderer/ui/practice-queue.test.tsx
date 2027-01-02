@@ -171,28 +171,36 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
       });
       await act(async () => { await Promise.resolve(); });
 
-      // Single Start session button, no Sessions grid, no Unpractised tab, collapsed browser, no showcase modal
+      // Single Start session button (without count, no Practice all), Anki 3-count row below, collapsed browser, no showcase modal
       const startButtons = [...el.querySelectorAll("button")].filter(b => b.textContent?.includes("Start session"));
       expect(startButtons).toHaveLength(1);
-      expect(startButtons[0]!.textContent).toContain("(3)");
+      expect(startButtons[0]!.textContent?.trim()).toBe("Start session");
+      expect([...el.querySelectorAll("button")].some(b => b.textContent?.includes("Practice all"))).toBe(false);
+      expect(el.querySelector('.practice-anki-count[data-tone="new"] strong')?.textContent).toBe("3");
+      expect(el.querySelector('.practice-anki-count[data-tone="learning"] strong')?.textContent).toBe("0");
+      expect(el.querySelector('.practice-anki-count[data-tone="review"] strong')?.textContent).toBe("0");
       expect(el.querySelector(".practice-session-card")).toBeNull();
       expect(el.querySelector('[role="tab"]')).toBeNull();
       expect(el.querySelector(".practice-browser-row")).toBeNull();
       expect(el.querySelector(".practice-showcase-modal")).toBeNull();
       expect(harness["practice:detail"]).not.toHaveBeenCalled();
 
-      // Select Biology subject chip -> updates single Start session CTA to (2)
+      // Select Biology subject chip -> updates Anki new count to 2
       const bioChip = [...el.querySelectorAll("button.practice-folder-chip")].find(b => b.textContent?.includes("Biology")) as HTMLButtonElement;
       expect(bioChip).toBeTruthy();
       await act(async () => { bioChip.click(); });
-      expect(startButtons[0]!.textContent).toContain("(2)");
+      expect(el.querySelector('.practice-anki-count[data-tone="new"] strong')?.textContent).toBe("2");
+      expect(el.querySelector('.practice-anki-count[data-tone="learning"] strong')?.textContent).toBe("0");
+      expect(el.querySelector('.practice-anki-count[data-tone="review"] strong')?.textContent).toBe("0");
 
-      // Expand collapsed Browse cards section -> lists Biology's 2 cards, still no showcase modal
+      // Expand collapsed Browse cards section -> lists Biology's 2 cards with a single Anki-colored badge per row
       const browseToggle = el.querySelector("button.practice-browser-toggle") as HTMLButtonElement;
       expect(browseToggle.getAttribute("aria-expanded")).toBe("false");
       await act(async () => { browseToggle.click(); });
       expect(browseToggle.getAttribute("aria-expanded")).toBe("true");
       expect(el.querySelectorAll(".practice-browser-row")).toHaveLength(2);
+      expect(el.querySelectorAll(".practice-browser-row .practice-due-badge[data-tone='new']")).toHaveLength(2);
+      expect(el.querySelector(".practice-browser-row .practice-status")).toBeNull();
       expect(el.querySelector(".practice-showcase-modal")).toBeNull();
 
       // Click Question 1 row -> opens Question Showcase modal in Text view by default with Page view toggle
@@ -401,7 +409,7 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
     }
   });
 
-  it("shows All caught up with daily-cap notice alongside next review, non-overlapping due/new counts, accurate Due now reveal, and FSRS MCQ re-queuing", async () => {
+  it("shows All caught up with Start session + Anki 0/0/0 counts, single Anki-colored browse badges, answer locking after answering, and FSRS re-queuing", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const now = Date.now();
     const bioId = "a".repeat(32);
@@ -445,14 +453,30 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
       expect(el.textContent).toContain("All caught up");
       expect(el.textContent).toContain("Next review in 3d");
       expect(el.textContent).toContain("Daily new card limit reached");
-      const practiceAllBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("Practice all")) as HTMLButtonElement;
-      expect(practiceAllBtn).toBeTruthy();
-      expect(practiceAllBtn.textContent).toContain("(2)");
+      expect([...el.querySelectorAll("button")].some(b => b.textContent?.includes("Practice all"))).toBe(false);
+      const startBtn = el.querySelector("button.practice-start-cta") as HTMLButtonElement;
+      expect(startBtn).toBeTruthy();
+      expect(startBtn.textContent?.trim()).toBe("Start session");
+      expect(el.querySelector('.practice-anki-count[data-tone="new"] strong')?.textContent).toBe("0");
+      expect(el.querySelector('.practice-anki-count[data-tone="learning"] strong')?.textContent).toBe("0");
+      expect(el.querySelector('.practice-anki-count[data-tone="review"] strong')?.textContent).toBe("0");
+
+      // Expand Browse cards -> single colored badge per row: green "In 3d" for review, blue "New" for new
+      await act(async () => { (el.querySelector("button.practice-browser-toggle") as HTMLButtonElement).click(); });
+      const badges = [...el.querySelectorAll(".practice-browser-row .practice-due-badge")].map(b => ({
+        text: b.textContent?.trim(),
+        tone: b.getAttribute("data-tone"),
+      }));
+      expect(badges).toEqual([
+        { text: "In 3d", tone: "review" },
+        { text: "New", tone: "new" },
+      ]);
+      expect(el.querySelector(".practice-browser-row .practice-status")).toBeNull();
     } finally {
       await act(async () => { root.unmount(); });
     }
 
-    // 2) Active FSRS session: due learning card + new card -> non-overlapping lobby counts, Due now on reveal, and re-queue/prune
+    // 2) Active FSRS session: due learning card + new card + due review card -> Anki 3-counts, answer locking, and re-queue
     resetFsrsPreferences();
     const dueLearningCard: PracticeCard = {
       ...mcqCard("due-learn", "1", "C", { subjectId: bioId }),
@@ -483,7 +507,8 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
     };
     const freshCard = mcqCard("fresh1", "2", "B", { subjectId: bioId });
     const activeCards = new Map<string, PracticeCard>([[dueLearningCard.id, dueLearningCard], [freshCard.id, freshCard]]);
-    Object.defineProperty(window, "harness", { value: mockHarness(activeCards, undefined, { withFsrs: true }), configurable: true });
+    const activeHarness = mockHarness(activeCards, undefined, { withFsrs: true });
+    Object.defineProperty(window, "harness", { value: activeHarness, configurable: true });
 
     const el2 = document.createElement("div");
     document.body.appendChild(el2);
@@ -494,23 +519,36 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
       });
       await act(async () => { await Promise.resolve(); });
 
-      // Non-overlapping lobby counts: 1 due · 1 new · 2 cards (not 2 due · 1 new)
-      const stats = el2.querySelector(".practice-session-stats")?.textContent ?? "";
-      expect(stats).toContain("1 due · 1 new · 2 cards");
+      // Anki 3-count row below Start session: 1 New (blue), 1 In practice (red), 0 Due (green)
+      expect(el2.querySelector('.practice-anki-count[data-tone="new"] strong')?.textContent).toBe("1");
+      expect(el2.querySelector('.practice-anki-count[data-tone="learning"] strong')?.textContent).toBe("1");
+      expect(el2.querySelector('.practice-anki-count[data-tone="review"] strong')?.textContent).toBe("0");
+
+      // Expand Browse cards -> red "Due now" for learning card, blue "New" for new card
+      await act(async () => { (el2.querySelector("button.practice-browser-toggle") as HTMLButtonElement).click(); });
+      const activeBadges = [...el2.querySelectorAll(".practice-browser-row .practice-due-badge")].map(b => ({
+        text: b.textContent?.trim(),
+        tone: b.getAttribute("data-tone"),
+      }));
+      expect(activeBadges).toEqual([
+        { text: "Due now", tone: "learning" },
+        { text: "New", tone: "new" },
+      ]);
 
       // Start FSRS session -> due-learn opens first
       const startBtn = el2.querySelector("button.practice-start-cta") as HTMLButtonElement;
       await act(async () => { startBtn.click(); });
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-      // Top status strip is visible by default BEFORE answering -> shows "Due now" (not "in 1m") and no requeue hint
-      const preAnswerMeta = el2.querySelector(".practice-fsrs-meta")?.textContent ?? "";
-      expect(preAnswerMeta).toContain("Due now");
-      expect(preAnswerMeta).not.toContain("in 1m");
-      expect(preAnswerMeta).not.toContain("Will reappear in this session");
+      // Top status strip is visible by default BEFORE answering -> shows "Due now" (red) and no requeue hint
+      const preAnswerMeta = el2.querySelector(".practice-fsrs-meta");
+      expect(preAnswerMeta?.textContent).toContain("Due now");
+      expect(preAnswerMeta?.getAttribute("data-anki-tone")).toBe("learning");
+      expect(preAnswerMeta?.textContent).not.toContain("in 1m");
+      expect(preAnswerMeta?.textContent).not.toContain("Will reappear in this session");
       expect(el2.querySelector(".practice-session-stats")?.textContent).toContain("2 due · 2 cards");
 
-      // Answer wrongly (A instead of C) -> stays in learning, re-queued at end (1 / 3), shows next review & requeue hint
+      // Answer wrongly (A instead of C) -> stays in learning, re-queued at end (1 / 3), choices lock so user cannot cheat
       const wrongChoice = el2.querySelector('button[data-choice="A"]') as HTMLButtonElement;
       await act(async () => { wrongChoice.click(); });
       await act(async () => { await Promise.resolve(); });
@@ -520,32 +558,37 @@ describe("Practice subject lobby, collapsible browser, showcase modal, and sessi
       expect(el2.querySelector(".practice-fsrs-meta")?.textContent).toContain("Will reappear in this session");
       expect(el2.querySelector(".practice-session-stats")?.textContent).toContain("2 due · 2 cards");
 
-      // Immediately answer correctly (C) at the same step -> graduates, stale re-queue pruned back to 1 / 2 and due drops to 1
+      // Choices are disabled after answering and keyboard shortcut cannot change the answer
       const rightChoice = el2.querySelector('button[data-choice="C"]') as HTMLButtonElement;
+      expect(rightChoice.disabled).toBe(true);
+      const gradeCallsAfterWrong = activeHarness["practice:grade"].mock.calls.length;
       await act(async () => { rightChoice.click(); });
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true })); });
       await act(async () => { await Promise.resolve(); });
-      expect(el2.querySelector(".practice-counter")?.textContent).toBe("1 / 2");
-      expect(el2.querySelector(".practice-rubric")).toBeNull();
-      expect(el2.querySelector(".practice-fsrs-meta")?.textContent).toContain("Next review:");
-      expect(el2.querySelector(".practice-fsrs-meta")?.textContent).not.toContain("Will reappear in this session");
-      expect(el2.querySelector(".practice-session-stats")?.textContent).toContain("1 due · 2 cards");
+      expect(activeHarness["practice:grade"].mock.calls.length).toBe(gradeCallsAfterWrong);
+      expect(el2.querySelector(".practice-counter")?.textContent).toBe("1 / 3");
 
-      // Advance to card 2 via Space, miss it (re-queued as 2 / 3), then advance to retry without spoilers and graduate it
+      // Advance to card 2 via Space, answer it correctly (B) -> locks card 2, due count drops to 1
       await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })); });
       await act(async () => { await Promise.resolve(); });
       expect(el2.textContent).toContain("Question 2");
-
-      await act(async () => { (el2.querySelector('button[data-choice="A"]') as HTMLButtonElement).click(); });
+      const choiceB = el2.querySelector('button[data-choice="B"]') as HTMLButtonElement;
+      expect(choiceB.disabled).toBe(false);
+      await act(async () => { choiceB.click(); });
       await act(async () => { await Promise.resolve(); });
-      expect(el2.querySelector(".practice-counter")?.textContent).toBe("2 / 3");
+      expect(choiceB.disabled).toBe(true);
+      expect(el2.querySelector(".practice-session-stats")?.textContent).toContain("1 due · 2 cards");
 
+      // Advance to re-queued card 1 (3 / 3) -> unlocked for a fresh attempt without spoilers, answering C graduates it
       await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })); });
       await act(async () => { await Promise.resolve(); });
       expect(el2.querySelector(".practice-counter")?.textContent).toBe("3 / 3");
       expect(el2.querySelector(".practice-rubric")).toBeNull();
-      expect(el2.querySelector(".practice-status-strip")?.textContent).not.toContain("Key B");
+      expect(el2.querySelector(".practice-status-strip")?.textContent).not.toContain("Key C");
+      const retryChoiceC = el2.querySelector('button[data-choice="C"]') as HTMLButtonElement;
+      expect(retryChoiceC.disabled).toBe(false);
 
-      await act(async () => { (el2.querySelector('button[data-choice="B"]') as HTMLButtonElement).click(); });
+      await act(async () => { retryChoiceC.click(); });
       await act(async () => { await Promise.resolve(); });
       expect(el2.querySelector(".practice-counter")?.textContent).toBe("3 / 3");
       expect(el2.querySelector(".practice-status-strip")?.textContent).toContain("Correct");
