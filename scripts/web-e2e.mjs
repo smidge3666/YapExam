@@ -165,7 +165,8 @@ try {
       assert.equal(await desktopToggle.count(), 0);
       await page.setViewportSize({ width: 960, height: 850 });
       await desktopToggle.waitFor();
-      assert.equal(await page.locator(".paper-panel-close, .question-pane .paper-controls-toggle, .question-pane .pdf-mobile-sidebar").count(), 0);
+      assert.equal(await page.locator(".paper-panel-close, .question-pane .pdf-mobile-sidebar").count(), 0);
+      assert.equal(await page.locator(".question-pane .paper-controls-toggle").count(), 1);
       await desktopToggle.click();
       await page.setViewportSize({ width: 1366, height: 850 });
     }
