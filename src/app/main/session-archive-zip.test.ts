@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -175,5 +175,26 @@ describe("session-archive-zip", () => {
       { name: "manifest.json", data: m },
       { name: "analysis.json", data: bomb, method: 8 },
     ]))).rejects.toMatchObject({ code: "E_INVALID" });
+  });
+
+  it("terminates promptly with E_INVALID on a multi-chunk (> 64 KiB compressed) deflated archive exceeding limits", async () => {
+    const root = await trackTempDir("yapexam-zip-multichunk-");
+    const archive = join(root, "multichunk-bomb.yapexam");
+    const out = join(root, "stage");
+    await mkdir(out);
+
+    // 256 KiB of zeroes (expands immediately in chunk 1) followed by 100 KiB incompressible bytes (> 64 KiB compressed total).
+    const multiChunkPayload = Buffer.concat([Buffer.alloc(256 * 1024, 0), randomBytes(100 * 1024)]);
+    expect(deflateRawSync(multiChunkPayload).byteLength).toBeGreaterThan(64 * 1024);
+
+    await writeFile(
+      archive,
+      buildRawZip([
+        { name: "manifest.json", data: Buffer.from("{}") },
+        { name: "analysis.json", data: multiChunkPayload, method: 8, overrideUncompSize: 128 * 1024 },
+      ]),
+    );
+
+    await expect(extractSessionArchiveZip(archive, out)).rejects.toMatchObject({ code: "E_INVALID" });
   });
 });

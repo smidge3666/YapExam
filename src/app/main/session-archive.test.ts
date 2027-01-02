@@ -1,13 +1,13 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { COVER_UNIT_ID } from "@shared/cover-preview.js";
 import { AnalysisManifestDoc, GradableUnitDoc, PageAnalysisDoc, RunStateDocToken } from "./analysis/analysis-docs.js";
 import { SessionAnalysisService } from "./analysis/session-analysis.js";
-import { appPaths, sessionPdfFile } from "./paths.js";
+import { appPaths, sessionPdfFile, sessionsDir } from "./paths.js";
 import type { ClientPeer, SessionArchiveHost } from "./router-host.js";
 import { cleanupAbandonedSessionArchiveStaging, SessionArchiveService } from "./session-archive.js";
 import {
@@ -488,6 +488,171 @@ describe("SessionArchiveService end-to-end", () => {
       expect(remaining.some(name => name.startsWith(".session-"))).toBe(false);
       expect(remaining).toContain("subjects");
       expect(await readFile(sessionPdfFile(paths, sub.id, ses.id, "question"))).toBeInstanceOf(Buffer);
+    } finally {
+      await analysis.closeAll(true);
+      await service.dispose();
+    }
+  });
+
+  it("exports a session held open by SessionAnalysisService (ensureOpenForRead) and re-imports cleanly", async () => {
+    const root = await trackTempDir("yapexam-archive-open-read-");
+    const userData = join(root, "userData");
+    const exportsDir = join(root, "exports");
+    await Promise.all([mkdir(userData), mkdir(exportsDir)]);
+
+    const paths = appPaths(userData);
+    const subjects = new SubjectStore(paths);
+    const sessions = new SessionStore(paths, subjects);
+    const analysis = new SessionAnalysisService(paths);
+    const picks = { exportPath: null as string | null, importPath: null as string | null };
+    const service = new SessionArchiveService({
+      paths,
+      appVersion: "0.2.1",
+      subjects,
+      sessions,
+      analysis,
+      host: createDesktopTestHost(userData, picks),
+    });
+
+    const sourceSubject = await subjects.create("Physics");
+    const targetSubject = await subjects.create("Physics Imported");
+    const qSrc = join(root, "q.pdf");
+    const sSrc = join(root, "s.pdf");
+    await writeFile(qSrc, makePdf("phys-q"));
+    await writeFile(sSrc, makePdf("phys-s"));
+    const qPick = await sessions.pickPdf("question", async () => qSrc);
+    const sPick = await sessions.pickPdf("scheme", async () => sSrc);
+    const created = await sessions.create({
+      subjectId: sourceSubject.id,
+      name: "Mechanics 1",
+      pdfs: [
+        { slot: "question", selectionId: qPick!.selectionId },
+        { slot: "scheme", selectionId: sPick!.selectionId },
+      ],
+    });
+    const peer = makePeer();
+
+    try {
+      await seedAnalyzedSession(
+        analysis.storagePathFor(sourceSubject.id, created.id),
+        created.questionPdf!.sha256,
+        created.schemePdf!.sha256,
+      );
+      // Hold the durable SQLite handle open via SessionAnalysisService before exporting.
+      await analysis.ensureOpenForRead(sourceSubject.id, created.id, true);
+
+      const archivePath = join(exportsDir, "open-read.yapexam");
+      picks.exportPath = archivePath;
+      expect(
+        await service.exportSession(
+          {
+            subjectId: sourceSubject.id,
+            sessionId: created.id,
+            includeAnalysis: true,
+            includeAnswersAndGrades: true,
+            includeCoverInk: false,
+          },
+          peer,
+        ),
+      ).toEqual({ status: "saved" });
+
+      picks.importPath = archivePath;
+      const inspected = await service.inspectArchive(peer);
+      expect(inspected).not.toBeNull();
+      const imported = await service.importArchive({
+        importToken: inspected!.importToken,
+        subjectId: targetSubject.id,
+        name: "Mechanics 1 (Re-imported)",
+      });
+
+      await analysis.ensureOpenForRead(targetSubject.id, imported.id, true);
+      const state = await analysis.state(targetSubject.id, imported.id);
+      expect(state.status).toBe("complete");
+      expect(state.stale).toBe(false);
+      const units = await analysis.readUnits(targetSubject.id, imported.id);
+      expect(units.find(u => u.unitId === "Q1")?.questionText).toBe("Explain active transport.");
+    } finally {
+      await analysis.closeAll(true);
+      await service.dispose();
+    }
+  });
+
+  it("removes finalDir and durable DB when subjects.adjustSessionCount fails after rename", async () => {
+    const root = await trackTempDir("yapexam-archive-rollback-");
+    const userData = join(root, "userData");
+    const exportsDir = join(root, "exports");
+    await Promise.all([mkdir(userData), mkdir(exportsDir)]);
+
+    const paths = appPaths(userData);
+    const subjects = new SubjectStore(paths);
+    const sessions = new SessionStore(paths, subjects);
+    const analysis = new SessionAnalysisService(paths);
+    const picks = { exportPath: null as string | null, importPath: null as string | null };
+    const service = new SessionArchiveService({
+      paths,
+      appVersion: "0.2.1",
+      subjects,
+      sessions,
+      analysis,
+      host: createDesktopTestHost(userData, picks),
+    });
+
+    const sourceSubject = await subjects.create("History");
+    const targetSubject = await subjects.create("History Target");
+    const qSrc = join(root, "q.pdf");
+    const sSrc = join(root, "s.pdf");
+    await writeFile(qSrc, makePdf("hist-q"));
+    await writeFile(sSrc, makePdf("hist-s"));
+    const qPick = await sessions.pickPdf("question", async () => qSrc);
+    const sPick = await sessions.pickPdf("scheme", async () => sSrc);
+    const created = await sessions.create({
+      subjectId: sourceSubject.id,
+      name: "Modern History",
+      pdfs: [
+        { slot: "question", selectionId: qPick!.selectionId },
+        { slot: "scheme", selectionId: sPick!.selectionId },
+      ],
+    });
+    const peer = makePeer();
+
+    try {
+      await seedAnalyzedSession(
+        analysis.storagePathFor(sourceSubject.id, created.id),
+        created.questionPdf!.sha256,
+        created.schemePdf!.sha256,
+      );
+      const archivePath = join(exportsDir, "rollback.yapexam");
+      picks.exportPath = archivePath;
+      await service.exportSession(
+        {
+          subjectId: sourceSubject.id,
+          sessionId: created.id,
+          includeAnalysis: true,
+          includeAnswersAndGrades: true,
+          includeCoverInk: false,
+        },
+        peer,
+      );
+
+      picks.importPath = archivePath;
+      const inspected = await service.inspectArchive(peer);
+      expect(inspected).not.toBeNull();
+
+      vi.spyOn(subjects, "adjustSessionCount").mockRejectedValueOnce(new Error("Simulated count update failure"));
+
+      await expect(
+        service.importArchive({
+          importToken: inspected!.importToken,
+          subjectId: targetSubject.id,
+          name: "Should Roll Back",
+        }),
+      ).rejects.toThrow("Simulated count update failure");
+
+      const targetEntries = await readdir(sessionsDir(paths, targetSubject.id)).catch(() => []);
+      expect(targetEntries).toEqual([]);
+      const rootEntries = await readdir(userData);
+      expect(rootEntries.some(name => name.startsWith(".session-"))).toBe(false);
+      expect((await subjects.get(targetSubject.id))?.sessionCount).toBe(0);
     } finally {
       await analysis.closeAll(true);
       await service.dispose();

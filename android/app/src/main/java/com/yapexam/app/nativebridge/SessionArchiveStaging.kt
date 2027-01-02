@@ -77,9 +77,12 @@ internal class SessionArchiveStaging(
 
     private class PublishedShare(val id: String, val target: Path, val publishedAt: Long)
 
+    private data class BuildReservation(val id: String, val temp: Path, val target: Path, val generation: Long)
+
     private var active: PublishedShare? = null
     private var building = false
     private var closed = false
+    private var documentGeneration = 0L
 
     @Synchronized
     fun cleanup() {
@@ -104,6 +107,7 @@ internal class SessionArchiveStaging(
 
     @Synchronized
     fun resetDocument() {
+        documentGeneration++
         val current = active ?: return
         active = null
         runCatching { Files.deleteIfExists(current.target) }
@@ -149,7 +153,7 @@ internal class SessionArchiveStaging(
         }
     }
 
-    private fun reserveBuild(defaultName: String): Triple<String, Path, Path> {
+    private fun reserveBuild(defaultName: String): BuildReservation {
         synchronized(this) {
             if (closed) throw SessionArchiveFailure("Session sharing unavailable", "E_SHARE")
             expireInactive()
@@ -165,7 +169,14 @@ internal class SessionArchiveStaging(
             val target = directory.resolve("$stem-$id.yapexam")
             Files.createFile(temp, FILE_MODE)
             building = true
-            return Triple(id, temp, target)
+            return BuildReservation(id, temp, target, documentGeneration)
+        }
+    }
+
+    @Synchronized
+    private fun checkBuildGeneration(generation: Long) {
+        if (closed || documentGeneration != generation) {
+            throw SessionArchiveFailure("Session sharing unavailable", "E_SHARE")
         }
     }
 
@@ -190,13 +201,15 @@ internal class SessionArchiveStaging(
             }
         }
 
-        val (id, temp, target) = reserveBuild(defaultName)
+        val (id, temp, target, generation) = reserveBuild(defaultName)
         var published = false
         try {
-            writeZip32(temp, entries)
+            writeZip32(temp, entries, generation)
             Files.setLastModifiedTime(temp, FileTime.fromMillis(now()))
             synchronized(this) {
-                if (closed) throw SessionArchiveFailure("Session sharing unavailable", "E_SHARE")
+                if (closed || documentGeneration != generation) {
+                    throw SessionArchiveFailure("Session sharing unavailable", "E_SHARE")
+                }
                 if (Files.exists(target, NOFOLLOW_LINKS)) throw IOException("Share filename collision")
                 Files.move(temp, target, ATOMIC_MOVE)
                 active = PublishedShare(id, target, elapsed())
@@ -236,7 +249,7 @@ internal class SessionArchiveStaging(
         while (buf.hasRemaining()) channel.write(buf)
     }
 
-    private fun writeZip32(dest: Path, entries: List<SessionArchiveBuildEntry>) {
+    private fun writeZip32(dest: Path, entries: List<SessionArchiveBuildEntry>, generation: Long) {
         val (dosTime, dosDate) = dosTimeDate()
         val central = mutableListOf<CentralRecord>()
         var offset = 0L
@@ -246,6 +259,7 @@ internal class SessionArchiveStaging(
             val deflateOut = ByteArray(CHUNK_BYTES)
 
             for (entry in entries) {
+                checkBuildGeneration(generation)
                 val nameBytes = entry.name.toByteArray(Charsets.UTF_8)
                 val method = if (entry.store) ZipEntry.STORED else ZipEntry.DEFLATED
                 val localOffset = offset
@@ -275,6 +289,7 @@ internal class SessionArchiveStaging(
                 entry.file.inputStream().use { input ->
                     if (entry.store) {
                         while (true) {
+                            checkBuildGeneration(generation)
                             val n = input.read(readBuf)
                             if (n <= 0) break
                             uncompSize += n
@@ -290,6 +305,7 @@ internal class SessionArchiveStaging(
                         val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
                         try {
                             while (true) {
+                                checkBuildGeneration(generation)
                                 val n = input.read(readBuf)
                                 if (n <= 0) break
                                 uncompSize += n
@@ -300,6 +316,7 @@ internal class SessionArchiveStaging(
                                 sha.update(readBuf, 0, n)
                                 deflater.setInput(readBuf, 0, n)
                                 while (!deflater.needsInput()) {
+                                    checkBuildGeneration(generation)
                                     val c = deflater.deflate(deflateOut)
                                     if (c > 0) {
                                         compSize += c
@@ -312,6 +329,7 @@ internal class SessionArchiveStaging(
                             }
                             deflater.finish()
                             while (!deflater.finished()) {
+                                checkBuildGeneration(generation)
                                 val c = deflater.deflate(deflateOut)
                                 if (c > 0) {
                                     compSize += c

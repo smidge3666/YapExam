@@ -408,17 +408,20 @@ async function streamDeflatedEntry(
       writeQueue.then(() => { if (!streamError) resolve(); }, fail);
     });
   });
+  done.catch(() => undefined);
 
   try {
     let readOffset = 0;
     const buf = Buffer.allocUnsafe(CHUNK_BYTES);
-    while (readOffset < compSize && !streamError) {
+    while (readOffset < compSize && !streamError && !inflate.destroyed) {
       const toRead = Math.min(CHUNK_BYTES, compSize - readOffset);
       const { bytesRead } = await input.read(buf, 0, toRead, dataStart + readOffset);
+      if (streamError || inflate.destroyed) break;
       if (bytesRead <= 0) invalidArchive();
       readOffset += bytesRead;
       const slice = Buffer.from(buf.subarray(0, bytesRead));
       if (!inflate.write(slice)) {
+        if (streamError || inflate.destroyed) break;
         await new Promise<void>(resolve => {
           const onDone = () => {
             inflate.off("drain", onDone);
@@ -432,10 +435,11 @@ async function streamDeflatedEntry(
         });
       }
     }
-    if (!streamError) inflate.end();
+    if (!streamError && !inflate.destroyed) inflate.end();
     await done;
     return { bytes: outBytes, crc: crc32Finish(crcAcc), sha256: hash.digest("hex") };
   } finally {
+    if (!inflate.destroyed) inflate.destroy();
     await writeQueue.catch(() => undefined);
     await out.close();
   }

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionSummary, Subject } from "@shared/types.js";
+import { deferred } from "../test-support/analysis-bridge.js";
+import { ExplorerContent, useSessions } from "./App.js";
 import { ExportSessionDialog } from "./ExportSessionDialog.js";
 import { ImportSessionDialog } from "./ImportSessionDialog.js";
 import { SubjectSessionCards } from "./SubjectSessionCards.js";
@@ -144,6 +146,7 @@ describe("session archive renderer dialogs and menu wiring", () => {
       });
 
       // Pick archive
+      expect(host.querySelector(".pdf-slots > .pdf-slot")).not.toBeNull();
       const pickerBtn = host.querySelector<HTMLButtonElement>(".pdf-slot")!;
       await act(async () => { pickerBtn.click(); });
       expect(inspectMock).toHaveBeenCalledTimes(1);
@@ -183,6 +186,137 @@ describe("session archive renderer dialogs and menu wiring", () => {
       expect(exportBtn).toBeDefined();
       await act(async () => { exportBtn!.click(); });
       expect(onExport).toHaveBeenCalledWith(session);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("importing a session into the currently open subject shows it immediately after session:list resolves", async () => {
+    const subject: Subject = {
+      id: session.subjectId,
+      name: "Biology",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      settings: { schemaId: null, customModels: [], roleOverrides: {} },
+      sessionCount: 1,
+    };
+    const importedSession: SessionSummary = {
+      ...session,
+      id: "e".repeat(32),
+      name: "Imported Biology Paper 2",
+      createdAt: "2026-12-21T00:00:00.000Z",
+    };
+    const token = "f".repeat(32);
+    const reloadedList = deferred<{ ok: true; value: readonly SessionSummary[] }>();
+
+    const listMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: [session] })
+      .mockResolvedValueOnce({ ok: true, value: [session] })
+      .mockReturnValueOnce(reloadedList.promise);
+    const inspectMock = vi.fn().mockResolvedValue({
+      ok: true,
+      value: {
+        importToken: token,
+        fileName: "bio2.yapexam",
+        suggestedName: importedSession.name,
+        paperType: "auto",
+        exportedAt: "2026-12-21T00:00:00.000Z",
+        appVersion: "0.2.1",
+        includes: {
+          questionPdf: true,
+          schemePdf: true,
+          coverInk: false,
+          analysis: false,
+          answersAndGrades: false,
+        },
+        analysisStatus: null,
+      },
+    });
+    const importMock = vi.fn().mockResolvedValue({ ok: true, value: importedSession });
+
+    vi.stubGlobal("harness", {
+      "session:list": listMock,
+      "session:inspectArchive": inspectMock,
+      "session:importArchive": importMock,
+      "session:discardArchivePick": vi.fn().mockResolvedValue({ ok: true, value: undefined }),
+      "session:coverPreview": vi.fn().mockResolvedValue({ ok: true, value: null }),
+      "schema:list": vi.fn().mockResolvedValue({ ok: true, value: [] }),
+    });
+
+    function Harness() {
+      const [subjectsState, setSubjectsState] = useState<readonly Subject[]>([subject]);
+      const [selectedSubject, setSelectedSubject] = useState<string | null>(subject.id);
+      const [configurationSubject, setConfigurationSubject] = useState<string | null>(null);
+      const [selectedSession, setSelectedSession] = useState<SessionSummary | null>(null);
+      const { rows, loadedCounts, updateSession, removeSession } = useSessions(subjectsState, selectedSubject);
+
+      return (
+        <ExplorerContent
+          fromPractice={false}
+          initialUnitId={null}
+          consumeInitialUnit={() => {}}
+          onOpenSubject={() => {}}
+          providers={[]}
+          subjects={subjectsState}
+          selectedSubject={selectedSubject}
+          setSelectedSubject={setSelectedSubject}
+          configurationSubject={configurationSubject}
+          setConfigurationSubject={setConfigurationSubject}
+          selectedSession={selectedSession}
+          setSelectedSession={setSelectedSession}
+          rows={rows}
+          loadedCounts={loadedCounts}
+          onSessionUpdated={updateSession}
+          onSessionRemoved={removeSession}
+          onSubjects={async () => {
+            setSubjectsState([{ ...subject, sessionCount: 2 }]);
+          }}
+          onDeleteSubject={async () => ({ deleted: true })}
+          onDeleteSession={async () => ({ deleted: true })}
+          reportPdfError={() => {}}
+          roleRouting={{}}
+          leaving={false}
+          readerRevision={0}
+          refreshStatus={() => {}}
+          onOpenSession={() => {}}
+          onConfigureModel={() => {}}
+          onClose={() => {}}
+          onDelete={() => {}}
+          paperDeparture={{ register: () => () => {} } as never}
+          paperFlush={{ register: () => () => {} } as never}
+          settingsOpen={false}
+          sessionArchiveSupported
+        />
+      );
+    }
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(<Harness />);
+      });
+      expect(host.textContent).toContain("Biology Paper 1");
+
+      // Open the inside-subject Import dialog
+      const importTrigger = [...host.querySelectorAll<HTMLButtonElement>(".subject-sessions-actions button")]
+        .find(btn => btn.textContent?.includes("Import"))!;
+      expect(importTrigger).toBeDefined();
+      await act(async () => { importTrigger.click(); });
+
+      // Pick archive
+      const pickerBtn = host.querySelector<HTMLButtonElement>(".pdf-slot")!;
+      await act(async () => { pickerBtn.click(); });
+
+      // Submit import (triggers onSubjects -> deferred session:list, then onImported)
+      const submitBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      await act(async () => { submitBtn.click(); });
+
+      // Resolve the fresh session:list read and verify the imported session appears immediately
+      await act(async () => {
+        reloadedList.resolve({ ok: true, value: [session, importedSession] });
+      });
+      expect(host.textContent).toContain("Imported Biology Paper 2");
     } finally {
       act(() => root.unmount());
     }

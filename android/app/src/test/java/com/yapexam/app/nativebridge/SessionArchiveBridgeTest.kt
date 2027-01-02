@@ -134,6 +134,44 @@ class SessionArchiveBridgeTest {
         assertNull(staging.claim(id3))
     }
 
+    @Test
+    fun resetDocumentDuringInFlightBuildPreventsPublishAndAllowsImmediateRetry() {
+        val m = root.resolve("m.json").toFile().apply { writeText("{}") }
+        val s = root.resolve("s.json").toFile().apply { writeText("{}") }
+        val entries = listOf(
+            SessionArchiveBuildEntry("manifest.json", m, store = false),
+            SessionArchiveBuildEntry("session.json", s, store = false),
+        )
+
+        var triggerReset = true
+        lateinit var localStaging: SessionArchiveStaging
+        localStaging = SessionArchiveStaging(
+            root.toFile(),
+            now = {
+                if (triggerReset) {
+                    triggerReset = false
+                    localStaging.resetDocument()
+                }
+                clock
+            },
+            elapsed = { elapsed },
+        )
+
+        try {
+            failure("E_SHARE") { localStaging.build("inflight.yapexam", entries) }
+            val sharesDir = root.resolve(SessionArchiveStaging.DIRECTORY).toFile()
+            assertTrue(sharesDir.listFiles().orEmpty().isEmpty())
+
+            // Subsequent build succeeds immediately without waiting for INACTIVITY_MS (no E_BUSY).
+            val id2 = localStaging.build("retry.yapexam", entries)
+            val claimed = localStaging.claim(id2)
+            assertNotNull(claimed)
+            assertTrue(claimed!!.exists())
+        } finally {
+            localStaging.close()
+        }
+    }
+
     private fun buildMinimalZip(items: List<Pair<String, ByteArray>>, unixModeForSecond: Int? = null): ByteArray {
         val out = ByteArrayOutputStream()
         val cdOut = ByteArrayOutputStream()

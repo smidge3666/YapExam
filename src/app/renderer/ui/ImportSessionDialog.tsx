@@ -167,19 +167,21 @@ export function ImportSessionDialog({
             <button type="button" className="close-button" disabled={busy} onClick={onClose} aria-label={copy.close}>×</button>
           </div>
 
-          <button
-            type="button"
-            className={`pdf-slot ${inspected ? "chosen" : ""}`}
-            disabled={busy}
-            onClick={() => void chooseArchive()}
-          >
-            <span className="pdf-icon">ZIP</span>
-            <span className="pdf-slot-text">
-              <strong>{copy.archiveLabel}</strong>
-              <small>{picking ? copy.inspecting : inspected ? inspected.fileName : copy.chooseArchivePrompt}</small>
-            </span>
-            <span className="slot-action">{inspected ? copy.change : copy.choose}</span>
-          </button>
+          <div className="pdf-slots">
+            <button
+              type="button"
+              className={`pdf-slot ${inspected ? "chosen" : ""}`}
+              disabled={busy}
+              onClick={() => void chooseArchive()}
+            >
+              <span className="pdf-icon">ZIP</span>
+              <span className="pdf-slot-text">
+                <strong>{copy.archiveLabel}</strong>
+                <small>{picking ? copy.inspecting : inspected ? inspected.fileName : copy.chooseArchivePrompt}</small>
+              </span>
+              <span className="slot-action">{inspected ? copy.change : copy.choose}</span>
+            </button>
+          </div>
 
           {inspected && (
             <div className="session-archive-summary" aria-label={copy.archiveContents}>

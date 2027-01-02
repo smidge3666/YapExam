@@ -711,6 +711,7 @@ export class SessionArchiveService {
     const finalDir = sessionDir(this.deps.paths, subjectId, sessionId);
     const finalStoragePath = this.deps.analysis.storagePathFor(subjectId, sessionId);
     let durableImported = false;
+    let published = false;
 
     try {
       const subject = await this.deps.subjects.get(subjectId);
@@ -794,6 +795,7 @@ export class SessionArchiveService {
 
       // Atomic publish into existing subject's sessions/ directory (never resurrects a deleted subject).
       await rename(publishDir, finalDir);
+      published = true;
       await this.deps.subjects.adjustSessionCount(subjectId, 1);
 
       await rm(pending.stageDir, { recursive: true, force: true }).catch(() => undefined);
@@ -803,6 +805,9 @@ export class SessionArchiveService {
       await rm(publishDir, { recursive: true, force: true }).catch(() => undefined);
       if (durableImported) {
         await this.deps.host.deleteDurable(subjectId, sessionId, finalStoragePath).catch(() => undefined);
+      }
+      if (published) {
+        await rm(finalDir, { recursive: true, force: true }).catch(() => undefined);
       }
       if (consumed) {
         await rm(pending.stageDir, { recursive: true, force: true }).catch(() => undefined);

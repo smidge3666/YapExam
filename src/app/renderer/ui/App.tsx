@@ -924,7 +924,7 @@ interface PaperLinks {
   onOpenSubject: () => void;
 }
 
-function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, rows, loadedCounts, onSessionUpdated, onSessionRemoved, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle, sessionArchiveSupported }: PaperLinks & {
+export function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, rows, loadedCounts, onSessionUpdated, onSessionRemoved, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle, sessionArchiveSupported }: PaperLinks & {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -1137,7 +1137,7 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
     </div>
 
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
-    {showImport && <ImportSessionDialog subjects={subjects} initialSubjectId={subject.id} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); onSessionUpdated(imported); refreshStatus([imported]); }} />}
+    {showImport && <ImportSessionDialog subjects={subjects} initialSubjectId={subject.id} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); refreshStatus([imported]); }} />}
     {exportingSession?.subjectId === subject.id && <ExportSessionDialog session={exportingSession} onClose={() => setExportingSession(null)} />}
     {deletingSession?.session.subjectId === subject.id && <SessionCardDeleteDialog session={deletingSession.session} active={deletingSession.active} busy={sessionDeleteBusy} error={sessionDeleteError}
       onCancel={() => { setDeletingSession(null); setSessionDeleteError(null); }} onConfirm={() => void confirmSessionDelete()} />}
