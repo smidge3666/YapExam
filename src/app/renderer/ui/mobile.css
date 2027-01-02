@@ -40,6 +40,10 @@
   }
 }
 :root[data-mobile="true"] .question-pane { --mobile-paper-dock-right: 16px; }
+:root[data-mobile="true"] .question-paper:is([data-active-panel="controls"],[data-active-panel="scheme"]) > .question-pane:not([inert]) {
+  --mobile-paper-dock-right: calc(16px + var(--panel-width));
+}
+:root[data-mobile="true"] .question-paper[data-resizing="true"] .floating-audio-orb { transition: none; }
 /* Keep the pencil at the right-hand end of the dock. Its center aligns with
    the floating orb's 64px box, including when the composer isn't mounted. */
 :root[data-mobile="true"] .pdf-bottom-center { justify-content: flex-end; }
