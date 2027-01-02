@@ -118,7 +118,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .brand-name { overflow: hidden; text-overflow: ellipsis; }
 .window-control.sidebar-toggle { flex: none; width: 30px; height: 30px; border-color: transparent; -webkit-app-region: no-drag; }
 
-.window-controls { display: flex; align-items: center; gap: 8px; margin-left: auto; -webkit-app-region: no-drag; }
+.window-controls { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; -webkit-app-region: no-drag; }
 .window-control {
   width: 26px; height: 26px; display: grid; place-items: center;
   border: 1px solid var(--line); border-radius: 6px;
@@ -798,6 +798,28 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .question-paper-page .page-bar-heading { min-width: 0; flex: 1; }
 .question-paper-page .page-bar h1 { font-family: inherit; font-size: clamp(16px, 1.5vw, 19px); line-height: 1.25; font-weight: 600; letter-spacing: -.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .question-paper-page .page-bar-actions { gap: 8px; flex-shrink: 0; }
+/* Inside a paper the window chrome doubles as the paper header, so the
+ * sidebar toggle, subject/session heading and window controls share one row. */
+.question-paper-page .window-chrome.page-bar {
+  padding: 0 18px 0 12px;
+  min-height: 0;
+  gap: 0;
+  justify-content: flex-start;
+  border-bottom: 0;
+}
+.question-paper-page .window-chrome .page-bar-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  animation: none;
+}
+.question-paper-page .window-chrome .page-bar-heading .paper-links { flex: 0 0 auto; max-width: 45%; min-width: 0; }
+.question-paper-page .window-chrome .page-bar-heading .breadcrumb-link { align-self: center; min-width: 0; -webkit-app-region: no-drag; }
+.question-paper-page .window-chrome .page-bar-heading .practice-return { -webkit-app-region: no-drag; }
+.question-paper-page .window-chrome .page-bar-heading h1 { flex: 0 1 auto; min-width: 0; }
+.question-pane .pdf-toolbar .page-bar-actions { gap: 6px; }
 :root:not([data-mobile="true"]) .question-paper-page .page-bar-actions > .secondary-button {
   display: inline-flex;
   align-items: center;
@@ -918,6 +940,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 /* Paper navigation uses the same in-flow sidebar grid as the rest of the app. */
 .paper-session-menu { position: relative; flex: none; }
 .paper-session-options { position: absolute; right: 0; top: calc(100% + 5px); z-index: 30; min-width: 160px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 8px 20px #0005; }
+.paper-session-options-portal { position: fixed; z-index: 100; }
 .paper-session-options button { display: block; width: 100%; text-align: left; padding: 8px 10px; }
 .paper-side-navigation { display: flex; align-items: stretch; gap: 3px; flex-wrap: nowrap; flex: none; overflow-x: auto; scrollbar-width: thin; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
 .paper-controls-toggle[aria-expanded="true"] { background: var(--raised); color: var(--text); }

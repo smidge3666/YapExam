@@ -5,7 +5,7 @@ import { AnswerDrafts } from "./answer-drafts.js";
 import { FloatingAudioOrb } from "./FloatingAudioOrb.js";
 import { HandwritingController, answerSheetFragment } from "./handwriting.js";
 import { GradedAnswer } from "./GradedAnswer.js";
-import { WindowChrome } from "./WindowChrome.js";
+import { useWindowFullScreen, WindowChrome } from "./WindowChrome.js";
 import { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -308,6 +308,36 @@ it("keeps full screen on handled Escape and open overlays, then exits on plain E
   menu.remove();
   await enter(host, { key: "Escape" });
   expect(toggle).toHaveBeenCalledTimes(2);
+});
+
+it("preserves full-screen state and Escape exit when WindowChrome moves into a paper header", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let fullScreen = false;
+  const toggle = vi.fn(async () => {
+    fullScreen = !fullScreen;
+    return { ok: true, value: { fullScreen } };
+  });
+  vi.stubGlobal("harness", { "window:toggleFullScreen": toggle });
+  function ShellHarness({ inPaper }: { inPaper: boolean }) {
+    const state = useWindowFullScreen();
+    return inPaper
+      ? <div className="question-paper-page">
+          <WindowChrome collapsed={true} onToggleSidebar={vi.fn()} fullScreen={state.fullScreen} onToggleFullScreen={state.toggleFullScreen} className="page-bar paper-chrome">
+            <div className="page-bar-heading"><h1>Paper 1</h1></div>
+          </WindowChrome>
+        </div>
+      : <WindowChrome collapsed={false} onToggleSidebar={vi.fn()} fullScreen={state.fullScreen} onToggleFullScreen={state.toggleFullScreen} />;
+  }
+  root = createRoot(document.body.appendChild(host));
+  await act(async () => root.render(<ShellHarness inPaper={false} />));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Toggle full screen"]')!.click());
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Toggle full screen"]')!.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => root.render(<ShellHarness inPaper={true} />));
+  expect(host.querySelector(".window-chrome.page-bar.paper-chrome h1")?.textContent).toBe("Paper 1");
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Toggle full screen"]')!.getAttribute("aria-pressed")).toBe("true");
+  await enter(host, { key: "Escape" });
+  expect(toggle).toHaveBeenCalledTimes(2);
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Toggle full screen"]')!.getAttribute("aria-pressed")).toBe("false");
 });
 
 it.each([

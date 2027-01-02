@@ -1,5 +1,5 @@
 import { paperOverlayOpen } from "./drawing-shortcuts.js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { CloseIcon, MaximizeIcon, MinimizeIcon } from "./icons.js";
 
 /**
@@ -26,17 +26,16 @@ export function SidebarBrand({ onHome }: { onHome: () => void }) {
   </button>;
 }
 
-export function WindowChrome({ collapsed, onToggleSidebar, onClose }: { collapsed: boolean; onToggleSidebar: () => void; onClose?: () => void }) {
+export function useWindowFullScreen(enabled = true) {
   const [fullScreen, setFullScreen] = useState(false);
 
-  const minimize = useCallback(() => { void window.harness["window:minimize"](undefined); }, []);
-  const close = useCallback(() => { if (onClose) onClose(); else void window.harness["window:close"](undefined); }, [onClose]);
   const toggleFullScreen = useCallback(async () => {
     const result = await window.harness["window:toggleFullScreen"](undefined);
     if (result.ok) setFullScreen(result.value.fullScreen);
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     // Escape leaves full-screen the same way the chrome control does, so a
     // frameless window can never trap the user.
     const onKey = (event: KeyboardEvent) => {
@@ -44,11 +43,24 @@ export function WindowChrome({ collapsed, onToggleSidebar, onClose }: { collapse
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [fullScreen, toggleFullScreen]);
+  }, [enabled, fullScreen, toggleFullScreen]);
 
-  return <header className="window-chrome">
+  return { fullScreen, toggleFullScreen };
+}
+
+export function WindowChrome({ collapsed, onToggleSidebar, onClose, fullScreen: fullScreenProp, onToggleFullScreen, className, children }: { collapsed: boolean; onToggleSidebar: () => void; onClose?: () => void; fullScreen?: boolean; onToggleFullScreen?: () => void | Promise<void>; className?: string; children?: ReactNode }) {
+  const controlled = fullScreenProp !== undefined && onToggleFullScreen !== undefined;
+  const internal = useWindowFullScreen(!controlled);
+  const fullScreen = controlled ? fullScreenProp : internal.fullScreen;
+  const toggleFullScreen = controlled ? onToggleFullScreen : internal.toggleFullScreen;
+
+  const minimize = useCallback(() => { void window.harness["window:minimize"](undefined); }, []);
+  const close = useCallback(() => { if (onClose) onClose(); else void window.harness["window:close"](undefined); }, [onClose]);
+
+  return <header className={`window-chrome${className ? ` ${className}` : ""}`}>
     <div className="window-chrome-row">
       <SidebarToggle collapsed={collapsed} onToggle={onToggleSidebar} />
+      {children}
       {(typeof document === "undefined" || document.documentElement?.dataset.mobile !== "true") && <div className="window-controls">
         <button type="button" className="window-control" onClick={minimize} title="Minimise" aria-label="Minimise window"><MinimizeIcon size={13} /></button>
         <button type="button" className="window-control" onClick={() => void toggleFullScreen()} title="Full screen" aria-label="Toggle full screen" aria-pressed={fullScreen}><MaximizeIcon size={13} active={fullScreen} /></button>
