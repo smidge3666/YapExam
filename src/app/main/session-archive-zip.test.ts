@@ -197,4 +197,65 @@ describe("session-archive-zip", () => {
 
     await expect(extractSessionArchiveZip(archive, out)).rejects.toMatchObject({ code: "E_INVALID" });
   });
+
+  it("round-trips nested subject archive entries and rejects invalid slots or nested filenames", async () => {
+    const root = await trackTempDir("yapexam-zip-subject-");
+    const userData = join(root, "userData");
+    const exportDir = join(root, "exports");
+    const stageDir = join(root, "stage");
+    await Promise.all([mkdir(userData), mkdir(exportDir), mkdir(stageDir)]);
+
+    const pdfBytes = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(12_000, 0x42)]);
+    const pdfPath = join(userData, "q.pdf");
+    await writeFile(pdfPath, pdfBytes);
+    const pdfSha = createHash("sha256").update(pdfBytes).digest("hex");
+
+    const dest = join(exportDir, "biology.yapexam");
+    await writeSessionArchiveZip(
+      dest,
+      userData,
+      [
+        { name: "manifest.json", compression: "deflate", source: { kind: "bytes", bytes: Buffer.from('{"format":"yapexam-subject"}') } },
+        { name: "subject.json", compression: "deflate", source: { kind: "bytes", bytes: Buffer.from('{"version":1,"name":"Bio"}') } },
+        { name: "schema.md", compression: "deflate", source: { kind: "bytes", bytes: Buffer.from("---\nlanguage: en\n---\n# Guide\n") } },
+        { name: "sessions/0000/session.json", compression: "deflate", source: { kind: "bytes", bytes: Buffer.from('{"version":1,"name":"Paper 1"}') } },
+        {
+          name: "sessions/0000/question.pdf",
+          compression: "store",
+          source: { kind: "file", path: pdfPath, maxBytes: 200 * 1024 * 1024, expectedBytes: pdfBytes.length, expectedSha256: pdfSha },
+        },
+      ],
+      () => {},
+    );
+
+    const extracted = await extractSessionArchiveZip(dest, stageDir);
+    expect(extracted.size).toBe(5);
+    expect(extracted.get("sessions/0000/question.pdf")?.sha256).toBe(pdfSha);
+    expect(await readFile(extracted.get("schema.md")!.path, "utf8")).toContain("# Guide");
+
+    // Out-of-range slot index (>= 200) and unknown nested filename must be rejected.
+    const badSlot = join(root, "bad-slot.yapexam");
+    await writeFile(
+      badSlot,
+      buildRawZip([
+        { name: "manifest.json", data: Buffer.from("{}") },
+        { name: "sessions/0200/session.json", data: Buffer.from("{}") },
+      ]),
+    );
+    const badStage1 = join(root, "bad-stage-1");
+    await mkdir(badStage1);
+    await expect(extractSessionArchiveZip(badSlot, badStage1)).rejects.toMatchObject({ code: "E_INVALID" });
+
+    const badNested = join(root, "bad-nested.yapexam");
+    await writeFile(
+      badNested,
+      buildRawZip([
+        { name: "manifest.json", data: Buffer.from("{}") },
+        { name: "sessions/0000/evil.txt", data: Buffer.from("nope") },
+      ]),
+    );
+    const badStage2 = join(root, "bad-stage-2");
+    await mkdir(badStage2);
+    await expect(extractSessionArchiveZip(badNested, badStage2)).rejects.toMatchObject({ code: "E_INVALID" });
+  });
 });

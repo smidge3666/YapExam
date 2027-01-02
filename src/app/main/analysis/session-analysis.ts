@@ -1068,13 +1068,18 @@ export class SessionAnalysisService {
   }
 
   /** Hold an idle read/export boundary so analysis, voice, grading, repairs, or PDF mutations cannot interleave. */
-  async withIdleSessionRead<T>(subjectId: string, sessionId: string, action: () => Promise<T>): Promise<T> {
+  async withIdleSessionRead<T>(
+    subjectId: string,
+    sessionId: string,
+    action: () => Promise<T>,
+    busyMessage = "Finish the current analysis, voice, grading, or paper operation before exporting this session.",
+  ): Promise<T> {
     const sid = assertId(subjectId, "subjectId");
     const ses = assertId(sessionId, "sessionId");
     const key = this.#key(sid, ses);
     return this.withLifecycle(sid, ses, async () => {
       if (this.isSessionBusy(sid, ses)) {
-        throw appError(E.ANSWER_BUSY, "Finish the current analysis, voice, grading, or paper operation before exporting this session.");
+        throw appError(E.ANSWER_BUSY, busyMessage);
       }
       this.#pdfMutations.add(key);
       try {
@@ -1083,6 +1088,22 @@ export class SessionAnalysisService {
         this.#pdfMutations.delete(key);
       }
     });
+  }
+
+  /** Hold idle read/export boundaries across multiple sessions in canonical sorted order to prevent deadlocks. */
+  async withIdleSessionsRead<T>(
+    subjectId: string,
+    sessionIds: readonly string[],
+    action: () => Promise<T>,
+    busyMessage = "Finish the current analysis, voice, grading, or paper operation before exporting this subject.",
+  ): Promise<T> {
+    const sid = assertId(subjectId, "subjectId");
+    const ordered = [...new Set(sessionIds.map(id => assertId(id, "sessionId")))].sort();
+    const acquire = (index: number): Promise<T> => {
+      if (index >= ordered.length) return action();
+      return this.withIdleSessionRead(sid, ordered[index]!, () => acquire(index + 1), busyMessage);
+    };
+    return acquire(0);
   }
 
   beginEstimate(subjectId: string, sessionId: string): string {

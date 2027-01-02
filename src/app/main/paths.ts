@@ -211,3 +211,7 @@ export function sessionExportStageDir(paths: AppPaths, token: string): string {
 export function sessionPublishStageDir(paths: AppPaths, sessionId: string): string {
   return join(paths.userData, ".session-publish-" + assertId(sessionId, "sessionId"));
 }
+
+export function subjectPublishStageDir(paths: AppPaths, subjectId: string): string {
+  return join(paths.userData, ".subject-publish-" + assertId(subjectId, "subjectId"));
+}

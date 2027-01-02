@@ -694,7 +694,9 @@ dialog.modal.provider-form[open] { display: flex; flex-direction: column; overfl
 .subject-folder-children { padding-left: 18px; border-left: 1px solid var(--line); margin-left: 12px; }
 .subject-folder-children .session-entry-name { font-size: 13px; }
 .subject-folder-children .session-list-empty { display: block; padding: 6px; }
-.subject-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.subject-title-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.subject-title-row h1 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.subject-title-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .subject-settings-toggle { width: 34px; height: 34px; flex: none; }
 .subject-settings-toggle[aria-expanded="true"] { background: var(--raised); color: var(--text); }
 .subject-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -1125,7 +1127,7 @@ button, summary, .settings-window label, .settings-help-label {
 .grading-question-grid [aria-current] { outline: 2px solid var(--text); outline-offset: 1px; }
 .sound-setting-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;font-size:13px}
 .sound-setting-row input[type="range"]{flex:1 1 120px;min-width:0;max-width:100%}
-.subject-sessions-actions{display:flex;align-items:center;gap:8px}
+.subject-sessions-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .session-archive-target{margin:0;padding:0 22px;font-weight:600;overflow-wrap:anywhere}
 .session-archive-options{display:flex;flex-direction:column;gap:8px;padding:0 22px}
 .session-archive-toggle{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised);cursor:pointer}
@@ -1139,5 +1141,10 @@ button, summary, .settings-window label, .settings-help-label {
 .session-archive-summary .hint{padding:0}
 .session-archive-badges{display:flex;flex-wrap:wrap;gap:6px}
 .session-archive-badges .schema-pill{margin-top:0}
+.session-archive-session-list{margin:2px 0 0;padding:0 0 0 18px;font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:2px}
+.session-archive-session-list li{overflow-wrap:anywhere}
+.session-archive-mode-group{display:flex;flex-direction:column;gap:6px;padding:0 22px;border:0;margin:0}
+.session-archive-mode-group legend{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px;padding:0}
+.session-archive-mode-option{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}
 .session-archive-new-subject{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .session-archive-new-subject input{flex:1 1 160px;min-width:0}

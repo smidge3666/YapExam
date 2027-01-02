@@ -33,7 +33,7 @@ export interface LogShareSink {
 }
 
 export interface SessionArchiveExportEntry {
-  readonly name: import("@shared/session-archive.js").SessionArchiveEntryName;
+  readonly name: string;
   readonly compression: "store" | "deflate";
   readonly source:
     | { readonly kind: "file"; readonly path: string; readonly maxBytes: number; readonly expectedBytes?: number; readonly expectedSha256?: string }
@@ -47,7 +47,7 @@ export interface SessionArchiveExportHandle {
 }
 
 export interface SessionArchiveExtractedEntry {
-  readonly name: import("@shared/session-archive.js").SessionArchiveEntryName;
+  readonly name: string;
   readonly path: string;
   readonly bytes: number;
   readonly sha256: string;
@@ -71,12 +71,12 @@ export interface SessionArchiveHost {
     snapshot: import("./durable-snapshot.js").DurableSnapshot,
   ): Promise<void>;
   deleteDurable(subjectId: string, sessionId: string, storagePath: string): Promise<void>;
-  prepareExport(defaultName: string, peer: ClientPeer): Promise<SessionArchiveExportHandle | null>;
+  prepareExport(defaultName: string, peer: ClientPeer, kind?: "session" | "subject"): Promise<SessionArchiveExportHandle | null>;
   pickArchive(peer: ClientPeer): Promise<{ readonly path: string; readonly fileName: string; readonly release?: () => Promise<void> } | null>;
   extractArchive(
     archivePath: string,
     stageDir: string,
-  ): Promise<ReadonlyMap<import("@shared/session-archive.js").SessionArchiveEntryName, SessionArchiveExtractedEntry>>;
+  ): Promise<ReadonlyMap<string, SessionArchiveExtractedEntry>>;
 }
 
 export interface ShellHost {

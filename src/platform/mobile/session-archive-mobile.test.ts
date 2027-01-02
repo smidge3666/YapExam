@@ -246,10 +246,11 @@ describe("cross-platform Desktop SQLite <-> Mobile IndexedDB session archive", (
 
       mPicks.importPath = toMobile;
       const mInspected = await mobileArchive.inspectArchive(peer);
+      if (!mInspected || mInspected.kind !== "session") throw new Error("Expected session archive");
       const mSes = await mobileArchive.importArchive({
-        importToken: mInspected!.importToken,
+        importToken: mInspected.importToken,
         subjectId: mSub.id,
-        name: mInspected!.suggestedName,
+        name: mInspected.suggestedName,
       });
       expect(await readFile(join(sessionDir(mPaths, mSub.id, mSes.id), "analysis-v5.sqlite"), "utf8")).toBe(INDEXED_DB_MARKER);
 
@@ -294,6 +295,78 @@ describe("cross-platform Desktop SQLite <-> Mobile IndexedDB session archive", (
       expect(state.runId).toBe("run-xplat");
       expect(state.status).toBe("complete");
       expect(state.stale).toBe(false);
+
+      // Entire subject transfer: Desktop SQLite -> Mobile IndexedDB -> Desktop SQLite
+      const q2 = join(root, "q2.pdf");
+      const s2 = join(root, "s2.pdf");
+      await Promise.all([writeFile(q2, makePdf("xplat-q2")), writeFile(s2, makePdf("xplat-s2"))]);
+      const p2q = await dSessions.pickPdf("question", async () => q2);
+      const p2s = await dSessions.pickPdf("scheme", async () => s2);
+      await dSessions.create({
+        subjectId: dSub.id,
+        name: "Waves Paper 2",
+        pdfs: [
+          { slot: "question", selectionId: p2q!.selectionId },
+          { slot: "scheme", selectionId: p2s!.selectionId },
+        ],
+      });
+
+      const subjectToMobile = join(transferDir, "physics-subject-to-mobile.yapexam");
+      dPicks.exportPath = subjectToMobile;
+      expect(
+        await desktopArchive.exportSubject(
+          { subjectId: dSub.id, includeAnalysis: true, includeAnswersAndGrades: true, includeCoverInk: false, includeSchema: false },
+          peer,
+        ),
+      ).toEqual({ status: "saved" });
+
+      mPicks.importPath = subjectToMobile;
+      const mSubInspected = await mobileArchive.inspectArchive(peer);
+      expect(mSubInspected?.kind).toBe("subject");
+      if (!mSubInspected || mSubInspected.kind !== "subject") throw new Error("Expected subject archive");
+      expect(mSubInspected.sessionCount).toBe(3);
+
+      const mImportedSub = await mobileArchive.importSubjectArchive({
+        importToken: mSubInspected.importToken,
+        mode: "new",
+        subjectName: "Physics Mobile",
+      });
+      expect(mImportedSub.sessions).toHaveLength(3);
+      const mAnalyzedSes = mImportedSub.sessions.find(s => s.name === "Physics Paper 2")!;
+      const mIdb = await IndexedDbStorage.open(dbName(mImportedSub.subject.id, mAnalyzedSes.id), { indexedDB: mFactory });
+      const mHarness = await Harness.open(
+        mIdb,
+        { models: () => ({}) as never, registry: createRegistry(), onReport: () => {} },
+        ctx,
+      );
+      try {
+        expect((await mHarness.snapshot(AnalysisManifestDoc, ctx))?.runId).toBe("run-xplat");
+      } finally {
+        await mHarness.close(ctx);
+      }
+
+      // Re-export whole subject from Mobile IndexedDB -> import back onto Desktop SQLite
+      const subjectToDesktop = join(transferDir, "physics-subject-to-desktop.yapexam");
+      mPicks.exportPath = subjectToDesktop;
+      expect(
+        await mobileArchive.exportSubject(
+          { subjectId: mImportedSub.subject.id, includeAnalysis: true, includeAnswersAndGrades: true, includeCoverInk: false, includeSchema: false },
+          peer,
+        ),
+      ).toEqual({ status: "shared" });
+
+      dPicks.importPath = subjectToDesktop;
+      const dSubInspected = await desktopArchive.inspectArchive(peer);
+      expect(dSubInspected?.kind).toBe("subject");
+      const dRoundTripped = await desktopArchive.importSubjectArchive({
+        importToken: dSubInspected!.importToken,
+        mode: "new",
+        subjectName: "Physics Back on Desktop",
+      });
+      expect(dRoundTripped.subject.sessionCount).toBe(3);
+      const dBackP1 = dRoundTripped.sessions.find(s => s.name === "Physics Paper 2")!;
+      await dAnalysis.ensureOpenForRead(dRoundTripped.subject.id, dBackP1.id, true);
+      expect((await dAnalysis.state(dRoundTripped.subject.id, dBackP1.id)).status).toBe("complete");
     } finally {
       await dAnalysis.closeAll(true);
       await mAnalysis.closeAll(true);
