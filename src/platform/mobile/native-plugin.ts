@@ -50,7 +50,7 @@ export interface MobileNativeSessionArchive {
   extract(
     archivePath: string,
     stageDir: string,
-  ): Promise<ReadonlyMap<import("@shared/session-archive.js").SessionArchiveEntryName, import("../../app/main/router-host.js").SessionArchiveExtractedEntry>>;
+  ): Promise<ReadonlyMap<string, import("../../app/main/router-host.js").SessionArchiveExtractedEntry>>;
 }
 
 /** JS-facing driver contract. Phase 3 owns the implementation translating these

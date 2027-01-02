@@ -16,11 +16,15 @@ import type * as P from "./practice.js";
 import type { PdfRenderCachePage, PdfRenderCacheKey, PdfRenderCacheLookup, PdfRenderCacheUsage } from "./pdf-render-cache.js";
 import type { CoverAddress, CoverInk, CoverInkSave, CoverPreview, CoverThumbSave } from "./cover-preview.js";
 import type {
-  InspectedSessionArchive,
+  InspectedArchive,
   SessionExportPreview,
   SessionExportRequest,
   SessionExportResult,
   SessionImportRequest,
+  SubjectExportPreview,
+  SubjectExportRequest,
+  SubjectImportRequest,
+  SubjectImportResult,
 } from "./session-archive.js";
 import type {
   AppNotification,
@@ -216,7 +220,7 @@ export interface IpcContract extends PluginsIpc, BackupIpc, UpdateIpc {
   };
   "session:inspectArchive": {
     request: void;
-    response: InspectedSessionArchive | null;
+    response: InspectedArchive | null;
   };
   "session:discardArchivePick": {
     request: { importToken: string };
@@ -225,6 +229,18 @@ export interface IpcContract extends PluginsIpc, BackupIpc, UpdateIpc {
   "session:importArchive": {
     request: SessionImportRequest;
     response: SessionSummary;
+  };
+  "subject:exportPreview": {
+    request: { subjectId: string };
+    response: SubjectExportPreview;
+  };
+  "subject:export": {
+    request: SubjectExportRequest;
+    response: SessionExportResult;
+  };
+  "subject:importArchive": {
+    request: SubjectImportRequest;
+    response: SubjectImportResult;
   };
 
   // Derived display bitmaps only; no source paths or analysis data cross here.
@@ -562,6 +578,9 @@ export const INVOKABLE_CHANNELS = [
   "session:inspectArchive",
   "session:discardArchivePick",
   "session:importArchive",
+  "subject:exportPreview",
+  "subject:export",
+  "subject:importArchive",
   "pdfCache:lookup", "pdfCache:read", "pdfCache:write", "pdfCache:discard",
   "pdfCache:usage", "pdfCache:clear",
   "schema:list",

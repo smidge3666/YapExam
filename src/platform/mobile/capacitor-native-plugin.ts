@@ -336,12 +336,12 @@ export function createCapacitorNativePlugin(bridge: CapacitorBridge): YapExamNat
       async extract(archivePath, stageDir) {
         const { entries } = await bridge.sessionArchiveExtract({ archivePath, stageDir });
         const map = new Map<
-          import("@shared/session-archive.js").SessionArchiveEntryName,
+          string,
           import("../../app/main/router-host.js").SessionArchiveExtractedEntry
         >();
         for (const [name, info] of Object.entries(entries)) {
-          map.set(name as import("@shared/session-archive.js").SessionArchiveEntryName, {
-            name: name as import("@shared/session-archive.js").SessionArchiveEntryName,
+          map.set(name, {
+            name,
             path: info.path,
             bytes: info.bytes,
             sha256: info.sha256,

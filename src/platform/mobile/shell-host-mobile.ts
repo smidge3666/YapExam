@@ -45,7 +45,8 @@ function createMobileSessionArchiveHost(
               expectedBytes?: number;
               expectedSha256?: string;
             }[] = [];
-            for (const entry of entries) {
+            for (let index = 0; index < entries.length; index++) {
+              const entry = entries[index]!;
               check();
               if (entry.source.kind === "file") {
                 nativeEntries.push({
@@ -56,7 +57,7 @@ function createMobileSessionArchiveHost(
                   ...(entry.source.expectedSha256 !== undefined ? { expectedSha256: entry.source.expectedSha256 } : {}),
                 });
               } else {
-                const stagedPath = `${exportStage}/${entry.name}`;
+                const stagedPath = `${exportStage}/${String(index).padStart(4, "0")}.bin`;
                 await writeFile(stagedPath, entry.source.bytes, { flag: "wx", mode: 0o600 });
                 nativeEntries.push({
                   name: entry.name,

@@ -62,7 +62,7 @@ class PickersBridge(private val context: Context) {
         const val DATA_ROOT = "/__yapexam_data__"
         const val MAX_PDF_BYTES = 200L * 1024 * 1024
         const val MAX_PLUGIN_ZIP_BYTES = 10L * 1024 * 1024
-        const val MAX_SESSION_ARCHIVE_BYTES = 450L * 1024 * 1024
+        const val MAX_SESSION_ARCHIVE_BYTES = 2000L * 1024 * 1024
     }
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -209,7 +209,7 @@ class PickersBridge(private val context: Context) {
                         when (kind) {
                             PickKind.PLUGIN_ZIP -> if (count > MAX_PLUGIN_ZIP_BYTES) throw PickFailure("ZIP exceeds 10 MiB", "E_INVALID")
                             PickKind.PDF -> if (count > MAX_PDF_BYTES) throw PickFailure("PDF must be smaller than 200 MB", "E_PDF_TOO_LARGE")
-                            PickKind.SESSION_ARCHIVE -> if (count > MAX_SESSION_ARCHIVE_BYTES) throw PickFailure("Session archive exceeds 450 MiB", "E_INVALID")
+                            PickKind.SESSION_ARCHIVE -> if (count > MAX_SESSION_ARCHIVE_BYTES) throw PickFailure("Archive exceeds 2000 MiB", "E_INVALID")
                         }
                         output.write(buffer, 0, n)
                     }

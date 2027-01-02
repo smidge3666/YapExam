@@ -8,6 +8,10 @@
 import { dialog, type BrowserWindow } from "electron";
 import { basename } from "node:path";
 import { rm } from "node:fs/promises";
+import {
+  SESSION_ARCHIVE_MAX_COMPRESSED_BYTES,
+  SUBJECT_ARCHIVE_MAX_COMPRESSED_BYTES,
+} from "@shared/session-archive.js";
 import type { AppPaths } from "./paths.js";
 import type { ClientPeer, SessionArchiveExportHandle, SessionArchiveHost } from "./router-host.js";
 import {
@@ -36,20 +40,21 @@ export function createDesktopSessionArchiveHost(
         rm(`${storagePath}-shm`, { force: true }).catch(() => undefined),
       ]);
     },
-    async prepareExport(defaultName, peer): Promise<SessionArchiveExportHandle | null> {
+    async prepareExport(defaultName, peer, kind = "session"): Promise<SessionArchiveExportHandle | null> {
       const result = await dialog.showSaveDialog(windowFor(peer), {
-        title: "Export session",
+        title: kind === "subject" ? "Export subject" : "Export session",
         defaultPath: defaultName,
-        filters: [{ name: "YapExam Session", extensions: ["yapexam"] }],
+        filters: [{ name: "YapExam Archive", extensions: ["yapexam"] }],
       });
       if (result.canceled || !result.filePath) return null;
       const destPath = result.filePath;
       // Validate external path outside userData immediately before acquiring the session lock.
       await validateExternalExportDestination(destPath, paths.userData);
+      const maxCompressedBytes = kind === "subject" ? SUBJECT_ARCHIVE_MAX_COMPRESSED_BYTES : SESSION_ARCHIVE_MAX_COMPRESSED_BYTES;
       let written = false;
       return {
         async write(entries, check) {
-          await writeSessionArchiveZip(destPath, paths.userData, entries, check);
+          await writeSessionArchiveZip(destPath, paths.userData, entries, check, maxCompressedBytes);
           written = true;
         },
         async finish() {
@@ -62,10 +67,10 @@ export function createDesktopSessionArchiveHost(
     },
     async pickArchive(peer) {
       const result = await dialog.showOpenDialog(windowFor(peer), {
-        title: "Import session archive",
+        title: "Import YapExam archive",
         properties: ["openFile"],
         filters: [
-          { name: "YapExam Session", extensions: ["yapexam", "zip"] },
+          { name: "YapExam Archive", extensions: ["yapexam", "zip"] },
         ],
       });
       if (result.canceled || result.filePaths.length !== 1) return null;

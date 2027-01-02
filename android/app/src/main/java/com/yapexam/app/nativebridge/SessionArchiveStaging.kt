@@ -50,24 +50,42 @@ internal class SessionArchiveStaging(
 ) {
     companion object {
         const val DIRECTORY = "session-shares"
-        const val MAX_COMPRESSED_BYTES = 450L * 1024 * 1024
-        const val MAX_UNCOMPRESSED_BYTES = 500L * 1024 * 1024
+        const val MAX_COMPRESSED_BYTES = 2000L * 1024 * 1024
+        const val MAX_UNCOMPRESSED_BYTES = 4000L * 1024 * 1024
+        const val MAX_SESSIONS = 200
+        const val MAX_ENTRIES = 3 + MAX_SESSIONS * 5
         const val MAX_EXPANSION_RATIO = 200L
         const val RATIO_THRESHOLD_BYTES = 64L * 1024
         const val RETENTION_MS = 24L * 60 * 60 * 1000
         const val INACTIVITY_MS = 5L * 60 * 1000
         private const val CHUNK_BYTES = 64 * 1024
         private const val UTF8_FLAG = 0x0800
-        private const val MAX_CENTRAL_DIR_BYTES = 64 * 1024
+        private const val MAX_CENTRAL_DIR_BYTES = 512 * 1024
+        private val SUBJECT_SESSION_ENTRY_RE =
+            Regex("""^sessions/([0-9]{4})/(session\.json|question\.pdf|scheme\.pdf|cover-ink\.json|analysis\.json)$""")
 
-        val ENTRY_MAX_BYTES: Map<String, Long> = mapOf(
-            "manifest.json" to 64L * 1024,
-            "session.json" to 64L * 1024,
-            "question.pdf" to 200L * 1024 * 1024,
-            "scheme.pdf" to 200L * 1024 * 1024,
-            "cover-ink.json" to 24L * 1024 * 1024,
-            "analysis.json" to 64L * 1024 * 1024,
-        )
+        internal fun entryMaxBytes(name: String): Long? {
+            return when (name) {
+                "manifest.json" -> 512L * 1024
+                "session.json", "subject.json" -> 64L * 1024
+                "schema.md" -> 512L * 1024
+                "question.pdf", "scheme.pdf" -> 200L * 1024 * 1024
+                "cover-ink.json" -> 24L * 1024 * 1024
+                "analysis.json" -> 64L * 1024 * 1024
+                else -> {
+                    val match = SUBJECT_SESSION_ENTRY_RE.matchEntire(name) ?: return null
+                    val slotIndex = match.groupValues[1].toIntOrNull() ?: return null
+                    if (slotIndex < 0 || slotIndex >= MAX_SESSIONS) return null
+                    when (match.groupValues[2]) {
+                        "session.json" -> 64L * 1024
+                        "question.pdf", "scheme.pdf" -> 200L * 1024 * 1024
+                        "cover-ink.json" -> 24L * 1024 * 1024
+                        "analysis.json" -> 64L * 1024 * 1024
+                        else -> null
+                    }
+                }
+            }
+        }
 
         private val DIRECTORY_MODE = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
         private val FILE_MODE = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
@@ -181,12 +199,12 @@ internal class SessionArchiveStaging(
     }
 
     fun build(defaultName: String, entries: List<SessionArchiveBuildEntry>): String {
-        if (entries.isEmpty() || entries.size > ENTRY_MAX_BYTES.size) {
-            throw SessionArchiveFailure("Invalid session archive entries", "E_INVALID")
+        if (entries.isEmpty() || entries.size > MAX_ENTRIES) {
+            throw SessionArchiveFailure("Invalid archive entries", "E_INVALID")
         }
         val seen = mutableSetOf<String>()
         for (entry in entries) {
-            val max = ENTRY_MAX_BYTES[entry.name]
+            val max = entryMaxBytes(entry.name)
                 ?: throw SessionArchiveFailure("Invalid archive entry name", "E_INVALID")
             if (!seen.add(entry.name.lowercase())) {
                 throw SessionArchiveFailure("Duplicate archive entry", "E_INVALID")
@@ -263,7 +281,8 @@ internal class SessionArchiveStaging(
                 val nameBytes = entry.name.toByteArray(Charsets.UTF_8)
                 val method = if (entry.store) ZipEntry.STORED else ZipEntry.DEFLATED
                 val localOffset = offset
-                val maxEntryBytes = ENTRY_MAX_BYTES.getValue(entry.name)
+                val maxEntryBytes = entryMaxBytes(entry.name)
+                    ?: throw SessionArchiveFailure("Invalid archive entry name", "E_INVALID")
 
                 val lfh = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN)
                 lfh.putInt(0x04034b50)
@@ -321,7 +340,7 @@ internal class SessionArchiveStaging(
                                     if (c > 0) {
                                         compSize += c
                                         if (offset + compSize > MAX_COMPRESSED_BYTES) {
-                                            throw SessionArchiveFailure("Session archive exceeds 450 MiB limit", "E_INVALID")
+                                            throw SessionArchiveFailure("Archive exceeds size limit", "E_INVALID")
                                         }
                                         writeFully(channel, deflateOut, c)
                                     }
@@ -334,7 +353,7 @@ internal class SessionArchiveStaging(
                                 if (c > 0) {
                                     compSize += c
                                     if (offset + compSize > MAX_COMPRESSED_BYTES) {
-                                        throw SessionArchiveFailure("Session archive exceeds 450 MiB limit", "E_INVALID")
+                                        throw SessionArchiveFailure("Archive exceeds size limit", "E_INVALID")
                                     }
                                     writeFully(channel, deflateOut, c)
                                 }
@@ -392,7 +411,7 @@ internal class SessionArchiveStaging(
             }
             val cdSize = offset - cdStart
             if (offset + 22 > MAX_COMPRESSED_BYTES) {
-                throw SessionArchiveFailure("Session archive exceeds 450 MiB limit", "E_INVALID")
+                throw SessionArchiveFailure("Archive exceeds size limit", "E_INVALID")
             }
 
             val eocd = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN)
@@ -449,7 +468,7 @@ internal class SessionArchiveStaging(
             val cdOffset = tailBuf.getInt(eocdPos + 16).toLong() and 0xffffffffL
 
             if (diskNum != 0 || cdDisk != 0 || diskCount != totalCount ||
-                totalCount < 2 || totalCount > ENTRY_MAX_BYTES.size ||
+                totalCount < 2 || totalCount > MAX_ENTRIES ||
                 cdSize == 0xffffffffL || cdOffset == 0xffffffffL ||
                 cdSize > MAX_CENTRAL_DIR_BYTES || cdOffset > eocdOffset || cdOffset + cdSize != eocdOffset
             ) {
@@ -498,7 +517,7 @@ internal class SessionArchiveStaging(
                     throw SessionArchiveFailure("Unsafe archive entry type", "E_INVALID")
                 }
                 val name = String(cdBytes, pos + 46, nameLen, Charsets.UTF_8)
-                if (name !in ENTRY_MAX_BYTES || !seen.add(name.lowercase())) {
+                if (entryMaxBytes(name) == null || !seen.add(name.lowercase())) {
                     throw SessionArchiveFailure("Unexpected or duplicate archive entry", "E_INVALID")
                 }
                 pos = next
@@ -515,9 +534,21 @@ internal class SessionArchiveStaging(
         }
         inspectCentralDirectory(archiveFile)
 
-        val created = mutableListOf<Path>()
+        val createdFiles = mutableListOf<Path>()
+        val createdDirs = mutableListOf<Path>()
         val result = linkedMapOf<String, SessionArchiveExtractedEntry>()
         var totalUncompressed = 0L
+
+        fun ensureSubdir(parent: Path, child: String): Path {
+            val next = parent.resolve(child)
+            if (!Files.exists(next, NOFOLLOW_LINKS)) {
+                Files.createDirectory(next, DIRECTORY_MODE)
+                createdDirs.add(next)
+            } else if (!Files.isDirectory(next, NOFOLLOW_LINKS)) {
+                throw SessionArchiveFailure("Invalid staging subdirectory", "E_INVALID")
+            }
+            return next
+        }
 
         try {
             ZipFile(archiveFile, Charsets.UTF_8).use { zip ->
@@ -529,11 +560,11 @@ internal class SessionArchiveStaging(
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
                     count++
-                    if (count > ENTRY_MAX_BYTES.size || entry.isDirectory) {
+                    if (count > MAX_ENTRIES || entry.isDirectory) {
                         throw SessionArchiveFailure("Invalid archive entry", "E_INVALID")
                     }
                     val name = entry.name
-                    val entryCap = ENTRY_MAX_BYTES[name]
+                    val entryCap = entryMaxBytes(name)
                         ?: throw SessionArchiveFailure("Unexpected archive entry", "E_INVALID")
                     if (!seen.add(name.lowercase())) {
                         throw SessionArchiveFailure("Duplicate archive entry", "E_INVALID")
@@ -548,9 +579,14 @@ internal class SessionArchiveStaging(
                         throw SessionArchiveFailure("Invalid stored archive entry", "E_INVALID")
                     }
 
-                    val outPath = stagePath.resolve(name)
+                    val parts = name.split('/')
+                    var parentDir = stagePath
+                    for (i in 0 until parts.size - 1) {
+                        parentDir = ensureSubdir(parentDir, parts[i])
+                    }
+                    val outPath = parentDir.resolve(parts.last())
                     Files.createFile(outPath, FILE_MODE)
-                    created.add(outPath)
+                    createdFiles.add(outPath)
 
                     val crc = CRC32()
                     val sha = MessageDigest.getInstance("SHA-256")
@@ -564,7 +600,7 @@ internal class SessionArchiveStaging(
                                 actualBytes += n
                                 totalUncompressed += n
                                 if (actualBytes > entryCap || totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
-                                    throw SessionArchiveFailure("Session archive exceeds maximum uncompressed size", "E_INVALID")
+                                    throw SessionArchiveFailure("Archive exceeds maximum uncompressed size", "E_INVALID")
                                 }
                                 if (entry.method == ZipEntry.DEFLATED &&
                                     actualBytes > RATIO_THRESHOLD_BYTES &&
@@ -580,20 +616,21 @@ internal class SessionArchiveStaging(
                     }
 
                     if (actualBytes != entry.size || crc.value != entry.crc) {
-                        throw SessionArchiveFailure("Session archive failed integrity check", "E_INVALID")
+                        throw SessionArchiveFailure("Archive failed integrity check", "E_INVALID")
                     }
 
                     val digestHex = sha.digest().joinToString("") { "%02x".format(it) }
                     result[name] = SessionArchiveExtractedEntry(name, outPath.toFile(), actualBytes, digestHex)
                 }
 
-                if (count < 2) throw SessionArchiveFailure("Incomplete session archive", "E_INVALID")
+                if (count < 2) throw SessionArchiveFailure("Incomplete archive", "E_INVALID")
             }
             return result
         } catch (error: Exception) {
-            for (path in created) runCatching { Files.deleteIfExists(path) }
+            for (path in createdFiles.asReversed()) runCatching { Files.deleteIfExists(path) }
+            for (dir in createdDirs.asReversed()) runCatching { Files.deleteIfExists(dir) }
             if (error is SessionArchiveFailure) throw error
-            throw SessionArchiveFailure("Could not extract session archive", "E_INVALID")
+            throw SessionArchiveFailure("Could not extract archive", "E_INVALID")
         }
     }
 }
