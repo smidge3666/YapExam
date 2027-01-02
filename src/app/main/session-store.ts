@@ -67,7 +67,7 @@ export class SessionStore {
     });
     const result: SessionSummary[] = [];
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
+      if (!entry.isDirectory() || !/^[0-9a-f]{32}$/.test(entry.name)) continue;
       const manifest = await readJson<StoredSession | null>(sessionFile(this.paths, subjectId, entry.name), null);
       if (manifest) result.push(manifest);
     }

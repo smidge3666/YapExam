@@ -873,6 +873,19 @@ Issue branch results were 112 focused tests and 2,289 total tests passing in 199
 
 Physical Android interaction and live Vision or Formatter accuracy remain unverified.
 
+### Session export & import (.yapexam, #226)
+
+Five Vitest suites and one Android JVM suite cover portable session archives offline without network or provider keys:
+
+- `src/app/main/session-archive-durable.test.ts`: SQLite ↔ `DurableSnapshot` round-trip (including `entries.head` ↔ `headConversationId`, built-in `pi.*` docs, manual repairs, drafts, answers and grades), `stripStudentWorkFromSnapshot()`, and tamper rejection.
+- `src/app/main/session-archive-zip.test.ts`: streaming ZIP32 writer/reader round-trip, external destination validation outside `userData`, and rejection of path traversal, case-insensitive duplicates, Unix symlinks, encrypted entries, bad CRCs and > 200× expansion bombs.
+- `src/app/main/session-archive.test.ts`: end-to-end export/import for unanalyzed, full analyzed (reopened offline via `SessionAnalysisService`), structure-only and analyzed-as-unanalyzed sessions, plus busy refusal (`E_ANSWER_BUSY`), partial-PDF `pageRanges` normalization, fail-closed rollback and cold-start staging sweep.
+- `src/platform/mobile/session-archive-mobile.test.ts`: cross-platform Desktop SQLite → `.yapexam` → Mobile IndexedDB (`fake-indexeddb`) → `.yapexam` → Desktop SQLite round-trip.
+- `src/app/renderer/ui/session-archive.test.tsx`: `ExportSessionDialog`, `ImportSessionDialog` (0-subject inline creation and cancel/unmount `importToken` discard) and `SubjectSessionCards` overflow export wiring.
+- `android/app/src/test/java/com/yapexam/app/nativebridge/SessionArchiveBridgeTest.kt`: streaming JVM ZIP32 build/extract, entry allowlist/traversal/symlink/bomb rejection, 24-hour retention, 5-minute unclaimed inactivity expiry and `resetDocument()` cleanup.
+
+Branch verification passed `npm test` (233 files, 2,574 tests), `npm run typecheck`, `npm run build`, `npm run build:mobile`, `npm run check:mobile-bundle`, `npm run build:pages`, and Android JVM unit tests (`npx cap sync android` + `./gradlew :app:testDebugUnitTest` on JDK 21: 7 suites, 36 tests). Live desktop save/open dialogs and physical Android Share-sheet/SAF picker UI remain unverified on this runner.
+
 ## Browser end-to-end checks
 
 Run `npm run build:pages`, then `npx playwright install chromium` and `npm run test:web`. Set `CHROMIUM_PATH` to use an installed Chromium executable. Set `WEB_PREVIEWS=1` for synthetic screenshots under `tmp/`. To try the built site locally, run `npm run preview:web` and open the printed URL.

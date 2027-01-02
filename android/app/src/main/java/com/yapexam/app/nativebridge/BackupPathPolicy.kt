@@ -27,7 +27,7 @@ internal object BackupPathPolicy {
         subject.matches(path) -> 256 * K
         session.matches(path) -> when (path.substringAfterLast('/')) {
             "analysis-idb.json" -> 64 * M
-            "cover-ink.json" -> 16 * M
+            "cover-ink.json" -> 24 * M
             "session.json" -> 256 * K
             else -> 200 * M
         }

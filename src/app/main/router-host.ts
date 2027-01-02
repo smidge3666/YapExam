@@ -32,6 +32,53 @@ export interface LogShareSink {
   abort(): Promise<void>;
 }
 
+export interface SessionArchiveExportEntry {
+  readonly name: import("@shared/session-archive.js").SessionArchiveEntryName;
+  readonly compression: "store" | "deflate";
+  readonly source:
+    | { readonly kind: "file"; readonly path: string; readonly maxBytes: number; readonly expectedBytes?: number; readonly expectedSha256?: string }
+    | { readonly kind: "bytes"; readonly bytes: Uint8Array };
+}
+
+export interface SessionArchiveExportHandle {
+  write(entries: readonly SessionArchiveExportEntry[], check: () => void): Promise<void>;
+  finish(canLaunch: () => boolean): Promise<"saved" | "shared" | "canceled">;
+  abort(): Promise<void>;
+}
+
+export interface SessionArchiveExtractedEntry {
+  readonly name: import("@shared/session-archive.js").SessionArchiveEntryName;
+  readonly path: string;
+  readonly bytes: number;
+  readonly sha256: string;
+}
+
+export interface SessionArchiveHost {
+  inspectDurableSummary(
+    subjectId: string,
+    sessionId: string,
+    storagePath: string,
+  ): Promise<{ readonly hasAnalysis: boolean; readonly hasAnswersOrGrades: boolean }>;
+  exportDurable(
+    subjectId: string,
+    sessionId: string,
+    storagePath: string,
+  ): Promise<import("./durable-snapshot.js").DurableSnapshot>;
+  importDurable(
+    subjectId: string,
+    sessionId: string,
+    storagePath: string,
+    snapshot: import("./durable-snapshot.js").DurableSnapshot,
+  ): Promise<void>;
+  deleteDurable(subjectId: string, sessionId: string, storagePath: string): Promise<void>;
+  prepareExport(defaultName: string, peer: ClientPeer): Promise<SessionArchiveExportHandle | null>;
+  pickArchive(peer: ClientPeer): Promise<{ readonly path: string; readonly fileName: string; readonly release?: () => Promise<void> } | null>;
+  extractArchive(
+    archivePath: string,
+    stageDir: string,
+  ): Promise<ReadonlyMap<import("@shared/session-archive.js").SessionArchiveEntryName, SessionArchiveExtractedEntry>>;
+}
+
 export interface ShellHost {
   /** Provided by desktop and AGY-enabled Android builds. */
   readonly antigravity?: {
@@ -46,6 +93,7 @@ export interface ShellHost {
   };
   readonly update?: import("@shared/update-ipc.js").UpdateHost;
   backup?: import("@shared/backup-ipc.js").BackupHost;
+  readonly sessionArchive?: SessionArchiveHost;
   readonly appVersion: string;
   readonly resourcesDir: string;
   readonly credentials: CredentialStorageAdapter;

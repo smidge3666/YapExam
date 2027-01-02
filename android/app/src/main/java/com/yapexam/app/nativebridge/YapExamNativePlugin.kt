@@ -20,6 +20,7 @@ class YapExamNativePlugin : Plugin() {
     private lateinit var pickers: PickersBridge
     private lateinit var appUpdate: AppUpdateBridge
     private lateinit var logShare: DiagnosticLogShareBridge
+    private lateinit var sessionArchive: SessionArchiveBridge
 
     private lateinit var backup: BackupFolderBridge
 
@@ -37,6 +38,8 @@ class YapExamNativePlugin : Plugin() {
         pickers.cleanupStagedPicks()
         logShare = DiagnosticLogShareBridge(activity)
         logShare.cleanup()
+        sessionArchive = SessionArchiveBridge(activity, fs)
+        sessionArchive.cleanup()
         appUpdate = AppUpdateBridge(activity, ::emit)
         appUpdate.cleanup()
         bridge.webView.addJavascriptInterface(SyncFsInterface(fs), "__yapexamSyncFs")
@@ -257,12 +260,14 @@ class YapExamNativePlugin : Plugin() {
         agy.reset()
         oauth.resetDocument()
         logShare.resetDocument()
+        sessionArchive.resetDocument()
         appUpdate.resetDocument()
         backup.reset()
         bridge.execute {
             agy.reset()
             oauth.resetDocument()
             logShare.resetDocument()
+            sessionArchive.resetDocument()
             appUpdate.resetDocument()
         }
     }
@@ -291,14 +296,39 @@ class YapExamNativePlugin : Plugin() {
 
     @ActivityCallback
     fun zipPicked(call: PluginCall?, result: ActivityResult) {
-        pickers.finishDocument(call, result, zip = true)
+        pickers.finishDocument(call, result, PickKind.PLUGIN_ZIP)
     }
+
+    @PluginMethod
+    fun pickSessionArchive(call: PluginCall) {
+        bridge.executeOnMainThread {
+            pickers.pickSessionArchive(call) { intent -> startActivityForResult(call, intent, "sessionArchivePicked") }
+        }
+    }
+
+    @ActivityCallback
+    fun sessionArchivePicked(call: PluginCall?, result: ActivityResult) {
+        pickers.finishDocument(call, result, PickKind.SESSION_ARCHIVE)
+    }
+
+    @PluginMethod
+    fun sessionArchiveBuild(call: PluginCall) { sessionArchive.build(call) }
+
+    @PluginMethod
+    fun sessionArchiveShare(call: PluginCall) { bridge.executeOnMainThread { sessionArchive.share(call) } }
+
+    @PluginMethod
+    fun sessionArchiveAbort(call: PluginCall) { sessionArchive.abort(call) }
+
+    @PluginMethod
+    fun sessionArchiveExtract(call: PluginCall) { sessionArchive.extract(call) }
 
     override fun handleOnResume() {
         super.handleOnResume()
         agy.resumed = true
         oauth.setResumed(true)
         logShare.setResumed(true)
+        sessionArchive.setResumed(true)
         appUpdate.setResumed(true)
     }
 
@@ -306,6 +336,7 @@ class YapExamNativePlugin : Plugin() {
         agy.resumed = false
         oauth.setResumed(false)
         logShare.setResumed(false)
+        sessionArchive.setResumed(false)
         appUpdate.setResumed(false)
         super.handleOnPause()
     }
@@ -319,6 +350,7 @@ class YapExamNativePlugin : Plugin() {
         sqlite.closeAll()
         pickers.close()
         logShare.close()
+        sessionArchive.close()
         appUpdate.close()
         bridge.webView.removeJavascriptInterface("__yapexamSyncFs")
         super.handleOnDestroy()

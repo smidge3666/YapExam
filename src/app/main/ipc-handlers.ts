@@ -14,6 +14,7 @@ import { allowCaptureMedia } from "./voice/voice-ipc.js";
 import { describeSafeStorage, encryptKey, decryptKey } from "./safe-storage.js";
 import { createDesktopAntigravity } from "./antigravity/desktop.js";
 import { openNodeSqlDatabase } from "./sql-database-node.js";
+import { createDesktopSessionArchiveHost } from "./session-archive-desktop.js";
 
 interface Services extends CoreServices {
   readonly appVersion: string;
@@ -102,6 +103,7 @@ export async function registerIpc(services: Services): Promise<SessionAnalysisSe
     update: createAppUpdateService({ mode: "external", variant: "desktop", currentVersion: services.appVersion,
       platform: process.platform, openExternalUrl, broadcast }),
     antigravity: createDesktopAntigravity(),
+    sessionArchive: createDesktopSessionArchiveHost(services.paths, windowFor),
     appVersion: services.appVersion,
     resourcesDir: services.resourcesDir,
     credentials: { describe: describeSafeStorage, encrypt: encryptKey, decrypt: decryptKey },

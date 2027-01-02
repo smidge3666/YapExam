@@ -44,6 +44,15 @@ function sanitizePdfDisplayName(name: unknown, fallback: string): string {
   return limited ? limited + suffix : fallback;
 }
 
+function sanitizeArchiveDisplayName(name: unknown): string {
+  if (typeof name !== "string") return "session.yapexam";
+  const safe = name.replace(/[\/\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "_").trim();
+  const suffix = safe.match(/\.(?:yapexam|zip)$/i)?.[0] ?? ".yapexam";
+  const stem = safe.replace(/\.(?:yapexam|zip)$/i, "").replace(/^[.\s]+|[.\s]+$/gu, "");
+  const limited = Array.from(stem).slice(0, 120).join("").replace(/[.\s]+$/gu, "");
+  return limited ? limited + suffix : "session.yapexam";
+}
+
 function openHttp(bridge: CapacitorBridge, request: Request): Promise<Response> {
   secureUrl(request.url, "https:");
   const signal = request.signal;
@@ -301,6 +310,46 @@ function openSpeech(bridge: CapacitorBridge, url: string, headers: Record<string
 export function createCapacitorNativePlugin(bridge: CapacitorBridge): YapExamNativePlugin {
   return {
     backup: bridge,
+    sessionArchive: {
+      async pickArchive() {
+        const { path, displayName } = await bridge.pickSessionArchive();
+        if (path === null) return null;
+        if (
+          typeof path !== "string" ||
+          !/^\/__yapexam_data__\/\.staged-picks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.yapexam$/.test(path)
+        ) {
+          throw new Error("Invalid staged session archive path");
+        }
+        return {
+          path,
+          fileName: sanitizeArchiveDisplayName(displayName),
+          release: () => bridge.fsRm({ path, recursive: false }),
+        };
+      },
+      build: options => bridge.sessionArchiveBuild(options),
+      async share(id) {
+        const { outcome } = await bridge.sessionArchiveShare({ id });
+        if (outcome !== "shared" && outcome !== "canceled") throw new Error("Invalid share outcome");
+        return outcome;
+      },
+      abort: id => bridge.sessionArchiveAbort({ id }),
+      async extract(archivePath, stageDir) {
+        const { entries } = await bridge.sessionArchiveExtract({ archivePath, stageDir });
+        const map = new Map<
+          import("@shared/session-archive.js").SessionArchiveEntryName,
+          import("../../app/main/router-host.js").SessionArchiveExtractedEntry
+        >();
+        for (const [name, info] of Object.entries(entries)) {
+          map.set(name as import("@shared/session-archive.js").SessionArchiveEntryName, {
+            name: name as import("@shared/session-archive.js").SessionArchiveEntryName,
+            path: info.path,
+            bytes: info.bytes,
+            sha256: info.sha256,
+          });
+        }
+        return map;
+      },
+    },
     update: {
       download: options => bridge.updateDownload(options),
       cancel: () => bridge.updateCancel(),

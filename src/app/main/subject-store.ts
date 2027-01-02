@@ -145,6 +145,22 @@ export class SubjectStore {
     return next;
   }
 
+  async adjustSessionCount(id: string, delta: number): Promise<Subject | null> {
+    const next = this.updates.then(async () => {
+      const old = await this.get(id);
+      if (!old) return null;
+      const subject: StoredSubject = {
+        version: 1,
+        ...old,
+        sessionCount: Math.max(0, old.sessionCount + delta),
+      };
+      await writeJsonAtomic(subjectFile(this.paths, id), subject);
+      return subject;
+    });
+    this.updates = next.catch(() => undefined);
+    return next;
+  }
+
   async remove(id: string): Promise<void> {
     await rm(subjectDir(this.paths, id), { recursive: true, force: true });
   }

@@ -58,6 +58,23 @@ export interface CapacitorBridge extends BackupNative, AndroidAgy {
   keystoreDecrypt(options: { blob: string }): Promise<{ plaintext: string; shouldReEncrypt: boolean }>;
   pickZipFile(): Promise<{ path: string | null }>;
   pickPdfFile(options: { slot: PdfSlot }): Promise<{ path: string | null; displayName: string | null }>;
+  pickSessionArchive(): Promise<{ path: string | null; displayName: string | null }>;
+  sessionArchiveBuild(options: {
+    defaultName: string;
+    entries: readonly {
+      readonly name: string;
+      readonly path: string;
+      readonly store: boolean;
+      readonly expectedBytes?: number;
+      readonly expectedSha256?: string;
+    }[];
+  }): Promise<Id>;
+  sessionArchiveShare(options: Id): Promise<{ outcome: "shared" | "canceled" }>;
+  sessionArchiveAbort(options: Id): Promise<void>;
+  sessionArchiveExtract(options: {
+    archivePath: string;
+    stageDir: string;
+  }): Promise<{ entries: Record<string, { path: string; bytes: number; sha256: string }> }>;
   logShareBegin(options: { defaultName: string }): Promise<Id>;
   logShareWrite(options: Id & { base64: string }): Promise<void>;
   logSharePublish(options: Id): Promise<void>;

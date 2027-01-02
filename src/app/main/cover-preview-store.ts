@@ -12,10 +12,37 @@ const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-f0-9]{32}$/;
 const MAX_THUMB_BYTES = 512 * 1024;
 const MAX_THUMB_EDGE = 512;
-const MAX_INK_FILE_BYTES = 24 * 1024 * 1024; // Bound reads even for older, indented JSON.
+export const MAX_INK_FILE_BYTES = 24 * 1024 * 1024; // Bound reads even for older, indented JSON.
 const empty = (): CoverPreview => ({ ink: null, thumb: null });
 const invalid = () => appError(E.INVALID, "Invalid cover preview.");
 const conflict = () => appError(E.CONFLICT, "The cover changed. Reopen the paper and try again.");
+
+export function validateCoverInkDocument(value: unknown, expectedSha256: string): CoverInk {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
+  const doc = value as Partial<CoverInk>;
+  if (
+    doc.version !== 1 ||
+    typeof doc.sha256 !== "string" ||
+    !HASH.test(doc.sha256) ||
+    doc.sha256 !== expectedSha256 ||
+    !Number.isSafeInteger(doc.revision) ||
+    (doc.revision as number) < 1 ||
+    !validGeometry(doc as Pick<CoverInk, "pageWidth" | "pageHeight" | "rotation">) ||
+    !Array.isArray(doc.strokes) ||
+    !validStrokes(doc as Pick<CoverInk, "pageWidth" | "pageHeight" | "strokes">)
+  ) {
+    throw invalid();
+  }
+  return {
+    version: 1,
+    sha256: doc.sha256,
+    revision: doc.revision as number,
+    pageWidth: doc.pageWidth as number,
+    pageHeight: doc.pageHeight as number,
+    rotation: doc.rotation as CoverInk["rotation"],
+    strokes: doc.strokes,
+  };
+}
 
 function validAddress(value: unknown): value is CoverAddress {
   if (!value || typeof value !== "object") return false;

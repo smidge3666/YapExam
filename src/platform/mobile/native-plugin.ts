@@ -33,6 +33,26 @@ export interface NativeSpeechConnection {
   terminate(): Promise<void>;
 }
 
+export interface MobileNativeSessionArchive {
+  pickArchive(): Promise<{ readonly path: string; readonly fileName: string; readonly release: () => Promise<void> } | null>;
+  build(options: {
+    readonly defaultName: string;
+    readonly entries: readonly {
+      readonly name: string;
+      readonly path: string;
+      readonly store: boolean;
+      readonly expectedBytes?: number;
+      readonly expectedSha256?: string;
+    }[];
+  }): Promise<{ readonly id: string }>;
+  share(id: string): Promise<"shared" | "canceled">;
+  abort(id: string): Promise<void>;
+  extract(
+    archivePath: string,
+    stageDir: string,
+  ): Promise<ReadonlyMap<import("@shared/session-archive.js").SessionArchiveEntryName, import("../../app/main/router-host.js").SessionArchiveExtractedEntry>>;
+}
+
 /** JS-facing driver contract. Phase 3 owns the implementation translating these
  * streams and callbacks across the native bridge; no native packages are needed here. */
 export interface YapExamNativePlugin {
@@ -41,6 +61,7 @@ export interface YapExamNativePlugin {
     onProgress(listener: (event: import("@shared/update-ipc.js").UpdateProgress) => void): Promise<{ remove(): Promise<void> }>;
   };
   backup?: import("./backup-native.js").BackupNative;
+  sessionArchive?: MobileNativeSessionArchive;
   credentials: CredentialStorageAdapter;
   pickZipFile?(): Promise<{ path: string; release: () => Promise<void> } | null>;
   pickPdfFile(slot: PdfSlot): Promise<PickedPdfFile | null>;

@@ -2,4 +2,5 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="diagnostic_logs" path="diagnostic-log-shares/" />
     <cache-path name="apk_updates" path="apk-updates/" />
+    <cache-path name="session_shares" path="session-shares/" />
 </paths>

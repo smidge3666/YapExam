@@ -37,10 +37,32 @@ internal fun sanitizePdfDisplayName(name: String?): String? {
     return limited.takeIf { it.isNotEmpty() }?.plus(suffix)
 }
 
+internal fun sanitizeArchiveDisplayName(name: String?): String? {
+    val safe = UNSAFE_PDF_DISPLAY_NAME.replace(name ?: return null, "_").trim()
+    val suffix = when {
+        safe.endsWith(".yapexam", ignoreCase = true) -> safe.takeLast(8)
+        safe.endsWith(".zip", ignoreCase = true) -> safe.takeLast(4)
+        else -> ".yapexam"
+    }
+    val rawStem = when {
+        safe.endsWith(".yapexam", ignoreCase = true) -> safe.dropLast(8)
+        safe.endsWith(".zip", ignoreCase = true) -> safe.dropLast(4)
+        else -> safe
+    }
+    val stem = rawStem.trim { it == '.' || it.isWhitespace() }
+    val end = stem.offsetByCodePoints(0, minOf(120, stem.codePointCount(0, stem.length)))
+    val limited = stem.substring(0, end).trimEnd { it == '.' || it.isWhitespace() }
+    return limited.takeIf { it.isNotEmpty() }?.plus(suffix)
+}
+
+enum class PickKind { PDF, PLUGIN_ZIP, SESSION_ARCHIVE }
+
 class PickersBridge(private val context: Context) {
     private companion object {
         const val DATA_ROOT = "/__yapexam_data__"
         const val MAX_PDF_BYTES = 200L * 1024 * 1024
+        const val MAX_PLUGIN_ZIP_BYTES = 10L * 1024 * 1024
+        const val MAX_SESSION_ARCHIVE_BYTES = 450L * 1024 * 1024
     }
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -69,12 +91,14 @@ class PickersBridge(private val context: Context) {
             call.reject("Invalid PDF slot", "E_INVALID")
             return
         }
-        launchDocument(call, false, launch)
+        launchDocument(call, PickKind.PDF, launch)
     }
 
-    fun pickZipFile(call: PluginCall, launch: (Intent) -> Unit) = launchDocument(call, true, launch)
+    fun pickZipFile(call: PluginCall, launch: (Intent) -> Unit) = launchDocument(call, PickKind.PLUGIN_ZIP, launch)
 
-    private fun launchDocument(call: PluginCall, zip: Boolean, launch: (Intent) -> Unit) {
+    fun pickSessionArchive(call: PluginCall, launch: (Intent) -> Unit) = launchDocument(call, PickKind.SESSION_ARCHIVE, launch)
+
+    private fun launchDocument(call: PluginCall, kind: PickKind, launch: (Intent) -> Unit) {
         if (!picking.compareAndSet(false, true)) {
             call.reject("A document picker is already open", "E_BUSY")
             return
@@ -82,8 +106,10 @@ class PickersBridge(private val context: Context) {
         try {
             launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = if (zip) "*/*" else "application/pdf"
-                if (zip) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                type = if (kind == PickKind.PDF) "application/pdf" else "*/*"
+                if (kind == PickKind.PLUGIN_ZIP) {
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             })
         } catch (_: Exception) {
@@ -92,7 +118,7 @@ class PickersBridge(private val context: Context) {
         }
     }
 
-    fun finishDocument(call: PluginCall?, result: ActivityResult, zip: Boolean = false) {
+    fun finishDocument(call: PluginCall?, result: ActivityResult, kind: PickKind = PickKind.PDF) {
         if (call == null || result.resultCode != Activity.RESULT_OK) {
             picking.set(false)
             call?.resolve(JSObject().put("path", JSONObject.NULL).put("displayName", JSONObject.NULL))
@@ -101,7 +127,8 @@ class PickersBridge(private val context: Context) {
         val uri = result.data?.data
         if (uri == null || uri.scheme != "content") {
             picking.set(false)
-            call.reject("Invalid PDF selection", "E_NOT_A_PDF")
+            if (kind == PickKind.PDF) call.reject("Invalid PDF selection", "E_NOT_A_PDF")
+            else call.reject("Invalid file selection", "E_INVALID")
             return
         }
         // Content providers may be slow. Copy on a worker, never through a JS/base64 frame.
@@ -110,8 +137,12 @@ class PickersBridge(private val context: Context) {
                 try {
                     // Provider metadata is presentation only; the private staged
                     // path remains a generated UUID regardless of the name.
-                    val displayName = if (zip) null else sanitizePdfDisplayName(displayName(uri))
-                    call.resolve(JSObject().put("path", stageDocument(uri, zip)).put("displayName", displayName ?: JSONObject.NULL))
+                    val displayName = when (kind) {
+                        PickKind.PDF -> sanitizePdfDisplayName(displayName(uri))
+                        PickKind.PLUGIN_ZIP -> null
+                        PickKind.SESSION_ARCHIVE -> sanitizeArchiveDisplayName(displayName(uri))
+                    }
+                    call.resolve(JSObject().put("path", stageDocument(uri, kind)).put("displayName", displayName ?: JSONObject.NULL))
                 } catch (error: PickFailure) {
                     call.reject(error.message ?: "Could not stage document", error.code)
                 } catch (_: Exception) {
@@ -142,36 +173,44 @@ class PickersBridge(private val context: Context) {
         }
     }.getOrNull()
 
-    private fun stageDocument(uri: Uri, zip: Boolean): String {
+    private fun stageDocument(uri: Uri, kind: PickKind): String {
         directory(".staged-picks")
-        val name = UUID.randomUUID().toString() + if (zip) ".zip" else ".pdf"
+        val ext = when (kind) {
+            PickKind.PDF -> ".pdf"
+            PickKind.PLUGIN_ZIP -> ".zip"
+            PickKind.SESSION_ARCHIVE -> ".yapexam"
+        }
+        val name = UUID.randomUUID().toString() + ext
         val target = workspaceFile(context, ".staged-picks", name)
         var created = false
         var complete = false
         try {
             val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Could not open selection")
             DataInputStream(BufferedInputStream(input)).use { source ->
-                val expected = if (zip) byteArrayOf(80, 75, 3, 4) else "%PDF-".toByteArray(Charsets.US_ASCII)
+                val expected = if (kind == PickKind.PDF) "%PDF-".toByteArray(Charsets.US_ASCII) else byteArrayOf(80, 75, 3, 4)
                 val header = ByteArray(expected.size)
                 try { source.readFully(header) } catch (_: java.io.EOFException) {
-                    throw if (zip) PickFailure("Invalid ZIP", "E_INVALID") else PickFailure("File does not begin with %PDF-", "E_NOT_A_PDF")
+                    throw if (kind == PickKind.PDF) PickFailure("File does not begin with %PDF-", "E_NOT_A_PDF") else PickFailure("Invalid archive", "E_INVALID")
                 }
                 if (!header.contentEquals(expected)) {
-                    throw if (zip) PickFailure("Invalid ZIP", "E_INVALID") else PickFailure("File does not begin with %PDF-", "E_NOT_A_PDF")
+                    throw if (kind == PickKind.PDF) PickFailure("File does not begin with %PDF-", "E_NOT_A_PDF") else PickFailure("Invalid archive", "E_INVALID")
                 }
                 Files.newOutputStream(target.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
                     created = true
-                    Os.chmod(target.absolutePath, 384) // 0600 before copying any PDF bytes
+                    Os.chmod(target.absolutePath, 384) // 0600 before copying any bytes
                     output.write(header)
                     var count = header.size.toLong()
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
-                        if (Thread.currentThread().isInterrupted) throw IOException("PDF selection cancelled")
+                        if (Thread.currentThread().isInterrupted) throw IOException("Document selection cancelled")
                         val n = source.read(buffer)
                         if (n == -1) break
                         count += n
-                        if (zip && count > 10 * 1024 * 1024) throw PickFailure("ZIP exceeds 10 MiB", "E_INVALID")
-                        if (count > MAX_PDF_BYTES) throw PickFailure("PDF must be smaller than 200 MB", "E_PDF_TOO_LARGE")
+                        when (kind) {
+                            PickKind.PLUGIN_ZIP -> if (count > MAX_PLUGIN_ZIP_BYTES) throw PickFailure("ZIP exceeds 10 MiB", "E_INVALID")
+                            PickKind.PDF -> if (count > MAX_PDF_BYTES) throw PickFailure("PDF must be smaller than 200 MB", "E_PDF_TOO_LARGE")
+                            PickKind.SESSION_ARCHIVE -> if (count > MAX_SESSION_ARCHIVE_BYTES) throw PickFailure("Session archive exceeds 450 MiB", "E_INVALID")
+                        }
                         output.write(buffer, 0, n)
                     }
                 }

@@ -16,6 +16,13 @@ import type * as P from "./practice.js";
 import type { PdfRenderCachePage, PdfRenderCacheKey, PdfRenderCacheLookup, PdfRenderCacheUsage } from "./pdf-render-cache.js";
 import type { CoverAddress, CoverInk, CoverInkSave, CoverPreview, CoverThumbSave } from "./cover-preview.js";
 import type {
+  InspectedSessionArchive,
+  SessionExportPreview,
+  SessionExportRequest,
+  SessionExportResult,
+  SessionImportRequest,
+} from "./session-archive.js";
+import type {
   AppNotification,
   PdfRendererLog,
   Bootstrap,
@@ -197,6 +204,26 @@ export interface IpcContract extends PluginsIpc, BackupIpc, UpdateIpc {
    */
   "session:setPageRanges": {
     request: { subjectId: string; sessionId: string; question: PageRangeSpec; scheme: PageRangeSpec };
+    response: SessionSummary;
+  };
+  "session:exportPreview": {
+    request: { subjectId: string; sessionId: string };
+    response: SessionExportPreview;
+  };
+  "session:export": {
+    request: SessionExportRequest;
+    response: SessionExportResult;
+  };
+  "session:inspectArchive": {
+    request: void;
+    response: InspectedSessionArchive | null;
+  };
+  "session:discardArchivePick": {
+    request: { importToken: string };
+    response: void;
+  };
+  "session:importArchive": {
+    request: SessionImportRequest;
     response: SessionSummary;
   };
 
@@ -530,6 +557,11 @@ export const INVOKABLE_CHANNELS = [
   "session:setPdf",
   "session:removePdf",
   "session:setPageRanges",
+  "session:exportPreview",
+  "session:export",
+  "session:inspectArchive",
+  "session:discardArchivePick",
+  "session:importArchive",
   "pdfCache:lookup", "pdfCache:read", "pdfCache:write", "pdfCache:discard",
   "pdfCache:usage", "pdfCache:clear",
   "schema:list",

@@ -55,6 +55,7 @@ import { practiceAnkiSource } from "./analysis/practice-capture.js";
 import { ankiSource } from "@shared/anki.js";
 import { manifest as anki } from "../../plugins/core/anki/manifest.js";
 import { PluginStore } from "./plugin-store.js";
+import { SessionArchiveService } from "./session-archive.js";
 
 export interface CoreServices {
   readonly plugins?: PluginStore;
@@ -294,11 +295,12 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         const nativeSender = channel.startsWith("provider:native-") || channel.startsWith("provider:acp-");
         const cacheSender = channel.startsWith("update:") || channel.startsWith("pdfCache:") || channel.startsWith("backup:");
         const coverSender = channel === "session:getCoverPreview" || channel === "session:saveCoverInk" || channel === "session:saveCoverThumb";
+        const archiveSender = channel === "session:exportPreview" || channel === "session:export" || channel === "session:inspectArchive" || channel === "session:discardArchivePick" || channel === "session:importArchive";
         const practiceSender = channel.startsWith("practice:") || channel === "subject:delete";
-        if ((channel.startsWith("deepgram:") || gradingSender || channel.startsWith("plugins:") || nativeSender || cacheSender || coverSender || practiceSender) &&
+        if ((channel.startsWith("deepgram:") || gradingSender || channel.startsWith("plugins:") || nativeSender || cacheSender || coverSender || archiveSender || practiceSender) &&
             !peer?.isLive()) throw appError(E.INVALID, "Request denied.");
         const value = await fn(request, peer);
-        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:") || channel === "analysis:removeUnit" || channel.startsWith("plugins:") || nativeSender || cacheSender || coverSender || practiceSender) &&
+        if ((channel.startsWith("agentLog:") || channel.startsWith("schemeRepair:") || channel.startsWith("questionRepair:") || channel === "analysis:removeUnit" || channel.startsWith("plugins:") || nativeSender || cacheSender || coverSender || archiveSender || practiceSender) &&
             !peer?.isLive()) throw appError(E.INVALID, "Request denied.");
         return { ok: true, value };
       } catch (error) {
@@ -306,7 +308,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
         // The log footer is an automatic bounded poll. A stale visit or a transient
         // log read error is already logged and shown inline by the panel; toasting it
         // on every poll (especially during departure) defeats the quiet log UI.
-        if (!["plugins:ankiSubmit", "plugins:ankiStatus", "plugins:ankiConsume", "plugins:ankiAck"].includes(channel) && channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("update:") && !channel.startsWith("pdfCache:") && channel !== "session:setPdf" && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
+        if (!["plugins:ankiSubmit", "plugins:ankiStatus", "plugins:ankiConsume", "plugins:ankiAck"].includes(channel) && channel !== "agentLog:read" && channel !== "practice:lookup" && !channel.startsWith("update:") && !channel.startsWith("pdfCache:") && channel !== "session:setPdf" && channel !== "session:getCoverPreview" && channel !== "session:saveCoverInk" && channel !== "session:saveCoverThumb" && channel !== "session:exportPreview" && channel !== "session:export" && channel !== "session:inspectArchive" && channel !== "session:discardArchivePick" && channel !== "session:importArchive") notify(`Could not complete ${channel}`, appErrorValue.message, appErrorValue.retryable ? "warning" : "error", { code: appErrorValue.code });
         return { ok: false, error: appErrorValue };
       }
     });
@@ -500,6 +502,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
       subjects: savedSubjects,
       schemas: await listSchemas(paths, resourcesDir),
       roleRouting: settings.roleRouting,
+      sessionArchiveSupported: Boolean(host.sessionArchive),
     } satisfies Bootstrap;
   });
 
@@ -1147,6 +1150,34 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     return updated;
   });
 
+  const sessionArchive = host.sessionArchive
+    ? new SessionArchiveService({
+        paths,
+        appVersion: host.appVersion,
+        subjects,
+        sessions,
+        analysis,
+        host: host.sessionArchive,
+      })
+    : undefined;
+  const requireSessionArchive = () => {
+    if (!sessionArchive) throw appError(E.INVALID, "Session export and import are not supported on this platform.");
+    return sessionArchive;
+  };
+  handle("session:exportPreview", async request => requireSessionArchive().exportPreview(request));
+  handle("session:export", async (request, peer) => {
+    if (!peer) throw appError(E.INVALID, "Request denied.");
+    return requireSessionArchive().exportSession(request, peer);
+  });
+  handle("session:inspectArchive", async (_request, peer) => {
+    if (!peer) throw appError(E.INVALID, "Request denied.");
+    return requireSessionArchive().inspectArchive(peer);
+  });
+  handle("session:discardArchivePick", async request => {
+    await sessionArchive?.discardArchivePick(request?.importToken);
+  });
+  handle("session:importArchive", async request => requireSessionArchive().importArchive(request));
+
   handle("schema:list", async () => listSchemas(paths, resourcesDir));
   handle("schema:read", async ({ id }) => readSchema(paths, resourcesDir, id));
   handle("schema:write", async ({ id, text }) => mutateSchema(() => writeSchema(paths, resourcesDir, id, text).finally(() => analysis.interruptCapture())));
@@ -1229,6 +1260,7 @@ export async function registerAppRouter(registrar: RouterRegistrar, services: Co
     acpLoginDetach?.();
     acpLoginDetach = undefined;
     acp?.reset();
+    await sessionArchive?.dispose().catch(() => log.warn("session.archive", "Could not clean up session archive staging"));
     await practice?.close().catch(() => log.warn("practice.store", "Practice storage could not be closed"));
   })() };
 }
@@ -1300,6 +1332,19 @@ export function toAppError(channel: IpcChannel, error: unknown): AppError {
     if (error instanceof NativeTransportFault) return appError(E.PROVIDER_ERROR, error.message, { retryable: error.kind === "network" || error.kind === "timeout" });
     log.warn("schemeRepair.ipc", "Manual scheme repair request failed", { operation: channel, code: isAppError(error) ? error.code : E.INTERNAL });
     return isAppError(error) ? error : appError(E.INTERNAL, "Could not complete the marking scheme repair. The previous scheme is unchanged.", { retryable: true });
+  }
+  if (channel === "session:exportPreview" || channel === "session:export" || channel === "session:inspectArchive" || channel === "session:discardArchivePick" || channel === "session:importArchive") {
+    log.warn("session.archive.ipc", "Session archive request failed", { operation: channel, code: isAppError(error) ? error.code : E.INVALID });
+    if (isAppError(error)) return error;
+    const rawCode = (error as { code?: unknown } | null)?.code;
+    if (rawCode === E.ANSWER_BUSY) return appError(E.ANSWER_BUSY, "Finish the current paper operation before exporting this session.");
+    if (rawCode === E.NOT_FOUND) return appError(E.NOT_FOUND, "The selected subject or session is no longer available.");
+    return appError(
+      E.INVALID,
+      channel === "session:export" || channel === "session:exportPreview"
+        ? "Could not export this session. Check storage and try again."
+        : "Could not read or import this session archive. Choose a valid .yapexam file.",
+    );
   }
   if (channel === "agentLog:export") {
     log.warn("agentLog.ipc", "Agent log export failed", { code: E.INVALID });
