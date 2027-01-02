@@ -11,7 +11,7 @@ import { PluginsSettings } from "../plugins/PluginsSettings.js";
 import { FloatingToolsLayer, ToolsButton } from "../plugins/FloatingToolsLayer.js";
 import { SettingsSelect } from "./SettingsSelect.js";
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { QuestionPaper } from "./QuestionPaper.js";
 import { SessionCoverPreview } from "./SessionCoverPreview.js";
 import { SessionStatusAction, SessionStatusContext, type StatusRead } from "./SessionStatusAction.js";
@@ -28,7 +28,7 @@ import { AnswerDrafts } from "./answer-drafts.js";
 import { PdfDisplayFilter } from "./PdfDisplayFilter.js";
 import { PageMapColorSettings } from "./AnalysisPageMap.js";
 import { PageMapThemeContext, themePageMapPalette } from "./page-map-palette.js";
-import { SidebarBrand, SidebarToggle, WindowChrome } from "./WindowChrome.js";
+import { SidebarBrand, SidebarToggle, useWindowFullScreen, WindowChrome } from "./WindowChrome.js";
 import { AnkiIcon, ChevronRightIcon, CloseIcon, HomeIcon, MoreHorizontalIcon, PanelRightIcon, PlusIcon, PracticeIcon, SearchIcon, SettingsIcon, SubjectsIcon } from "./icons.js";
 import type {
   AppNotification,
@@ -565,6 +565,11 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
     setSelectedSession(null);
     if (paperOrigin !== "subject") setView(paperOrigin);
   };
+  const { fullScreen, toggleFullScreen } = useWindowFullScreen();
+  const closeWindow = () => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); });
+  const paperSubject = paperOpen && selectedSession ? subjects.find(subject => subject.id === selectedSubject && subject.id === selectedSession.subjectId) : undefined;
+  const paperChromeInPage = !mobilePaperToolbar && !!paperSubject;
+  const chrome = (className?: string, children?: React.ReactNode) => <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={closeWindow} fullScreen={fullScreen} onToggleFullScreen={toggleFullScreen} className={className}>{children}</WindowChrome>;
 
   const { rows: sessions, loadedCounts, updateSession, removeSession } = useSessions(subjects, view === "explorer" && !selectedSession ? selectedSubject : null);
   const statusDotSeq = useRef<Map<string, number>>(new Map());
@@ -688,7 +693,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
 
         {isMobile() && <button type="button" tabIndex={sidebarCollapsed ? -1 : 0} aria-hidden={sidebarCollapsed} className="mobile-drawer-backdrop" aria-label={currentAppLanguage() === "ms" ? "Tutup bar sisi" : "Close sidebar"} onClick={closeMobileDrawer} />}
         <div className="main-column">
-          {!mobilePaperToolbar && <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />}
+          {!mobilePaperToolbar && !paperChromeInPage && chrome()}
           <main className="main-content">
             {activeView && <PluginMount item={activeView} />}
             {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} sessionArchiveSupported={bootstrap.sessionArchiveSupported} onOpenSession={session => openSession(session, "welcome")} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
@@ -696,7 +701,7 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
             {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} rows={sessions} loadedCounts={loadedCounts} onSessionUpdated={updateSession} onSessionRemoved={removeSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => leaveSession(returnFromPaper)}
               sessionArchiveSupported={bootstrap.sessionArchiveSupported}
               fromPractice={paperOrigin === "practice"} initialUnitId={initialPracticeUnitId} consumeInitialUnit={() => setInitialPracticeUnitId(null)}
-              onOpenSubject={() => selectedSession && openSubject(selectedSession.subjectId)} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}
+              onOpenSubject={() => selectedSession && openSubject(selectedSession.subjectId)} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} paperChrome={paperChromeInPage ? heading => chrome("page-bar paper-chrome", heading) : undefined} />}
 
           </main>
         </div>
@@ -923,9 +928,10 @@ interface PaperLinks {
   initialUnitId: string | null;
   consumeInitialUnit: () => void;
   onOpenSubject: () => void;
+  paperChrome?: (heading: React.ReactNode) => React.ReactNode;
 }
 
-export function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, rows, loadedCounts, onSessionUpdated, onSessionRemoved, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle, sessionArchiveSupported }: PaperLinks & {
+export function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, paperChrome, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, rows, loadedCounts, onSessionUpdated, onSessionRemoved, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle, sessionArchiveSupported }: PaperLinks & {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -1058,7 +1064,7 @@ export function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUni
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <SessionScreen fromPractice={fromPractice} initialUnitId={initialUnitId} consumeInitialUnit={consumeInitialUnit} onOpenSubject={onOpenSubject} key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobileSidebarToggle} sessionArchiveSupported={sessionArchiveSupported} />;
+    return <SessionScreen fromPractice={fromPractice} initialUnitId={initialUnitId} consumeInitialUnit={consumeInitialUnit} onOpenSubject={onOpenSubject} paperChrome={paperChrome} key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobileSidebarToggle} sessionArchiveSupported={sessionArchiveSupported} />;
   }
 
   if (subjects.length === 0) {
@@ -2231,7 +2237,7 @@ function Toasts({ notifications, dismiss, actions, openSettings }: {
  * It holds no analysis state of its own, so there is exactly one place that can be wrong about
  * "which run is on screen".
  */
-function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle, sessionArchiveSupported }: PaperLinks & {
+function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, paperChrome, session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle, sessionArchiveSupported }: PaperLinks & {
   session: SessionSummary;
   subject: Subject;
   providers: readonly ProviderSummary[];
@@ -2834,15 +2840,34 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     wasAnalyzing.current = visionActive;
   }, [visionActive, status, narrowMobile]);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
+  const [sessionMenuPos, setSessionMenuPos] = useState<{ top: number; right: number } | null>(null);
   const sessionMenu = useRef<HTMLDivElement>(null);
+  const sessionMenuPopup = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!sessionMenuOpen) return;
-    const dismiss = (event: PointerEvent) => { if (!sessionMenu.current?.contains(event.target as Node)) setSessionMenuOpen(false); };
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!sessionMenu.current?.contains(target) && !sessionMenuPopup.current?.contains(target)) setSessionMenuOpen(false);
+    };
     const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setSessionMenuOpen(false); sessionMenu.current?.querySelector("button")?.focus(); } };
+    const reposition = () => setSessionMenuOpen(false);
+    const toolbar = paperChrome ? sessionMenu.current?.closest(".pdf-toolbar") : null;
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
-  }, [sessionMenuOpen]);
+    if (paperChrome) {
+      window.addEventListener("resize", reposition);
+      toolbar?.addEventListener("scroll", reposition);
+    }
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+      if (paperChrome) {
+        window.removeEventListener("resize", reposition);
+        toolbar?.removeEventListener("scroll", reposition);
+      }
+    };
+  }, [sessionMenuOpen, paperChrome]);
+  useEffect(() => { if (paperChrome) setSessionMenuOpen(false); }, [paperPanel, paperChrome]);
   const schemeAvailable = !!session.schemePdf && removingSlot !== "scheme";
   const schemeOpen = paperPanel === "scheme" && removingSlot !== "scheme";
   const sidePanelHidden = paperPanel !== "controls" && !schemeOpen;
@@ -3070,6 +3095,32 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
     consumeInitialUnit();
     jumpToUnit(initialUnitId);
   }, [initialUnitId, selection, overlay, runId, consumeInitialUnit]);
+  const paperHeading = <div className="page-bar-heading">
+    <div className="paper-links">
+      <button type="button" className="breadcrumb-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onOpenSubject}>{subject.name}</button>
+      {fromPractice && <button type="button" className="breadcrumb-link practice-return" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onClose}>{currentAppLanguage() === "ms" ? "Kembali ke Latihan" : "Back to Practice"}</button>}
+    </div>
+    <h1>{session.name}</h1>
+  </div>;
+  const sessionMenuItems = <div ref={sessionMenuPopup} className={paperChrome ? "paper-session-options paper-session-options-portal" : "paper-session-options"} style={paperChrome && sessionMenuPos ? sessionMenuPos : undefined}>
+    <button type="button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); void toggleDone(); }}>{session.done ? t["session.unmarkDone"] : t["session.markDone"]}</button>
+    {sessionArchiveSupported && <button type="button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); void flushDrafts().finally(() => setExportOpen(true)); }}>{archiveT.exportMenu}</button>}
+    <button type="button" className="danger-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); onDelete(); }}>{t["session.delete.confirm"]}</button>
+  </div>;
+  const paperActions = <div className="page-bar-actions paper-toolbar-actions">
+    {!narrowMobile && <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(sidePanelHidden ? (selectedTab === "scheme" ? "scheme" : "controls") : null)}><PanelRightIcon size={15} /></button>}
+    <div className="paper-session-menu" ref={sessionMenu}>
+      <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={event => {
+        if (paperChrome && !sessionMenuOpen) {
+          const box = event.currentTarget.getBoundingClientRect();
+          setSessionMenuPos({ top: box.bottom + 5, right: Math.max(4, window.innerWidth - box.right) });
+        }
+        setSessionMenuOpen(open => !open);
+      }}><MoreHorizontalIcon size={15} /><span className="sr-only">⋯</span></button>
+      {sessionMenuOpen && (paperChrome && typeof document !== "undefined" ? createPortal(sessionMenuItems, document.body) : sessionMenuItems)}
+    </div>
+    <button type="button" className="secondary-button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onClose}>Close</button>
+  </div>;
 
   return <div className="question-paper-page" onClickCapture={event => {
     // Pointer use should not leave a paper control primed for the next shortcut.
@@ -3092,27 +3143,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
           !active.matches('[aria-expanded="true"]:not(.paper-controls-toggle)')) active.blur();
     });
   }}>
-    <header className="page-bar">
-      <div className="page-bar-heading">
-        <div className="paper-links">
-          <button type="button" className="breadcrumb-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onOpenSubject}>{subject.name}</button>
-          {fromPractice && <button type="button" className="breadcrumb-link practice-return" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onClose}>{currentAppLanguage() === "ms" ? "Kembali ke Latihan" : "Back to Practice"}</button>}
-        </div>
-        <h1>{session.name}</h1>
-      </div>
-      <div className="page-bar-actions">
-        {!narrowMobile && <button type="button" className="window-control paper-controls-toggle" aria-label={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} title={sidePanelHidden ? "Show paper controls" : "Hide paper controls"} aria-expanded={!sidePanelHidden} aria-controls="paper-controls" onClick={() => setPaperPanel(sidePanelHidden ? (selectedTab === "scheme" ? "scheme" : "controls") : null)}><PanelRightIcon size={15} /></button>}
-        <div className="paper-session-menu" ref={sessionMenu}>
-          <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => setSessionMenuOpen(open => !open)}><MoreHorizontalIcon size={15} /><span className="sr-only">⋯</span></button>
-          {sessionMenuOpen && <div className="paper-session-options">
-            <button type="button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); void toggleDone(); }}>{session.done ? t["session.unmarkDone"] : t["session.markDone"]}</button>
-            {sessionArchiveSupported && <button type="button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); void flushDrafts().finally(() => setExportOpen(true)); }}>{archiveT.exportMenu}</button>}
-            <button type="button" className="danger-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); onDelete(); }}>{t["session.delete.confirm"]}</button>
-          </div>}
-        </div>
-        <button type="button" className="secondary-button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={onClose}>Close</button>
-      </div>
-    </header>
+    {paperChrome ? paperChrome(paperHeading) : <header className="page-bar">{paperHeading}{paperActions}</header>}
 
     {/* The reason a hidden overlay is hidden, stated once, above the paper. */}
     {hidden === "stale" ? <div className="banner" role="status">{t["overlay.hiddenStale"]}</div> : null}
@@ -3143,7 +3174,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
           sheetLocked={!!gradedText}
           onPanelChange={setPaperPanel}
           onPluginPage={(slot, page) => setPages(prev => prev[slot] === page ? prev : { ...prev, [slot]: page })}
-          headerEnd={<ToolsButton narrow={narrowMobile} />}
+          headerEnd={paperChrome ? <><ToolsButton narrow={narrowMobile} />{paperActions}</> : <ToolsButton narrow={narrowMobile} />}
           floatingTools={<FloatingToolsLayer narrow={narrowMobile} />}
           mobileSidebarToggle={mobileSidebarToggle}
           suspendedSlot={removingSlot}
