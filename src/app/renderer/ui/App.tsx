@@ -18,6 +18,8 @@ import { SessionStatusAction, SessionStatusContext, type StatusRead } from "./Se
 import { SubjectSessionCards } from "./SubjectSessionCards.js";
 import { PaperOperationDialog } from "./PaperOperationDialog.js";
 import { SessionCardDeleteDialog } from "./SessionCardDeleteDialog.js";
+import { ExportSessionDialog } from "./ExportSessionDialog.js";
+import { ImportSessionDialog } from "./ImportSessionDialog.js";
 import { getCoverInkController, forgetCoverInk } from "./cover-ink.js";
 import { forgetCoverThumb } from "../pdf/cover-thumb-queue.js";
 import { useHandwriting } from "./handwriting.js";
@@ -63,7 +65,7 @@ import { DebugSettings } from "./DebugSettings.js";
 import { animationDuration, useAnimationSpeed } from "./animation-speed.js";
 import type { RoleRoutingTable } from "@shared/types.js";
 import type { DraftFlushStatus, IpcRequest } from "@shared/ipc.js";
-import { ANTIGRAVITY_STRINGS, APP_STRINGS, COVER_PREVIEW_STRINGS, GRADING_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, currentAppLanguage } from "../i18n.js";
+import { ANTIGRAVITY_STRINGS, APP_STRINGS, COVER_PREVIEW_STRINGS, GRADING_STRINGS, DEBUG_STRINGS, DRAFT_STRINGS, VOICE_STRINGS, SCHEMA_EDITOR_STRINGS, AGENT_EDITOR_STRINGS, PROVIDER_STRINGS, PI_CATALOG_STRINGS, PI_NATIVE_STRINGS, SESSION_ARCHIVE_STRINGS, currentAppLanguage } from "../i18n.js";
 import { advanceSidebarProgress, isLiveAnalysis, type SidebarAnalysisRow } from "./session-status.js";
 import { detectPaperInkUnits } from "./paper-handwriting.js";
 import { gradePaperInk } from "./grade-paper-ink.js";
@@ -688,9 +690,10 @@ function Shell({ bootstrap, bridge, view, setView, settingsTab, setSettingsTab, 
           {!mobilePaperToolbar && <WindowChrome collapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} onClose={() => guardSchema(() => { const close = () => { void window.harness["window:close"](undefined); }; if (view === "practice" && practiceDeparture.current) practiceDeparture.current(close); else close(); })} />}
           <main className="main-content">
             {activeView && <PluginMount item={activeView} />}
-            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} onOpenSession={session => openSession(session, "welcome")} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
+            {view === "welcome" && <RecentSessions rows={sessions} subjects={subjects} selectedSubject={selectedSubject} query={query} sessionArchiveSupported={bootstrap.sessionArchiveSupported} onOpenSession={session => openSession(session, "welcome")} onBrowse={openSubjects} onSubjects={refresh} onOpenSubject={openSubject} />}
             {view === "practice" && <Practice anki={sidebarViews.find(item => item.ctx.manifest.id === ankiManifest.id)?.ctx} subjects={subjects} openSource={openPracticeSource} departure={practiceDeparture} />}
             {view === "explorer" && <ExplorerContent providers={providers} subjects={subjects} selectedSubject={selectedSubject} setSelectedSubject={id => { setSelectedSubject(id); setConfigurationSubject(null); }} configurationSubject={configurationSubject} setConfigurationSubject={setConfigurationSubject} selectedSession={selectedSession} setSelectedSession={setSelectedSession} rows={sessions} loadedCounts={loadedCounts} onSessionUpdated={updateSession} onSessionRemoved={removeSession} onSubjects={refresh} onDeleteSubject={deleteSubjectSessions} onDeleteSession={deleteSessionCard} reportPdfError={reportPdfError} roleRouting={roleRouting} leaving={leaving} readerRevision={readerRevision} onOpenSession={openSession} onConfigureModel={() => openSettingsTab("models")} refreshStatus={refreshStatus} onClose={() => leaveSession(returnFromPaper)}
+              sessionArchiveSupported={bootstrap.sessionArchiveSupported}
               fromPractice={paperOrigin === "practice"} initialUnitId={initialPracticeUnitId} consumeInitialUnit={() => setInitialPracticeUnitId(null)}
               onOpenSubject={() => selectedSession && openSubject(selectedSession.subjectId)} onDelete={() => void leaveSession(() => { setSelectedSession(null); void refresh(); }, true)} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobilePaperToolbar ? <SidebarToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : undefined} />}
 
@@ -834,12 +837,13 @@ function formatDate(iso: string): string {
 
 /* ------------------------------------------------------------------- welcome */
 
-export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenSession, onBrowse, onSubjects, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; selectedSubject: string | null; query: string; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void; onSubjects: () => Promise<void>; onOpenSubject: (id: string) => void }) {
+export function RecentSessions({ rows, subjects, selectedSubject, query, sessionArchiveSupported = false, onOpenSession, onBrowse, onSubjects, onOpenSubject }: { rows: readonly SessionRow[]; subjects: readonly Subject[]; selectedSubject: string | null; query: string; sessionArchiveSupported?: boolean; onOpenSession: (session: SessionSummary) => void; onBrowse: () => void; onSubjects: () => Promise<void>; onOpenSubject: (id: string) => void }) {
   const recent = rows.filter((row) => matchesQuery(row, query)).sort(newestFirst);
   const latest = recent[0] ?? null;
   const mobile = isMobile();
   const [showSession, setShowSession] = useState(false);
   const [showSubject, setShowSubject] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [sampleState, setSampleState] = useState<"idle" | "loading" | "error">("idle");
   const installSample = typeof window !== "undefined" && window.installSamplePaper;
   async function trySample() {
@@ -894,6 +898,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
       </section>}
       <div className="home-manage-subjects">
         <button type="button" className="secondary-button" disabled={sampleState === "loading"} onClick={onBrowse}>Manage subjects</button>
+        {sessionArchiveSupported && <button type="button" className="secondary-button" disabled={sampleState === "loading"} onClick={() => setShowImport(true)}>{SESSION_ARCHIVE_STRINGS[currentAppLanguage()].importButton}</button>}
         {installSample && !subjects.length && <button className="primary-button" type="button" disabled={sampleState === "loading"} onClick={() => void trySample()}>
           {sampleState === "loading" ? "Opening…" : "Try sample paper"}
         </button>}
@@ -905,6 +910,7 @@ export function RecentSessions({ rows, subjects, selectedSubject, query, onOpenS
     <SessionHeatmap sessions={rows.map(row => row.session)} />
 
     {showSession && defaultSubjectId && <SessionDialog subjectId={defaultSubjectId} subjects={subjects} onSubjects={onSubjects} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
+    {showImport && <ImportSessionDialog subjects={subjects} initialSubjectId={defaultSubjectId} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); onOpenSession(imported); }} />}
     {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (mobile) onOpenSubject(created.id); }} />}
   </div>;
 }
@@ -918,7 +924,7 @@ interface PaperLinks {
   onOpenSubject: () => void;
 }
 
-function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, rows, loadedCounts, onSessionUpdated, onSessionRemoved, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: PaperLinks & {
+export function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, providers, subjects, selectedSubject, setSelectedSubject, configurationSubject, setConfigurationSubject, selectedSession, setSelectedSession, rows, loadedCounts, onSessionUpdated, onSessionRemoved, onSubjects, onDeleteSubject, onDeleteSession, reportPdfError, roleRouting, leaving, readerRevision, refreshStatus, onOpenSession, onConfigureModel, onClose, onDelete, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle, sessionArchiveSupported }: PaperLinks & {
   providers: readonly ProviderSummary[];
   subjects: readonly Subject[];
   selectedSubject: string | null;
@@ -947,9 +953,12 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
   paperFlush: PaperFlush;
   settingsOpen: boolean;
   mobileSidebarToggle?: React.ReactNode;
+  sessionArchiveSupported: boolean;
 }) {
   const [showSubject, setShowSubject] = useState(false);
   const [showSession, setShowSession] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [exportingSession, setExportingSession] = useState<SessionSummary | null>(null);
   const [renaming, setRenaming] = useState<SessionSummary | null>(null);
   const [deletingSession, setDeletingSession] = useState<{ session: SessionSummary; active: boolean } | null>(null);
   const [sessionDeleteBusy, setSessionDeleteBusy] = useState(false);
@@ -1047,22 +1056,33 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
   };
 
   if (selectedSession && subject && selectedSession.subjectId === subject.id) {
-    return <SessionScreen fromPractice={fromPractice} initialUnitId={initialUnitId} consumeInitialUnit={consumeInitialUnit} onOpenSubject={onOpenSubject} key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobileSidebarToggle} />;
+    return <SessionScreen fromPractice={fromPractice} initialUnitId={initialUnitId} consumeInitialUnit={consumeInitialUnit} onOpenSubject={onOpenSubject} key={`${selectedSession.subjectId}/${selectedSession.id}/${readerRevision}`} session={selectedSession} subject={subject} providers={providers} roleRouting={roleRouting} leaving={leaving} onClose={onClose} onDelete={onDelete} onSessionChanged={refreshOpenSession} reportPdfError={reportPdfError} onConfigureModel={onConfigureModel} paperDeparture={paperDeparture} paperFlush={paperFlush} settingsOpen={settingsOpen} mobileSidebarToggle={mobileSidebarToggle} sessionArchiveSupported={sessionArchiveSupported} />;
   }
 
   if (subjects.length === 0) {
     return <div className="page">
       <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Nothing here yet</h1></header>
-      <div className="empty-block"><strong>No subjects</strong><button type="button" className="primary-button" onClick={() => setShowSubject(true)}>Create subject</button></div>
+      <div className="empty-block">
+        <strong>No subjects</strong>
+        <div className="page-actions">
+          <button type="button" className="primary-button" onClick={() => setShowSubject(true)}>Create subject</button>
+          {sessionArchiveSupported && <button type="button" className="secondary-button" onClick={() => setShowImport(true)}>{SESSION_ARCHIVE_STRINGS[currentAppLanguage()].importButton}</button>}
+        </div>
+      </div>
       {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (isMobile()) setSelectedSubject(created.id); }} />}
+      {showImport && <ImportSessionDialog subjects={subjects} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); onOpenSession(imported); }} />}
     </div>;
   }
 
   if (!subject) {
     return <div className="page">
       <header className="page-hero"><div className="section-label">SUBJECTS</div><h1>Subjects</h1><p>Organize papers and marking schemas by subject.</p></header>
-      <div className="page-actions"><button type="button" className="primary-button" onClick={() => setShowSubject(true)}>New subject</button></div>
+      <div className="page-actions">
+        <button type="button" className="primary-button" onClick={() => setShowSubject(true)}>New subject</button>
+        {sessionArchiveSupported && <button type="button" className="secondary-button" onClick={() => setShowImport(true)}>{SESSION_ARCHIVE_STRINGS[currentAppLanguage()].importButton}</button>}
+      </div>
       {showSubject && <SubjectDialog close={() => setShowSubject(false)} onCreated={async created => { setShowSubject(false); await onSubjects(); if (isMobile()) setSelectedSubject(created.id); }} />}
+      {showImport && <ImportSessionDialog subjects={subjects} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); onOpenSession(imported); }} />}
       <div className="card-list subject-overview-grid">{subjects.map((value) => {
         const count = loadedCounts.get(value.id) ?? value.sessionCount;
         return <button type="button" className="card" key={value.id} onClick={() => setSelectedSubject(value.id)}><span className="card-title">{value.name}</span><span className="card-sub">{count} session{count === 1 ? "" : "s"}</span>
@@ -1100,9 +1120,15 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
 
     <div className={`subject-layout${configurationOpen ? " configuration-open" : ""}`}>
     <section className="page-section">
-      <div className="section-head subject-sessions-head"><h2>Sessions</h2>{!isMobile() && <button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}><PlusIcon size={16} /></button>}</div>
+      <div className="section-head subject-sessions-head">
+        <h2>Sessions</h2>
+        <div className="subject-sessions-actions">
+          {sessionArchiveSupported && <button type="button" className="secondary-button" onClick={() => setShowImport(true)}>{SESSION_ARCHIVE_STRINGS[currentAppLanguage()].importButton}</button>}
+          {!isMobile() && <button type="button" className="icon-button" ref={sessionAdd} aria-label="New session" title="New session" onClick={() => setShowSession(true)}><PlusIcon size={16} /></button>}
+        </div>
+      </div>
       {sessionDeleteError && !deletingSession && <div className="banner error" role="alert">{sessionDeleteError}</div>}
-      <SubjectSessionCards key={subject.id} sessions={subjectSessions} addSession={isMobile() ? { ref: sessionAdd, onClick: () => setShowSession(true) } : undefined} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onToggleDone={session => void toggleSessionDone(session)} onDelete={session => void requestSessionDelete(session)} />
+      <SubjectSessionCards key={subject.id} sessions={subjectSessions} addSession={isMobile() ? { ref: sessionAdd, onClick: () => setShowSession(true) } : undefined} paused={leaving} onOpen={onOpenSession} onRename={setRenaming} onExport={sessionArchiveSupported ? setExportingSession : undefined} onToggleDone={session => void toggleSessionDone(session)} onDelete={session => void requestSessionDelete(session)} />
     </section>
     <div id="subject-configuration" hidden={!configurationOpen} inert={!configurationOpen}>
       <SubjectConfiguration key={subject.id} subject={subject} onSaved={onSubjects} />
@@ -1111,6 +1137,8 @@ function ExplorerContent({ fromPractice, initialUnitId, consumeInitialUnit, onOp
     </div>
 
     {showSession && <SessionDialog subjectId={subject.id} close={() => setShowSession(false)} onCreated={async () => { setShowSession(false); await onSubjects(); }} />}
+    {showImport && <ImportSessionDialog subjects={subjects} initialSubjectId={subject.id} onSubjects={onSubjects} onClose={() => setShowImport(false)} onImported={imported => { setShowImport(false); setSelectedSubject(imported.subjectId); refreshStatus([imported]); }} />}
+    {exportingSession?.subjectId === subject.id && <ExportSessionDialog session={exportingSession} onClose={() => setExportingSession(null)} />}
     {deletingSession?.session.subjectId === subject.id && <SessionCardDeleteDialog session={deletingSession.session} active={deletingSession.active} busy={sessionDeleteBusy} error={sessionDeleteError}
       onCancel={() => { setDeletingSession(null); setSessionDeleteError(null); }} onConfirm={() => void confirmSessionDelete()} />}
     {renaming?.subjectId === subject.id && <RenameSessionDialog session={renaming} close={() => setRenaming(null)} onSaved={async updated => { onSessionUpdated(updated); setRenaming(null); await onSubjects(); }} />}
@@ -2197,7 +2225,7 @@ function Toasts({ notifications, dismiss, actions, openSettings }: {
  * It holds no analysis state of its own, so there is exactly one place that can be wrong about
  * "which run is on screen".
  */
-function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle }: PaperLinks & {
+function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpenSubject, session, subject: subjectSnapshot, providers, roleRouting: roleRoutingSnapshot, leaving, onClose, onDelete, onSessionChanged, reportPdfError, onConfigureModel, paperDeparture, paperFlush, settingsOpen, mobileSidebarToggle, sessionArchiveSupported }: PaperLinks & {
   session: SessionSummary;
   subject: Subject;
   providers: readonly ProviderSummary[];
@@ -2211,9 +2239,12 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
   paperFlush: PaperFlush;
   settingsOpen: boolean;
   mobileSidebarToggle?: React.ReactNode;
+  sessionArchiveSupported: boolean;
   reportPdfError: (kind: import("@shared/types.js").PdfViewerErrorKind, message: string, page?: number) => void;
 }) {
   const t = APP_STRINGS[currentAppLanguage()];
+  const archiveT = SESSION_ARCHIVE_STRINGS[currentAppLanguage()];
+  const [exportOpen, setExportOpen] = useState(false);
   const analysis = useSessionAnalysis(session.subjectId, session.id, !leaving);
   const [selection, setSelection] = useState<{ runId: string; unitId: string } | null>(null);
   const answerPanel = useRef<PanelHandle>(null);
@@ -3069,6 +3100,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
           <button type="button" className="window-control paper-session-menu-toggle" aria-label="Session actions" title="Session actions" aria-expanded={sessionMenuOpen} disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => setSessionMenuOpen(open => !open)}><MoreHorizontalIcon size={15} /><span className="sr-only">⋯</span></button>
           {sessionMenuOpen && <div className="paper-session-options">
             <button type="button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); void toggleDone(); }}>{session.done ? t["session.unmarkDone"] : t["session.markDone"]}</button>
+            {sessionArchiveSupported && <button type="button" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); void flushDrafts().finally(() => setExportOpen(true)); }}>{archiveT.exportMenu}</button>}
             <button type="button" className="danger-link" disabled={leaving || removingSlot !== null || removingQuestion} onClick={() => { setSessionMenuOpen(false); onDelete(); }}>{t["session.delete.confirm"]}</button>
           </div>}
         </div>
@@ -3239,6 +3271,7 @@ function SessionScreen({ fromPractice, initialUnitId, consumeInitialUnit, onOpen
         />
       </div>
     </div>
+    {exportOpen && <ExportSessionDialog session={session} onBeforeExport={flushDrafts} onClose={() => setExportOpen(false)} />}
     {coverLoss && <PaperOperationDialog small alert initialFocus="[data-mobile-back]" onClose={cancelCoverLoss}>{titleId =>
       <>
         <div className="modal-header"><h2 id={titleId} tabIndex={-1}>{coverLoss.selectionId ? coverText.replaceTitle : coverText.removeTitle}</h2></div>

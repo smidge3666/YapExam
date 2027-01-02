@@ -956,7 +956,7 @@ export class SessionAnalysisService {
   grading(subjectId: string, sessionId: string): GradeService {
     const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
     const extras = this.#sessions.get(key);
-    if (this.hasActiveCapture(subjectId, sessionId) && !this.isForeground(subjectId, sessionId) || !extras?.grading || !extras.gradingReady || extras.closing || this.#opening.has(key) || this.#departures.has(key) || this.#shuttingDown)
+    if (this.hasActiveCapture(subjectId, sessionId) && !this.isForeground(subjectId, sessionId) || !extras?.grading || !extras.gradingReady || extras.closing || this.#opening.has(key) || this.#departures.has(key) || this.#pdfMutations.has(key) || this.#shuttingDown)
       throw new GradeFault(E.GRADE_STALE);
     return extras.grading;
   }
@@ -1044,6 +1044,45 @@ export class SessionAnalysisService {
 
   hasStoredAnalysis(subjectId: string, sessionId: string): Promise<boolean> {
     return exists(this.#guard.storagePathFor(subjectId, sessionId));
+  }
+
+  storagePathFor(subjectId: string, sessionId: string): string {
+    return this.#guard.storagePathFor(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+  }
+
+  isSessionBusy(subjectId: string, sessionId: string): boolean {
+    const key = this.#key(assertId(subjectId, "subjectId"), assertId(sessionId, "sessionId"));
+    const extras = this.#sessions.get(key);
+    return Boolean(
+      this.#shuttingDown ||
+      this.#opening.has(key) ||
+      this.#departures.has(key) ||
+      this.#pdfMutations.has(key) ||
+      this.#repairReads.has(key) ||
+      extras?.closing ||
+      extras?.runner.isRunning ||
+      (extras?.admissions ?? 0) > 0 ||
+      extras?.voice?.busy ||
+      extras?.grading?.busy,
+    );
+  }
+
+  /** Hold an idle read/export boundary so analysis, voice, grading, repairs, or PDF mutations cannot interleave. */
+  async withIdleSessionRead<T>(subjectId: string, sessionId: string, action: () => Promise<T>): Promise<T> {
+    const sid = assertId(subjectId, "subjectId");
+    const ses = assertId(sessionId, "sessionId");
+    const key = this.#key(sid, ses);
+    return this.withLifecycle(sid, ses, async () => {
+      if (this.isSessionBusy(sid, ses)) {
+        throw appError(E.ANSWER_BUSY, "Finish the current analysis, voice, grading, or paper operation before exporting this session.");
+      }
+      this.#pdfMutations.add(key);
+      try {
+        return await action();
+      } finally {
+        this.#pdfMutations.delete(key);
+      }
+    });
   }
 
   beginEstimate(subjectId: string, sessionId: string): string {
@@ -1318,7 +1357,7 @@ export class SessionAnalysisService {
   }
 
   activeSessionKeys(): ReadonlySet<string> {
-    const active = new Set([...this.#opening.keys(), ...this.#departures.keys(), ...this.#repairReads.keys()]);
+    const active = new Set([...this.#opening.keys(), ...this.#departures.keys(), ...this.#repairReads.keys(), ...this.#pdfMutations.keys()]);
     for (const [key, session] of this.#sessions) {
       if (session.runner.isRunning || session.admissions || session.grading?.busy || session.voice?.busy || session.closing) active.add(key);
     }

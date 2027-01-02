@@ -14,7 +14,7 @@ import { lstat, mkdir, readdir, readFile, writeFile, setMobileFsBackend } from "
 import { serializePracticeStore } from "./capacitor-sql-database.js";
 
 const BACKUP_MUTATIONS = new Set<InvokableChannel>([
-  "subject:create", "subject:updateSettings", "subject:rename", "subject:delete", "session:create", "session:rename", "session:setDone", "session:setStatusDot",
+  "subject:create", "subject:updateSettings", "subject:rename", "subject:delete", "session:create", "session:importArchive", "session:rename", "session:setDone", "session:setStatusDot",
   "session:delete", "session:setPdf", "session:removePdf", "session:setPageRanges", "session:saveCoverInk",
   "practice:save", "practice:saveBatch", "practice:remove", "practice:review", "practice:draft", "practice:grade", "practice:normalize",
   "schema:write", "schema:delete", "agent:write", "agent:restore", "deepgram:setProfile",
@@ -103,7 +103,7 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
     await ensureMobileWorkspaceVersion();
 
     // Evaluate the shared core only after its browser globals are available.
-    const [{ appPaths }, { ProviderStore }, { SubjectStore }, { SessionStore }, { SettingsStore }, { registerAppRouter }] =
+    const [{ appPaths }, { ProviderStore }, { SubjectStore }, { SessionStore }, { SettingsStore }, { registerAppRouter }, { cleanupAbandonedSessionArchiveStaging }] =
       await Promise.all([
         import("../../app/main/paths.js"),
         import("../../app/main/provider-store.js"),
@@ -111,8 +111,10 @@ export async function bootstrapMobileApp(options: MobileBootstrapOptions): Promi
         import("../../app/main/session-store.js"),
         import("../../app/main/settings-store.js"),
         import("../../app/main/app-router.js"),
+        import("../../app/main/session-archive.js"),
       ]);
     const paths = appPaths(MOBILE_DATA_ROOT);
+    await cleanupAbandonedSessionArchiveStaging(paths).catch(() => undefined);
     const providers = new ProviderStore(paths, options.native.credentials);
     const subjects = new SubjectStore(paths);
     const sessions = new SessionStore(paths, subjects);

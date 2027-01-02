@@ -198,3 +198,16 @@ export async function pluginAssetPath(paths: AppPaths, id: string, asset: string
 }
 
 export const ankiQueueFile = (paths: AppPaths) => join(paths.userData, "anki-captures.json");
+
+/** Private archive staging directories live directly under `userData` (same filesystem as `subjects/`). */
+export function sessionImportStageDir(paths: AppPaths, token: string): string {
+  return join(paths.userData, ".session-import-" + assertId(token, "importToken"));
+}
+
+export function sessionExportStageDir(paths: AppPaths, token: string): string {
+  return join(paths.userData, ".session-export-" + assertId(token, "exportToken"));
+}
+
+export function sessionPublishStageDir(paths: AppPaths, sessionId: string): string {
+  return join(paths.userData, ".session-publish-" + assertId(sessionId, "sessionId"));
+}

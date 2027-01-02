@@ -529,6 +529,8 @@ export interface Bootstrap {
   readonly schemas: readonly SchemaRef[];
   /** Universal role assignments; not repeated for each subject. */
   readonly roleRouting: RoleRoutingTable;
+  /** Whether `.yapexam` session export/import is supported on this platform. */
+  readonly sessionArchiveSupported: boolean;
 }
 
 // ---------------------------------------------------------------------------

@@ -27,6 +27,7 @@ import { registerQuestionProtocol } from "./question-protocol.js";
 
 import { PluginStore } from "./plugin-store.js";
 import { registerPluginProtocol } from "./plugin-protocol.js";
+import { cleanupAbandonedSessionArchiveStaging } from "./session-archive.js";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "yapexam-plugin", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -98,6 +99,7 @@ async function start(): Promise<void> {
 
   const paths = appPaths(app.getPath("userData"));
   await mkdir(paths.userData, { recursive: true });
+  await cleanupAbandonedSessionArchiveStaging(paths).catch(() => undefined);
   await attachFileSink(paths.mainLogFile);
   // Electron launched with a direct entry file reports 0.0 instead of the app semver.
   const appVersion = app.isPackaged ? app.getVersion() : version;

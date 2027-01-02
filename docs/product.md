@@ -171,6 +171,14 @@ Only download and verification progress override a Home dismissal. If you want t
 
 If verification fails or no checksum is available, **Download page** opens the release for manual review. A different signing key requires a one-time reinstall. **Uninstalling deletes private app data.** First use **Settings → General → Backup folder**, tap **Back up now** and confirm the backup succeeded. After installing, restore the folder from Home and reconnect providers.
 
+## Session export and import (.yapexam)
+
+Desktop and Android can export any idle session—unanalyzed or analyzed—into a single portable `.yapexam` archive and import it offline on another device (Desktop ↔ Desktop, Desktop ↔ Android, Android ↔ Android) without network access or a configured AI provider. Browser preview omits session archive controls.
+
+- **Export entry points:** Open the overflow menu (`⋯`) on a subject session card or inside an open paper and choose **Export…**. Exporting from an open paper flushes pending answer drafts and paper drawings first. Exporting is blocked while analysis, dictation, formatting, grading, manual repair or PDF replacement/removal is active on that session.
+- **Selective content toggles:** Choose whether to **Include analysis** (questions, marking schemes, page structure and manual repairs), **Include answers and grades** (nested under analysis; unchecking exports a clean analyzed paper without saved answers, drafts, handwriting answers or marks), and **Include paper drawings** (freehand notes on the question paper). Unchecking analysis exports a clean unanalyzed session. API keys, OAuth tokens, provider routing, plugins, Practice cards, thumbnails and diagnostic logs are never included. Desktop saves to a user-chosen `.yapexam` path outside app storage; Android opens the system Share sheet without claiming recipient delivery.
+- **Import entry points:** Choose **Import session** on Home, the Subjects overview (including an empty library with zero subjects), or inside a subject. Pick a `.yapexam` (or renamed `.zip`) archive to inspect its contents before choosing a destination subject (or creating a new subject inline) and editing the session name. Importing always allocates a fresh session ID, never overwrites an existing session with the same name, and preserves offline readability of imported analysis, answers, grades and local MCQ marking.
+
 ## Android backup folder
 
 In **Settings → General → Backup folder**, choose a folder such as `Documents/YapExam`. Android grants YapExam access to that folder. The app keeps working from private storage and updates the backup about five seconds after changes settle. Leaving the app also starts a sync after the open paper flushes drafts and drawings. Active sessions can delay a backup. **Back up now** requests a sync, and the status shows the last successful backup or a folder-access problem.
